@@ -459,7 +459,10 @@ class TestBirths:
 @pytest.mark.asyncio
 class TestAppearanceRoutes:
     async def test_missing_file_reads_as_empty(self, client):
-        assert (await client.get("/agents/appearance")).json() == {**EMPTY, **HOME}
+        response = (await client.get("/agents/appearance")).json()
+        assert {key: response[key] for key in EMPTY} == EMPTY
+        assert re.fullmatch(r"[a-f0-9]{64}", response["revision"])
+        assert {key: response[key] for key in HOME} == HOME
 
     async def test_put_saves_and_get_reads_back(self, client, appearance_store):
         doc = {
@@ -467,30 +470,40 @@ class TestAppearanceRoutes:
             "born": {},
             "gems": {"lapis": {"hat": "crown", "color": [10, 20, 30]}},
         }
-        saved = (
-            await client.put("/agents/appearance", json={**doc, "home": "/forged"})
-        ).json()
+        revision = (await client.get("/agents/appearance")).json()["revision"]
+        saved = (await client.put(
+            "/agents/appearance", json={**doc, "revision": revision, "home": "/forged"}
+        )).json()
 
-        assert saved == {**doc, **HOME}
+        assert {key: saved[key] for key in doc} == doc
+        assert re.fullmatch(r"[a-f0-9]{64}", saved["revision"])
+        assert {key: saved[key] for key in HOME} == HOME
         assert json.loads(appearance_store.read_text()) == doc
-        assert (await client.get("/agents/appearance")).json() == {**doc, **HOME}
+        loaded = (await client.get("/agents/appearance")).json()
+        assert {key: loaded[key] for key in doc} == doc
+        assert loaded["revision"] == saved["revision"]
 
     async def test_put_keeps_born_looks_from_disk(self, client):
         gem_appearance.record_births(["lapis"])
         born = gem_appearance.load_appearance()["born"]
 
         # A studio opened before the birth sends none; a forged body sends its own.
+        revision = (await client.get("/agents/appearance")).json()["revision"]
         for body in ({"gems": {}}, {"born": {"lapis": {"face": "lantern"}}}):
-            saved = (await client.put("/agents/appearance", json=body)).json()
+            response = await client.put("/agents/appearance", json={**body, "revision": revision})
+            assert response.status_code == 200
+            saved = response.json()
             assert saved["born"] == born
+            revision = saved["revision"]
 
     async def test_put_drops_bad_fields_before_writing(self, client, appearance_store):
-        saved = (
-            await client.put(
-                "/agents/appearance",
-                json={"gems": {"lapis": {"color": "blue", "face": "kawaii"}}},
-            )
-        ).json()
+        revision = (await client.get("/agents/appearance")).json()["revision"]
+        response = await client.put(
+            "/agents/appearance",
+            json={"revision": revision, "gems": {"lapis": {"color": "blue", "face": "kawaii"}}},
+        )
+        assert response.status_code == 200
+        saved = response.json()
 
         assert saved["gems"] == {"lapis": {"face": "kawaii"}}
         assert json.loads(appearance_store.read_text())["gems"] == {
@@ -501,4 +514,7 @@ class TestAppearanceRoutes:
         appearance_store.parent.mkdir(parents=True)
         appearance_store.write_text("{not json")
 
-        assert (await client.get("/agents/appearance")).json() == {**EMPTY, **HOME}
+        response = (await client.get("/agents/appearance")).json()
+        assert {key: response[key] for key in EMPTY} == EMPTY
+        assert re.fullmatch(r"[a-f0-9]{64}", response["revision"])
+        assert {key: response[key] for key in HOME} == HOME

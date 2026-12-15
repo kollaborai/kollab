@@ -26,6 +26,31 @@ on:
         description: Immutable release source commit resolved by the main controller
         required: true
         type: string
+      apple_signing_mode:
+        description: unsigned, or developer-id to sign and notarize the macOS desktop apps
+        required: false
+        type: string
+        default: unsigned
+    # Only the Developer ID steps read these; an unsigned build never sees them.
+    secrets:
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_PRIVATE_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       apple_signing_mode:
@@ -119,7 +144,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -197,7 +222,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv (desktop_release.py stages the runtime with uvx)
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -220,17 +245,20 @@ jobs:
 
       # The npm package ships the prebuilt CLI; `cargo install` compiled it on every run.
       - name: Check pinned Tauri CLI
-        run: npx --yes @tauri-apps/cli@2.12.0 --version
+        run: npx --yes @tauri-apps/cli@2.13.0 --version
 
       - name: Unpack the CLI into the app runtime and set the release version
         env:
           VERSION: ${{ inputs.version }}
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform ${{ matrix.platform }} --source dist/bin/kollab-${{ matrix.binary_platform }}
 
+      - name: Run agent shell commands through the staged macOS runtime
+        run: python scripts/desktop_agent_shell_smoke.py "$KOLLAB_APP_RUNTIME/runtime/bin/python3.14"
+
       - name: Build unsigned desktop app
         if: env.APPLE_SIGNING_MODE == 'unsigned'
         working-directory: desktop
-        run: npx --yes @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles app
+        run: npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.json --bundles app
 
       - name: Build the Developer ID signed desktop app
         if: env.APPLE_SIGNING_MODE == 'developer-id' && github.ref == 'refs/heads/main'
@@ -257,7 +285,7 @@ jobs:
           # signs, notarizes, staples and cleans up its keychain state.
           bash scripts/sign-macos.sh build \
             "$GITHUB_WORKSPACE/desktop/src-tauri/target/release/bundle/macos/$APP_NAME.app" -- \
-            npx --yes @tauri-apps/cli@2.12.0 build \
+            npx --yes @tauri-apps/cli@2.13.0 build \
             --config '{"bundle":{"macOS":{"hardenedRuntime":true}}}' \
             --config src-tauri/tauri.release.json \
             --bundles app
@@ -343,6 +371,8 @@ jobs:
           export APPLE_SIGNING_STATE_DIR="$RUNNER_TEMP/kollab-apple-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-dmg"
           printf 'APPLE_SIGNING_STATE_DIR=%s\n' "$APPLE_SIGNING_STATE_DIR" >> "$GITHUB_ENV"
           bash desktop/scripts/sign-macos.sh notarize-dmg "$GITHUB_WORKSPACE/dist/desktop/${base}.dmg"
+          # Signing and stapling rewrite the image; hash the published bytes (#2812).
+          (cd dist/desktop && shasum -a 256 "${base}.dmg" > "${base}.dmg.sha256")
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -384,10 +414,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
             libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf \
-            xvfb xauth dbus-x11 xdotool
+            xvfb xauth dbus-x11 xdotool bubblewrap zsh
 
       - name: Install uv (desktop_release.py stages the runtime with uvx)
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -401,20 +431,23 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform linux-x86_64 --source dist/bin/kollab-linux-x86_64
 
+      - name: Run agent shell commands through the staged Linux runtime
+        run: python scripts/desktop_agent_shell_smoke.py desktop/src-tauri/binaries/kollab-x86_64-unknown-linux-gnu
+
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22"
           package-manager-cache: false
 
       - name: Check pinned Tauri CLI
-        run: npx --yes @tauri-apps/cli@2.12.0 --version
+        run: npx --yes @tauri-apps/cli@2.13.0 --version
 
       - name: Test Linux runtime ownership
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
       - name: Build Linux AppImage and Debian packages
         working-directory: desktop
-        run: npx --yes @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles appimage,deb
+        run: npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.json --bundles appimage,deb
 
       - name: Check and collect Linux packages
         env:
@@ -482,7 +515,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv (the runtime build and staging run uvx)
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -512,20 +545,23 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform windows-x86_64 --source dist/bin/kollab-windows-x86_64.exe
 
+      - name: Run agent shell commands through the staged Windows runtime
+        run: python scripts/desktop_agent_shell_smoke.py desktop/src-tauri/binaries/kollab-x86_64-pc-windows-msvc.exe --no-sandbox
+
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22"
           package-manager-cache: false
 
       - name: Check pinned Tauri CLI
-        run: npx --yes @tauri-apps/cli@2.12.0 --version
+        run: npx --yes @tauri-apps/cli@2.13.0 --version
 
       - name: Test the Windows shell
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
       - name: Build the Windows installer
         working-directory: desktop
-        run: npx --yes @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles nsis
+        run: npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.json --bundles nsis
 
       - name: Check and collect the Windows installer
         env:

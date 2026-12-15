@@ -9,7 +9,7 @@ import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { LaunchChoice } from "@/components/agents/launch-choices";
 import { presenceActivity } from "@/components/gems/activity";
 import type { Activity } from "@/components/gems/gem-face";
-import { agentStatus, bundleName, titleCase } from "@/components/panels/panel-model";
+import { agentStatus, bundleName, roleDisplayName, titleCase } from "@/components/panels/panel-model";
 import { groupNetworkTree } from "@/components/shell/agent-network";
 import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
@@ -142,6 +142,7 @@ const AVATAR_SIZE = 40;
 export function AppSidebar({
   sessions,
   profiles,
+  profilesLoaded,
   api,
   agents,
   liveAgents,
@@ -190,6 +191,7 @@ export function AppSidebar({
 }: ComponentProps<typeof Sidebar> & {
   sessions: Session[];
   profiles: Profile[];
+  profilesLoaded: boolean;
   /** For the workspace picker's folder lists. */
   api: EngineApi;
   agents: AgentPoolEntry[];
@@ -243,7 +245,7 @@ export function AppSidebar({
   /** Opens an agent on another computer, first starting an agent here to carry the network if none is on it. */
   onSelectRemote: (handle: string) => Promise<boolean>;
   /** Starts an offline agent as itself; resolves true once its chat is open. */
-  onStartOffline: (identity: string, workspace: string) => Promise<boolean>;
+  onStartOffline: (identity: string, workspace: string, conversationId?: string) => Promise<boolean>;
   onCreate: () => Promise<boolean>;
   onDelete: (id: string) => void;
   /** A session's Agent Settings: its row menu or a right-click (long press) for Session, a double-click on its gem for Appearance. */
@@ -269,6 +271,11 @@ export function AppSidebar({
     () => new Map(agents.map((agent) => [agent.name, agent])),
     [agents],
   );
+  const roleTitle = (type: string | undefined, folder: string | null | undefined) => {
+    const normalize = (value: string) => value.trim().replace(/\/+$/, "");
+    if (!type || normalize(folder || "") !== normalize(workspacePath)) return undefined;
+    return bundles.find((bundle) => bundle.name === type)?.display_name;
+  };
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
 
@@ -281,8 +288,9 @@ export function AppSidebar({
   // button opens on a list that is already complete (#953). The engine has been learning it since it started.
   const profilesKey = profileChoicesKey(profiles);
   useEffect(() => {
-    void loadModelChoices(api, { profiles });
-  }, [api, profilesKey]);
+    if (!profilesLoaded) return;
+    void loadModelChoices(api, { profiles, profilesLoaded });
+  }, [api, profilesKey, profilesLoaded]);
   // Every live agent on this computer is a session row (the engine lists them); these are the other computers'.
   // The #158 tree: NETWORKS > DEVICES > WORKSPACES > AGENTS across every network
   // this device belongs to; an engine without the aggregate synthesizes one
@@ -347,7 +355,8 @@ export function AppSidebar({
   // An offline row wears the persona the engine found for it, else the live pool's entry of that name.
   const offlineLook = (agent: OfflineAgent) => (agent.avatar ? agent : poolByName.get(agent.identity));
   const offlineName = (agent: OfflineAgent) => agentName(agent.identity, offlineLook(agent)?.display_name);
-  const remoteName = (name: string) => agentName(name, poolByName.get(name)?.display_name);
+  const remoteName = (name: string, displayName?: string | null) =>
+    agentName(name, displayName?.trim() ? displayName : poolByName.get(name)?.display_name);
   const visibleSessions = localSessions.filter((session) => !hiddenKeys.has(sessionKey(session)));
   const visibleOffline = offline.filter((agent) => !hiddenKeys.has(offlineKey(agent)));
   // This computer's rows grouped by folder, in the order the engine saved.
@@ -437,6 +446,7 @@ export function AppSidebar({
                               color={look?.color}
                               state={agent ? agent.state : live ? "idle" : "offline"}
                               live={live}
+                              animationPriority={live && session.session_id === activeId ? "active" : "still"}
                               activity={session.session_id === activeId ? activeActivity : presenceActivity(agent?.current_tool)}
                               season="auto"
                               follow
@@ -446,7 +456,7 @@ export function AppSidebar({
                           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="flex min-w-0 items-baseline text-sm leading-snug font-medium">
                               <span className={ROW_NAME}>{heading}</span>
-                              <AgentTypeGlyph type={agentType} />
+                              <AgentTypeGlyph type={agentType} displayName={session.device ? undefined : roleTitle(agentType, session.workspace)} />
                             </span>
                             <span className="text-muted-foreground flex min-w-0 items-center gap-1 truncate text-[0.8125rem] leading-snug">
                               {note && !note.error ? (
@@ -486,7 +496,7 @@ export function AppSidebar({
                     <SidebarMenuButton
                       disabled={busy}
                       onClick={async () => {
-                        if (await onStartOffline(agent.identity, agent.workspace)) setOpenMobile(false);
+                        if (await onStartOffline(agent.identity, agent.workspace, agent.conversation_id)) setOpenMobile(false);
                       }}
                       title={`Start ${offlineName(agent)} in ${agent.workspace}`}
                       className={ROW_CLASS}
@@ -511,7 +521,7 @@ export function AppSidebar({
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="text-muted-foreground flex min-w-0 items-baseline text-sm leading-snug font-medium">
                           <span className="min-w-0 truncate">{offlineName(agent)}</span>
-                          <AgentTypeGlyph type={resolveSidebarAgentType(poolByName.get(agent.identity))} />
+                          <AgentTypeGlyph type={resolveSidebarAgentType(poolByName.get(agent.identity))} displayName={roleTitle(resolveSidebarAgentType(poolByName.get(agent.identity)), agent.workspace)} />
                         </span>
                         <span className="text-muted-foreground truncate text-[0.8125rem] leading-snug">
                           Offline · {lastRanLabel(agent.last_ran)}
@@ -596,7 +606,7 @@ export function AppSidebar({
                         {/* No profile suffix: a web session always sends the Model
                             field's profile, so the bundle's preferred one never
                             applies ("coder · default" also read as two agents). */}
-                        {bundleName(bundle.name)}
+                        {roleDisplayName(bundle.name, bundle.display_name)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -770,15 +780,15 @@ export function AppSidebar({
                           // Not up, or unknown: no local agent answered the network probe.
                           const up = (net.live !== false && network.live !== false) && agent.state !== "offline";
                           const seen = agent.last_seen ? `Seen ${since(agent.last_seen)}` : "";
-                          // NetworkAgent has no bundle type. Never infer one from a local name match.
+                          // A remote glyph uses role metadata reported by its device, never a local name match.
 
                           return (
                           <AgentSidebarRow
                             key={row.key}
-                            name={`${remoteName(agent.name)} on ${agent.device}`}
+                            name={`${remoteName(agent.name, agent.display_name)} on ${agent.device}`}
                             onHide={() => hide({
                               key: sidebarAgentKey({ name: agent.name, device: agent.device || dev.device, workspace: agent.workspace || ws.label, network: agent.network || net.id }),
-                              label: remoteName(agent.name), detail: [agent.device || dev.device, ws.label, net.name].filter(Boolean).join(" · "),
+                              label: remoteName(agent.name, agent.display_name), detail: [agent.device || dev.device, ws.label, net.name].filter(Boolean).join(" · "),
                             })}
                             drag={{ id: row.key, index }}
                           >
@@ -789,7 +799,7 @@ export function AppSidebar({
                                 // Closes the phone menu only once it opened: a refusal shows here.
                                 if (await onSelectRemote(id)) setOpenMobile(false);
                               }}
-                              title={`Open ${remoteName(agent.name)} on ${agent.device}`}
+                              title={`Open ${remoteName(agent.name, agent.display_name)} on ${agent.device}`}
                               className={ROW_CLASS}
                             >
                               <MascotAvatar
@@ -803,6 +813,7 @@ export function AppSidebar({
                                 color={poolByName.get(agent.name)?.color}
                                 state={up ? agent.state || "idle" : "offline"}
                                 live={up}
+                                animationPriority={up && Boolean(id) && id === activeId ? "active" : "still"}
                                 activity={id && id === activeId ? activeActivity : up ? presenceActivity(agent.current_tool) : null}
                                 season="auto"
                                 follow
@@ -810,8 +821,8 @@ export function AppSidebar({
                               />
                               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                 <span className="flex min-w-0 items-baseline text-sm leading-snug font-medium">
-                                  <span className={ROW_NAME}>{remoteName(agent.name)}</span>
-                                  <AgentTypeGlyph type={agent.agent_type} />
+                                  <span className={ROW_NAME}>{remoteName(agent.name, agent.display_name)}</span>
+                                  <AgentTypeGlyph type={agent.agent_type} displayName={agent.display_name} />
                                 </span>
                                 <span className="text-muted-foreground truncate text-[0.8125rem] leading-snug">
                                   {note && !note.error

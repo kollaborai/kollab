@@ -7,11 +7,11 @@ not deleted from another session's state. No second agent registry is created.
 
 ``publishable_agents(workspace, workspace_id)`` is the only remote export: it
 requires an explicit workspace, filters before export, and strips local paths,
-socket routes, PIDs, task text, logs, and profile configuration. A short harness
-label and its approval-waiting state may accompany an ACP agent, and the bare
-name and type of the tool an agent runs now (never its arguments) may accompany
-any. A caller still must authorize the peer before transmitting that roster or
-accepting messages.
+socket routes, PIDs, task text, logs, and profile configuration. Role display
+metadata, a short harness label and its approval-waiting state may accompany an
+agent, and the bare name and type of the tool it runs now (never its arguments)
+may accompany any. A caller still must authorize the peer before transmitting
+that roster or accepting messages.
 """
 
 from __future__ import annotations
@@ -185,6 +185,8 @@ class LocalAgent:
     agent_type: str = ""
     version: str = ""
     build: str = ""
+    display_name: str = ""
+    division: str = ""
 
     @property
     def global_id(self) -> str:
@@ -223,10 +225,10 @@ class LocalAgentDirectory:
         # <home>/.kollab/hub-sockets on Windows (#439) — a "/tmp" default there
         # resolves to C:\tmp\kollabor-hub, no socket is ever relative to it, and
         # _socket_valid rejects every presence record ("local agent is no
-        # longer online"). Same constant the writer side uses.
-        from .presence import SOCKET_DIR_ROOT
+        # longer online"). Use the writer's active root resolver.
+        from .presence import socket_dir_root
 
-        self.socket_dir = Path(socket_dir or SOCKET_DIR_ROOT).absolute()
+        self.socket_dir = Path(socket_dir or socket_dir_root()).absolute()
         self.max_entries = max_entries
         self.max_projects = max_projects
         self.stale_after = stale_after
@@ -568,6 +570,8 @@ class LocalAgentDirectory:
             agent_type=_agent_type(data.get("agent_name")),
             version=_short_text(data.get("version")),
             build=_short_text(data.get("build")),
+            display_name=_short_text(data.get("display_name")),
+            division=_short_text(data.get("division")),
         )
 
     def agents(self, workspace: Path | None = None) -> list[LocalAgent]:
@@ -629,6 +633,9 @@ class LocalAgentDirectory:
                 **({"harness": item.harness, "acp_waiting": item.acp_waiting} if item.harness else {}),
                 # The bundle it runs: a peer's sidebar draws its type glyph (#662).
                 **({"agent_type": item.agent_type} if item.agent_type else {}),
+                # Role labels keep the glyph useful when the remote bundle is not installed here.
+                **({"display_name": item.display_name} if item.display_name else {}),
+                **({"division": item.division} if item.division else {}),
                 # The gem on other computers acts it out (presence's current_tool).
                 **(
                     {"current_tool": {"name": item.tool_name, "type": item.tool_type}}

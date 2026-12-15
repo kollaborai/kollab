@@ -77,11 +77,13 @@ class SkillCommandHandler(BaseCommandHandler):
             aliases=["skill", "sk"],
             icon="[SKILL]",
             subcommands=[
-                SubcommandInfo("list", "", "Show skill selection modal"),
-                SubcommandInfo("browse", "", "Browse all skills in the library"),
+                SubcommandInfo("list", "", "Show skill selection modal", terminal_only=True),
+                SubcommandInfo(
+                    "browse", "", "Browse all skills in the library", terminal_only=True
+                ),
                 SubcommandInfo("load", "<name>", "Load specified skill"),
                 SubcommandInfo("unload", "<name>", "Unload specified skill"),
-                SubcommandInfo("create", "", "Open create skill form"),
+                SubcommandInfo("create", "", "Open create skill form", terminal_only=True),
             ],
             ui_config=UIConfig(
                 type="modal",

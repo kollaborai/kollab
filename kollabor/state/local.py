@@ -114,9 +114,9 @@ def parse_hub_mention(text: str) -> tuple[str, str] | None:
 
 def _needs_terminal_reply(command_name: str) -> str:
     """The one line a fullscreen command answers with where no terminal exists."""
-    from kollabor.panels import COMMAND_PANELS, PANEL_LOCATIONS
+    from kollabor.panels import PANEL_LOCATIONS, panel_for_command
 
-    panel = COMMAND_PANELS.get(command_name)
+    panel = panel_for_command(command_name)
     if panel is None:
         return f"/{command_name} needs the terminal UI"
     if command_name == "voice":
@@ -1136,6 +1136,24 @@ class LocalStateService(StateService):
         ]
         return ProfileListSnapshot(active=active_name, profiles=snapshots)
 
+    async def list_model_choices(self, refresh: bool = False) -> dict[str, Any]:
+        """The web UI model picker's rows for this daemon's own profiles (#2296).
+
+        An engine on another computer that opened this agent asks here: a pick
+        resolves against this computer's profiles. Same shape as
+        ``GET /profiles/choices``; ``refresh`` probes the ACP harnesses again."""
+        from kollabor.llm import acp_discovery
+        from kollabor_ai.loadout_manager import LoadoutManager
+
+        manager = LoadoutManager(self._profile_manager)
+        profiles = manager.provider_profiles()
+        try:  # a cold or expired catalog lists only each profile's own model
+            await asyncio.wait_for(manager.refresh_catalogs(), 5.0)
+        except Exception as exc:  # noqa: BLE001 - cached and bundled models still list
+            logger.warning("model picker: catalog refresh failed: %s", type(exc).__name__)
+        acp_discovery.warm_in_background(profiles, force=refresh)
+        return acp_discovery.picker_answer(manager, acp_discovery.known_outcomes(profiles))
+
     # === Internal helpers ===
 
     def _profile_to_snapshot(
@@ -1696,7 +1714,7 @@ class LocalStateService(StateService):
             subcommands: list[dict[str, str]] = []
             for subcommand in getattr(command, "subcommands", ()) or ():
                 sub_name = str(getattr(subcommand, "name", "") or "").strip()
-                if not sub_name:
+                if not sub_name or getattr(subcommand, "terminal_only", False):
                     continue
                 subcommands.append(
                     {
@@ -1746,15 +1764,25 @@ class LocalStateService(StateService):
                     "enabled": bool(getattr(command, "enabled", True)),
                     "parameters": parameters,
                     "subcommands": subcommands,
+                    "terminal_only": bool(getattr(command, "terminal_only", False)),
                 }
             )
-        from kollabor.panels import panel_for_command
+        from kollabor.panels import command_surface, panel_for_command, screen_label
 
+        offered: list[dict[str, Any]] = []
         for entry in catalog:
             panel = panel_for_command(entry["name"])
+            surfaces = command_surface(entry["mode"], panel, entry.pop("terminal_only"))
+            if surfaces == "terminal":
+                # A fullscreen terminal view with no web screen has nothing to
+                # show here; the web palette never offers it (#2671, #2676).
+                continue
             if panel:
                 entry["panel"] = panel
-        return catalog
+                entry["screen"] = screen_label(panel)
+            entry["surfaces"] = surfaces
+            offered.append(entry)
+        return offered
 
     # === Panels (kollabor.panels) ===
 
