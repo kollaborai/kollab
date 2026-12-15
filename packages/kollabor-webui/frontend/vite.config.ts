@@ -6,10 +6,10 @@ import { defineConfig, type Plugin } from "vite";
 import { configDefaults } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { learnPhoneMediaPlugin } from "./scripts/learn-phone-media-plugin";
+import { learnPhoneMediaPlugin } from "./scripts/learn-phone-media-plugin.ts";
 import { pluginRuntimePlugin } from "./scripts/plugin-runtime-plugin.ts";
 import { nodeTestSuites } from "./scripts/vitest-skips.ts";
-import pkg from "./package.json";
+import pkg from "./package.json" with { type: "json" };
 
 
 const frontendDir = path.dirname(fileURLToPath(import.meta.url));
