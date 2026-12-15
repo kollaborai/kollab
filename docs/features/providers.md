@@ -25,11 +25,24 @@ Profiles that use it after confirmation.
 Select **Add Provider** to open the three steps:
 
 1. **Provider**: choose an available harness, direct connection, or custom
-   endpoint. Harnesses include Claude Code, Codex, and Local ACP Command. Direct
+   endpoint. Harnesses include Claude Code, Codex, OpenCode, Antigravity CLI,
+   and Local ACP Command. OpenCode and Antigravity CLI start their own ACP
+   server (`opencode acp`, `agy acp`), so install the app and sign in to it
+   first (`opencode auth login`, `agy login`). Check Connection suggests
+   OpenCode's npm install on macOS and Linux; Windows package managers are
+   unsupported, so install its standalone CLI binary there. Direct
    Connections include Anthropic API, OpenAI API, ChatGPT, OpenRouter, Gemini
    API, Azure OpenAI, and Custom Endpoint.
+   For another hosted API, type its name in the **More API providers** search
+   under the Direct Connections tiles. It lists Cerebras, DeepInfra, DeepSeek,
+   Fireworks AI, Groq, Hugging Face, Mistral, Moonshot (Kimi), Nebius Token
+   Factory, Perplexity, Together AI, xAI, and Z.ai. Picking one fills in a
+   Custom Endpoint in OpenAI format with that provider's name and base URL;
+   paste its API key on the Connect step. Any API the search doesn't list still
+   works through **Custom Endpoint**.
 2. **Name**: set the name used in the Provider list, model pickers, config, and
-   terminal.
+   terminal. ChatGPT skips this step and uses the fixed **ChatGPT** label in the
+   Web UI because its sign-in and token refresh use a fixed profile identity.
 3. **Connect**: provide the connection details. Depending on the choice, this
    can be an API key, sign-in, server address, custom endpoint details, or an
    ACP command and environment variables. Use **Check Connection** where
