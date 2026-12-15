@@ -719,6 +719,8 @@ def _unlaunchable_pick(profile: Any, name: Any, model: str, effort: str) -> str:
         return ""  # a harness's models are its own
     if model and _retired_model(profile, model):
         return f"{model} is retired from the model catalog for profile '{name}'."
+    if getattr(profile, "provider", "") == "custom":
+        return ""  # a custom endpoint's effort support is not described by the shared model catalog
     from kollabor_ai.model_registry import effort_levels
 
     # No model named: the launch model is not known here (a loadout may change it), so an effort alone is not judged.
