@@ -1,6 +1,6 @@
 # Providers and Profiles
 
-Issues: #1667 (design, web UI), #908 (terminal UI), #2393 (environment-backed API keys). Design: the approved canvas v6
+Issues: #1667 (design, web UI), #908 (terminal UI), #2393 (environment-backed API keys), #2345 (OpenCode and Antigravity CLI harnesses). Design: the approved canvas v6
 (Providers page, Add Provider in three steps, Profiles table with job cells, launch with a
 Profile per member). This spec covers the whole app: data, engine, web UI, terminal UI,
 launch flows and CLI flags.
@@ -26,8 +26,8 @@ Goal: one model for the whole app.
   Profile. One Profile can do several jobs.
 
 Non-goals: provider sign-in status, choosing which catalog models show, the "more providers"
-search, OpenCode and Antigravity tiles, and a folder per team member. Each is drawn as "not
-built yet" on the canvas and gets its own issue.
+search, and a folder per team member. The OpenCode and Antigravity CLI harnesses, originally
+shown as "not built yet" on the canvas, are available through Add Provider (#2345).
 
 ## Value and priority
 
@@ -49,6 +49,13 @@ its model and effort. Choosing Default explicitly uses the Profile assigned to t
 even when the agent declares a Profile; if no Default job Profile is set, the active provider
 connection supplies its own model. The New
 Session model picker is unchanged. Team launch continues to choose a Profile per member.
+
+The harness tiles include OpenCode and Antigravity CLI. Selecting OpenCode fills `opencode` with
+the `acp` argument; selecting Antigravity CLI fills `agy acp`. Each app runs its own ACP server
+and uses its own tools and sign-in (`opencode auth login` or `agy login`). When OpenCode is
+missing on macOS or Linux, Check Connection suggests `npm install -g @opencode/cli`. Windows
+package managers are unsupported, so Check Connection gives no npm suggestion there; use
+OpenCode's standalone CLI binary. Antigravity CLI has no install suggestion.
 
 For a direct API-key Provider, Connect lets the person paste a key or read it from an environment
 variable. The web dialog derives `KOLLAB_<NAME>_API_KEY` from the Name step, replacing each
@@ -141,6 +148,11 @@ return `acp_command: ["••••••••"]` when a command is configured,
 they never serialize any executable, option name, or argument value. The adapter
 label is a fixed known adapter label or "ACP adapter configured". Only environment
 variable names are returned. No argument parser decides which saved input is safe.
+OpenCode (`opencode acp`) and Antigravity CLI (`agy acp`) use their executable names as fixed
+adapter labels, so saved profiles reopen with the matching harness tile. Other argument forms
+remain the generic "ACP adapter configured" label. A missing `opencode` executable on macOS or
+Linux reports `npm install -g @opencode/cli`; Windows receives no npm suggestion because package
+managers are unsupported there. No install command is suggested for `agy`.
 
 An unchanged whole-command marker on update preserves the stored command exactly.
 To change it, supply the complete executable and argument list; partial masked

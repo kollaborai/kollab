@@ -10,6 +10,6 @@ def test_workflow_uses_trusted_pull_request_target_events_and_comment_scope():
     workflow = WORKFLOW.read_text()
 
     assert "pull_request_target:" in workflow
-    assert "types: [opened, reopened, synchronize]" in workflow
+    assert "types: [opened, reopened, synchronize, closed, edited]" in workflow
     assert "issues: write" in workflow
     assert "pull-requests: write" in workflow
