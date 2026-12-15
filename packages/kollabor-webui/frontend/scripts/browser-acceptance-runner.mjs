@@ -28,6 +28,7 @@ export const browserSuites = Object.freeze([
   { name: "setup-guide", script: "tests/setup-guide-browser-acceptance.mjs" },
   { name: "slash-command-catalog", script: "tests/slash-command-catalog-browser-acceptance.mjs" },
   { name: "whats-new", script: "tests/whats-new-browser-acceptance.mjs" },
+  { name: "first-run-whats-new-2750", script: "tests/issue-2750-first-run-whats-new-browser-acceptance.mjs" },
   { name: "live-pending-input", script: "tests/acceptance/live-pending-input.browser.mjs" },
   { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
   { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },

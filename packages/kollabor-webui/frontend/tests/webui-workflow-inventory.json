@@ -562,10 +562,12 @@
       ],
       "status": "automated",
       "suites": [
-        "whats-new"
+        "whats-new",
+        "first-run-whats-new-2750"
       ],
       "coverage": [
-        "tests/whats-new-browser-acceptance.mjs"
+        "tests/whats-new-browser-acceptance.mjs",
+        "tests/issue-2750-first-run-whats-new-browser-acceptance.mjs"
       ]
     },
     {
@@ -635,34 +637,6 @@
         "tests/trajectory-view-2054.test.tsx"
       ],
       "limitation": "The browser proof uses synthetic history and mocked APIs; live engine records are not covered."
-    },
-    {
-      "name": "Installed character avatars",
-      "controls": [
-        "character avatar canvas",
-        "character still",
-        "character poster fallback",
-        "installed gem hat"
-      ],
-      "states": [
-        "moving clip per activity",
-        "still that wears its parts",
-        "part added after the character drew",
-        "2D frame character",
-        "poster when the model cannot draw",
-        "drawn at the screen's pixel density",
-        "installed gem hat on bare, hairy, furry and pointed gems, idle and working"
-      ],
-      "status": "partial",
-      "suites": [
-        "mascot-host",
-        "gem-crown"
-      ],
-      "coverage": [
-        "tests/acceptance/mascot-host-2630.browser.mjs drives the renderer host with the example characters in a real browser.",
-        "tests/acceptance/gem-crown-2632.browser.mjs draws the Hamburger Hat example on gems beside built-in hats."
-      ],
-      "limitation": "The host is checked on a fixture page; picking a character in Appearance is not part of this suite."
     },
     {
       "name": "Settings and configuration panels",
@@ -784,6 +758,34 @@
         "No end-to-end browser workflow is registered in the required parallel suite."
       ],
       "limitation": "Persistence and error workflows still need isolated browser fixtures."
+    },
+    {
+      "name": "Installed character avatars",
+      "controls": [
+        "character avatar canvas",
+        "character still",
+        "character poster fallback",
+        "installed gem hat"
+      ],
+      "states": [
+        "moving clip per activity",
+        "still that wears its parts",
+        "part added after the character drew",
+        "2D frame character",
+        "poster when the model cannot draw",
+        "drawn at the screen's pixel density",
+        "installed gem hat on bare, hairy, furry and pointed gems, idle and working"
+      ],
+      "status": "partial",
+      "suites": [
+        "mascot-host",
+        "gem-crown"
+      ],
+      "coverage": [
+        "tests/acceptance/mascot-host-2630.browser.mjs drives the renderer host with the example characters in a real browser.",
+        "tests/acceptance/gem-crown-2632.browser.mjs draws the Hamburger Hat example on gems beside built-in hats."
+      ],
+      "limitation": "The host is checked on a fixture page; picking a character in Appearance is not part of this suite."
     },
     {
       "name": "Voice and PhoneLink",

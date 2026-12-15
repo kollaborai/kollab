@@ -140,6 +140,7 @@ import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
 import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
 import {
   decideWhatsNew,
+  recordWhatsNewSeen,
   readWhatsNewSeenRaw,
   type DialogRelease,
 } from "@/whats-new/whats-new-model";
@@ -620,6 +621,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [whatsNewDialogOpen, setWhatsNewDialogOpen] = useState(false);
   const [whatsNewRelease, setWhatsNewRelease] = useState<DialogRelease | null>(null);
   const [welcomeGuideNotice, setWelcomeGuideNotice] = useState(false);
+  const handleSetupGuideOpenChange = useCallback((open: boolean) => {
+    setSetupGuideOpen(open);
+    if (open || !firstRun) return;
+    recordWhatsNewSeen(__APP_VERSION__);
+  }, [firstRun]);
   const openWelcomeGuide = useCallback(() => {
     setWelcomeGuideNotice(false);
     setSetupGuideOpen(true);
@@ -1843,7 +1849,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         <SetupGuide
           api={api}
           open={setupGuideOpen}
-          onOpenChange={setSetupGuideOpen}
+          onOpenChange={handleSetupGuideOpenChange}
           onDismiss={() => setWelcomeGuideNotice(true)}
           onOpenSettings={(tab) => openSettings({ tab })}
           onStartSession={() => void createSession()}
