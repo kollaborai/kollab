@@ -66,6 +66,25 @@
       ]
     },
     {
+      "name": "Agent model and effort restore",
+      "controls": [
+        "offline agent row",
+        "Session Controls model button"
+      ],
+      "states": [
+        "offline sidebar Start requests the saved choice",
+        "restored model, effort, and profile appear with prior conversation",
+        "folder defaults do not replace the saved choice"
+      ],
+      "status": "automated",
+      "suites": [
+        "agent-model-restore-2312"
+      ],
+      "coverage": [
+        "tests/agent-model-restore-2312-browser-acceptance.mjs"
+      ]
+    },
+    {
       "name": "Learn release notices",
       "controls": [
         "Learn notice links",
@@ -831,6 +850,7 @@
       "src/App.tsx:Button:1",
       "src/App.tsx:Button:2",
       "src/App.tsx:Button:3",
+      "src/App.tsx:Button:4",
       "src/App.tsx:ChatRuntime:1",
       "src/App.tsx:ChatSession:1",
       "src/App.tsx:ChatStoreProvider:1",
@@ -1759,11 +1779,13 @@
       "src/components/gems/GemStudio.tsx:Avatar:2",
       "src/components/gems/GemStudio.tsx:Avatar:3",
       "src/components/gems/GemStudio.tsx:AvatarPanel:1",
+      "src/components/gems/GemStudio.tsx:BrushFilled:1",
       "src/components/gems/GemStudio.tsx:Button:1",
       "src/components/gems/GemStudio.tsx:Button:2",
       "src/components/gems/GemStudio.tsx:Button:3",
       "src/components/gems/GemStudio.tsx:Button:4",
       "src/components/gems/GemStudio.tsx:Button:5",
+      "src/components/gems/GemStudio.tsx:Button:6",
       "src/components/gems/GemStudio.tsx:Chip:1",
       "src/components/gems/GemStudio.tsx:Chip:10",
       "src/components/gems/GemStudio.tsx:Chip:11",
@@ -2214,6 +2236,7 @@
       "src/components/panels/PanelHost.tsx:Button:2",
       "src/components/panels/PanelHost.tsx:Button:3",
       "src/components/panels/PanelHost.tsx:Button:4",
+      "src/components/panels/PanelHost.tsx:Button:5",
       "src/components/panels/PanelHost.tsx:CronJobsPanel:1",
       "src/components/panels/PanelHost.tsx:Dialog:1",
       "src/components/panels/PanelHost.tsx:DialogDescription:1",
@@ -2554,8 +2577,8 @@
       "src/components/shell/AppSidebar.tsx:ArrowDownFilled:1",
       "src/components/shell/AppSidebar.tsx:Avatar:1",
       "src/components/shell/AppSidebar.tsx:BookFilled:1",
-      "src/components/shell/AppSidebar.tsx:BrushFilled:1",
       "src/components/shell/AppSidebar.tsx:Button:1",
+      "src/components/shell/AppSidebar.tsx:Button:10",
       "src/components/shell/AppSidebar.tsx:Button:2",
       "src/components/shell/AppSidebar.tsx:Button:3",
       "src/components/shell/AppSidebar.tsx:Button:4",
@@ -2571,6 +2594,11 @@
       "src/components/shell/AppSidebar.tsx:CollapsibleContent:1",
       "src/components/shell/AppSidebar.tsx:CollapsibleTrigger:1",
       "src/components/shell/AppSidebar.tsx:DeviceSidebarList:1",
+      "src/components/shell/AppSidebar.tsx:DropdownMenu:1",
+      "src/components/shell/AppSidebar.tsx:DropdownMenuContent:1",
+      "src/components/shell/AppSidebar.tsx:DropdownMenuItem:1",
+      "src/components/shell/AppSidebar.tsx:DropdownMenuItem:2",
+      "src/components/shell/AppSidebar.tsx:DropdownMenuTrigger:1",
       "src/components/shell/AppSidebar.tsx:EyeFilled:1",
       "src/components/shell/AppSidebar.tsx:EyeSlashFilled:1",
       "src/components/shell/AppSidebar.tsx:FoldGroup:1",
@@ -2578,9 +2606,6 @@
       "src/components/shell/AppSidebar.tsx:FoldGroup:3",
       "src/components/shell/AppSidebar.tsx:FooterButton:1",
       "src/components/shell/AppSidebar.tsx:FooterButton:2",
-      "src/components/shell/AppSidebar.tsx:FooterButton:3",
-      "src/components/shell/AppSidebar.tsx:FooterButton:4",
-      "src/components/shell/AppSidebar.tsx:FooterButton:5",
       "src/components/shell/AppSidebar.tsx:Fragment:1",
       "src/components/shell/AppSidebar.tsx:Fragment:2",
       "src/components/shell/AppSidebar.tsx:HaltedLine:1",
@@ -2599,6 +2624,8 @@
       "src/components/shell/AppSidebar.tsx:MenuHoverCard:2",
       "src/components/shell/AppSidebar.tsx:MenuHoverCard:3",
       "src/components/shell/AppSidebar.tsx:MenuHoverCard:4",
+      "src/components/shell/AppSidebar.tsx:MenuHoverCard:5",
+      "src/components/shell/AppSidebar.tsx:MessageQuestionFilled:1",
       "src/components/shell/AppSidebar.tsx:MetaballLoader:1",
       "src/components/shell/AppSidebar.tsx:ModelPicker:1",
       "src/components/shell/AppSidebar.tsx:OpenError:1",

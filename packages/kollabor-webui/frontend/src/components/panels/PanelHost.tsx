@@ -239,6 +239,7 @@ export function PanelHost({
   agentTab = "session",
   onAgentTabChange,
   appearance,
+  onOpenStudio,
   hub,
 }: {
   api: EngineApi;
@@ -262,7 +263,8 @@ export function PanelHost({
   onModeChange?: (mode: "app" | "agent") => void;
   agentTab?: AgentSettingsTab;
   onAgentTabChange?: (tab: AgentSettingsTab) => void;
-  appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus };
+  appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus; onOpenStudio?: () => void };
+  onOpenStudio?: () => void;
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const isMobile = useIsMobile();
@@ -1019,9 +1021,14 @@ export function PanelHost({
           <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} remote={Boolean(session.device)} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} onOpenStudio={appearance.onOpenStudio} /></Suspense></div>
       ) : (
         <div role="tabpanel" aria-label="Session" className="flex min-h-0 flex-1 flex-col">
+          {onOpenStudio ? (
+            <div className="flex shrink-0 justify-end border-b px-4 py-3">
+              <Button type="button" variant="outline" onClick={onOpenStudio}>Open Gem Studio</Button>
+            </div>
+          ) : null}
           {sessionId ? <SessionSettings api={api} session={session} displayName={displayName} profiles={profiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}
         </div>
       )}

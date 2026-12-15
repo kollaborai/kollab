@@ -60,6 +60,10 @@ and **Utility** columns show each Profile's job assignment. A job cell cycles
 through **Use**, **Fallback**, and a dash when selected. A Profile can be
 assigned to more than one job.
 
+The chat model picker lists added Providers. Engine built-in profiles stay
+hidden unless the current session is already using one; its active profile stays
+available for model changes. Discovery warnings name only added Providers.
+
 Default is used for standard chats. Voice is used for spoken conversations.
 Utility is used for short background work, including conversation summaries
 and session titles. If a selected Profile hits a usage limit, rate limit, or
