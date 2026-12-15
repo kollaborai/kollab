@@ -550,6 +550,8 @@ export type AgentPoolResponse = {
 export type AgentBundleEntry = {
   name: string;
   description?: string;
+  display_name?: string;
+  division?: string;
   profile?: string | null;
   skills?: string[];
 };
@@ -612,6 +614,10 @@ export type NetworkAgent = {
   is_coordinator?: boolean;
   /** The agent bundle it runs, as its device reports it; absent from a device that does not say. */
   agent_type?: string;
+  /** The role title declared by the remote agent's bundle, when available. */
+  display_name?: string;
+  /** The role division declared by the remote agent's bundle, when available. */
+  division?: string;
   harness?: string;
   acp_waiting?: boolean;
   /** The tool it runs now (bare name and type, no arguments), from its device's directory; null between tools. */
@@ -673,6 +679,7 @@ export type OfflineAgent = Pick<AgentPoolEntry, "display_name" | "avatar" | "col
   identity: string;
   workspace: string;
   last_ran: number;
+  conversation_id?: string;
 };
 
 /** A sidebar row the user hid, for every client of this engine (engine: hidden_agents.py). `key` is hidden-agents.ts's; a running agent's entry names its `instance` and lasts as long as that process. */

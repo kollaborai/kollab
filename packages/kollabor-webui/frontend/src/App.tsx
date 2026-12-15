@@ -127,6 +127,7 @@ import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
@@ -301,6 +302,7 @@ function RuntimeShell({
   const [status, setStatus] = useState<string | null>(null);
   const [panelSheetOpen, setPanelSheetOpen] = useState(false);
   const workspace = session.workspace ?? "";
+  const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
   // Code Editor, Git and Terminal work in the chat's folder; a chat without one shows Chat. So does a chat on
   // a plugin tab that is gone (its plugin turned off) or needs a folder this chat lacks.
@@ -452,6 +454,7 @@ function RuntimeShell({
             {shown === "chat" ? (
               <Thread
                 agents={targets.agents}
+                bundles={roleBundles}
                 commands={commands}
                 commandCatalogStatus={commandCatalogStatus}
                 onRetryCommands={() => setCommandCatalogRetry((retry) => retry + 1)}
@@ -577,6 +580,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
@@ -590,6 +594,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const hiddenAgents = useHiddenAgents(api);
   const sidebarOrder = useSidebarOrder(api);
   const [bundles, setBundles] = useState<AgentBundleEntry[]>([]);
+  const [bundlesWorkspace, setBundlesWorkspace] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState("default");
   // New Session's model and effort, picked with the profile; empty is the profile's own.
   const [selectedPick, setSelectedPick] = useState<Pick<ModelChoice, "provider" | "model" | "effort">>({
@@ -782,6 +787,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       const folder = workspacePathRef.current.trim();
       const p = await api.listProfiles(folder);
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+      setProfilesLoaded(true);
       // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
       if (!pickedByHandRef.current) {
         const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
@@ -847,17 +853,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A folder's own .kollab/agents add Types the others lack: ask again when the pick changes.
   useEffect(() => {
     let stale = false;
-    api
-      .listAgentBundles(workspacePath.trim())
-      .then((result) => {
-        if (!stale) setBundles(result.bundles || []);
-      })
-      .catch(() => {
-        if (!stale) setBundles([]);
-      });
-    return () => {
-      stale = true;
-    };
+    const workspace = workspacePath.trim();
+    api.listAgentBundles(workspace).then(
+      (result) => {
+        if (!stale) {
+          setBundles(result.bundles || []);
+          setBundlesWorkspace(workspace);
+        }
+      },
+      () => {
+        if (!stale) {
+          setBundles([]);
+          setBundlesWorkspace(workspace);
+        }
+      },
+    );
+    return () => { stale = true; };
   }, [workspacePath]);
 
   // The session's event stream carries what the chat's own stream does not: supervisor alerts, compaction, agent
@@ -1239,6 +1250,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
@@ -1324,7 +1336,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     });
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string; restore?: boolean } = {}): Promise<boolean> => {
+  const createSession = async (pick: {
+    identity?: string;
+    agent?: string;
+    workspace?: string;
+    restore?: boolean;
+    resumeConversationId?: string;
+  } = {}): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1351,6 +1369,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
+        resume_conversation_id: pick.resumeConversationId,
         workspace: folder || undefined,
         // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
         // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
@@ -1419,7 +1438,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** Start an agent that ran here before, as itself: its vault brings back what it knew. */
-  const startOffline = (identity: string, workspace: string) => {
+  const startOffline = (identity: string, workspace: string, conversationId?: string) => {
     const bundle =
       identity === "koordinator" ? identity : agents.find((agent) => agent.name === identity)?.agent_type;
     return createSession({
@@ -1427,6 +1446,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       agent: bundle && bundles.some((item) => item.name === bundle) ? bundle : undefined,
       workspace,
       restore: true,
+      resumeConversationId: conversationId,
     });
   };
 
@@ -1723,6 +1743,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           whatsNewActive={whatsNewActive}
           sessions={sessions}
           profiles={profiles}
+          profilesLoaded={profilesLoaded}
           api={api}
           agents={agents}
           liveAgents={liveAgents}
@@ -1731,7 +1752,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
-          bundles={bundles}
+          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}
           workspacePath={workspacePath}
@@ -2082,7 +2103,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     disabled={busy}
                   >
                     <Routing2Filled className="size-4" />
-                    Guided setup
+                    Guided Setup
                   </Button>
                 </div>
               </div>

@@ -691,6 +691,8 @@ class RelayAgentBridge:
                         "acp_waiting": bool(row.get("acp_waiting")),
                         # The agent bundle it runs ("" from a peer that does not say).
                         "agent_type": row.get("agent_type") or "",
+                        "display_name": row.get("display_name") or "",
+                        "division": row.get("division") or "",
                         # {name, type} while it runs a tool, else None (the gem acts it out).
                         "current_tool": row.get("current_tool") or None,
                         # The kollab it runs ("" from a peer that does not say, #968).
@@ -2239,7 +2241,11 @@ class RelayAgentBridge:
             )
             if not payload.get("agent_type", False):
                 agents = [
-                    {key: value for key, value in row.items() if key != "agent_type"}
+                    {
+                        key: value
+                        for key, value in row.items()
+                        if key not in {"agent_type", "display_name", "division"}
+                    }
                     for row in agents
                 ]
             if stranger:
@@ -3073,7 +3079,7 @@ class RelayAgentBridge:
                         # stable per-peer stand-in below.
                         optional_fields = {
                             "machine_id", "device", "harness", "acp_waiting", "current_tool", "agent_type",
-                            "version", "build",
+                            "version", "build", "display_name", "division",
                         }
                         if not isinstance(row, dict):
                             self._log_directory_warning(peer_key, "invalid remote agent descriptor: row")
@@ -3142,6 +3148,30 @@ class RelayAgentBridge:
                         ):
                             self._log_directory_warning(
                                 peer_key, "invalid remote agent descriptor: agent_type"
+                            )
+                            continue
+                        invalid_role_metadata = any(
+                            key in row
+                            and (
+                                not isinstance(row[key], str)
+                                or len(row[key]) > 128
+                                or not row[key].isprintable()
+                            )
+                            for key in ("display_name", "division")
+                        )
+                        if invalid_role_metadata:
+                            field = next(
+                                key
+                                for key in ("display_name", "division")
+                                if key in row
+                                and (
+                                    not isinstance(row[key], str)
+                                    or len(row[key]) > 128
+                                    or not row[key].isprintable()
+                                )
+                            )
+                            self._log_directory_warning(
+                                peer_key, f"invalid remote agent descriptor: {field}"
                             )
                             continue
                         invalid_version = any(

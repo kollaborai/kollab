@@ -363,7 +363,15 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
       {definition?.type_missing ? <p role="status" className="text-sm">Type “{definition.type}” is missing. Choose an available type below.</p> : null}
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(10rem,13rem)_minmax(0,1fr)]">
         <section className="-ml-2.5 flex flex-col gap-px">
-          <div className="px-2.5 pb-2"><h2 className="text-sm font-semibold">Types</h2>{loadSucceeded ? <p className="text-muted-foreground mt-1 text-xs">{types.length} Shared {types.length === 1 ? "Type" : "Types"}</p> : null}</div>
+          <div className="px-2.5 pb-2"><h2 className="text-sm font-semibold">Types</h2>{loadSucceeded && types.length > 0 ? <p className="text-muted-foreground mt-1 text-xs">{types.length} Shared {types.length === 1 ? "Type" : "Types"}</p> : null}</div>
+          {loadSucceeded && types.length === 0 ? <div className="px-2.5 py-2 text-sm">
+            <p className="text-muted-foreground">No shared types yet.</p>
+            {definition?.layer === "bundled" ? <div className="mt-4 grid gap-1">
+              <h3 className="font-medium">Bundled Role</h3>
+              <p>{definition.name || agent}</p>
+              <p className="text-muted-foreground text-xs">This role is read-only here. Its prompt can be copied into a shared type from Session.</p>
+            </div> : null}
+          </div> : null}
           {types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => void chooseType(item.slug)} className={cn("rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]")}>
             <span className="block text-sm font-medium">{item.name}</span><span className="text-muted-foreground mt-0.5 block text-xs">{item.agents} {item.agents === 1 ? "Agent" : "Agents"}{assignedType?.slug === item.slug ? ` · Assigned To ${agentName}` : ""}</span>
           </button>)}
