@@ -232,8 +232,8 @@ async def test_the_relay_keeps_no_knock(relay):
     await marco.next()
     after = {name: repr(value) for name, value in vars(backend).items()}
     changed = {name for name in before if before[name] != after[name]}
-    # only the shared address-block counters move; nothing names the knock
-    assert changed <= {"enrollment_rate"}
+    # only source-address rate state moves; the backend stores no knock data
+    assert changed <= {"enrollment_rate", "source_byte_buckets"}
     assert not any(
         "knock" in name or "contact_request" in name for name in vars(backend)
     )

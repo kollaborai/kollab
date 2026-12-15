@@ -164,9 +164,22 @@ class PromptSectionWalker:
         self,
         store: Optional[PromptOverrideStore] = None,
         agent_manager: Optional[Any] = None,
+        include_roots: tuple[Path, ...] | None = None,
     ):
         self.store = store or PromptOverrideStore()
         self.agent_manager = agent_manager
+        self._include_roots = include_roots
+
+    def _can_read_source(self, path: Path) -> bool:
+        if self._include_roots is None:
+            return True
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError):
+            return False
+        return resolved.suffix.lower() == ".md" and any(
+            resolved.is_relative_to(root) for root in self._include_roots
+        )
 
     def base_prompt_info(self, bundle: str) -> tuple[str, Path]:
         """The bundle's raw system_prompt.md and its directory."""
@@ -174,15 +187,17 @@ class PromptSectionWalker:
         if bundle != DEFAULT_BUNDLE and self.agent_manager is not None:
             agent = self.agent_manager.get_agent(bundle)
             if agent is not None:
-                if agent.system_prompt:
-                    return agent.system_prompt, Path(agent.directory)
-                # the manager's disk cache hands agents out without their prompt text
                 base_dir = Path(agent.directory)
+                if self._include_roots is None and agent.system_prompt:
+                    return agent.system_prompt, base_dir
+                # Restricted readers check the actual file before returning it.
         # Bundled/local/global default prompt via AgentManager discovery,
         # falling back to the bundled default bundle directory.
         if base_dir is None:
             base_dir = self._default_prompt_dir(bundle)
         prompt_path = base_dir / "system_prompt.md"
+        if not self._can_read_source(prompt_path):
+            raise SectionInfoError("The prompt source is available only on the target device")
         try:
             return prompt_path.read_text(encoding="utf-8"), base_dir
         except OSError as exc:
@@ -302,6 +317,9 @@ class PromptSectionWalker:
                     resolved = resolved.resolve()
                 except OSError:
                     resolved = current_dir / path
+                if not self._can_read_source(resolved):
+                    pos = match.end()
+                    continue
                 if is_shared_header_path(resolved):
                     if not resolved.is_file():
                         pos = match.end()
