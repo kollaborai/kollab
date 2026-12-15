@@ -656,7 +656,7 @@ class ACPOrchestrator:
                             (n[len(prefix):] for n in self.restore_notices if n.startswith(prefix)), ""
                         )
                         raise ValueError(
-                            f"ACP loadout {label} {value!r} was not applied "
+                            f"ACP Profile {label} {value!r} was not applied "
                             f"(harness reports {reported!r})" + (f": {reason}" if reason else "")
                         )
             self._announce_restore_notices()

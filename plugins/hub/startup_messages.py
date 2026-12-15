@@ -31,7 +31,7 @@ _BASE_TIPS: tuple[str, ...] = (
     "Use `/hub dns resolve <identity>` to inspect Hub identity records.",
     "Use `/model` to open the model picker.",
     "Use `/model set <name>` to switch models from the command line.",
-    "Use `/llm` to browse and activate a saved model loadout.",
+    "Use `/llm` to browse and activate a saved Profile.",
     "Model switches are announced to live Hub peers.",
     "New-agent notices include the active model, provider, and profile.",
     "Paste an image directly into the input bar to include it in a message.",
