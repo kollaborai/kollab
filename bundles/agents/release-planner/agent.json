@@ -1,4 +1,6 @@
 {
+  "display_name": "Release Planner",
+  "division": "Kollab Maintainers",
   "description": "Release planner - proposes versions, maps work to milestones, drafts changelog and release notes, and checks readiness for kollaborai/kollab. Plans only; never bumps, tags, or publishes.",
   "tools": [
     "terminal",

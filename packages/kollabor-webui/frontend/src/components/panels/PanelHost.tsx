@@ -283,11 +283,34 @@ export function PanelHost({
   const epoch = useRef(0);
   const inflight = useRef<Partial<Record<PanelTab, Promise<void>>>>({});
   const openingKnocks = useRef<Promise<void> | null>(null);
+  const busyRef = useRef(false);
+  const networkAccessRefreshGeneration = useRef(0);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const previousSessionId = useRef(sessionId);
+  const networkAccessVisible = useRef({ open, tab, section: networkSection });
+  networkAccessVisible.current = { open, tab, section: networkSection };
   const consumed = useRef(0);
   const onChangedRef = useRef(onChanged);
   useEffect(() => {
     onChangedRef.current = onChanged;
   });
+
+  // A new issuer session owns a new set of panels, drafts and pending reads.
+  useEffect(() => {
+    if (previousSessionId.current === sessionId) return;
+    previousSessionId.current = sessionId;
+    epoch.current += 1;
+    inflight.current = {};
+    openingKnocks.current = null;
+    networkAccessRefreshGeneration.current += 1;
+    busyRef.current = false;
+    setTabs(freshTabs());
+    setReveal(null);
+    setPoll(null);
+    setBusy(false);
+    setNetworkSection("overview");
+  }, [sessionId]);
 
   const patchTab = useCallback(
     (target: PanelTab, change: (state: TabState) => TabState) =>
@@ -322,7 +345,7 @@ export function PanelHost({
         .getPanel(sessionId, sessionId ? PANEL_NAME[target] : sessionlessPanelName(target, session.workspace ?? ""))
         .then(
           (panel) => {
-            if (mine !== epoch.current) return;
+            if (mine !== epoch.current || sessionIdRef.current !== sessionId) return;
             patchTab(target, () => ({
               status: "ready",
               views: [newView(panel)],
@@ -330,7 +353,7 @@ export function PanelHost({
             }));
           },
           (error) => {
-            if (mine !== epoch.current) return;
+            if (mine !== epoch.current || sessionIdRef.current !== sessionId) return;
             patchTab(target, () => ({
               status: "error",
               views: [],
@@ -372,12 +395,77 @@ export function PanelHost({
     epoch.current += 1;
     inflight.current = {};
     openingKnocks.current = null;
+    busyRef.current = false;
+    networkAccessRefreshGeneration.current += 1;
     setTabs(freshTabs());
     setReveal(null);
     setPoll(null);
     setBusy(false);
     setNetworkSection("overview");
   }, [open]);
+
+  // Access uses the issuer's connect panel. Refresh sequentially only while
+  // that section is visible, retaining drafts and the one-time code reveal.
+  useEffect(() => {
+    const network = tabs.network;
+    const top = network.views[network.views.length - 1];
+    if (
+      !open || tab !== "network" || networkSection !== "access" ||
+      network.status !== "ready" || top?.panel.panel !== "connect" ||
+      top.panel.kind !== "picker"
+    ) return;
+
+    let cancelled = false;
+    let timer: number | undefined;
+    const refreshAccess = async () => {
+      if (cancelled) return;
+      if (busyRef.current) {
+        timer = window.setTimeout(() => void refreshAccess(), 2000);
+        return;
+      }
+      const requestSession = sessionId;
+      const requestEpoch = epoch.current;
+      const requestGeneration = networkAccessRefreshGeneration.current;
+      try {
+        const panel = await api.getPanel(requestSession, "connect");
+        const visible = networkAccessVisible.current;
+        if (
+          cancelled || requestEpoch !== epoch.current ||
+          requestSession !== sessionIdRef.current ||
+          requestGeneration !== networkAccessRefreshGeneration.current ||
+          !visible.open || visible.tab !== "network" || visible.section !== "access" ||
+          panel.panel !== "connect" || panel.kind !== "picker"
+        ) return;
+        patchTab("network", (state) => {
+          const index = state.views.findIndex((view) => view.panel.panel === "connect" && view.panel.kind === "picker");
+          if (index < 0) return state;
+          const views = state.views.slice();
+          views[index] = { ...views[index], panel };
+          return { ...state, views };
+        });
+      } catch (error) {
+        const visible = networkAccessVisible.current;
+        if (
+          !cancelled && requestEpoch === epoch.current &&
+          requestSession === sessionIdRef.current &&
+          requestGeneration === networkAccessRefreshGeneration.current &&
+          visible.open && visible.tab === "network" && visible.section === "access"
+        ) {
+          patchTop("network", (view) => ({
+            ...view,
+            message: { ok: false, text: errorText(error) },
+          }));
+        }
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => void refreshAccess(), 2000);
+      }
+    };
+    timer = window.setTimeout(() => void refreshAccess(), 2000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [api, open, tab, networkSection, sessionId, tabs.network, patchTab, patchTop]);
 
   // A join code disappears when it expires.
   useEffect(() => {
@@ -460,7 +548,13 @@ export function PanelHost({
       opts: { reset?: boolean; poll?: boolean; submitted?: PanelControlSubmission } = {},
     ) => {
       const mine = epoch.current;
-      if (!opts.poll) setBusy(true);
+      if (!opts.poll) {
+        if (target === "network" && name === "connect") {
+          networkAccessRefreshGeneration.current += 1;
+        }
+        busyRef.current = true;
+        setBusy(true);
+      }
       try {
         const result = await api.panelAction(sessionId, name, action, payload);
         if (mine !== epoch.current) return;
@@ -483,7 +577,10 @@ export function PanelHost({
         }));
         setPoll(null);
       } finally {
-        if (!opts.poll && mine === epoch.current) setBusy(false);
+        if (!opts.poll && mine === epoch.current) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     },
     [api, sessionId, applyResult, patchTop],
@@ -921,7 +1018,7 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">
-          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
+          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} remote={Boolean(session.device)} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} onOpenStudio={appearance.onOpenStudio} /></Suspense></div>
