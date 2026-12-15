@@ -359,7 +359,10 @@ def main() -> int:
     try:
         matches = check_pull_request(repo, int(number_text))
     except RuntimeError as exc:
-        print(f"PR overlap check failed: {exc}", file=sys.stderr)
+        print(
+            f"PR overlap check failed: {exc}. Check the GitHub API response and rerun the workflow.",
+            file=sys.stderr,
+        )
         return 1
     if matches:
         print(f"Found {len(matches)} open PR overlap(s) for #{number_text}.")
