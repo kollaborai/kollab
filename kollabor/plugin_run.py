@@ -35,7 +35,7 @@ async def _one_turn(app, brief: str, seconds: float) -> dict:
     bus = app.event_bus
     acp = bus.get_service("acp_orchestrator")
     if acp is not None and acp.active:
-        raise RuntimeError("ACP loadouts cannot be used for plugin runs: their token limit cannot be enforced")
+        raise RuntimeError("ACP Profiles cannot be used for plugin runs: their token limit cannot be enforced")
     tap = bus.get_service("display_tap")
     if tap is None:
         raise RuntimeError("daemon event stream is unavailable")
