@@ -44,6 +44,7 @@ Non-goals:
 
 - A sent message appears at once and stays one bubble. Queued, joined to the running turn, or started as its own turn, it is the same bubble updated in place.
 - The working state ends when the turn the message started or joined ends, in every client.
+- An assistant reply with no visible content shows a short empty-reply notice in its turn and keeps its Copy and More actions.
 - Another client's message, a prompt answered in the agent's terminal, a hub note or a compaction updates the open chat in place. The pane does not go blank and the reader's scroll position holds. Only switching chats remounts the thread.
 - A dropped connection that recovers shows no error. One that cannot recover shows a notice in plain words with a way to retry (#1452).
 - No branch picker appears unless the person edited a message to branch.
