@@ -50,6 +50,14 @@ even when the agent declares a Profile; if no Default job Profile is set, the ac
 connection supplies its own model. The New
 Session model picker is unchanged. Team launch continues to choose a Profile per member.
 
+In the web Add Provider step 1, **More API providers** searches OpenAI-format hosted APIs by
+provider name and displays each match's API host. The initial list is Cerebras, DeepInfra,
+DeepSeek, Fireworks AI, Groq, Hugging Face, Mistral, Moonshot (Kimi), Nebius Token Factory,
+Perplexity, Together AI, xAI, and Z.ai. Selecting a match chooses Custom Endpoint in OpenAI
+format and fills its provider name and documented base URL. The Connect step labels the key
+**API Key** without marking it optional. Any OpenAI-format API not listed can be configured
+through Custom Endpoint.
+
 The harness tiles include OpenCode and Antigravity CLI. Selecting OpenCode fills `opencode` with
 the `acp` argument; selecting Antigravity CLI fills `agy acp`. Each app runs its own ACP server
 and uses its own tools and sign-in (`opencode auth login` or `agy login`). When OpenCode is
