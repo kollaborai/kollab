@@ -44,6 +44,24 @@ type Store = {
 
 const stores = new WeakMap<EngineApi, { workspaces: Map<string, Store>; sessions: Map<string, Store> }>();
 
+async function waitForNextPoll(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  while (typeof document !== "undefined" && document.hidden) {
+    await new Promise<void>((resolve) => {
+      const onVisibilityChange = () => {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        resolve();
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      if (!document.hidden) {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        resolve();
+      }
+    });
+  }
+}
+
 /** Profile changes that can alter the engine's model catalog or ACP warm result. */
 export function profileChoicesKey(
   profiles: readonly Pick<Profile, "name" | "provider" | "choices_fingerprint">[],
@@ -165,11 +183,12 @@ async function poll(api: EngineApi, store: Store): Promise<void> {
       return;
     }
     const changedDuringRequest = new Set<string>();
-    const requestedSignatures = requestSignatures ?? new Map<string, string>();
     const currentSignatures = store.profileSignatures ?? new Map<string, string>();
-    const comparedProfiles = new Set([...requestedSignatures.keys(), ...currentSignatures.keys()]);
-    for (const name of comparedProfiles) {
-      if (requestedSignatures.get(name) !== currentSignatures.get(name)) changedDuringRequest.add(name);
+    if (requestSignatures) {
+      const comparedProfiles = new Set([...requestSignatures.keys(), ...currentSignatures.keys()]);
+      for (const name of comparedProfiles) {
+        if (requestSignatures.get(name) !== currentSignatures.get(name)) changedDuringRequest.add(name);
+      }
     }
     const choices = (answer.choices ?? []).filter((choice) => !changedDuringRequest.has(choice.profile));
     const discovery = answer.discovery
@@ -189,7 +208,7 @@ async function poll(api: EngineApi, store: Store): Promise<void> {
       failed: false,
     });
     if (!again) return;
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    await waitForNextPoll();
   }
 }
 
@@ -203,6 +222,7 @@ export function loadModelChoices(
   options: {
     retry?: boolean;
     profiles?: readonly Pick<Profile, "name" | "provider" | "choices_fingerprint">[];
+    profilesLoaded?: boolean;
     workspace?: string;
     /** An agent on another computer: its daemon sends the list (#2296). */
     session?: string;
@@ -216,8 +236,9 @@ export function loadModelChoices(
         `${provider ?? ""}\u0000${choices_fingerprint ?? ""}`,
       ]),
     );
+    const profilesKnown = options.profilesLoaded ?? nextSignatures.size > 0;
     const previousSignatures = store.profileSignatures;
-    if (previousSignatures) {
+    if (profilesKnown && previousSignatures) {
       const changed = new Set([...previousSignatures.keys(), ...nextSignatures.keys()]);
       for (const name of changed) {
         if (previousSignatures.get(name) === nextSignatures.get(name)) changed.delete(name);
@@ -231,7 +252,7 @@ export function loadModelChoices(
         });
       }
     }
-    store.profileSignatures = nextSignatures;
+    store.profileSignatures = profilesKnown ? nextSignatures : null;
   }
   if (options.retry) store.retryNext = true;
   if (store.running) return store.running;
