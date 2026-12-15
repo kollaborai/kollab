@@ -91,7 +91,8 @@ it.each(["Set second as default", "Show second"] as const)("keeps a rejected mod
   }
   await act(async () => {
     finishReloadChoices({ choices });
-    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe("Provider settings could not be saved."));
+    await reloadChoices;
   });
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("Provider settings could not be saved.");
   await act(async () => root.unmount()); host.remove();
 });
