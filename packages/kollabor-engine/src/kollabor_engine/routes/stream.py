@@ -216,6 +216,34 @@ async def _materialize_history_media(
         if row.get("role") != "user" or not isinstance(row.get("media"), list):
             continue
         metadata = row.get("metadata")
+        stream_inputs = (
+            metadata.get("chat_stream_inputs") if isinstance(metadata, dict) else None
+        )
+        if isinstance(stream_inputs, list) and stream_inputs:
+            slots_by_input: dict[str, list[dict[str, Any]]] = {}
+            offset = 0
+            valid_inputs = True
+            for stream_input in stream_inputs:
+                if (
+                    not isinstance(stream_input, dict)
+                    or not isinstance(stream_input.get("request_id"), str)
+                    or not stream_input["request_id"]
+                    or "content" not in stream_input
+                ):
+                    valid_inputs = False
+                    break
+                count = media_store.count_image_tokens(stream_input["content"])
+                if count:
+                    slots_by_input.setdefault(stream_input["request_id"], []).extend(
+                        row["media"][offset : offset + count]
+                    )
+                offset += count
+            if valid_inputs and offset == len(row["media"]):
+                slots_by_request.update(slots_by_input)
+            # Input-local token counts are needed to split a batched history
+            # row safely. Do not assign its combined slots to only the first id
+            # when the persisted input metadata is incomplete or inconsistent.
+            continue
         request_id = metadata.get("request_id") if isinstance(metadata, dict) else None
         if not isinstance(request_id, str) or not request_id:
             handoff = metadata.get("queue_handoff") if isinstance(metadata, dict) else None
