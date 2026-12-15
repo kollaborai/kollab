@@ -578,6 +578,33 @@ function visibleSinkCallHits(source, bindings) {
   });
   const hits = [];
   const assignedText = new Map();
+  const textNodeNames = new Set();
+  const isTextNodeFactory = (node) => (
+    node?.type === "NewExpression"
+      ? node.callee?.type === "Identifier" && node.callee.name === "Text"
+      : node?.type === "CallExpression"
+        && node.callee?.type === "MemberExpression"
+        && node.callee.property?.name === "createTextNode"
+  );
+  const collectTextNodeNames = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (
+      node.type === "VariableDeclarator"
+      && node.id?.type === "Identifier"
+      && isTextNodeFactory(node.init)
+    ) textNodeNames.add(node.id.name);
+    if (
+      node.type === "AssignmentExpression"
+      && node.operator === "="
+      && node.left?.type === "Identifier"
+      && isTextNodeFactory(node.right)
+    ) textNodeNames.add(node.left.name);
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(collectTextNodeNames);
+      else if (value && typeof value === "object") collectTextNodeNames(value);
+    }
+  };
+  collectTextNodeNames(ast.program);
   const visit = (node) => {
     if (!node || typeof node !== "object") return;
     if (
@@ -587,7 +614,15 @@ function visibleSinkCallHits(source, bindings) {
     ) {
       const { left } = node;
       const property = left.computed ? left.property?.value : left.property?.name;
-      if (["textContent", "innerText", "title", "innerHTML", "outerHTML"].includes(property)) {
+      const isTextNodeValue = ["data", "nodeValue"].includes(property)
+        && (
+          (left.object?.type === "Identifier" && textNodeNames.has(left.object.name))
+          || isTextNodeFactory(left.object)
+        );
+      if (
+        ["textContent", "innerText", "title", "innerHTML", "outerHTML"].includes(property)
+        || isTextNodeValue
+      ) {
         const target = `${source.slice(left.object.start, left.object.end)}.${property}`;
         const right = source.slice(node.right.start, node.right.end);
         const expression = node.operator === "+=" && assignedText.has(target)
