@@ -4,7 +4,7 @@ import type { EngineApi, ModelChoice, Profile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ProviderMark, hasMark, profileMarkKey } from "@/components/icons/ProviderMark";
-import { choiceLabel, matchesChoice, sameChoice, withoutBuiltinDuplicates } from "@/components/shell/model-choice";
+import { choiceLabel, matchesChoice, sameChoice, withoutUnaddedBuiltins } from "@/components/shell/model-choice";
 import { loadModelChoices, rowsForProfiles, useModelChoices } from "@/components/shell/model-choices";
 import { cliHarness } from "@/utils/cli-harness";
 import { cn } from "@/lib/utils";
@@ -112,6 +112,9 @@ export function ModelPicker({
   // up until the answer lands, and another folder's answer never lands in this one.
   const workspace = session ? "" : folder?.trim() || "";
   const { choices: loaded, discovering, incomplete, failed } = useModelChoices(api, workspace, session);
+  const addedProfiles = new Set(profiles.filter((profile) => !profile.is_builtin).map((profile) => profile.name));
+  const addedDiscovering = discovering.filter((profile) => addedProfiles.has(profile));
+  const addedIncomplete = incomplete.filter((profile) => addedProfiles.has(profile));
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
@@ -127,7 +130,7 @@ export function ModelPicker({
 
   const choices = useMemo<ModelChoice[]>(
     () =>
-      withoutBuiltinDuplicates(
+      withoutUnaddedBuiltins(
         loaded
           ? rowsForProfiles(loaded, profiles)
           : profiles.map((profile) => ({
@@ -340,14 +343,14 @@ export function ModelPicker({
               ) : null}
             </p>
           ) : null}
-          {loaded !== null && discovering.length > 0 ? (
+          {loaded !== null && addedDiscovering.length > 0 ? (
             <p role="status" className={STATUS}>
-              <span>Loading more model options: {discovering.join(", ")}…</span>
+              <span>Loading more model options: {addedDiscovering.join(", ")}…</span>
             </p>
           ) : null}
-          {loaded !== null && incomplete.length > 0 ? (
+          {loaded !== null && addedIncomplete.length > 0 ? (
             <p role="status" className={STATUS}>
-              <span>Some model options did not load: {incomplete.join(", ")}.</span>
+              <span>Some model options did not load: {addedIncomplete.join(", ")}.</span>
               <Button type="button" variant="ghost" size="xs" onClick={retry} className="-my-1 shrink-0">
                 Retry
               </Button>
