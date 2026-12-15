@@ -691,11 +691,19 @@ class RelayAgentBridge:
                         "acp_waiting": bool(row.get("acp_waiting")),
                         # The agent bundle it runs ("" from a peer that does not say).
                         "agent_type": row.get("agent_type") or "",
+                        "display_name": row.get("display_name") or "",
+                        "division": row.get("division") or "",
                         # {name, type} while it runs a tool, else None (the gem acts it out).
                         "current_tool": row.get("current_tool") or None,
                         # The kollab it runs ("" from a peer that does not say, #968).
                         "version": row.get("version") or "",
                         "build": row.get("build") or "",
+                        **(
+                            {"machine_id": row["machine_id"]}
+                            if isinstance(row.get("machine_id"), str)
+                            and ID.fullmatch(row["machine_id"])
+                            else {}
+                        ),
                         # The computer it joined through, by this device's name (#1844).
                         **{key: row[key] for key in ("computer", "workspace") if row.get(key)},
                     }
@@ -2329,7 +2337,11 @@ class RelayAgentBridge:
             )
             if not payload.get("agent_type", False):
                 agents = [
-                    {key: value for key, value in row.items() if key != "agent_type"}
+                    {
+                        key: value
+                        for key, value in row.items()
+                        if key not in {"agent_type", "display_name", "division"}
+                    }
                     for row in agents
                 ]
             if stranger:
@@ -3152,7 +3164,6 @@ class RelayAgentBridge:
                     safe = []
                     for row in agents:
                         fields = {
-                            "machine_id",
                             "workspace_id",
                             "agent_id",
                             "name",
@@ -3163,8 +3174,8 @@ class RelayAgentBridge:
                         # older peer has none, and its agents fall back to a
                         # stable per-peer stand-in below.
                         optional_fields = {
-                            "device", "harness", "acp_waiting", "current_tool", "agent_type",
-                            "version", "build",
+                            "machine_id", "device", "harness", "acp_waiting", "current_tool", "agent_type",
+                            "version", "build", "display_name", "division",
                         }
                         if not isinstance(row, dict):
                             self._log_directory_warning(peer_key, "invalid remote agent descriptor: row")
@@ -3177,11 +3188,6 @@ class RelayAgentBridge:
                             )
                             continue
                         if (
-                            not isinstance(row["machine_id"], str)
-                            or not ID.fullmatch(row["machine_id"])
-                        ):
-                            field = "machine_id"
-                        elif (
                             not isinstance(row["name"], str)
                             or not 1 <= len(row["name"]) <= 128
                             or not row["name"].isprintable()
@@ -3238,6 +3244,30 @@ class RelayAgentBridge:
                         ):
                             self._log_directory_warning(
                                 peer_key, "invalid remote agent descriptor: agent_type"
+                            )
+                            continue
+                        invalid_role_metadata = any(
+                            key in row
+                            and (
+                                not isinstance(row[key], str)
+                                or len(row[key]) > 128
+                                or not row[key].isprintable()
+                            )
+                            for key in ("display_name", "division")
+                        )
+                        if invalid_role_metadata:
+                            field = next(
+                                key
+                                for key in ("display_name", "division")
+                                if key in row
+                                and (
+                                    not isinstance(row[key], str)
+                                    or len(row[key]) > 128
+                                    or not row[key].isprintable()
+                                )
+                            )
+                            self._log_directory_warning(
+                                peer_key, f"invalid remote agent descriptor: {field}"
                             )
                             continue
                         invalid_version = any(
@@ -3298,6 +3328,13 @@ class RelayAgentBridge:
                                     key: value
                                     for key, value in row.items()
                                     if key in fields | optional_fields
+                                    and (
+                                        key != "machine_id"
+                                        or (
+                                            isinstance(value, str)
+                                            and ID.fullmatch(value)
+                                        )
+                                    )
                                 },
                                 **self._honored_computer(
                                     row, peer_key, client.state, client.public_key

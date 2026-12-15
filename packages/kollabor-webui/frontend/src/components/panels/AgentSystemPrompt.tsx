@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Edit2Filled, MagicStarFilled } from "@aliimam/icons";
-import type { AgentDefinition, AgentType, AgentTypeSection, AgentSettingsApi } from "@/api";
+import type { AgentDefinition, AgentType, AgentTypeSection, AgentSettingsApi, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -8,6 +8,8 @@ import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn, onOffIcon } from "@/lib/utils";
 import { useTimedToast } from "@/hooks/use-timed-toast";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
+import { roleNameFromBundles } from "./panel-model";
 import type { AgentSettingsTab } from "./AgentSettings";
 import { agentTypeSectionRowClassName, agentTypeSectionToggleClassName, normalizeProvider, providerLabel } from "./AgentTypes";
 
@@ -26,13 +28,16 @@ function completeType(type: AgentType) {
   };
 }
 
-export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab, readOnly = false }: {
+export function AgentSystemPrompt({ api, bundleApi, agent, workspace, onAgentTypeTab, readOnly = false, remote = false }: {
   api: AgentSettingsApi;
+  bundleApi?: EngineApi;
   agent: string;
   workspace: string;
   readOnly?: boolean;
+  remote?: boolean;
   onAgentTypeTab: (tab: AgentSettingsTab) => void;
 }) {
+  const bundles = useRoleBundles(bundleApi ?? (api as EngineApi), workspace, !remote);
   const [definition, setDefinition] = useState<AgentDefinition | null>(null);
   const [type, setType] = useState<AgentType | null>(null);
   const [rolePrompt, setRolePrompt] = useState("");
@@ -165,7 +170,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab, readO
       <section>
         <div className="mb-3">
           <h2 className="text-sm font-semibold">Role Prompt</h2>
-          <p className="text-muted-foreground mt-1 text-sm">Instructions for {agent}{typed ? `, included in ${type.name} prompts.` : "."}</p>
+          <p className="text-muted-foreground mt-1 text-sm">Instructions for {roleNameFromBundles(agent, bundles)}{typed ? `, included in ${type.name} prompts.` : "."}</p>
         </div>
         <textarea aria-label="Role Prompt" readOnly={readOnly} value={rolePrompt} onChange={(event) => setRolePrompt(event.target.value)} className="bg-muted/50 min-h-36 w-full resize-y rounded-lg p-3 text-sm leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" />
       </section>

@@ -15,6 +15,10 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
 });
 
 export type Session = {
+  /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
+  /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
+  pick_save_warning?: string;
+  pick_restore?: { profile: string; model: string; effort: string; error?: string };
   /** Set while a plugin's agent run owns this session; the sidebar groups on it. */
   plugin?: string;
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
@@ -546,6 +550,8 @@ export type AgentPoolResponse = {
 export type AgentBundleEntry = {
   name: string;
   description?: string;
+  display_name?: string;
+  division?: string;
   profile?: string | null;
   skills?: string[];
 };
@@ -608,6 +614,10 @@ export type NetworkAgent = {
   is_coordinator?: boolean;
   /** The agent bundle it runs, as its device reports it; absent from a device that does not say. */
   agent_type?: string;
+  /** The role title declared by the remote agent's bundle, when available. */
+  display_name?: string;
+  /** The role division declared by the remote agent's bundle, when available. */
+  division?: string;
   harness?: string;
   acp_waiting?: boolean;
   /** The tool it runs now (bare name and type, no arguments), from its device's directory; null between tools. */
@@ -669,6 +679,7 @@ export type OfflineAgent = Pick<AgentPoolEntry, "display_name" | "avatar" | "col
   identity: string;
   workspace: string;
   last_ran: number;
+  conversation_id?: string;
 };
 
 /** A sidebar row the user hid, for every client of this engine (engine: hidden_agents.py). `key` is hidden-agents.ts's; a running agent's entry names its `instance` and lasts as long as that process. */
@@ -1612,12 +1623,13 @@ export class EngineApi {
     name: string,
     model?: string,
     effort?: string,
+    remember = true, // false: a default or a retry, not a choice the agent should keep (#2312)
   ) {
     return this.json<Session>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       {
         method: "POST",
-        body: JSON.stringify({ name, model, effort }),
+        body: JSON.stringify({ name, model, effort, ...(remember ? {} : { remember: false }) }),
       },
     );
   }
@@ -2011,10 +2023,15 @@ export class EngineApi {
 
   /**
    * Choices for `workspace`'s own profiles and loadouts (empty: the engine's folder). `refresh` is the picker's
-   * Retry: the engine probes the harnesses whose list is incomplete again.
+   * Retry: the engine probes the harnesses whose list is incomplete again. `session` is an agent on another
+   * computer: its own daemon lists the choices (#2296).
    */
-  listModelChoices(workspace = "", refresh = false) {
-    const query = [workspace ? `workspace=${encodeURIComponent(workspace)}` : "", refresh ? "refresh=true" : ""]
+  listModelChoices(workspace = "", refresh = false, session = "") {
+    const query = [
+      workspace ? `workspace=${encodeURIComponent(workspace)}` : "",
+      refresh ? "refresh=true" : "",
+      session ? `session=${encodeURIComponent(session)}` : "",
+    ]
       .filter(Boolean)
       .join("&");
     return this.json<{
@@ -2023,8 +2040,12 @@ export class EngineApi {
     }>(query ? `/profiles/choices?${query}` : "/profiles/choices");
   }
 
-  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). */
-  listProfiles(workspace = "") {
+  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). `session` names an
+   * agent on another computer: its daemon lists its own profiles (#2304). */
+  listProfiles(workspace = "", session = "") {
+    const query = session
+      ? `?session=${encodeURIComponent(session)}`
+      : workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     return this.json<{
       profiles: Profile[];
       active?: string;
@@ -2034,7 +2055,7 @@ export class EngineApi {
       invalid_profiles?: Record<string, string>;
       /** What New Session starts on; null when no default loadout is set. */
       default_loadout?: DefaultLoadout | null;
-    }>(workspace ? `/profiles?workspace=${encodeURIComponent(workspace)}` : "/profiles");
+    }>(`/profiles${query}`);
   }
 
   listLoadouts() {

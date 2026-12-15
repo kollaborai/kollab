@@ -1,4 +1,6 @@
 {
+  "display_name": "Native",
+  "division": "Engineering",
   "description": "Native function calling agent - uses API tool calls instead of XML tags",
   "tools": ["*"],
   "skills": [

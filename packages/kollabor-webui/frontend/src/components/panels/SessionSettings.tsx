@@ -8,8 +8,10 @@ import { PathText } from "@/components/ui/path-text";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { agentName, sessionHeading } from "@/utils/session-display";
-import { bundleName, titleCase } from "./panel-model";
+import { roleNameFromBundles, titleCase } from "./panel-model";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { VersionsSection } from "./VersionsSection";
+import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 /**
  * The Session tab: profile / model / effort overrides for this daemon only.
@@ -33,6 +35,7 @@ export function SessionSettings({
   onSessionUpdated: (session: Session) => void;
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
+  const bundles = useRoleBundles(api, session.workspace || "", !session.device);
   const [settings, setSettings] = useState<SessionState | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [editProfile, setEditProfile] = useState(
@@ -143,7 +146,7 @@ export function SessionSettings({
             {session.identity ? agentName(session.identity, displayName) : "Unassigned"}
           </span>
           <span className="text-muted-foreground">Type</span>
-          <span className="break-words">{bundleName(session.agent)}</span>
+          <span className="break-words">{roleNameFromBundles(session.agent, bundles)}</span>
           <span className="text-muted-foreground">Workspace</span>
           <PathText path={workspace} />
         </div>
@@ -176,13 +179,13 @@ export function SessionSettings({
           </label>
           {profiles.length <= 12 ? (
             <div className={segmentedTrack} role="group" aria-label="Session profile">
-              {(profiles.length ? profiles : [{ name: editProfile, model: "" } as Profile]).map((profile) => <Button key={profile.name} type="button" size="sm" variant="ghost" disabled={applyBusy} aria-pressed={editProfile === profile.name} onClick={() => setEditProfile(profile.name)} className={segmentedItem(editProfile === profile.name, "max-w-full whitespace-normal")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
+              {(profiles.length ? profiles : [{ name: editProfile, model: "" } as Profile]).map((profile) => <Button key={profile.name} type="button" size="sm" variant="ghost" disabled={applyBusy} aria-pressed={editProfile === profile.name} onClick={() => setEditProfile(profile.name)} className={segmentedItem(editProfile === profile.name, "max-w-full whitespace-normal")}>{providerProfileLabel(profile.name)}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
             </div>
           ) : (
             <div className="grid gap-2">
               <Input aria-label="Search profiles" value={profileSearch} onChange={(event) => setProfileSearch(event.target.value)} placeholder="Search profiles…" disabled={applyBusy} />
               <div role="listbox" aria-label="Session profile" className="grid max-h-48 gap-px overflow-y-auto rounded-xl bg-foreground/[0.035] p-1">
-                {profiles.filter((profile) => `${profile.name} ${profile.model || ""}`.toLowerCase().includes(profileSearch.toLowerCase())).map((profile) => <Button key={profile.name} type="button" role="option" aria-selected={editProfile === profile.name} variant="ghost" size="sm" disabled={applyBusy} onClick={() => setEditProfile(profile.name)} className={cn("justify-start whitespace-normal text-left", editProfile === profile.name && "bg-background shadow-sm")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
+                {profiles.filter((profile) => `${providerProfileLabel(profile.name)} ${profile.model || ""}`.toLowerCase().includes(profileSearch.toLowerCase())).map((profile) => <Button key={profile.name} type="button" role="option" aria-selected={editProfile === profile.name} variant="ghost" size="sm" disabled={applyBusy} onClick={() => setEditProfile(profile.name)} className={cn("justify-start whitespace-normal text-left", editProfile === profile.name && "bg-background shadow-sm")}>{providerProfileLabel(profile.name)}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
               </div>
             </div>
           )}

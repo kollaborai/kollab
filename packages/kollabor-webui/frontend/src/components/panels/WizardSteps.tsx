@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { FieldRenderer, type Draft } from "./FieldRenderer";
 import { titleCase } from "./panel-model";
+import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 /** Every editable value of a wizard, defaults included; untouched secrets stay out. */
 export function wizardValues(
@@ -151,7 +152,7 @@ export function WizardSteps({
             </div>
           ) : current.id === "oauth_review" ? (
             <p className="text-sm">
-              Signed in as {String(panel.context?.account || "ChatGPT account")}. The selected model will be saved to the openai-oauth profile.
+              Signed in as {String(panel.context?.account || "ChatGPT account")}. The selected model will be saved to the {providerProfileLabel("openai-oauth")} profile.
             </p>
           ) : current.fields.map((field) => (
             <FieldRenderer
