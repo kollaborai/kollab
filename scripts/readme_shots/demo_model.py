@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -60,9 +61,16 @@ def answer(route: str, body: dict) -> str:
                 return (f"Done. All {count} checkout tests pass.\n"
                         "- Claude Code CLI: fixed coupon rounding\n- Lapis: reviewed the diff")
             return "The checkout suite still has a failure."
-    # Presence notes, startup traffic, and anything outside the scripted turns
-    # must not become plausible looking demo replies.
-    return ""
+    # Keep the screenshot model silent outside its story unless the hosted
+    # review workspace explicitly opts into its short canned response.
+    if os.environ.get("KOLLAB_DEMO_REVIEW_WORKSPACE") != "1":
+        return ""
+    if result:
+        return "The review workspace is ready. You can inspect checkout.py in Files or run it in Terminal."
+    return (
+        "This is the scripted App Review workspace. I can explain the small "
+        "checkout.py example; you can also inspect it in Files or try commands in Terminal."
+    )
 
 
 class Handler(BaseHTTPRequestHandler):

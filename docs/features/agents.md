@@ -109,11 +109,17 @@ with a workspace. Editing a bundled agent creates a copy in that scope, and
 running sessions use the edited prompt after rebuilding through
 `POST /sessions/{id}/system-prompt`.
 
+When the Agent Type tab has no shared types, it explains that the store is
+empty. For a bundled agent, it also shows the bundle name as a read-only role;
+copy the role prompt from Session into a shared type when you want to reuse it.
+
 ### agent.json (Optional)
 
 ```json
 {
   "description": "Brief description of this agent",
+  "display_name": "Dispute Resolution Specialist",
+  "division": "Operations",
   "profile": "default",
   "tools": ["*"],
   "skills": ["debugging", "readme-writing"],
@@ -123,10 +129,15 @@ running sessions use the edited prompt after rebuilding through
 
 fields:
   - description: human-readable description (optional)
+  - display_name: role title shown in the web UI (optional; defaults to the title-cased bundle ID)
+  - division: role's division (optional; defaults to an empty string)
   - profile: default llm profile to use (optional, overrides via --llm)
   - tools: registry tool names allowed for the agent; omit the field or use `["*"]` to allow all tools, and use `[]` to allow none. An unreadable or invalid `agent.json` prevents the agent from loading.
   - skills: names of Agent Skills from the library (optional); use `["*"]` to attach every discovered skill
   - default_skills: subset of skills to load into context automatically (optional)
+
+The bundle directory name remains the ID used by `--agent` and saved settings;
+changing its display name does not rename the bundle.
 
 `tools` controls the agent's tool registry view. `"*"` grants every registered
 tool; a list grants only the named tools. This is independent of the runtime
@@ -225,10 +236,16 @@ to select a replacement.
 
 In the Web UI, choose a team in Agents > Teams and open Configure & Launch to
 set the workspace, profile, members, lead, and mission. The sheet previews the
-effective reporting tree and saves choices per team and workspace folder. New
+effective reporting tree, showing the lead marker once when the lead's role is
+also `Lead`, and saves choices per team and workspace folder. New
 Session > Launch a Team opens the same sheet with the current workspace and
 profile prefilled. In the effective reporting tree, long member names and roles
 wrap to remain readable on phone-sized screens.
+Each member can also start in a different folder while staying on the team's Hub.
+
+Choose Launch beside a roster agent to open its single-agent sheet. On larger
+screens, this sheet stays close to its contents; on phones, it uses the full
+available height.
 
 ### system_prompt.md
 

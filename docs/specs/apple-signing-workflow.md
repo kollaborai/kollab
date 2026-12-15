@@ -40,11 +40,13 @@ Windows packaging, or contacting Apple services in fixture tests.
 - The Developer ID app build and dmg notarization run only for
   `developer-id` on `refs/heads/main`. Apple credentials are passed at step
   scope. Signing state is kept under `RUNNER_TEMP`, with a cleanup retry step.
-- `desktop/scripts/sign-macos.sh notarize-dmg <absolute .dmg>` uses the shared
-  notarization authentication selection and Accepted-status check, staples the
-  dmg, and cleans its owned signing-state directory on success or failure.
+- `desktop/scripts/sign-macos.sh notarize-dmg <absolute .dmg>` signs the dmg
+  with the Developer ID identity, uses the shared notarization authentication
+  selection and Accepted-status check, staples the dmg, and cleans its owned
+  signing-state directory on success or failure (#2812).
 - App checks, archive creation, dmg creation, and checksums remain in both
-  modes.
+  modes. A developer-id run writes the dmg checksum again after stapling,
+  because stapling rewrites the image (#2812).
 
 ## Scenarios
 
@@ -67,8 +69,9 @@ Windows packaging, or contacting Apple services in fixture tests.
 - Missing signing input: use unsigned mode.
 - Unknown signing mode: fail at the mode guard.
 - Developer ID selected off `main`: fail before signing.
-- Incomplete or invalid notarization credentials: fail before successful
-  notarization or stapling is reported.
+- Incomplete notarization credentials: fail at preflight.
+- Notarization credentials Apple rejects: preflight runs `notarytool history`
+  and fails before the build starts (#2602).
 - Notary service returns a non-Accepted result: fail the signing command.
 - Dmg stapling fails: fail the signing command and clean its temporary state.
 - Temporary signing-state cleanup first fails: the workflow cleanup retry runs

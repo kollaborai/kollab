@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 from typing import Any, AsyncIterator, Dict, List, Literal, Optional
+from urllib.parse import urlsplit
 
 import aiohttp
 from pydantic import field_validator
@@ -42,6 +43,21 @@ from .transformers import (
 from .tuning import EffortStyle, effort_params, sampling_params
 
 logger = logging.getLogger(__name__)
+
+
+def _provider_error_code(error_text: str) -> Optional[str]:
+    """Extract the structured code from an OpenAI-compatible error body."""
+    try:
+        body = json.loads(error_text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return None
+    code = error.get("code")
+    return code if isinstance(code, str) else None
 
 
 def _coerce_sse_object(data: Any, provider_name: str) -> Dict[str, Any]:
@@ -328,6 +344,7 @@ class CustomProvider(LLMProvider):
                             self.provider_name,
                             response.status,
                             response.headers,
+                            error_code=_provider_error_code(error_text),
                             response_body=error_text,
                         ) from safe_goal_error_cause(error)
 
@@ -524,6 +541,7 @@ class CustomProvider(LLMProvider):
                         self.provider_name,
                         response.status,
                         response.headers,
+                        error_code=_provider_error_code(error_text),
                         response_body=error_text,
                     ) from safe_goal_error_cause(error)
 
@@ -531,6 +549,7 @@ class CustomProvider(LLMProvider):
                 usage_info = None
                 finish_reason = None
                 reasoning_parts: List[str] = []
+                has_output = False
 
                 async for line in response.content:
                     line_str = line.decode("utf-8").strip()
@@ -563,12 +582,14 @@ class CustomProvider(LLMProvider):
 
                         # Text content
                         if "content" in delta and delta["content"]:
+                            has_output = True
                             yield StreamingResponse(
                                 delta=TextDelta(content=delta["content"])
                             )
 
                         # Tool call delta
                         if "tool_calls" in delta:
+                            has_output = has_output or bool(delta["tool_calls"])
                             for tool_delta in delta["tool_calls"]:
                                 yield StreamingResponse(
                                     delta=ToolCallDelta(
@@ -600,6 +621,31 @@ class CustomProvider(LLMProvider):
                         # usage-only chunk carries none and must not erase the
                         # "length" reported by the chunk before it.
                         finish_reason = choices[0].get("finish_reason") or finish_reason
+
+                if not has_output:
+                    message = "Custom API returned an empty streaming response"
+                    ollama_endpoint = False
+                    try:
+                        ollama_endpoint = urlsplit(base).port == 11434
+                    except ValueError:
+                        pass
+                    safe_message = None
+                    if ollama_endpoint:
+                        message += (
+                            ". For Ollama, increase OLLAMA_CONTEXT_LENGTH or the "
+                            "model's num_ctx setting so the prompt fits"
+                        )
+                        safe_message = (
+                            "Custom endpoint returned an empty response. If this is "
+                            "Ollama, increase OLLAMA_CONTEXT_LENGTH or set the "
+                            "model's num_ctx setting so the prompt fits."
+                        )
+                    raise EmptyResponseError(
+                        message,
+                        self.provider_name,
+                        error_code="empty_response",
+                        safe_message=safe_message,
+                    )
 
                 # Yield the final chunk. A server that omits usage still owes
                 # the caller its finish_reason (auto-continue keys off "length").

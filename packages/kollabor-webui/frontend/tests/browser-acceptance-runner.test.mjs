@@ -316,6 +316,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
     { name: "learn-notices", script: "tests/learn-notices-browser-acceptance.mjs" },
     { name: "learn-retries", script: "tests/learn-retries-browser-acceptance.mjs" },
+    { name: "prompts-overlay", script: "tests/acceptance/prompts-overlay-2360.browser.mjs" },
     { name: "trajectory-records", script: "tests/trajectory-view-2054-browser-acceptance.mjs" },
     { name: "profile-rows", script: "tests/acceptance/profile-rows.browser.mjs" },
     { name: "profile-copy", script: "tests/acceptance/profile-copy.browser.mjs" },
@@ -339,6 +340,8 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
     { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
     { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
+    { name: "mascot-host", script: "tests/acceptance/mascot-host-2630.browser.mjs" },
+    { name: "gem-crown", script: "tests/acceptance/gem-crown-2632.browser.mjs" },
   ];
   assert.deepEqual(
     browserSuites.map(({ name, script }) => ({ name, script })),

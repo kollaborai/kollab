@@ -236,8 +236,18 @@ async function main() {
     await page.getByRole("heading", { name: "Launch Test Team", exact: true }).waitFor({ state: "visible" });
 
     const longLabel = "Cloud & Infrastructure Security Engineer";
-    await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).uncheck();
     const treePreview = page.locator('section[aria-labelledby="team-launch-preview-heading"]');
+    const leadRow = treePreview.locator("li").filter({ hasText: "Alice" });
+    assert.equal(
+      (await leadRow.innerText()).replace(/\s+/g, " ").trim(),
+      "Alice · Lead",
+      "the lead marker must not repeat a Lead role",
+    );
+    await page.screenshot({
+      path: path.join(proofOutput, "team-launch-reporting-tree-lead.png"),
+      fullPage: true,
+    });
+    await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).uncheck();
     await treePreview.getByText(`Not selected: ${longLabel}`, { exact: true }).waitFor({ state: "visible" });
     const carolRow = treePreview.locator("li").filter({ hasText: "Carol" });
     assert.equal(await carolRow.evaluate((node) => node.style.paddingLeft), "1.25rem");
@@ -269,7 +279,7 @@ async function main() {
         if (width !== 390) {
           // Member cells follow the column headers: Agent Type, Profile, then Folder, and the Profile fits.
           const left = async (locator) => (await locator.boundingBox()).x;
-          const carolFolder = page.getByRole("combobox", { name: "Folder for Carol", exact: true });
+          const carolFolder = page.getByRole("button", { name: "Folder for Carol", exact: true });
           assert.ok(await left(carolProfile) < await left(carolFolder), `Carol's Profile comes before her Folder at ${width}px`);
           assert.equal(
             await carolProfile.locator("span").first().evaluate((node) => node.scrollWidth <= node.clientWidth),
@@ -314,6 +324,7 @@ async function main() {
       lead: "alice",
       mission,
       member_profiles: { carol: "Luna Fast" },
+      member_folders: {},
     });
     await page.getByRole("status").waitFor({ state: "visible" });
     assert.deepEqual(pageErrors, [], "browser reported runtime errors");

@@ -1,11 +1,14 @@
 """Profile management routes."""
 
 import asyncio
+import copy
 import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
+import subprocess
 import tempfile
 import time
 from dataclasses import replace
@@ -89,6 +92,80 @@ def _acp_install_command(command: list[str]) -> Optional[str]:
     return None
 
 
+def _acp_installable_adapter(command: list[str]) -> Optional[str]:
+    """Return the built-in adapter key whose command this is, else None."""
+    from kollabor.llm.acp_bridge import ACPProfile
+
+    executable = command[0] if command else ""
+    for key, adapter in ACPProfile.BUILTIN_PROFILES.items():
+        configured = adapter.get("command", ())
+        if configured and configured[0] == executable and adapter.get("install"):
+            return key
+    return None
+
+
+class AcpInstallRequest(BaseModel):
+    """Only a built-in adapter key; the package and version never come from here."""
+
+    adapter: str = ""
+
+
+_ACP_INSTALL_TIMEOUT_SECONDS = 300
+_ACP_PACKAGE_SPEC = re.compile(r"^@?[a-z0-9][a-z0-9._/-]*@\d+\.\d+\.\d+$")
+
+
+def _install_failure(error: str, message: str) -> dict[str, Any]:
+    return {"success": False, "error": error, "message": message, "path": ""}
+
+
+def _run_acp_install(adapter: str) -> dict[str, Any]:
+    from kollabor.llm.acp_bridge import ACPProfile
+    from kollabor.llm.node_runtime import find_node, find_npm
+
+    builtin = ACPProfile.BUILTIN_PROFILES[adapter]
+    package = str(builtin["install"]).split()[-1]
+    if not _ACP_PACKAGE_SPEC.match(package):
+        return _install_failure("install_failed", "This adapter has no installable package.")
+    managed = Path.home() / ".local" / "share" / "kollab" / "acp-adapters" / str(builtin["managed_dir"])
+    adapter_path = managed / "node_modules" / ".bin" / str(builtin["command"][0])
+    node = find_node()
+    npm = find_npm(node) if node else ""
+    if not node or not npm:
+        return {
+            "success": False,
+            "error": "node_missing",
+            "message": "Node.js is needed to install this adapter. Install it from https://nodejs.org and try again.",
+            "path": "",
+        }
+    env = dict(os.environ)
+    env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
+    argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
+    try:
+        managed.mkdir(parents=True, exist_ok=True)
+        completed = subprocess.run(
+            argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return _install_failure("install_timeout", "The install took too long and was stopped. Try again.")
+    except OSError as exc:
+        return _install_failure("install_failed", f"The install could not start: {exc.strerror or exc}")
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+        tail = " ".join(line.strip() for line in detail[-3:])[:400]
+        return _install_failure("install_failed", f"npm could not install the adapter. {tail}".strip())
+    return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
+
+
+@router.post("/acp/install")
+async def install_acp_adapter(body: AcpInstallRequest) -> dict[str, Any]:
+    """Install a built-in ACP adapter into Kollab's managed folder."""
+    from kollabor.llm.acp_bridge import ACPProfile
+
+    if body.adapter not in ACPProfile.BUILTIN_PROFILES:
+        raise HTTPException(status_code=400, detail="Unknown adapter.")
+    return await asyncio.to_thread(_run_acp_install, body.adapter)
+
+
 def _choices_fingerprint_key() -> bytes:
     """Load or create the private, stable key used to redact ACP launch inputs."""
     from kollabor_config.private_fs import ensure_private_dir
@@ -156,6 +233,7 @@ def _normalize_effort(value: Optional[str]) -> Optional[str]:
 
 # Validated in the request models so a bad value never reaches persistence.
 EffortField = Annotated[Optional[str], AfterValidator(_normalize_effort)]
+ModelName = Annotated[str, Field(min_length=1, max_length=256)]
 
 
 # Request/Response Models
@@ -174,6 +252,7 @@ class CreateProfileRequest(BaseModel):
         description="Copy an eligible stored profile; hidden fields are copied server-side.",
     )
     api_key: str = Field(default="", description="API key (optional, can use env vars)")
+    api_key_env: str = ""
     command: Optional[list[str]] = Field(
         default=None, description="ACP executable and arguments"
     )
@@ -209,6 +288,9 @@ class CreateProfileRequest(BaseModel):
     extra_headers: Dict[str, str] = Field(
         default_factory=dict, description="Additional HTTP headers"
     )
+    hidden_models: list[ModelName] = Field(
+        default_factory=list, description="Models switched off: pickers leave them out (#2343)"
+    )
 
 
 class UpdateProfileRequest(BaseModel):
@@ -218,6 +300,7 @@ class UpdateProfileRequest(BaseModel):
     provider: Optional[str] = Field(default=None, min_length=1)
     model: Optional[str] = None
     api_key: Optional[str] = None
+    api_key_env: Optional[str] = None
     command: Optional[list[str]] = None
     env: Optional[Dict[str, str]] = None
     env_remove: Optional[list[str]] = None
@@ -231,6 +314,7 @@ class UpdateProfileRequest(BaseModel):
     streaming: Optional[bool] = None
     supports_tools: Optional[bool] = None
     extra_headers: Optional[Dict[str, str]] = None
+    hidden_models: Optional[list[ModelName]] = None
 
 
 def _get_profile_manager() -> ProfileManager:
@@ -239,6 +323,11 @@ def _get_profile_manager() -> ProfileManager:
     ProfileManager reads from ~/.kollab/config.json by default.
     """
     return ProfileManager()
+
+
+def _validate_api_key_env(value: Optional[str]) -> None:
+    if value and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+        raise HTTPException(status_code=400, detail="api_key_env must be a valid environment variable name")
 
 
 def _folder_profile_manager(raw_workspace: str) -> ProfileManager:
@@ -297,16 +386,47 @@ def _restore_masked_acp_arguments(command: list[str], existing: Any) -> list[str
     return list(command)
 
 
+def _launch_digest(profile: LLMProfile) -> str:
+    """Keyed digest of a harness's launch inputs, safe to return to the browser."""
+    from kollabor.llm import acp_discovery
+
+    launch = acp_discovery.launch_fingerprint(profile).encode()
+    return hmac.new(_choices_fingerprint_key(), launch, hashlib.sha256).hexdigest()
+
+
+# What the last Check Connection proved about each harness's sign-in, with the
+# launch it ran, so a changed command or environment drops it (#2342).
+# ponytail: in memory, so rows show no status after an engine restart until the next check.
+_HARNESS_SIGN_IN: Dict[str, tuple[str, str]] = {}
+# A late result must not replace one from a newer overlapping check.
+_HARNESS_SIGN_IN_PENDING: Dict[str, object] = {}
+
+
+def _remember_sign_in(name: str, profile: LLMProfile, result: Dict[str, Any]) -> None:
+    """Keep a harness's sign-in status, by saved name, only when its connection check proved one."""
+    if result.get("success"):
+        _HARNESS_SIGN_IN[name] = (_launch_digest(profile), "signed_in")
+    elif result.get("error") == "authentication_required":
+        _HARNESS_SIGN_IN[name] = (_launch_digest(profile), "not_signed_in")
+    else:
+        _HARNESS_SIGN_IN.pop(name, None)
+
+
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     """Return profile metadata safe for list/get/create/update API responses."""
     result = profile.to_dict()
     if str(getattr(profile, "provider", "")).lower() == "acp":
-        from kollabor.llm import acp_discovery
+        result["choices_fingerprint"] = _launch_digest(profile)
+        checked = _HARNESS_SIGN_IN.get(profile.name)
+        if checked and checked[0] == result["choices_fingerprint"]:
+            result["sign_in_status"] = checked[1]
+    elif str(getattr(profile, "auth_type", "")).lower() == "oauth":
+        from kollabor_ai.oauth.token_storage import stored_login_mark
 
-        launch = acp_discovery.launch_fingerprint(profile).encode()
-        result["choices_fingerprint"] = hmac.new(
-            _choices_fingerprint_key(), launch, hashlib.sha256
-        ).hexdigest()
+        login_name = None if profile.name == "openai-oauth" else profile.name
+        login_mark = stored_login_mark("openai", login_name)
+        if login_mark is not None:
+            result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
     for key in (
@@ -482,11 +602,15 @@ def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[s
 
 # Annotated, not ``= Query(...)``: a direct call (the unit tests make them) then gets the real default "".
 _Workspace = Annotated[str, Query(description="Folder whose Default job applies; empty is the engine's own")]
+_Session = Annotated[str, Query(description="A session on another computer: its own daemon answers")]
 
 
 @router.get("")
-async def list_profiles(workspace: _Workspace = ""):
-    """List all available profiles."""
+async def list_profiles(workspace: _Workspace = "", session: _Session = ""):
+    """List all available profiles. ``session`` names an agent on another
+    computer: its daemon lists its own, and ``workspace`` is not read (#2304)."""
+    if session.strip():
+        return await _remote_profiles(session.strip())
     from ..server import _profile_has_configured_api_credentials
 
     requested_workspace = workspace.strip()
@@ -516,6 +640,9 @@ async def list_profiles(workspace: _Workspace = ""):
                     or (
                         profile.name == pm.active_profile_name
                         and bool(getattr(pm, "is_auto_detected", False))
+                        # A ChatGPT sign-in is rebuilt from stored tokens at startup, but the
+                        # user added it, so it stays in the Providers list (#2656).
+                        and not bool(getattr(pm, "is_oauth_profile", False))
                     )
                 ),
                 "api_key_set": _profile_has_configured_api_credentials(profile),
@@ -541,6 +668,17 @@ async def check_provider(body: CreateProfileRequest):
     """Check an unsaved provider and return model ids when available."""
     provider = (body.provider or "").strip().lower()
     api_key = body.api_key
+    if body.api_key_env:
+        api_key = os.environ.get(body.api_key_env, "").strip()
+        if not api_key:
+            return {
+                "success": False,
+                "error": "missing_api_key_env",
+                "message": (
+                    f"{body.api_key_env} is not set on this computer. Set it and restart Kollab, "
+                    "or paste the key instead."
+                ),
+            }
     saved_profile = (
         _get_profile_manager().get_profile(body.profile_name)
         if body.profile_name else None
@@ -597,6 +735,24 @@ async def check_provider(body: CreateProfileRequest):
         runner.stderr_callback = lambda _chunk: None
         try:
             await asyncio.wait_for(runner.start(), timeout=2 * _ACP_TEST_STARTUP_TIMEOUT_SECONDS + 0.25)
+            prompt = getattr(runner, "prompt", None)
+            if callable(prompt):
+                prompt_result = await asyncio.wait_for(
+                    prompt("Reply with exactly: OK"),
+                    timeout=_ACP_TEST_PROMPT_TIMEOUT_SECONDS,
+                )
+                if prompt_result.stop_reason != "end_turn":
+                    return {
+                        "success": False,
+                        "error": "prompt_failed",
+                        "message": "ACP initialized and created a session, but the test prompt did not complete.",
+                        "models": [],
+                    }
+            from kollabor_ai.acp_options import find_option, option_values
+
+            get_options = getattr(runner, "advertised_config_options", lambda: [])
+            model_option = find_option(get_options(), "model")
+            models = option_values(model_option) if model_option else []
         except Exception as exc:  # noqa: BLE001 - convert adapter failures to safe UI data
             error, message = _acp_test_error(exc)
             result = {"success": False, "error": error, "message": message, "models": []}
@@ -604,10 +760,13 @@ async def check_provider(body: CreateProfileRequest):
                 install = _acp_install_command(command)
                 if install:
                     result["install_command"] = install
+                    builtin = _acp_installable_adapter(command)
+                    if builtin:
+                        result["installable"] = builtin
             return result
         finally:
             await _close_acp_test_runner(runner)
-        return {"success": True, "message": "ACP adapter connected.", "models": []}
+        return {"success": True, "message": "ACP adapter connected.", "models": models}
     if provider == "anthropic":
         base_url = body.base_url.strip() or "https://api.anthropic.com/v1"
         headers = {"anthropic-version": "2023-06-01"}
@@ -766,8 +925,9 @@ async def _discover_on_request(manager: Any, profiles: list) -> dict:
     return discovered
 
 
+
 @router.get("/choices")
-async def list_choices(workspace: _Workspace = "", refresh: bool = False):
+async def list_choices(workspace: _Workspace = "", refresh: bool = False, session: _Session = ""):
     """Every provider profile x model x effort to start or switch a session
     on, for the web UI's searchable model picker, for ``workspace``'s own
     profiles (empty is the engine's folder; saved loadouts are not rows, so
@@ -777,9 +937,12 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     (``kollabor.llm.acp_discovery``): the answer is immediate and never waits
     for a harness. A harness not learned yet reads as "loading" (``more``),
     and the page asks again. ``refresh`` (the picker's Retry) probes again the
-    profiles whose list is incomplete."""
+    profiles whose list is incomplete. ``session`` names an agent on another
+    computer: its daemon answers, and ``workspace`` is not read here (#2296)."""
     from kollabor.llm import acp_discovery
 
+    if session.strip():
+        return await _remote_choices(session.strip(), refresh)
     manager = await asyncio.to_thread(_picker_manager, workspace)
     profiles = manager.provider_profiles()
 
@@ -808,16 +971,50 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     else:
         discovered = await _discover_on_request(manager, profiles)
 
-    acp_options = {name: outcome.options for name, outcome in discovered.items()}
-    discovery = {
-        name: {
-            "status": outcome.status,
-            "more": outcome.more,
-            **({"message": outcome.message} if outcome.message else {}),
-        }
-        for name, outcome in discovered.items()
-    }
-    return {"choices": manager.list_choices(acp_options), "discovery": discovery}
+    return acp_discovery.picker_answer(manager, discovered)
+
+
+def _remote_session(session_id: str):
+    """A session whose daemon answers for its own computer: 404 unknown, 409 stopped."""
+    from ..server import get_session_registry
+
+    session = get_session_registry().get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not session.alive:
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+    return session
+
+
+async def _remote_profiles(session_id: str) -> dict:
+    """The profiles of a session on another computer, from its own daemon (#2304).
+
+    A pick there resolves against them. Only what the Session settings show is
+    sent: that computer's endpoint can carry data the browser must not see."""
+    session = _remote_session(session_id)
+    try:
+        listing = await session.state.list_profiles()
+    except Exception as exc:  # noqa: BLE001 - an older or unreachable daemon
+        logger.warning("profiles: the other computer sent no profiles: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The other computer did not send its profiles.") from exc
+    profiles = [
+        {"name": p.name, "provider": p.provider, "model": p.model, "description": p.description, "effort": p.effort}
+        for p in listing.profiles
+    ]
+    return {"profiles": profiles, "active": listing.active, "count": len(profiles)}
+
+
+async def _remote_choices(session_id: str, refresh: bool) -> dict:
+    """The choices of a session on another computer, from its own daemon (#2296).
+
+    Its folder is a path on that computer, and a pick is resolved there
+    (``state.set_active_profile``), so this computer's profiles are not its list."""
+    session = _remote_session(session_id)
+    try:
+        return await session.state.list_model_choices(refresh=refresh)
+    except Exception as exc:  # noqa: BLE001 - an older or unreachable daemon: the picker offers Retry
+        logger.warning("model picker: the other computer sent no choices: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The other computer did not send its models.") from exc
 
 
 @router.get("/{name}")
@@ -843,6 +1040,7 @@ async def get_profile(name: str):
 async def create_profile(body: CreateProfileRequest):
     """Create a new profile or copy every stored setting from another profile."""
     pm = _get_profile_manager()
+    _validate_api_key_env(body.api_key_env)
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="Profile name cannot be blank")
@@ -908,6 +1106,7 @@ async def create_profile(body: CreateProfileRequest):
             command=tuple(body.command or ()) if is_acp else (),
             env=dict(body.env) if is_acp else {},
             api_key=body.api_key,
+            api_key_env=body.api_key_env,
             base_url=body.base_url,
             temperature=body.temperature,
             max_tokens=body.max_tokens,
@@ -918,6 +1117,7 @@ async def create_profile(body: CreateProfileRequest):
             streaming=body.streaming,
             supports_tools=body.supports_tools,
             extra_headers=body.extra_headers,
+            hidden_models=tuple(body.hidden_models),
         )
 
         effort_provider = profile.get_effort_provider(migrate_plaintext=False)
@@ -947,6 +1147,7 @@ async def create_profile(body: CreateProfileRequest):
 async def update_profile(name: str, body: UpdateProfileRequest):
     """Update an existing profile. Can also rename via new_name field."""
     pm = _get_profile_manager()
+    _validate_api_key_env(body.api_key_env)
 
     # Get existing profile
     profile = pm.get_profile(name)
@@ -992,6 +1193,8 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         kwargs["model"] = body.model
     if body.api_key is not None:
         kwargs["api_key"] = body.api_key
+    if body.api_key_env is not None:
+        kwargs["api_key_env"] = body.api_key_env
     if body.command is not None:
         kwargs["command"] = _restore_masked_acp_arguments(
             body.command, profile.command
@@ -1024,10 +1227,32 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         kwargs["streaming"] = body.streaming
     if body.extra_headers is not None:
         kwargs["extra_headers"] = body.extra_headers
+    if body.hidden_models is not None:
+        kwargs["hidden_models"] = body.hidden_models
 
     # Handle rename
     if body.new_name:
+        if not body.new_name.isprintable():
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot rename: a profile name cannot contain control characters",
+            )
+        if body.new_name != name and pm.get_profile(body.new_name) is not None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot rename: profile '{body.new_name}' already exists",
+            )
         kwargs["new_name"] = body.new_name
+
+    if profile.is_provisioned and (
+        (body.new_name and body.new_name != name)
+        or (body.provider is not None and body.provider != profile.provider)
+        or (body.api_key is not None and profile.auth_type == "oauth")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Provisioned profile identity and authentication are fixed",
+        )
 
     # Update (include save_to_config)
     kwargs["save_to_config"] = True
@@ -1037,13 +1262,10 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if not ok:
-        # Likely a rename collision
-        if body.new_name:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Cannot rename: profile '{body.new_name}' already exists",
-            )
-        raise HTTPException(status_code=400, detail="Update failed")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Profile '{name}' could not be updated",
+        )
 
     # Get updated profile (name may have changed)
     updated_name = body.new_name or name
@@ -1091,6 +1313,31 @@ async def delete_profile(name: str):
 @router.post("/{name}/test")
 async def test_profile(name: str):
     """Test a profile's API key and connectivity."""
+    # Keep the checked launch inputs. A profile can be edited while the check
+    # awaits the adapter, and its result must not certify that newer config.
+    profile = copy.deepcopy(_get_profile_manager().get_profile(name))
+    check_token = None
+    if profile is not None and profile.get_provider() == "acp":
+        check_token = object()
+        _HARNESS_SIGN_IN_PENDING[name] = check_token
+    try:
+        result = await _run_profile_test(name)
+        if (
+            check_token is not None
+            and _HARNESS_SIGN_IN_PENDING.get(name) is check_token
+        ):
+            _remember_sign_in(name, profile, result)
+        return result
+    finally:
+        if (
+            check_token is not None
+            and _HARNESS_SIGN_IN_PENDING.get(name) is check_token
+        ):
+            _HARNESS_SIGN_IN_PENDING.pop(name, None)
+
+
+async def _run_profile_test(name: str) -> Dict[str, Any]:
+    """Run one profile's connection test and return its result."""
     pm = _get_profile_manager()
     profile = pm.get_profile(name)
 
@@ -1277,12 +1524,17 @@ async def test_profile(name: str):
     except Exception as e:
         if provider == "acp":
             error, message = _acp_test_error(e)
-            return {
+            result = {
                 "success": False,
                 "profile": name,
                 "error": error,
                 "message": message,
             }
+            if error == "adapter_not_found":
+                builtin = _acp_installable_adapter(list(getattr(profile, "command", None) or []))
+                if builtin:
+                    result["installable"] = builtin
+            return result
         logger.warning(
             "Profile test failed for %s (%s)", name, type(e).__name__
         )

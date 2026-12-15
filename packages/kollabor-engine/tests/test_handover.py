@@ -21,6 +21,8 @@ from kollabor_engine import handover
 from kollabor_engine.handover import HandoverManifestError, HandoverStore
 from kollabor_engine.hub_bridge import HubBridge
 
+_OWNER_READY_TIMEOUT_SECONDS = 60
+
 
 def _sleeping_process() -> subprocess.Popen:
     return subprocess.Popen(
@@ -38,6 +40,7 @@ def _spawn_manifest_owner(
     socket_path: Path,
     marker_path: Path,
     port: int,
+    startup_delay: float = 0,
 ) -> tuple[subprocess.Popen, int]:
     """Run the real store API in a throwaway owner and socket-serving daemon."""
     agent_program = r"""
@@ -72,9 +75,11 @@ import json
 import signal
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+signal.signal(signal.SIGINT, signal.SIG_DFL)
 from kollabor_engine.handover import HandoverStore
 from kollabor_engine.hub_bridge import HubBridge
 HubBridge.get_agent_by_identity = lambda *args, **kwargs: None
@@ -86,6 +91,7 @@ agent_program = sys.argv[5]
 marker_path = sys.argv[6]
 store = HandoverStore(port, config_dir=config_dir)
 store.acquire()
+time.sleep(float(sys.argv[7]))
 daemon = subprocess.Popen(
     [sys.executable, "-c", agent_program, socket_path, marker_path],
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -117,6 +123,7 @@ signal.pause()
             str(socket_path),
             agent_program,
             str(marker_path),
+            str(startup_delay),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -125,7 +132,11 @@ signal.pause()
         start_new_session=True,
     )
     assert owner.stdout is not None
-    ready, _, _ = select.select([owner.stdout], [], [], 10)
+    ready = []
+    for _ in range(_OWNER_READY_TIMEOUT_SECONDS):
+        ready, _, _ = select.select([owner.stdout], [], [], 1)
+        if ready or owner.poll() is not None:
+            break
     if not ready:
         owner.kill()
         owner.wait(timeout=3)
@@ -133,6 +144,28 @@ signal.pause()
     record = json.loads(owner.stdout.readline())
     owner.stdout.close()
     return owner, int(record["daemon_pid"])
+
+
+def test_fake_owner_registration_wait_allows_slow_startup(tmp_path: Path) -> None:
+    """Owner startup under load may take longer than the former 10s wait."""
+    owner = None
+    daemon_pid = 0
+    socket_path = Path("/tmp") / f"k2870-{uuid.uuid4().hex[:8]}.sock"
+    try:
+        owner, daemon_pid = _spawn_manifest_owner(
+            tmp_path / "config",
+            tmp_path,
+            socket_path,
+            tmp_path / "detached.txt",
+            7433,
+            startup_delay=10.1,
+        )
+    finally:
+        if owner is not None:
+            _stop_process(owner)
+        if daemon_pid:
+            _stop_pid(daemon_pid)
+        socket_path.unlink(missing_ok=True)
 
 
 
@@ -244,6 +277,35 @@ def test_second_live_engine_cannot_claim_same_port_manifest(
         second.close()
 
 
+def test_manifest_owner_registration_retries_after_readiness_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_select = select.select
+    select_calls = 0
+
+    def delayed_select(readers, writers, exceptional, timeout=None):
+        nonlocal select_calls
+        select_calls += 1
+        if select_calls == 1:
+            return [], [], []
+        return real_select(readers, writers, exceptional, timeout)
+
+    monkeypatch.setattr(select, "select", delayed_select)
+    socket_path = Path("/tmp") / f"k2868-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"
+    owner, daemon_pid = _spawn_manifest_owner(
+        tmp_path / "config", tmp_path, socket_path, tmp_path / "marker.txt", 7433
+    )
+    try:
+        assert daemon_pid > 0
+        assert select_calls >= 2
+    finally:
+        if owner.poll() is None:
+            owner.kill()
+            owner.wait(timeout=3)
+        _stop_pid(daemon_pid)
+        socket_path.unlink(missing_ok=True)
+
+
 @pytest.mark.parametrize(
     "shutdown_signal",
     [signal.SIGINT, signal.SIGTERM, signal.SIGKILL],
@@ -281,13 +343,16 @@ async def test_same_daemon_survives_engine_signal_and_is_reowned(
     owner = None
     daemon_pid = 0
     second = None
+    previous_sigint_handler = None
+    if shutdown_signal == signal.SIGINT:
+        previous_sigint_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         owner, daemon_pid = _spawn_manifest_owner(
             tmp_path / "config", tmp_path, socket_path, marker_path, 7433
         )
         owner_pid = owner.pid
         os.kill(owner_pid, shutdown_signal)
-        owner.wait(timeout=5)
+        owner.wait(timeout=30)
         manifest = json.loads(
             (tmp_path / "config" / "engine" / "webui-7433.json").read_text(
                 encoding="utf-8"
@@ -312,7 +377,7 @@ async def test_same_daemon_survives_engine_signal_and_is_reowned(
             assert restored_sidebar_row["conversation_id"] == "conversation-abc"
             assert psutil.Process(daemon_pid).is_running()
 
-        deadline = asyncio.get_running_loop().time() + 2
+        deadline = asyncio.get_running_loop().time() + 10
         while not marker_path.exists() and asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(0.05)
         assert marker_path.exists()
@@ -321,9 +386,11 @@ async def test_same_daemon_survives_engine_signal_and_is_reowned(
         # still available for an explicit WebUI Delete or /quit.
         assert psutil.Process(daemon_pid).is_running()
     finally:
+        if previous_sigint_handler is not None:
+            signal.signal(signal.SIGINT, previous_sigint_handler)
         if owner is not None and owner.poll() is None:
             owner.kill()
-            owner.wait(timeout=3)
+            owner.wait(timeout=10)
         if second is not None:
             second.close()
         socket_path.unlink(missing_ok=True)

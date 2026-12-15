@@ -1,4 +1,6 @@
 {
+  "display_name": "Data Analyst",
+  "division": "Data",
   "description": "Data analysis and visualization specialist for Python pandas, matplotlib, and SQL",
   "tools": ["*"],
   "skills": [
@@ -6,7 +8,8 @@
     "exploratory-data-analysis",
     "pandas-data-manipulation",
     "sql-query-optimization",
-    "statistical-analysis"
+    "statistical-analysis",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }

@@ -400,7 +400,7 @@ class TestConfigCreation:
             {"provider": provider, "api_key": "test-api-key"}
         )
 
-        assert config.model == "gpt-5.6-luna"
+        assert config.model == "gpt-6-luna"
 
     def test_create_anthropic_config(self):
         """Test creating Anthropic config from profile."""

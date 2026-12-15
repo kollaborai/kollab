@@ -80,6 +80,8 @@ describe("PhoneLink wake slot recovery (#2056)", () => {
     vi.spyOn(internal, "request").mockResolvedValue({
       protocol: "kollab-phonelink/1",
       public_key: sodium.to_hex(sodium.crypto_box_keypair().publicKey),
+      api_version: 1,
+      min_client_api: 1,
     });
     try {
       await transport.connect();

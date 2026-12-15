@@ -253,7 +253,6 @@ export function SessionPanel({
   session,
   profiles,
   pool,
-  usage,
   status,
   statusError = false,
   refreshSignal,
@@ -481,7 +480,6 @@ export function SessionPanel({
     try {
       const updated = await applyModelChoice(api, session, choice);
       onSessionUpdated(updated);
-      onStatus(`Model: ${[updated.model || choice.profile, updated.effort].filter(Boolean).join(" · ")}`);
     } catch (error) {
       // What runs now: shown, and the notice of a failed New Session pick follows it.
       if (error instanceof PickError && error.session) onSessionUpdated(error.session);
@@ -557,10 +555,8 @@ export function SessionPanel({
         </div>
         {action}
       </div>
-      <CliBadge harness={cliHarness(session)} className="text-muted-foreground" />
       {session.acp_waiting && <p className="text-amber-600">Waiting for Approval</p>}
       {status && <p className={statusError ? "text-destructive break-words" : "text-muted-foreground break-words"}>{status}</p>}
-      {usage && <p className="text-muted-foreground break-words tabular-nums" title="Current harness context usage">{usage}</p>}
       <div className="flex flex-col gap-0.5" role="group" aria-label="Session view">
         {views.map(([id, label, Icon]) => (
           <MenuHoverCard key={id} card={viewCard(id, label, Icon)} shortcut={VIEW_SHORTCUTS[id]}>
@@ -591,18 +587,20 @@ export function SessionPanel({
       <div className="flex min-w-0 flex-col gap-0.5">
         <ModelPicker
           api={api}
-          profiles={profiles}
+          // An agent on another computer resolves picks against that computer's profiles, not these (#2296).
+          profiles={session.device ? [] : profiles}
           value={{
             profile: session.profile || profiles[0]?.name || "default",
             model: session.model || "",
             effort: session.effort || "",
           }}
           onPick={(choice) => void changeProfile(choice)}
-          disabled={!profiles.length}
+          disabled={!session.device && !profiles.length}
           row
           icon={<CpuFilled className="size-3.5" />}
           className={ROW}
           folder={session.workspace || ""}
+          session={session.device ? session.session_id : ""}
           wrapTrigger={(trigger, pickerOpen) => (
             <MenuHoverCard card={MENU_CARDS.model} off={pickerOpen}>
               {trigger}
