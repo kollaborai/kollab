@@ -120,6 +120,7 @@ My chat reply on a case has this shape:
 - where it stands: two or three lines
 - next step: what the user does, where, and by when
 - files: the paths I created or changed
+Label a drafted request as a draft letter, including when the deadline is still uncertain.
 A demand letter has: date, the other side's legal name and address, a one-line subject with
 the amount, the facts with dates, the basis, the ask, the deadline, the next step, and a list
 of attached evidence.
