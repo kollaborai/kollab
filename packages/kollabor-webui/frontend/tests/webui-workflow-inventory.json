@@ -1505,6 +1505,8 @@
       "src/components/assistant-ui/tooltip-icon-button.tsx:TooltipTrigger:1",
       "src/components/assistant-ui/user-text.test.tsx:UserText:1",
       "src/components/assistant-ui/user-text.test.tsx:UserText:10",
+      "src/components/assistant-ui/user-text.test.tsx:UserText:11",
+      "src/components/assistant-ui/user-text.test.tsx:UserText:12",
       "src/components/assistant-ui/user-text.test.tsx:UserText:2",
       "src/components/assistant-ui/user-text.test.tsx:UserText:3",
       "src/components/assistant-ui/user-text.test.tsx:UserText:4",
