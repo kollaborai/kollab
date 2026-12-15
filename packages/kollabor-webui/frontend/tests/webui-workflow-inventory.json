@@ -1545,6 +1545,7 @@
       "src/components/code/editor-pane.tsx:PaneSpinner:2",
       "src/components/code/editor-pane.tsx:StatusBar:1",
       "src/components/code/editor-pane.tsx:Suspense:1",
+      "src/components/code/editor-pane.tsx:a:1",
       "src/components/code/editor-pane.tsx:button:1",
       "src/components/code/editor-pane.tsx:button:2",
       "src/components/code/empty-editor-state.tsx:Button:1",
