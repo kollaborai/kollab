@@ -66,6 +66,25 @@
       ]
     },
     {
+      "name": "Agent model and effort restore",
+      "controls": [
+        "offline agent row",
+        "Session Controls model button"
+      ],
+      "states": [
+        "offline sidebar Start requests the saved choice",
+        "restored model, effort, and profile appear with prior conversation",
+        "folder defaults do not replace the saved choice"
+      ],
+      "status": "automated",
+      "suites": [
+        "agent-model-restore-2312"
+      ],
+      "coverage": [
+        "tests/agent-model-restore-2312-browser-acceptance.mjs"
+      ]
+    },
+    {
       "name": "Learn release notices",
       "controls": [
         "Learn notice links",
