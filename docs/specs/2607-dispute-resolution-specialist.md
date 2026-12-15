@@ -231,7 +231,7 @@ its behavior checks define one feature contract.
   chargeback 3/3, contractor file creation 3/3, Contracts Specialist handoff
   3/3, unlawful-threat refusal 3/3. Fifteen finished sessions and output
   hashes are recorded in the private maintainer evidence archive.
-- The existing ChatGPT OAuth profile requested `gpt-6-luna` at max effort.
+- An existing OAuth profile requested its configured model at maximum effort.
   A private runner used `scripts/role_evals.py`'s `run_one` with the
   original checks and a scratch HOME. The stock CLI requires OpenRouter
   credentials. The runner increased the pipe timeout from 120 to 1800
