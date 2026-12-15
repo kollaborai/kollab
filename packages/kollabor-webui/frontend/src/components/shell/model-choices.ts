@@ -5,8 +5,8 @@ import type { EngineApi, ModelChoice, Profile } from "@/api";
  * The model picker's list, kept for the whole page instead of one popover. The shell asks for it when it
  * loads (and the engine has been learning it since it started), so the first click shows it complete. Every
  * opening asks again, quietly: the list already held stays up until the new answer replaces it. One list is
- * kept per workspace (the folder whose own profiles a picker lists; empty is the engine's folder), so a picker
- * never shows, and is never overwritten by, the rows another folder's answer carries.
+ * kept per workspace and remote session, so a picker never shows, and is never overwritten by, rows another
+ * folder or daemon's answer carries.
  */
 export type ChoicesView = {
   /** The rows the engine last sent; null until its first answer. */
@@ -31,6 +31,8 @@ const EMPTY: ChoicesView = { choices: null, discovering: [], incomplete: [], fai
 type Store = {
   /** The folder this list is for, trimmed; empty is the engine's own. */
   workspace: string;
+  /** An agent on another computer whose daemon sends this list (#2296); empty is this computer's. */
+  session: string;
   view: ChoicesView;
   listeners: Set<() => void>;
   running: Promise<void> | null;
@@ -40,7 +42,25 @@ type Store = {
   profileSignatures: Map<string, string> | null;
 };
 
-const stores = new WeakMap<EngineApi, Map<string, Store>>();
+const stores = new WeakMap<EngineApi, { workspaces: Map<string, Store>; sessions: Map<string, Store> }>();
+
+async function waitForNextPoll(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  while (typeof document !== "undefined" && document.hidden) {
+    await new Promise<void>((resolve) => {
+      const onVisibilityChange = () => {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        resolve();
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      if (!document.hidden) {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        resolve();
+      }
+    });
+  }
+}
 
 /** Profile changes that can alter the engine's model catalog or ACP warm result. */
 export function profileChoicesKey(
@@ -53,24 +73,28 @@ export function profileChoicesKey(
     .join("\n");
 }
 
-function storeOf(api: EngineApi, workspace = ""): Store {
-  const folder = workspace.trim();
-  let byFolder = stores.get(api);
-  if (!byFolder) {
-    byFolder = new Map();
-    stores.set(api, byFolder);
+function storeOf(api: EngineApi, workspace = "", session = ""): Store {
+  const folder = session ? "" : workspace.trim();
+  let byScope = stores.get(api);
+  if (!byScope) {
+    byScope = { workspaces: new Map(), sessions: new Map() };
+    stores.set(api, byScope);
   }
-  let store = byFolder.get(folder);
+  // Workspace paths and session IDs are arbitrary strings, so keep their namespaces separate.
+  const scopedStores = session ? byScope.sessions : byScope.workspaces;
+  const key = session || folder;
+  let store = scopedStores.get(key);
   if (!store) {
     store = {
       workspace: folder,
+      session,
       view: EMPTY,
       listeners: new Set(),
       running: null,
       retryNext: false,
       profileSignatures: null,
     };
-    byFolder.set(folder, store);
+    scopedStores.set(key, store);
   }
   return store;
 }
@@ -80,12 +104,17 @@ function publish(store: Store, view: ChoicesView) {
   store.listeners.forEach((listener) => listener());
 }
 
-export function getModelChoices(api: EngineApi, workspace = ""): ChoicesView {
-  return storeOf(api, workspace).view;
+export function getModelChoices(api: EngineApi, workspace = "", session = ""): ChoicesView {
+  return storeOf(api, workspace, session).view;
 }
 
-export function subscribeModelChoices(api: EngineApi, listener: () => void, workspace = ""): () => void {
-  const { listeners } = storeOf(api, workspace);
+export function subscribeModelChoices(
+  api: EngineApi,
+  listener: () => void,
+  workspace = "",
+  session = "",
+): () => void {
+  const { listeners } = storeOf(api, workspace, session);
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -137,7 +166,11 @@ async function poll(api: EngineApi, store: Store): Promise<void> {
     let answer: Awaited<ReturnType<EngineApi["listModelChoices"]>>;
     try {
       answer = await (
-        retry ? api.listModelChoices(store.workspace, true) : api.listModelChoices(store.workspace)
+        store.session
+          ? api.listModelChoices("", retry, store.session)
+          : retry
+            ? api.listModelChoices(store.workspace, true)
+            : api.listModelChoices(store.workspace)
       );
     } catch {
       const { view } = store;
@@ -150,11 +183,12 @@ async function poll(api: EngineApi, store: Store): Promise<void> {
       return;
     }
     const changedDuringRequest = new Set<string>();
-    const requestedSignatures = requestSignatures ?? new Map<string, string>();
     const currentSignatures = store.profileSignatures ?? new Map<string, string>();
-    const comparedProfiles = new Set([...requestedSignatures.keys(), ...currentSignatures.keys()]);
-    for (const name of comparedProfiles) {
-      if (requestedSignatures.get(name) !== currentSignatures.get(name)) changedDuringRequest.add(name);
+    if (requestSignatures) {
+      const comparedProfiles = new Set([...requestSignatures.keys(), ...currentSignatures.keys()]);
+      for (const name of comparedProfiles) {
+        if (requestSignatures.get(name) !== currentSignatures.get(name)) changedDuringRequest.add(name);
+      }
     }
     const choices = (answer.choices ?? []).filter((choice) => !changedDuringRequest.has(choice.profile));
     const discovery = answer.discovery
@@ -174,7 +208,7 @@ async function poll(api: EngineApi, store: Store): Promise<void> {
       failed: false,
     });
     if (!again) return;
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    await waitForNextPoll();
   }
 }
 
@@ -188,10 +222,13 @@ export function loadModelChoices(
   options: {
     retry?: boolean;
     profiles?: readonly Pick<Profile, "name" | "provider" | "choices_fingerprint">[];
+    profilesLoaded?: boolean;
     workspace?: string;
+    /** An agent on another computer: its daemon sends the list (#2296). */
+    session?: string;
   } = {},
 ): Promise<void> {
-  const store = storeOf(api, options.workspace);
+  const store = storeOf(api, options.workspace, options.session);
   if (options.profiles) {
     const nextSignatures = new Map(
       options.profiles.map(({ name, provider, choices_fingerprint }) => [
@@ -199,8 +236,9 @@ export function loadModelChoices(
         `${provider ?? ""}\u0000${choices_fingerprint ?? ""}`,
       ]),
     );
+    const profilesKnown = options.profilesLoaded ?? nextSignatures.size > 0;
     const previousSignatures = store.profileSignatures;
-    if (previousSignatures) {
+    if (profilesKnown && previousSignatures) {
       const changed = new Set([...previousSignatures.keys(), ...nextSignatures.keys()]);
       for (const name of changed) {
         if (previousSignatures.get(name) === nextSignatures.get(name)) changed.delete(name);
@@ -214,7 +252,7 @@ export function loadModelChoices(
         });
       }
     }
-    store.profileSignatures = nextSignatures;
+    store.profileSignatures = profilesKnown ? nextSignatures : null;
   }
   if (options.retry) store.retryNext = true;
   if (store.running) return store.running;
@@ -225,11 +263,11 @@ export function loadModelChoices(
   return run;
 }
 
-export function useModelChoices(api: EngineApi, workspace = ""): ChoicesView {
+export function useModelChoices(api: EngineApi, workspace = "", session = ""): ChoicesView {
   const subscribe = useCallback(
-    (listener: () => void) => subscribeModelChoices(api, listener, workspace),
-    [api, workspace],
+    (listener: () => void) => subscribeModelChoices(api, listener, workspace, session),
+    [api, workspace, session],
   );
-  const snapshot = useCallback(() => getModelChoices(api, workspace), [api, workspace]);
+  const snapshot = useCallback(() => getModelChoices(api, workspace, session), [api, workspace, session]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
