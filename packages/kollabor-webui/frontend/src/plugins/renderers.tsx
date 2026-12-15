@@ -5,6 +5,7 @@ import {
   MarkdownText,
   defaultComponents,
 } from "@/components/assistant-ui/markdown-text";
+import { TextMessagePartProvider } from "@assistant-ui/react";
 import type { MarkdownTextPrimitiveProps } from "@assistant-ui/react-markdown";
 import type { ExtraProps } from "react-markdown";
 import { terminalDialectToMarkdown } from "@/utils/terminal-dialect";
@@ -107,6 +108,16 @@ export function PluginToolPart({
 }
 
 /** Message text with plugin tags. With no tag renderers, or no tags in the text, the native markdown part renders it. */
+// Markdown + plugin tags for a plain text string (hub notes, recovered parts)
+// outside an assistant-ui message-part context.
+export function PluginTaggedMarkdown({ text }: { text: string }) {
+  return (
+    <TextMessagePartProvider text={text}>
+      <PluginTaggedText text={text} />
+    </TextMessagePartProvider>
+  );
+}
+
 export function PluginTaggedText({ text }: { text: string }) {
   const { plugins } = usePlugins();
   const pluginsRef = useRef(plugins);
