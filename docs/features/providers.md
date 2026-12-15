@@ -49,6 +49,9 @@ Select **Add Provider** to open the three steps:
    available, then select **Add Provider**. For an API key connection, you can
    read the key from a named environment variable instead of pasting it.
 
+Provider cards display a leading mark. Local ACP Command uses a terminal glyph,
+and Custom Endpoint uses a server glyph.
+
 After **Check Connection** finds a Provider's models, each model has an on and
 off switch, with **All On** and **All Off** for the models the search shows.
 Only the models left on show in the model pickers, in the web UI and the
@@ -59,6 +62,10 @@ The **Profiles** table lists saved model choices. Its **Default**, **Voice**,
 and **Utility** columns show each Profile's job assignment. A job cell cycles
 through **Use**, **Fallback**, and a dash when selected. A Profile can be
 assigned to more than one job.
+
+The chat model picker lists added Providers. Engine built-in profiles stay
+hidden unless the current session is already using one; its active profile stays
+available for model changes. Discovery warnings name only added Providers.
 
 Default is used for standard chats. Voice is used for spoken conversations.
 Utility is used for short background work, including conversation summaries
