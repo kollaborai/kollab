@@ -80,3 +80,35 @@ test("a preview link opens in its own pane when another pane is active", async (
   expect(useEditorStore.getState().panes[0]?.activePath).toBe("/work/docs/next.md");
   expect(useEditorStore.getState().panes[1]?.openPaths).toEqual([]);
 });
+
+test("a link to the current Markdown file does not navigate away", async () => {
+  useEditorStore.getState().updateContent("/work/docs/guide.md", "[Section](guide.md#section)");
+  await act(async () => {
+    root.render(<EditorPane paneId="pane-2562" rootPath="/work" showFilePicker={false} onOpenFiles={() => {}} />);
+  });
+
+  const link = host.querySelector<HTMLAnchorElement>('a[href="guide.md#section"]');
+  expect(link).not.toBeNull();
+  let prevented = false;
+  document.addEventListener("click", (event) => {
+    prevented = event.defaultPrevented;
+    event.preventDefault();
+  }, { once: true });
+  await act(async () => link!.click());
+  expect(prevented).toBe(true);
+  expect(useEditorStore.getState().panes[0]?.activePath).toBe("/work/docs/guide.md");
+});
+
+test("relative links resolve from directories containing URL delimiters", async () => {
+  useEditorStore.getState().openFile(
+    "pane-2562", "/work/a#b?c/guide.md", "guide.md", ".md", "[Next guide](next.md)",
+  );
+  await act(async () => {
+    root.render(<EditorPane paneId="pane-2562" rootPath="/work" showFilePicker={false} onOpenFiles={() => {}} />);
+  });
+
+  const link = host.querySelector<HTMLAnchorElement>('a[href="next.md"]');
+  expect(link).not.toBeNull();
+  await act(async () => link!.click());
+  expect(useEditorStore.getState().panes[0]?.activePath).toBe("/work/a#b?c/next.md");
+});

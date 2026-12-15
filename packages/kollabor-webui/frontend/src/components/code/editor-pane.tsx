@@ -152,10 +152,10 @@ function errorMessageOf(payload: unknown, fallback: string): string {
 function markdownTargetPath(href: string | undefined, filePath: string, rootPath: string): string | null {
   if (!href || href.startsWith("#")) return null;
   try {
-    const target = new URL(href, `file://${filePath}`);
+    const encodedFilePath = filePath.split("/").map(encodeURIComponent).join("/");
+    const target = new URL(href, `file://${encodedFilePath}`);
     if (target.protocol !== "file:" || target.host) return null;
     const path = decodeURIComponent(target.pathname);
-    if (path === decodeURIComponent(new URL(`file://${filePath}`).pathname)) return null;
     const root = rootPath.replace(/\/+$/, "") || "/";
     const isInWorkspace = root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`);
     if (!isInWorkspace || !/\.mdx?$/i.test(path)) return null;
