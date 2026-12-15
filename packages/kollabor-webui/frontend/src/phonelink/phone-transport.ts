@@ -1564,7 +1564,13 @@ export class PhoneTransport {
           } else if (frame.type === "error") {
             const request = this.pending.get(frame.id);
             if (request) request.reject(lost());
-            else if (!settled) throw lost();
+            else {
+              // Mux relay sends have their own IDs, outside the request map.
+              // An error for one means a packet was dropped; reset the session
+              // so active mux operations fail instead of continuing across a gap.
+              this.reportDiagnostic("relay_error");
+              throw lost();
+            }
           }
         } catch {
           clearTimeout(timer);
