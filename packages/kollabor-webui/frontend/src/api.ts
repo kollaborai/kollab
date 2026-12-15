@@ -1184,6 +1184,12 @@ export const SESSIONLESS_PANELS = new Set(["connect-halt", "connect-halt-new"]);
 /** The panels the engine serves with no session at all: first-run setup (#1114/#1115). */
 export const SETUP_PANELS = new Set(["setup", "connect"]);
 
+export type AgentSettingsApi = Pick<EngineApi,
+  | "getAgentDefinition" | "updateAgentPrompt" | "updateAgentDefinition"
+  | "listSkills" | "listTools" | "listProfiles" | "listAgentTypes" | "createAgentType"
+  | "getAgentType" | "updateAgentType" | "listAgentTypeVersions" | "restoreAgentTypeVersion"
+>;
+
 export class EngineApi {
   /** The folder the session-less halt panels ask about (the open chat's, else the sidebar's). */
   haltFolder = "";
@@ -1340,6 +1346,68 @@ export class EngineApi {
       throw error;
     });
     return this.config;
+  }
+
+  remoteAgentSettingsAccess(sessionId: string) {
+    return this.remoteAgentSettingsCall<{ remote_edits: boolean }>(sessionId, "access");
+  }
+
+  localRemoteEdits(allowed?: boolean) {
+    return this.json<{ remote_edits: boolean }>("/device-settings/remote-edits", allowed === undefined ? {} : {
+      method: "PUT",
+      body: JSON.stringify({ remote_edits: allowed }),
+    });
+  }
+
+  private remoteAgentSettingsCall<T>(sessionId: string, operation: string, data: object = {}) {
+    return this.json<T>(`/sessions/${encodeURIComponent(sessionId)}/agent-settings/${operation}`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  remoteDeviceSettings(sessionId: string): EngineApi {
+    const engine = this;
+    const prefix = `/sessions/${encodeURIComponent(sessionId)}/agent-settings`;
+    const panelsPrefix = `/sessions/${encodeURIComponent(sessionId)}/panels/`;
+    return new class extends EngineApi {
+      override request(path: string, init: RequestInit = {}) {
+        const method = (init.method ?? "GET").toUpperCase();
+        const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+        if (path.startsWith(panelsPrefix)) {
+          const [panel, , action] = path.slice(panelsPrefix.length).split("?", 1)[0].split("/");
+          const operation = method === "GET" ? "read_panel" : "save_panel";
+          return engine.request(`${prefix}/${operation}`, {
+            method: "POST", body: JSON.stringify({ panel, action, body }), signal: init.signal,
+          });
+        }
+        return engine.request(`${prefix}/resource`, {
+          method: "POST",
+          body: JSON.stringify({ method, resource: path, body }),
+          signal: init.signal,
+        });
+      }
+    }();
+  }
+
+  remoteAgentSettings(sessionId: string): AgentSettingsApi {
+    const call = <K extends keyof AgentSettingsApi>(_method: K, operation: string, data?: object) =>
+      this.remoteAgentSettingsCall<Awaited<ReturnType<AgentSettingsApi[K]>>>(sessionId, operation, data);
+    return {
+      getAgentDefinition: () => call("getAgentDefinition", "definition"),
+      updateAgentPrompt: (_name, body) => call("updateAgentPrompt", "save_prompt", { body }),
+      updateAgentDefinition: (_name, body) => call("updateAgentDefinition", "save_definition", { body }),
+      listSkills: () => call("listSkills", "skills"),
+      listTools: () => call("listTools", "tools"),
+      listProfiles: () => call("listProfiles", "profiles"),
+      listAgentTypes: () => call("listAgentTypes", "types"),
+      createAgentType: (body) => call("createAgentType", "create_type", { body }),
+      getAgentType: (slug) => call("getAgentType", "type", { slug }),
+      listAgentTypeVersions: (slug) => call("listAgentTypeVersions", "type_versions", { slug }),
+      updateAgentType: (slug, body) => call("updateAgentType", "save_type", { slug, body }),
+      restoreAgentTypeVersion: (slug, version, body) =>
+        call("restoreAgentTypeVersion", "restore_type", { slug, version, body }),
+    };
   }
 
   listSessions(signal?: AbortSignal) {

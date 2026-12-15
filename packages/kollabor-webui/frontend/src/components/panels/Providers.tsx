@@ -76,7 +76,7 @@ function harnessCommand(profile: Profile): string {
 // Sign-in state proved by a harness check or the local OAuth login (#2342).
 const SIGN_IN_LABEL: Record<string, string> = { signed_in: "Signed In", not_signed_in: "Not Signed In" };
 
-export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRequest }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void; addProviderRequest?: number }) {
+export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRequest, remote = false, readOnly = false }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void; addProviderRequest?: number; remote?: boolean; readOnly?: boolean }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [choices, setChoices] = useState<ModelChoice[]>([]);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
@@ -321,7 +321,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
           <section className="bg-muted/50 flex max-w-2xl flex-col items-start gap-3 rounded-xl p-6">
             <h2 className="text-sm font-semibold">No Providers Yet</h2>
             <p className="text-muted-foreground text-sm">Add an agent app you already use, or connect Kollab straight to a model API.</p>
-            <Button type="button" className="pointer-coarse:min-h-11" onClick={openAddProvider}>Add Provider</Button>
+            <Button type="button" className="pointer-coarse:min-h-11" disabled={remote || readOnly} onClick={openAddProvider}>Add Provider</Button>
           </section>
         </div>
         <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={reloadAndNotify} />
@@ -338,7 +338,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
         <div className={`min-w-0 flex-col gap-3 ${mobileDetailOpen ? "hidden md:flex" : "flex"}`}>
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">Providers</h2>
-            <Button type="button" size="sm" variant="secondary" aria-label="Add Provider" onClick={openAddProvider}>＋ Add Provider</Button>
+            <Button type="button" size="sm" variant="secondary" aria-label="Add Provider" disabled={remote || readOnly} onClick={openAddProvider}>＋ Add Provider</Button>
           </div>
           {harnesses.length ? <div className="flex flex-col gap-1.5"><h3 className="text-muted-foreground text-xs font-semibold">Harnesses</h3>{providerRows(harnesses)}</div> : null}
           {direct.length ? <div className="flex flex-col gap-1.5"><h3 className="text-muted-foreground text-xs font-semibold">Direct Connections</h3>{providerRows(direct)}</div> : null}
@@ -353,10 +353,10 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
                 <p className="text-muted-foreground text-xs">{isHarness(selected) ? `Harness · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Agent app started over ACP. It brings its own tools and sign-in."].filter(Boolean).join(" · ")}` : isCustom(selected) ? `Custom Endpoint · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Any server that speaks the OpenAI or Anthropic API."].filter(Boolean).join(" · ")}` : `Direct Connection · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Kollab runs the model on its own engine."].filter(Boolean).join(" · ")}`}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2 md:self-end">
-                <Button type="button" size="sm" variant="secondary" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => { setEditingProvider(selected); setProviderInitialStep("name"); setProviderDialogOpen(true); }}>Edit</Button>
+                <Button type="button" size="sm" variant="secondary" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={remote || readOnly} onClick={() => { setEditingProvider(selected); setProviderInitialStep("name"); setProviderDialogOpen(true); }}>Edit</Button>
                 <div className="hidden items-center gap-2 md:flex">
-                  <Button type="button" size="sm" variant="secondary" onClick={() => void checkConnection()}>Check Connection</Button>
-                  <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setConfirmation({ kind: "provider", name: selected.name })}>Remove</Button>
+                  <Button type="button" size="sm" variant="secondary" disabled={remote} onClick={() => void checkConnection()}>Check Connection</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={saving || readOnly} onClick={() => setConfirmation({ kind: "provider", name: selected.name })}>Remove</Button>
                 </div>
               </div>
             </div>
@@ -372,7 +372,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
                   {selected.env_keys?.length ? <div className="bg-input/30 flex min-w-0 max-w-full flex-wrap gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm">
                     {selected.env_keys.map((key) => <span key={key} className="flex min-w-0 max-w-full flex-wrap font-mono"><span className="min-w-0 max-w-full break-all">{key}</span><span className="text-muted-foreground px-2">=</span><span className="text-muted-foreground">{bullets}</span></span>)}
                   </div> : <p className="text-muted-foreground bg-input/30 rounded-lg px-3 py-2 text-sm">None</p>}
-                  <Button type="button" size="sm" variant="secondary" className="mt-2 pointer-coarse:min-h-11" onClick={() => { setEditingProvider(selected); setProviderInitialStep("connect"); setProviderDialogOpen(true); }}>Add Variable</Button>
+                  <Button type="button" size="sm" variant="secondary" className="mt-2 pointer-coarse:min-h-11" disabled={remote || readOnly} onClick={() => { setEditingProvider(selected); setProviderInitialStep("connect"); setProviderDialogOpen(true); }}>Add Variable</Button>
                 </div>
                 <div><h3 className="text-xs font-semibold">Models</h3><p className="text-muted-foreground mt-1 text-sm">The harness lists its own models: {countModels(selected, choices)} found when Kollab last asked it.</p></div>
               </>
@@ -393,15 +393,15 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             {!isHarness(selected) ? (() => {
               const models = providerModels(selected, choices);
               return <div className="space-y-2" aria-label="Models">
-                <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => void checkConnection()}>Refresh Catalog</Button></div>
-                <ModelVisibilityList models={models} hidden={selected.hidden_models ?? []} defaultModel={selected.model ?? ""} search={modelSearch} onSearch={setModelSearch} onHiddenChange={(hidden) => saveHiddenModels(selected.name, hidden)} className="bg-input/30" rowClassName="min-h-11" />
+                <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={remote} onClick={() => void checkConnection()}>Refresh Catalog</Button></div>
+                <ModelVisibilityList readOnly={readOnly} models={models} hidden={selected.hidden_models ?? []} defaultModel={selected.model ?? ""} search={modelSearch} onSearch={setModelSearch} onHiddenChange={(hidden) => saveHiddenModels(selected.name, hidden)} className="bg-input/30" rowClassName="min-h-11" />
                 {models.length ? null : <p className="text-muted-foreground text-sm">No known models yet.</p>}
               </div>;
             })() : null}
             </div>
             <div className="flex shrink-0 flex-col gap-1 border-t bg-background/95 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
-              <Button type="button" aria-label="Phone Check Connection" className="min-h-11 w-full" variant="secondary" onClick={() => void checkConnection()}>Check Connection</Button>
-              <Button type="button" aria-label="Remove Provider" className="min-h-11 self-center" variant="ghost" disabled={saving} onClick={() => setConfirmation({ kind: "provider", name: selected.name })}>Remove Provider</Button>
+              <Button type="button" aria-label="Phone Check Connection" className="min-h-11 w-full" variant="secondary" disabled={remote} onClick={() => void checkConnection()}>Check Connection</Button>
+              <Button type="button" aria-label="Remove Provider" className="min-h-11 self-center" variant="ghost" disabled={saving || readOnly} onClick={() => setConfirmation({ kind: "provider", name: selected.name })}>Remove Provider</Button>
             </div>
           </section>
         ) : null}
@@ -410,7 +410,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
       <section className={`flex min-w-0 flex-col gap-3 ${mobileDetailOpen ? "max-md:hidden" : ""}`} aria-label="Profiles">
         <div className="flex items-start justify-between gap-3">
           <div><h2 className="text-sm font-semibold"><HoverHelp className="[&>button]:pointer-coarse:min-h-11 [&>button]:pointer-coarse:min-w-11 [&>button]:inline-flex [&>button]:items-center [&>button]:justify-center" text="Default is for standard chats. Voice powers spoken conversations. Utility is intended for short background tasks."><span>Profiles</span></HoverHelp></h2><p className="text-muted-foreground mt-1 text-xs">Tap or click a job cell to set Use, then Fallback, then off.</p></div>
-          <Button type="button" size="sm" variant="secondary" aria-label="New Profile" onClick={openNew}>＋ New Profile</Button>
+          <Button type="button" size="sm" variant="secondary" aria-label="New Profile" disabled={readOnly} onClick={openNew}>＋ New Profile</Button>
         </div>
         {loadouts.length ? (
           <div className="lg:hidden">
@@ -425,7 +425,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
                 const label = state === "off" ? "—" : state;
                 return <div key={loadout.name} className="bg-muted/50 flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">
                   <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{loadout.model}{loadout.effort ? ` · ${loadout.effort}` : ""}</p></div>
-                  <button type="button" aria-label={`${loadout.name} ${JOBS.find((job) => job.id === mobileJob)?.label} ${state}`} onClick={() => void stepJob(loadout, mobileJob)} className={`min-h-11 min-w-11 rounded-md px-2 text-sm font-medium ${state === "Use" ? "text-highlight" : ""}`}>{state === "Use" ? <><TickCircleFilled aria-hidden="true" className="mr-1 inline size-4" />{label}</> : label}</button>
+                  <button type="button" aria-label={`${loadout.name} ${JOBS.find((job) => job.id === mobileJob)?.label} ${state}`} disabled={readOnly} onClick={() => void stepJob(loadout, mobileJob)} className={`min-h-11 min-w-11 rounded-md px-2 text-sm font-medium ${state === "Use" ? "text-highlight" : ""}`}>{state === "Use" ? <><TickCircleFilled aria-hidden="true" className="mr-1 inline size-4" />{label}</> : label}</button>
                 </div>;
               })}
             </div>
@@ -444,9 +444,9 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
                     {JOBS.map((job) => {
                       const state = jobState(jobs, job.id, loadout.name);
                       const label = state === "off" ? "—" : state;
-                      return <button key={job.id} type="button" aria-label={`${loadout.name} ${job.label} ${state}`} onClick={() => void stepJob(loadout, job.id)} className={`min-h-11 rounded-md px-2 text-center text-sm font-medium hover:bg-background/70 pointer-coarse:min-w-11 ${state === "Use" ? "text-highlight" : ""}`}>{state === "Use" ? <><TickCircleFilled aria-hidden="true" className="mr-1 inline size-4" />{label}</> : label}</button>;
+                      return <button key={job.id} type="button" aria-label={`${loadout.name} ${job.label} ${state}`} disabled={readOnly} onClick={() => void stepJob(loadout, job.id)} className={`min-h-11 rounded-md px-2 text-center text-sm font-medium hover:bg-background/70 pointer-coarse:min-w-11 ${state === "Use" ? "text-highlight" : ""}`}>{state === "Use" ? <><TickCircleFilled aria-hidden="true" className="mr-1 inline size-4" />{label}</> : label}</button>;
                     })}
-                    <Button type="button" variant="ghost" size="sm" onClick={() => openEdit(loadout)}>Edit</Button>
+                    <Button type="button" variant="ghost" size="sm" disabled={readOnly} onClick={() => openEdit(loadout)}>Edit</Button>
                   </div>
                 ))}
               </div>
@@ -465,8 +465,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             <label className="grid gap-1.5 text-sm font-medium">Effort<Select value={draft.effort || "none"} onValueChange={(value) => setDraft({ ...draft, effort: value === "none" ? "" : value })}><SelectTrigger aria-label="Effort" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue /></SelectTrigger><SelectContent><SelectItem className="pointer-coarse:min-h-11" value="none">None</SelectItem>{["minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <SelectItem className="pointer-coarse:min-h-11" key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</SelectItem>)}</SelectContent></Select></label>
             {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
             <div className="flex flex-wrap justify-between gap-2">
-              {editingName ? <Button type="button" variant="destructive" disabled={saving} onClick={() => setConfirmation({ kind: "profile", name: editingName })}>Delete</Button> : <span />}
-              <div className="flex gap-2"><Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => { setDraft(null); setError(""); }}>Cancel</Button><Button type="button" className="pointer-coarse:min-h-11" disabled={saving || !draft.name.trim() || !draft.provider_profile || !draft.model.trim()} onClick={() => void saveDraft()}>Save Profile</Button></div>
+              {editingName ? <Button type="button" variant="destructive" disabled={saving || readOnly} onClick={() => setConfirmation({ kind: "profile", name: editingName })}>Delete</Button> : <span />}
+              <div className="flex gap-2"><Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => { setDraft(null); setError(""); }}>Cancel</Button><Button type="button" className="pointer-coarse:min-h-11" disabled={readOnly || saving || !draft.name.trim() || !draft.provider_profile || !draft.model.trim()} onClick={() => void saveDraft()}>Save Profile</Button></div>
             </div>
         </DialogContent>
       </Dialog> : null}
@@ -474,7 +474,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
       <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open) setConfirmation(null); }}>
         <AlertDialogContent className="w-full max-w-2xl">
           <AlertDialogHeader><AlertDialogTitle>{confirmation ? `Remove ${confirmation.name}?` : "Confirm removal"}</AlertDialogTitle><AlertDialogDescription>{confirmation?.kind === "provider" ? <>{loadouts.filter((loadout) => loadout.provider_profile === confirmation.name).length ? <>These Profiles use this provider: {loadouts.filter((loadout) => loadout.provider_profile === confirmation.name).map((loadout) => loadout.name).join(", ")}. Remove them too? </> : null}This cannot be undone.</> : "This cannot be undone."}</AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel className="pointer-coarse:min-h-11">Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" className="pointer-coarse:min-h-11" onClick={() => { if (confirmation?.kind === "profile") void deleteDraft(); else if (confirmation?.kind === "provider") void removeProvider(); setConfirmation(null); }}>Remove</AlertDialogAction></AlertDialogFooter>
+          <AlertDialogFooter><AlertDialogCancel className="pointer-coarse:min-h-11">Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" className="pointer-coarse:min-h-11" disabled={readOnly} onClick={() => { if (confirmation?.kind === "profile") void deleteDraft(); else if (confirmation?.kind === "provider") void removeProvider(); setConfirmation(null); }}>Remove</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </div>
