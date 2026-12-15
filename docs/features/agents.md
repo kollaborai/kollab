@@ -89,10 +89,10 @@ dispatch and prompts consolidation or closure with a reason. If the comparison
 cannot be completed, intake reports that uncertainty instead of dispatching as
 though the issue were clear.
 
-The PR overlap workflow runs on pull request open, reopen, and push events. It
-posts an idempotent overlap comment on both PRs and prompts Koordinator to review
-the pair. It flags candidates for a person to resolve; it never closes or merges
-a PR automatically.
+The PR overlap workflow runs when pull requests open, reopen, change, or close.
+It maintains one summary on the newer PR and prompts Koordinator to review the
+listed candidates. It flags candidates for a person to resolve and never closes
+or merges a PR automatically.
 
 ## Agent Configuration
 

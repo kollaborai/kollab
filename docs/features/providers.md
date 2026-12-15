@@ -33,6 +33,13 @@ Select **Add Provider** to open the three steps:
    unsupported, so install its standalone CLI binary there. Direct
    Connections include Anthropic API, OpenAI API, ChatGPT, OpenRouter, Gemini
    API, Azure OpenAI, and Custom Endpoint.
+   For another hosted API, type its name in the **More API providers** search
+   under the Direct Connections tiles. It lists Cerebras, DeepInfra, DeepSeek,
+   Fireworks AI, Groq, Hugging Face, Mistral, Moonshot (Kimi), Nebius Token
+   Factory, Perplexity, Together AI, xAI, and Z.ai. Picking one fills in a
+   Custom Endpoint in OpenAI format with that provider's name and base URL;
+   paste its API key on the Connect step. Any API the search doesn't list still
+   works through **Custom Endpoint**.
 2. **Name**: set the name used in the Provider list, model pickers, config, and
    terminal. ChatGPT skips this step and uses the fixed **ChatGPT** label in the
    Web UI because its sign-in and token refresh use a fixed profile identity.

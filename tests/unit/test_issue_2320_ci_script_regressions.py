@@ -95,12 +95,13 @@ def test_no_stale_opt_out_removes_existing_stale_label():
     assert action == "unflag"
 
 
-def test_shared_file_is_reported_even_when_hunks_do_not_overlap():
+def test_shared_file_is_not_reported_when_hunks_do_not_overlap():
     current = {
         "number": 1,
         "state": "open",
         "head": {"ref": "branch-one"},
         "base": {"ref": "main"},
+        "_merge_base": "shared-base",
         "files": [{"filename": "src/shared.py", "patch": "@@ -10,2 +10,2 @@\n-old\n+new"}],
     }
     candidate = {
@@ -108,9 +109,10 @@ def test_shared_file_is_reported_even_when_hunks_do_not_overlap():
         "state": "open",
         "head": {"ref": "branch-two"},
         "base": {"ref": "main"},
+        "_merge_base": "shared-base",
         "files": [{"filename": "src/shared.py", "patch": "@@ -200,2 +200,2 @@\n-old\n+new"}],
     }
 
     matches = overlap_detector.find_overlaps(current, [candidate])
 
-    assert [match.number for match in matches] == [2]
+    assert matches == []
