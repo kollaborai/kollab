@@ -74,7 +74,7 @@ export function makeFixtures(options = {}) {
   };
   const poolEntries = options.poolEntries ?? [localCoder];
   const initialSessions = options.sessions ?? [];
-  const offlineAgents = [
+  let offlineAgents = [
     ...(options.offline ?? []),
     ...(options.additionalOfflineAgents ?? []),
   ];
@@ -158,6 +158,7 @@ export function makeFixtures(options = {}) {
 
     if (endpoint === "/sessions" && method === "POST") {
       createPayload = request.postDataJSON();
+      const restoredPick = createPayload.restore_pick && options.restoredPick;
       createdSession = {
         session_id: "learn-regression-session",
         name: "Learn regression session",
@@ -166,7 +167,21 @@ export function makeFixtures(options = {}) {
         profile: createPayload.profile ?? "default",
         workspace: createPayload.workspace ?? "/learn-demo",
         external: false,
+        ...(restoredPick
+          ? {
+              profile: restoredPick.profile,
+              provider: restoredPick.provider,
+              model: restoredPick.model,
+              effort: restoredPick.effort,
+              pick_restore: { ...restoredPick },
+            }
+          : {}),
       };
+      if (createPayload.restore_pick) {
+        offlineAgents = offlineAgents.filter(
+          (agent) => agent.identity !== createPayload.identity || agent.workspace !== createPayload.workspace,
+        );
+      }
       resolveCreate(createPayload);
       return json(route, createdSession);
     }
