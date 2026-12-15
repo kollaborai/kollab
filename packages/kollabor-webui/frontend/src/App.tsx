@@ -1597,6 +1597,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const settingsAreas = settingsSession
     ? agentSettingsAreas(settingsSession, settingsAgent)
     : { appearance: false, hub: false };
+  const openGemStudio = () => {
+    setSettingsOpen(false);
+    setStudioOpen(true);
+  };
   const settingsHub = settingsSession?.identity && settingsAreas.hub ? {
     on: settingsAgent ? !settingsAgent.solo : null,
     set: async (enabled: boolean) => {
@@ -1612,6 +1616,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       where: settingsSession.device || settingsSession.workspace,
       folder: settingsSession.device ? undefined : settingsSession.workspace,
     },
+    // The footer has no Gem Studio icon: its all-gems list and season picker open from here.
+    onOpenStudio: openGemStudio,
   } : undefined;
 
   // An agent on another computer: its daemon resolves a profile pick, so its Session settings list its profiles (#2304).
@@ -1747,9 +1753,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
           onLearn={() => navigateToLearn()}
           onWhatsNew={navigateToWhatsNew}
-          onStudio={() => {
-            setStudioOpen(true);
-          }}
           onManageProfiles={() => openSettings({ tab: "providers" })}
           onSelectSession={(sessionId) => {
             returnToChat();
@@ -1839,6 +1842,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             agentTab={agentSettingsTab}
             onAgentTabChange={setAgentSettingsTab}
             appearance={settingsAppearance}
+            onOpenStudio={settingsMode === "agent" && settingsSession?.identity && !settingsAreas.appearance ? openGemStudio : undefined}
             hub={settingsHub}
           />
         ) : null}
@@ -2052,6 +2056,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   >
                     {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <AddFilled className="size-4" />}
                     {busy ? "Starting…" : "Start Session"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setStudioOpen(true)}
+                  >
+                    Open Gem Studio
                   </Button>
                   <Button
                     type="button"
