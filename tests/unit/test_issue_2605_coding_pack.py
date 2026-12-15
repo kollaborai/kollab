@@ -19,9 +19,7 @@ SECTIONS = BUNDLES / "_base" / "sections"
 PACK = BUNDLES / "_base" / "packs" / "engineering.md"
 BASELINE = Path(__file__).with_suffix(".json")
 # The roles that existed at the issue base. Roles added later choose their own packs.
-ROLES = (
-    sorted(json.loads(BASELINE.read_text(encoding="utf-8"))) if BASELINE.is_file() else AGENTS
-)
+ROLES = sorted(json.loads(BASELINE.read_text(encoding="utf-8"))) if BASELINE.is_file() else AGENTS
 CODING_SECTIONS = [
     "protocols/code-review.md",
     "meta/thoroughness-mandate.md",
@@ -75,9 +73,7 @@ def _section_hashes(role):
             if path in (BASE, PACK):
                 # The wrapper's include tags move; its own prompt text must not.
                 content = "".join(
-                    line
-                    for line in content.splitlines(keepends=True)
-                    if not INCLUDE_RE.fullmatch(line.strip())
+                    line for line in content.splitlines(keepends=True) if not INCLUDE_RE.fullmatch(line.strip())
                 )
         hashes.append(hashlib.sha256(content.encode("utf-8")).hexdigest())
     return sorted(hashes)
@@ -137,9 +133,7 @@ def test_coding_sections_keep_their_original_positions(role):
 def test_coding_sections_render_once(role):
     role_dir = BUNDLES / role
     prompt = (role_dir / "system_prompt.md").read_text(encoding="utf-8")
-    rendered = PromptRenderer(
-        base_path=role_dir, prompt_bundle=role, skip_volatile=True
-    ).render(prompt)
+    rendered = PromptRenderer(base_path=role_dir, prompt_bundle=role, skip_volatile=True).render(prompt)
     for path in CODING_SECTIONS:
         content = (SECTIONS / path).read_text(encoding="utf-8")
         assert rendered.count(content) == 1, path

@@ -1,4 +1,4 @@
-"""Check complete rendered bytes against the pre-extraction issue base (#2605)."""
+"""Check complete rendered bytes against main at 37a2ee07dd (#2605)."""
 
 import hashlib
 import json
