@@ -161,3 +161,16 @@ def test_insertions_and_replacements_use_base_coordinates():
         "@@ -11,1 +11,1 @@\n-old\n+new",
     )
     assert not detector._line_overlap(None, "@@ -10,1 +10,1 @@\n-old\n+new")
+
+
+def test_api_failure_explains_next_step(monkeypatch, capsys):
+    def fail(*_args):
+        raise RuntimeError("GitHub unavailable")
+
+    monkeypatch.setenv("GH_REPO", "owner/repo")
+    monkeypatch.setenv("PR_NUMBER", "2")
+    monkeypatch.setattr(detector, "check_pull_request", fail)
+    assert detector.main() == 1
+    message = capsys.readouterr().err
+    assert "GitHub unavailable" in message
+    assert "rerun" in message.lower()
