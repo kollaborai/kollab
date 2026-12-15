@@ -161,6 +161,17 @@ async def test_llm_new_from_the_active_model_saves_without_a_base_name(llm_ctx):
         await LLM.act(llm_ctx, "save", forged)
 
 
+@pytest.mark.asyncio
+async def test_llm_new_without_model_does_not_suggest_loadout(llm_ctx, monkeypatch):
+    monkeypatch.setattr(
+        llm_panel,
+        "build_active_profile_base",
+        lambda _profile_manager: Loadout("", "anthropic", ""),
+    )
+    form = (await LLM.act(llm_ctx, "new", {}))["open"]
+    assert form["sections"][0]["fields"][0]["value"] == "profile"
+
+
 # -- /model -------------------------------------------------------------------
 
 
