@@ -442,7 +442,10 @@ function StudioBody({
             ) : null}
           </section>
 
-          <aside className="bg-muted/20 flex min-w-0 shrink-0 flex-col lg:min-h-0">
+          <aside className={cn(
+            "bg-muted/20 flex min-w-0 shrink-0 flex-col lg:min-h-0",
+            embedded && "overflow-hidden rounded-lg",
+          )}>
             {(
               <Tabs
                 value={shownTab}

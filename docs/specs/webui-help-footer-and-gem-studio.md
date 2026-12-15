@@ -44,8 +44,10 @@ Priority score = 3 x 2 x 2 / (1 + 0) = 12.
 - To open the full Gem Studio, open Settings, choose Agent Settings, select
   Appearance, and choose Open Gem Studio. This opens the all-gems view with its
   season picker; the embedded Appearance editor remains focused on the selected
-  agent. When no session is active, Open Gem Studio is available beside Start
-  Session on the home screen. If a selected local session's agent is stopped,
+  agent. The embedded Appearance options panel has rounded outer corners and
+  retains its scrollable options. The sessionless home screen offers Start
+  Session and Guided Setup.
+  If a selected local session's agent is stopped,
   Agent Settings > Session also offers Open Gem Studio because Appearance is
   unavailable for that session.
 - The Help menu has no loading, empty, or error state because it uses static
@@ -116,8 +118,8 @@ state.
   active page and the next page interaction is not blocked by the menu layer.
 - If a user selects Open Gem Studio from Agent Settings > Appearance, then the
   full all-gems studio and season picker open.
-- If no session is active, then the home screen offers Open Gem Studio and it
-  opens the full all-gems studio.
+- If no session is active, the home screen has no Open Gem Studio button.
+  Gem Studio remains available through Agent Settings.
 - If a user edits one agent in Appearance, then the embedded editor remains
   scoped to that agent.
 - If appearance data cannot be loaded or saved, then the existing Gem Studio
@@ -171,7 +173,8 @@ state.
   browser suites.
 - Check opening the full studio from Appearance in
   `issue-2301-gem-studio-from-appearance.test.tsx` and
-  `gem-studio-shots.mjs`.
+  `gem-studio-shots.mjs`. Check the Appearance gallery corners and overflow
+  in `gem-studio-preview-2326.browser.mjs`.
 - Regenerate and review `tests/webui-workflow-inventory.json` after changing
   footer controls.
 - Review screenshots at 390, 820, and 1280 px for footer wrapping and menu

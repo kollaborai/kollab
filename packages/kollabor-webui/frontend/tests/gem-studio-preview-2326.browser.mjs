@@ -3,6 +3,8 @@
 // so no prop is drawn over it. The whole app runs against a mocked engine.
 //   node tests/gem-studio-preview-2326.browser.mjs
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
 import { launchAcceptanceBrowser, makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
 
 const SESSION = {
@@ -24,10 +26,13 @@ const LIVE_AGENT = {
 };
 const SIZES = [
   { width: 1440, height: 900, touch: false },
+  { width: 820, height: 1180, touch: false },
   { width: 390, height: 844, touch: true },
 ];
 
-const { server, baseUrl } = await openVite();
+const { server, baseUrl } = process.env.KOLLAB_VISUAL_BASE_URL
+  ? { server: { close: async () => {} }, baseUrl: process.env.KOLLAB_VISUAL_BASE_URL }
+  : await openVite();
 const browser = await launchAcceptanceBrowser();
 const failures = [];
 try {
@@ -57,6 +62,27 @@ try {
     await appearance.waitFor({ state: "visible", timeout: 12000 });
     await appearance.focus();
     await page.keyboard.press("Enter");
+    const eyes = page.getByRole("tab", { name: "Eyes", exact: true });
+    await eyes.click();
+    const gallery = page.getByRole("tablist", { name: "Look" }).locator("xpath=ancestor::aside");
+    await gallery.waitFor({ state: "visible" });
+    const layout = await gallery.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius],
+        overflow: style.overflow,
+        pageWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth,
+      };
+    });
+    assert.ok(layout.corners.every((radius) => parseFloat(radius) > 0), JSON.stringify(layout));
+    assert.equal(layout.overflow, "hidden");
+    assert.ok(layout.pageWidth <= layout.viewportWidth, JSON.stringify(layout));
+    if (process.env.KOLLAB_VISUAL_ARTIFACT_DIR) {
+      const dir = process.env.KOLLAB_VISUAL_ARTIFACT_DIR;
+      await mkdir(dir, { recursive: true });
+      await page.screenshot({ path: path.join(dir, `appearance-eyes-${size.width}.png`) });
+    }
     const openStudio = page.getByRole("button", { name: "Open Gem Studio", exact: true });
     await openStudio.waitFor({ state: "visible", timeout: 12000 });
     await openStudio.focus();

@@ -2060,13 +2060,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setStudioOpen(true)}
-                  >
-                    Open Gem Studio
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
                     data-testid="guided-setup-open"
                     onClick={openWelcomeGuide}
                     disabled={busy}
