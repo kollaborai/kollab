@@ -324,7 +324,7 @@ function partsCanSpellTerm(parts, term) {
   return false;
 }
 
-function visibleSinkExpressionHit(expression, bindings) {
+function visibleSinkExpressionHit(expression, bindings, includeContext = false) {
   const resolved = staticExpressionValue(expression, bindings);
   if (resolved !== null) {
     const text = String(resolved);
@@ -356,7 +356,9 @@ function visibleSinkExpressionHit(expression, bindings) {
           if (suffix && !after.toLowerCase().startsWith(suffix)) continue;
           const following = after.slice(suffix.length);
           if (/[a-z\d_$]/i.test(following[0] ?? "")) continue;
-          return `${prefix}\${...}${suffix}`;
+          return includeContext
+            ? `${before.slice(0, before.length - prefix.length)}${term}${after.slice(suffix.length)}`
+            : `${prefix}\${...}${suffix}`;
         }
       }
       return false;
@@ -575,8 +577,29 @@ function visibleSinkCallHits(source, bindings) {
     errorRecovery: true,
   });
   const hits = [];
+  const assignedText = new Map();
   const visit = (node) => {
     if (!node || typeof node !== "object") return;
+    if (
+      node.type === "AssignmentExpression"
+      && ["=", "+="].includes(node.operator)
+      && node.left?.type === "MemberExpression"
+    ) {
+      const { left } = node;
+      const property = left.computed ? left.property?.value : left.property?.name;
+      if (["textContent", "innerText", "title", "innerHTML", "outerHTML"].includes(property)) {
+        const target = `${source.slice(left.object.start, left.object.end)}.${property}`;
+        const right = source.slice(node.right.start, node.right.end);
+        const expression = node.operator === "+=" && assignedText.has(target)
+          ? `(${assignedText.get(target)}) + (${right})`
+          : right;
+        const hit = ["innerHTML", "outerHTML"].includes(property)
+          ? visibleHtmlSinkExpressionHit(expression, bindings)
+          : visibleSinkExpressionHit(expression, bindings, node.operator === "+=");
+        if (hit) hits.push(hit);
+        assignedText.set(target, expression);
+      }
+    }
     if (
       (node.type === "CallExpression" || node.type === "OptionalCallExpression")
       && node.callee?.type === "MemberExpression"
