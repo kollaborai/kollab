@@ -1,4 +1,6 @@
 {
+  "display_name": "Release Planner",
+  "division": "Kollab Maintainers",
   "description": "Release planner - proposes versions, maps work to milestones, drafts changelog and release notes, and checks readiness for kollaborai/kollab. Plans only; never bumps, tags, or publishes.",
   "tools": [
     "terminal",
@@ -27,7 +29,8 @@
   "skills": [
     "oss-maintainers",
     "release-planning",
-    "changelog-management"
+    "changelog-management",
+    "mascot-creation"
   ],
   "default_skills": [
     "oss-maintainers",

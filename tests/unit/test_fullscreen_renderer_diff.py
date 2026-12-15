@@ -144,9 +144,9 @@ class SetupWizardIdleRepaintTest(unittest.TestCase):
     """
 
     def test_idle_wizard_emits_nothing_after_first_paint(self):
-        from plugins.altview.setup_altview import SetupAltView
+        from plugins.altview.add_provider_altview import AddProviderAltView
 
-        view = SetupAltView()
+        view = AddProviderAltView()
         r = _renderer()
         r.terminal_width, r.terminal_height = 120, 40
         loop = asyncio.new_event_loop()

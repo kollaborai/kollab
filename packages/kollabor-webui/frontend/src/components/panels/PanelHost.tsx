@@ -40,6 +40,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
+import { inPhoneApp } from "@/utils/page-route";
+import { phoneAppLinkBridge } from "@/phonelink/loader/app-shell";
 import { SESSIONLESS_PANELS } from "@/api";
 import { confirmedPayload } from "./confirm";
 import { serializeDraft, type Draft } from "./FieldRenderer";
@@ -66,11 +68,12 @@ import {
 } from "./panel-model";
 import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
+import { BiometricSettingsPanel } from "./BiometricSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
+import { isPhoneSecuritySettingsVisible } from "@/phonelink/biometric";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
-  APP_SETTINGS_TABS,
   SETTINGS_TABS,
   parseExpiry,
   pickerControlNeedsApply,
@@ -227,7 +230,9 @@ export function PanelHost({
   tab,
   onTabChange,
   intent,
+  settingsJump,
   onChanged,
+  onProfilesChanged,
   onSessionUpdated,
   mode = "app",
   onModeChange,
@@ -246,8 +251,12 @@ export function PanelHost({
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   intent: { action: PanelIntent; nonce: number } | null;
+  /** Bumped when Settings opens on a named screen (#2671). */
+  settingsJump?: number;
   /** An action changed something other views show (profile, model, session). */
   onChanged: () => void;
+  /** The Profile list changed (Providers): the app reloads its Profiles. */
+  onProfilesChanged?: () => void;
   onSessionUpdated: (session: Session) => void;
   mode?: "app" | "agent";
   onModeChange?: (mode: "app" | "agent") => void;
@@ -272,11 +281,34 @@ export function PanelHost({
   const epoch = useRef(0);
   const inflight = useRef<Partial<Record<PanelTab, Promise<void>>>>({});
   const openingKnocks = useRef<Promise<void> | null>(null);
+  const busyRef = useRef(false);
+  const networkAccessRefreshGeneration = useRef(0);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const previousSessionId = useRef(sessionId);
+  const networkAccessVisible = useRef({ open, tab, section: networkSection });
+  networkAccessVisible.current = { open, tab, section: networkSection };
   const consumed = useRef(0);
   const onChangedRef = useRef(onChanged);
   useEffect(() => {
     onChangedRef.current = onChanged;
   });
+
+  // A new issuer session owns a new set of panels, drafts and pending reads.
+  useEffect(() => {
+    if (previousSessionId.current === sessionId) return;
+    previousSessionId.current = sessionId;
+    epoch.current += 1;
+    inflight.current = {};
+    openingKnocks.current = null;
+    networkAccessRefreshGeneration.current += 1;
+    busyRef.current = false;
+    setTabs(freshTabs());
+    setReveal(null);
+    setPoll(null);
+    setBusy(false);
+    setNetworkSection("overview");
+  }, [sessionId]);
 
   const patchTab = useCallback(
     (target: PanelTab, change: (state: TabState) => TabState) =>
@@ -311,7 +343,7 @@ export function PanelHost({
         .getPanel(sessionId, sessionId ? PANEL_NAME[target] : sessionlessPanelName(target, session.workspace ?? ""))
         .then(
           (panel) => {
-            if (mine !== epoch.current) return;
+            if (mine !== epoch.current || sessionIdRef.current !== sessionId) return;
             patchTab(target, () => ({
               status: "ready",
               views: [newView(panel)],
@@ -319,7 +351,7 @@ export function PanelHost({
             }));
           },
           (error) => {
-            if (mine !== epoch.current) return;
+            if (mine !== epoch.current || sessionIdRef.current !== sessionId) return;
             patchTab(target, () => ({
               status: "error",
               views: [],
@@ -345,6 +377,7 @@ export function PanelHost({
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
+      tab !== "security" &&
       tab !== "cron" &&
       tab !== "goals" &&
       tab !== "plugins" &&
@@ -360,12 +393,77 @@ export function PanelHost({
     epoch.current += 1;
     inflight.current = {};
     openingKnocks.current = null;
+    busyRef.current = false;
+    networkAccessRefreshGeneration.current += 1;
     setTabs(freshTabs());
     setReveal(null);
     setPoll(null);
     setBusy(false);
     setNetworkSection("overview");
   }, [open]);
+
+  // Access uses the issuer's connect panel. Refresh sequentially only while
+  // that section is visible, retaining drafts and the one-time code reveal.
+  useEffect(() => {
+    const network = tabs.network;
+    const top = network.views[network.views.length - 1];
+    if (
+      !open || tab !== "network" || networkSection !== "access" ||
+      network.status !== "ready" || top?.panel.panel !== "connect" ||
+      top.panel.kind !== "picker"
+    ) return;
+
+    let cancelled = false;
+    let timer: number | undefined;
+    const refreshAccess = async () => {
+      if (cancelled) return;
+      if (busyRef.current) {
+        timer = window.setTimeout(() => void refreshAccess(), 2000);
+        return;
+      }
+      const requestSession = sessionId;
+      const requestEpoch = epoch.current;
+      const requestGeneration = networkAccessRefreshGeneration.current;
+      try {
+        const panel = await api.getPanel(requestSession, "connect");
+        const visible = networkAccessVisible.current;
+        if (
+          cancelled || requestEpoch !== epoch.current ||
+          requestSession !== sessionIdRef.current ||
+          requestGeneration !== networkAccessRefreshGeneration.current ||
+          !visible.open || visible.tab !== "network" || visible.section !== "access" ||
+          panel.panel !== "connect" || panel.kind !== "picker"
+        ) return;
+        patchTab("network", (state) => {
+          const index = state.views.findIndex((view) => view.panel.panel === "connect" && view.panel.kind === "picker");
+          if (index < 0) return state;
+          const views = state.views.slice();
+          views[index] = { ...views[index], panel };
+          return { ...state, views };
+        });
+      } catch (error) {
+        const visible = networkAccessVisible.current;
+        if (
+          !cancelled && requestEpoch === epoch.current &&
+          requestSession === sessionIdRef.current &&
+          requestGeneration === networkAccessRefreshGeneration.current &&
+          visible.open && visible.tab === "network" && visible.section === "access"
+        ) {
+          patchTop("network", (view) => ({
+            ...view,
+            message: { ok: false, text: errorText(error) },
+          }));
+        }
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => void refreshAccess(), 2000);
+      }
+    };
+    timer = window.setTimeout(() => void refreshAccess(), 2000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [api, open, tab, networkSection, sessionId, tabs.network, patchTab, patchTop]);
 
   // A join code disappears when it expires.
   useEffect(() => {
@@ -448,7 +546,13 @@ export function PanelHost({
       opts: { reset?: boolean; poll?: boolean; submitted?: PanelControlSubmission } = {},
     ) => {
       const mine = epoch.current;
-      if (!opts.poll) setBusy(true);
+      if (!opts.poll) {
+        if (target === "network" && name === "connect") {
+          networkAccessRefreshGeneration.current += 1;
+        }
+        busyRef.current = true;
+        setBusy(true);
+      }
       try {
         const result = await api.panelAction(sessionId, name, action, payload);
         if (mine !== epoch.current) return;
@@ -471,7 +575,10 @@ export function PanelHost({
         }));
         setPoll(null);
       } finally {
-        if (!opts.poll && mine === epoch.current) setBusy(false);
+        if (!opts.poll && mine === epoch.current) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     },
     [api, sessionId, applyResult, patchTop],
@@ -493,7 +600,7 @@ export function PanelHost({
   // `/connect code` and `/connect knocks`: run once the Network tab is ready.
   const networkReady = tabs.network.status === "ready";
   useEffect(() => {
-    if (!open || !intent || consumed.current === intent.nonce) return;
+    if (!open || !intent || intent.action === "add_provider" || consumed.current === intent.nonce) return;
     if (tab !== "network" || !networkReady) return;
     consumed.current = intent.nonce;
     const pushed = intent.action === "halt" ? "connect-halt" : "connect-knocks";
@@ -561,6 +668,7 @@ export function PanelHost({
     tab === "session" ||
     tab === "prompts" ||
     tab === "phonelink" ||
+    tab === "security" ||
     tab === "plugins" ||
     tab === "cron" ||
     tab === "goals"
@@ -576,6 +684,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -612,6 +721,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -651,6 +761,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -879,7 +990,7 @@ export function PanelHost({
         ? "session"
       : agentTab;
   const agentContent = (
-    <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)}
+    <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
       caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}</DialogDescription>}>
@@ -905,7 +1016,7 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">
-          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
+          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} remote={Boolean(session.device)} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>
@@ -917,13 +1028,31 @@ export function PanelHost({
     </SettingsShell>
   );
 
-  const appAreas = APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id))
-    .map((item) => ({ ...item, icon: SETTINGS_ICONS[item.icon] }));
+  const showPhoneSecurity = isPhoneSecuritySettingsVisible(__KOLLAB_STORE_BUILD__, window.location.pathname);
+  const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
+  const appAreas = SETTINGS_TABS.filter((item) =>
+    item.id === "security"
+      ? showPhoneSecurity
+      : item.id !== "session" && (
+        sessionId ||
+        sessionlessTabs(!!session.workspace).includes(item.id) ||
+        (storePhoneApp && item.id === "phonelink")
+      ),
+  ).map((item) => ({
+    ...item,
+    ...(storePhoneApp && item.id === "phonelink"
+      ? { label: "Computers", scope: "Computers paired with this phone" }
+      : {}),
+    icon: SETTINGS_ICONS[item.icon],
+  }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
-  const appContent = selectedAppArea === "agent-types" ? (
+  const selectedAppAreaLabel = appAreas.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea;
+  const appContent = selectedAppArea === "security" ? (
+    <BiometricSettingsPanel />
+  ) : selectedAppArea === "agent-types" ? (
     <AgentTypes api={api} workspace={session.workspace ?? ""} />
   ) : selectedAppArea === "providers" ? (
-    <Suspense fallback={null}><Providers api={api} /></Suspense>
+    <Suspense fallback={null}><Providers api={api} onProfilesChanged={onProfilesChanged} addProviderRequest={intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
@@ -942,10 +1071,10 @@ export function PanelHost({
     </div>
   );
   const body = mode === "agent" ? agentContent : (
-    <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)}
+    <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}>
-      <div role="tabpanel" aria-label={SETTINGS_TABS.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div role="tabpanel" aria-label={selectedAppAreaLabel} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {appContent}
       </div>
     </SettingsShell>

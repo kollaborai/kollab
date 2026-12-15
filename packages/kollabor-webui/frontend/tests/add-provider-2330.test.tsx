@@ -207,11 +207,8 @@ describe("Add Provider dialog (#2330)", () => {
     await renderDialog({ onOpenChange });
     await click("ChatGPT");
     await click("Next");
-    await fill("Name", "ChatGPT Plan");
-    await click("Next");
     await click("Sign In With ChatGPT");
     expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_start", expect.anything());
-    await click("Back");
     await click("Back");
     await click("Cancel");
     expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_cancel", { flow_id: "flow-1" });
@@ -268,7 +265,7 @@ describe("Add Provider dialog (#2330)", () => {
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "qwen3-32b" }));
   });
 
-  it("shows discovered models in a searchable, disabled catalog for custom and direct connections", async () => {
+  it("shows discovered models in a searchable catalog with switches for custom and direct connections", async () => {
     api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
     await renderDialog();
     await click("Custom Endpoint");
@@ -281,8 +278,8 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[aria-label="Search models"]')).toBeTruthy();
     expect(host.querySelectorAll('[data-model-row]')).toHaveLength(2);
     expect(host.querySelectorAll('[role="switch"]')).toHaveLength(2);
-    expect([...host.querySelectorAll<HTMLButtonElement>("button")].filter((item) => /All On|All Off/.test(item.textContent ?? "")).every((item) => item.disabled)).toBe(true);
-    expect(host.textContent).toContain("Choosing which models show: Not built yet.");
+    expect([...host.querySelectorAll<HTMLButtonElement>("button")].filter((item) => /All On|All Off/.test(item.textContent ?? "")).every((item) => !item.disabled)).toBe(true);
+    expect(host.textContent).toContain("Models switched off stay out of the model pickers.");
     await fill("Search models", "qwen");
     expect(host.querySelectorAll('[data-model-row]')).toHaveLength(1);
     expect(host.textContent).toContain("qwen3-32b");
@@ -394,20 +391,17 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[data-slot="dialog-content"]')?.className).toContain("h-[640px]");
   });
 
-  it("shows the approved disabled harness and API-provider placeholders", async () => {
+  // #2345 made the OpenCode and Antigravity CLI tiles real; the provider search came in #2344.
+  it("shows the real harness tiles and the API-provider search", async () => {
     await renderDialog();
-    for (const label of ["OpenCode", "Antigravity CLI", "More API providers: Groq, DeepSeek, Mistral, xAI, Together..."]) {
+    for (const label of ["OpenCode", "Antigravity CLI"]) {
       expect(host.textContent).toContain(label);
     }
-    for (const title of ["OpenCode", "Antigravity CLI"]) {
-      const tile = [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.includes(title));
-      expect(tile?.disabled).toBe(true);
-    }
-    expect(host.textContent).toContain("Not built yet");
-    const more = host.querySelector('[aria-disabled="true"]');
-    expect(more?.className).toContain("w-full");
-    expect(more?.textContent).toContain("More API providers:");
-    expect(more?.textContent).toContain("Not built yet");
+    expect(host.textContent).not.toContain("Not built yet");
+    // #2344 built the API-provider row: it is now a search with the design's placeholder.
+    const more = host.querySelector<HTMLInputElement>('[aria-label="More API providers"]');
+    expect(more?.placeholder).toBe("More API providers: Groq, DeepSeek, Mistral, xAI, Together...");
+    expect(more?.disabled).toBe(false);
   });
 
   it("shows connection discovery guidance only after a successful empty result", async () => {

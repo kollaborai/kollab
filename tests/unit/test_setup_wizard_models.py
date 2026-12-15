@@ -9,7 +9,8 @@ Two drift bugs this catches:
 import json
 from pathlib import Path
 
-from plugins.altview.setup_altview import PROVIDERS, _load_model_suggestions
+from kollabor.panels.setup import PROVIDERS
+from kollabor.panels.setup import load_model_suggestions as _load_model_suggestions
 
 REGISTRY = Path(__file__).resolve().parents[2] / "bundles" / "data" / "models.json"
 
@@ -40,4 +41,4 @@ def test_provider_defaults_are_preselectable():
 def test_openai_setup_defaults_to_luna():
     choice = next(provider for provider in PROVIDERS if provider.key == "openai")
 
-    assert choice.default_model == "gpt-5.6-luna"
+    assert choice.default_model == "gpt-6-luna"
