@@ -224,6 +224,7 @@ class EngineSession:
         # The network name of the computer an agent runs on, when it is not this
         # one (server.open_named_session of an agent@device). Empty here.
         self.device = ""
+        self.remote_settings_binding: tuple[str, str, str] | None = None
 
         self.daemon: Optional[DaemonHandle] = None
         self._borrowed_daemon = False
@@ -660,6 +661,9 @@ class EngineSession:
         session.webui_owned = bool(webui_owned)
         session.display_name = str(found.get("name") or "")
         session.device = str(found.get("device") or "")
+        source, peer, agent_id = (found.get(key) for key in ("settings_source", "settings_peer", "settings_agent"))
+        if session.device and all(isinstance(value, str) and value for value in (source, peer, agent_id)):
+            session.remote_settings_binding = (source, peer, agent_id)
         discovered_workspace = str(found.get("workspace") or "") or None
         # Keep the discovered path for remote agents (it is meaningful on their
         # host even when it is not mounted locally); session_log validation

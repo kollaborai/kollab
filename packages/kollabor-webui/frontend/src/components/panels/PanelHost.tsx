@@ -47,6 +47,8 @@ import { confirmedPayload } from "./confirm";
 import { serializeDraft, type Draft } from "./FieldRenderer";
 import { FormPanel } from "./FormPanel";
 import { NetworkPanel, type NetworkSection } from "./NetworkPanel";
+import { DeviceSettings } from "./DeviceSettings";
+import { RemotePluginSettings } from "./RemotePluginSettings";
 import { PickerList } from "./PickerList";
 import { PromptsPage } from "@/components/prompts/PromptsPage";
 import { PromptsApi } from "@/prompts-api";
@@ -221,7 +223,7 @@ function RevealCard({
  * whatever `describe()` returns and re-renders from each action's response.
  */
 export function PanelHost({
-  api,
+  api: engineApi,
   session,
   displayName,
   profiles,
@@ -238,6 +240,8 @@ export function PanelHost({
   onModeChange,
   agentTab = "session",
   onAgentTabChange,
+  onOpenDeviceAgent,
+  onOpenDeviceApp,
   appearance,
   onOpenStudio,
   hub,
@@ -263,14 +267,47 @@ export function PanelHost({
   onModeChange?: (mode: "app" | "agent") => void;
   agentTab?: AgentSettingsTab;
   onAgentTabChange?: (tab: AgentSettingsTab) => void;
+  onOpenDeviceAgent?: (session: Session) => void;
+  onOpenDeviceApp?: (session: Session | null) => void;
   appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus; onOpenStudio?: () => void };
   onOpenStudio?: () => void;
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const isMobile = useIsMobile();
   const sessionId = session.session_id;
+  const api = useMemo(() => mode === "app" && session.device
+    ? engineApi.remoteDeviceSettings(sessionId) : engineApi, [engineApi, mode, session.device, sessionId]);
+  const settingsApi = useMemo(() => session.device ? engineApi.remoteAgentSettings(sessionId) : engineApi, [engineApi, session.device, sessionId]);
+  const [deviceAccess, setDeviceAccess] = useState<{ sessionId: string; allowed: boolean | null }>();
+  const [deviceProfiles, setDeviceProfiles] = useState<{ sessionId: string; profiles: Profile[] }>();
+  const remoteReadOnly = Boolean(session.device) && (deviceAccess?.sessionId !== sessionId || !deviceAccess.allowed);
+  useEffect(() => {
+    if (!open || !session.device) return;
+    let current = true;
+    void engineApi.remoteAgentSettingsAccess(sessionId).then(({ remote_edits }) => {
+      if (current) setDeviceAccess({ sessionId, allowed: remote_edits });
+    }).catch(() => {
+      if (current) setDeviceAccess({ sessionId, allowed: null });
+    });
+    if ((agentTab === "session" && mode === "agent") || (tab === "goals" && mode === "app")) {
+      void settingsApi.listProfiles().then(({ profiles }) => {
+        if (current) setDeviceProfiles({ sessionId, profiles });
+      }).catch(() => {
+        if (current) setDeviceProfiles({ sessionId, profiles: [] });
+      });
+    }
+    return () => { current = false; };
+  }, [agentTab, engineApi, mode, open, session.device, sessionId, settingsApi, tab]);
+  const targetProfiles = session.device
+    ? (deviceProfiles?.sessionId === sessionId ? deviceProfiles.profiles : [])
+    : profiles;
+  const deviceAccessMessage = session.device && deviceAccess?.sessionId === sessionId
+    ? deviceAccess.allowed === null ? "Couldn't check remote edit access."
+      : deviceAccess.allowed ? null : "Read-only from this device"
+    : null;
+
   // the session-less halt panels (SESSIONLESS_PANELS) ask about this chat's folder
-  if (session.workspace) api.haltFolder = session.workspace;
+  if (session.workspace && !session.device) engineApi.haltFolder = session.workspace;
   // The Prompts tab renders fully client-side against the prompt-section API.
   const promptsApi = useMemo(() => new PromptsApi(api), [api]);
   const [tabs, setTabs] = useState<TabMap>(freshTabs);
@@ -278,7 +315,7 @@ export function PanelHost({
   const [pluginDraftCount, setPluginDraftCount] = useState(0);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [poll, setPoll] = useState<Poll | null>(null);
-  const [networkSection, setNetworkSection] = useState<"overview" | "access">("overview");
+  const [networkSection, setNetworkSection] = useState<Exclude<NetworkSection, "knocks">>("overview");
   // Bumped on close: answers that arrive for an older window are dropped.
   const epoch = useRef(0);
   const inflight = useRef<Partial<Record<PanelTab, Promise<void>>>>({});
@@ -908,6 +945,10 @@ export function PanelHost({
                 draft={top.draft}
                 errors={top.errors}
                 busy={busy}
+                showRequests={!session.device}
+                devices={networkSection === "devices" && name !== "connect-knocks"
+                  ? <DeviceSettings api={engineApi} onOpenAgent={onOpenDeviceAgent} onOpenApp={onOpenDeviceApp} />
+                  : <span />}
                 onSectionChange={changeNetworkSection}
                 onDraftChange={(draft) => patchTop(tab, (view) => ({ ...view, draft }))}
                 onRowAction={onRowAction}
@@ -995,14 +1036,16 @@ export function PanelHost({
     <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}</DialogDescription>}>
+      caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}{session.device ? ` on ${session.device}` : ""}</DialogDescription>}>
+      {deviceAccessMessage
+        ? <p role="status" className="text-muted-foreground px-4 pb-2 text-sm sm:px-6">{deviceAccessMessage}</p> : null}
       {shownAgentTab === "tools" && hasToolTarget ? (
         <div role="tabpanel" aria-label="Tools" className="flex min-h-0 flex-1 flex-col">
-          <AgentTools api={api} agent={session.agent!} workspace={session.workspace!} displayName={displayName || session.identity || "Agent"} />
+          <AgentTools readOnly={remoteReadOnly} key={sessionId} api={settingsApi} agent={session.agent!} workspace={session.workspace!} displayName={displayName || session.identity || "Agent"} />
         </div>
       ) : shownAgentTab === "skills" && hasSkillTarget ? (
         <div role="tabpanel" aria-label="Skills" className="flex min-h-0 flex-1 flex-col">
-          <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
+          <AgentSkills readOnly={remoteReadOnly} key={sessionId} api={settingsApi} agent={session.agent!} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "mcp-servers" ? (
         <div role="tabpanel" aria-label="MCP Servers" className="flex min-h-0 flex-1 flex-col">
@@ -1014,11 +1057,11 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "agent-type" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
-          <AgentTypeAssignment api={api} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
+          <AgentTypeAssignment readOnly={remoteReadOnly} key={sessionId} api={settingsApi} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">
-          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} remote={Boolean(session.device)} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
+          <AgentSystemPrompt readOnly={remoteReadOnly} key={sessionId} api={settingsApi} bundleApi={engineApi} agent={session.agent!} workspace={session.workspace!} remote={Boolean(session.device)} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} onOpenStudio={appearance.onOpenStudio} /></Suspense></div>
@@ -1029,7 +1072,7 @@ export function PanelHost({
               <Button type="button" variant="outline" onClick={onOpenStudio}>Open Gem Studio</Button>
             </div>
           ) : null}
-          {sessionId ? <SessionSettings api={api} session={session} displayName={displayName} profiles={profiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}
+          {sessionId ? <SessionSettings readOnly={remoteReadOnly} api={api} session={session} displayName={displayName} profiles={targetProfiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}
         </div>
       )}
     </SettingsShell>
@@ -1039,11 +1082,11 @@ export function PanelHost({
   const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
   const appAreas = SETTINGS_TABS.filter((item) =>
     item.id === "security"
-      ? showPhoneSecurity
+      ? showPhoneSecurity && !session.device
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||
-        (storePhoneApp && item.id === "phonelink")
+        (storePhoneApp && !session.device && item.id === "phonelink")
       ),
   ).map((item) => ({
     ...item,
@@ -1057,19 +1100,22 @@ export function PanelHost({
   const appContent = selectedAppArea === "security" ? (
     <BiometricSettingsPanel />
   ) : selectedAppArea === "agent-types" ? (
-    <AgentTypes api={api} workspace={session.workspace ?? ""} />
+    <AgentTypes readOnly={remoteReadOnly} api={settingsApi} workspace={session.workspace ?? ""} />
   ) : selectedAppArea === "providers" ? (
-    <Suspense fallback={null}><Providers api={api} onProfilesChanged={onProfilesChanged} addProviderRequest={intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
+    <Suspense fallback={null}><Providers api={api} remote={!!session.device} readOnly={remoteReadOnly} onProfilesChanged={onProfilesChanged} addProviderRequest={!session.device && intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
-    sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
+    sessionId ? <PromptsPage api={promptsApi} readOnly={remoteReadOnly} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
     <section role="region" aria-label="Plugins" className="min-h-0 flex-1">
-      <PluginsSettings api={api} onDirtyChange={setPluginDraftCount} />
+      {session.device ? <RemotePluginSettings key={sessionId} api={api} readOnly={remoteReadOnly} onDirtyChange={setPluginDraftCount} />
+        : <PluginsSettings api={api} onDirtyChange={setPluginDraftCount} />}
     </section>
   ) : selectedAppArea === "phonelink" ? (
-    open ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} /> : null
+    session.device
+      ? <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Open PhoneLink on {session.device} to manage phone access.</p>
+      : open ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} /> : null
   ) : selectedAppArea === "goals" ? (
-    open ? <GoalsSettings api={api} sessionId={sessionId} profiles={profiles} /> : null
+    open ? <GoalsSettings api={api} sessionId={sessionId} profiles={targetProfiles} /> : null
   ) : selectedAppArea === "cron" ? (
     open ? <CronJobsPanel api={api} /> : null
   ) : (
@@ -1080,8 +1126,11 @@ export function PanelHost({
   const body = mode === "agent" ? agentContent : (
     <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
-      scope={scope}>
+      scope={scope}
+      caption={session.device ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>
       <div role="tabpanel" aria-label={selectedAppAreaLabel} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {deviceAccessMessage
+          ? <p role="status" className="text-muted-foreground px-4 pb-2 text-sm sm:px-6">{deviceAccessMessage}</p> : null}
         {appContent}
       </div>
     </SettingsShell>

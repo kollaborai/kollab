@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -65,7 +66,9 @@ def failure_text(exc: BaseException) -> str:
     return f"{name}: {exc}" if name in _FIXED_MESSAGE_ERRORS else name
 
 
-def strict_json(raw: str | bytes, *, limit: int = 65536) -> dict:
+def strict_json(
+    raw: str | bytes, *, limit: int = 65536, allow_floats: bool = False
+) -> dict:
     if len(raw) > limit:
         raise RelayError("JSON size limit exceeded")
 
@@ -83,7 +86,9 @@ def strict_json(raw: str | bytes, *, limit: int = 65536) -> dict:
     def validate(value, depth=0):
         if depth > 12:
             raise RelayError("JSON nesting limit exceeded")
-        if isinstance(value, float):
+        if isinstance(value, float) and (
+            not allow_floats or not math.isfinite(value)
+        ):
             raise RelayError("floating-point JSON values are unsupported")
         if type(value) is int and not 0 <= value <= 2**53 - 1:
             raise RelayError("JSON integer outside supported range")
