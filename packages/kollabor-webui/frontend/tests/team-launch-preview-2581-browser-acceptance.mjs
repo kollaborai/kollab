@@ -72,8 +72,12 @@ async function respond(route) {
     const agents = [{ name: "local-coder", display_name: "Local Coder", agent: "coder", available: true, active: false, pool: true }];
     body = { agents, live: [], active: [], available: ["local-coder"] };
   }
+  if (endpoint === "/workspaces/browse") {
+    const folder = url.searchParams.get("path") || "/learn-demo";
+    body = { path: folder, name: folder.split("/").pop(), parent: "/", dirs: [] };
+  }
   if (endpoint === "/workspaces") {
-    body = { home: { path: "/learn-demo", name: "Learn demo", live: false }, recent: [] };
+    body = { home: { path: "/learn-demo", name: "Learn demo", live: false }, recent: [{ path: "/other-demo", name: "Other demo", live: false }] };
   }
   if (endpoint.endsWith("/events")) {
     return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
@@ -126,6 +130,42 @@ async function main() {
       console.error(`Page text: ${await page.locator("body").innerText()}`);
       console.error(`Mocked requests: ${requests.join(", ")}`);
       throw error;
+    }
+    if (process.env.KOLLAB_FOLDER_PROOF === "1") {
+      const picker = page.locator("#agents-folder");
+      await page.getByRole("heading", { name: "Agents", exact: true }).click();
+      const proofOutput = process.env.KOLLAB_PROOF_OUTPUT_DIR || "/tmp/kollab-issue-2597";
+      mkdirSync(proofOutput, { recursive: true });
+      for (const width of [1280, 820, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const theme of ["dark", "light"]) {
+          await page.evaluate((mode) => {
+            document.documentElement.classList.toggle("dark", mode === "dark");
+            document.body.classList.remove("dark");
+            document.documentElement.style.colorScheme = mode;
+          }, theme);
+          const style = await picker.evaluate((node) => {
+            const css = getComputedStyle(node);
+            return { background: css.backgroundColor, shadow: css.getPropertyValue("--tw-shadow").trim(), border: css.borderTopWidth };
+          });
+          assert.equal(style.background, "rgba(0, 0, 0, 0)");
+          assert.match(style.shadow, /^(0 0 #0000|0 0 rgb\(0 0 0 \/ 0\)|0 0 rgba\(0, 0, 0, 0\)|none)$/);
+          assert.equal(style.border, "0px");
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+          await page.screenshot({ path: path.join(proofOutput, `folder-${width}-${theme}.png`) });
+        }
+      }
+      await picker.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await picker.evaluate((node) => node.matches(":focus-visible")), true);
+      assert.notEqual(await picker.evaluate((node) => getComputedStyle(node).boxShadow), "none");
+      await page.keyboard.press("Enter");
+      await page.getByRole("button", { name: /Other demo/ }).click();
+      assert.match(await picker.innerText(), /other-demo/);
+      await picker.click();
+      await page.getByRole("button", { name: /Learn demo/ }).click();
+      assert.match(await picker.innerText(), /Learn demo/);
     }
     await page.setViewportSize({ width: 390, height: 844 });
     const teamSection = page.locator('section[aria-label="Preview Team"]');
