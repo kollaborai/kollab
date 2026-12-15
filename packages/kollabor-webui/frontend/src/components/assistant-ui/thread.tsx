@@ -46,7 +46,7 @@ import {
   useMediaViewer,
   useSessionMedia,
 } from "@/components/media/media-view";
-import { agentStatus, bundleName } from "@/components/panels/panel-model";
+import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -81,7 +81,7 @@ import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
 import { composerAction } from "@/queue-state";
-import type { AgentPoolEntry, MediaEntry, NetworkAgent, SlashCommand } from "@/api";
+import type { AgentBundleEntry, AgentPoolEntry, MediaEntry, NetworkAgent, SlashCommand } from "@/api";
 import {
   matchPluginCommand,
   pluginCommandCatalogReady,
@@ -249,7 +249,7 @@ export const ComposerPlaceholderContext = createContext("Send a message...");
 export const ComposerLockContext = createContext("");
 
 /** The chat's project folder and the agents on the network's other computers (agent@device), for @. */
-export const ComposerHubContext = createContext<{ workspace: string; remote: readonly NetworkAgent[] }>({
+export const ComposerHubContext = createContext<{ workspace: string; remote: readonly NetworkAgent[]; bundles?: readonly AgentBundleEntry[] }>({
   workspace: "",
   remote: [],
 });
@@ -380,7 +380,7 @@ const ThreadRoot: FC<{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-bg" as string]:
           "color-mix(in oklab, var(--color-muted) 30%, var(--color-background))",
-        ["--composer-radius" as string]: "1.75rem",
+        ["--composer-radius" as string]: "var(--radius-md)",
         ["--composer-padding" as string]: "8px",
       }}
     >
@@ -573,7 +573,7 @@ const Composer: FC<{
   // A delayed submit can outlive the render that scheduled it.
   const lockRef = useRef(lock);
   lockRef.current = lock;
-  const { workspace, remote: remoteAgents } = useContext(ComposerHubContext);
+  const { workspace, remote: remoteAgents, bundles = [] } = useContext(ComposerHubContext);
   // The mic only exists where the session's live command list has /voice.
   const voiceAvailable = commands.some(
     (command) => command.name === "voice" && command.enabled !== false,
@@ -1415,13 +1415,14 @@ const Composer: FC<{
         description:
           agent.personality ||
           agent.role_aliases?.filter(Boolean).join(" · ") ||
-          (agent.agent_type && bundleName(agent.agent_type)) ||
+          (agent.agent_type && roleNameFromBundles(agent.agent_type, bundles)) ||
           "Online Kollab agent",
         type: "agent" as const,
         searchText: [
           agent.name,
           agent.identity,
           agent.agent_type,
+          agent.agent_type && roleNameFromBundles(agent.agent_type, bundles),
           agent.personality,
           ...(agent.role_aliases ?? []),
         ]
@@ -1471,7 +1472,7 @@ const Composer: FC<{
       ...onlineAgents,
       ...networkAgents,
     ];
-  }, [agents, remoteAgents, workspace]);
+  }, [agents, remoteAgents, workspace, bundles]);
 
   return (
     <ComposerPrimitive.Unstable_TriggerPopoverRoot>
@@ -1841,6 +1842,13 @@ const AssistantMessage: FC = () => {
     return typeof value === "string" ? value : undefined;
   });
   const rowStatus = useAuiState((s) => s.message.metadata.custom.chatRowStatus);
+  const isEmptyReply = useAuiState((s) => {
+    if (s.message.metadata.custom.chatRowKind !== "reply") return false;
+    const parts = s.message.parts;
+    if (parts.length === 0) return true;
+    const part = parts[0];
+    return parts.length === 1 && part?.type === "text" && part.text.trim() === "";
+  });
   const partsPreview = chatStreamPartsPreviewFromCustom(
     useAuiState((s) => s.message.metadata.custom),
   );
@@ -1863,6 +1871,11 @@ const AssistantMessage: FC = () => {
         data-slot="aui_assistant-message-content"
         className="text-foreground px-2 leading-relaxed wrap-break-word pointer-fine:text-sm"
       >
+        {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
+          <p data-slot="aui_empty-reply-notice" role="status" className="text-muted-foreground">
+            The model sent an empty reply.
+          </p>
+        ) : null}
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType({
             reasoning: ["group-chainOfThought", "group-reasoning"],
@@ -2188,7 +2201,7 @@ export const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 whitespace-pre-wrap wrap-break-word empty:hidden pointer-fine:text-sm">
+        <div className="aui-user-message-content peer bg-muted text-foreground rounded-md px-4 py-2 whitespace-pre-wrap wrap-break-word empty:hidden pointer-fine:text-sm">
           <MessagePrimitive.Parts
             components={{ Text: UserText, Image: AuthenticatedMessageImage }}
           />
