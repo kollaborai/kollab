@@ -406,7 +406,8 @@ Examples:
   kollab --agent lint-editor               # Use specific agent
   kollab -a lint-editor                    # Short form for agent
   kollab --llm my-profile                  # Use a configured LLM profile
-  kollab --llm openai --model gpt-6-luna --effort max
+  # After signing in with kollab --login openai:
+  kollab --llm openai-oauth --model gpt-6-luna --effort max
   kollab -a myagent -s coding -s review    # Agent with multiple skills
   kollab --agent myagent --skill coding    # Agent with skill (long form)
   kollab --agent coder --as lapis          # Run coder bundle under hub identity 'lapis'

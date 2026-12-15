@@ -1136,6 +1136,24 @@ class LocalStateService(StateService):
         ]
         return ProfileListSnapshot(active=active_name, profiles=snapshots)
 
+    async def list_model_choices(self, refresh: bool = False) -> dict[str, Any]:
+        """The web UI model picker's rows for this daemon's own profiles (#2296).
+
+        An engine on another computer that opened this agent asks here: a pick
+        resolves against this computer's profiles. Same shape as
+        ``GET /profiles/choices``; ``refresh`` probes the ACP harnesses again."""
+        from kollabor.llm import acp_discovery
+        from kollabor_ai.loadout_manager import LoadoutManager
+
+        manager = LoadoutManager(self._profile_manager)
+        profiles = manager.provider_profiles()
+        try:  # a cold or expired catalog lists only each profile's own model
+            await asyncio.wait_for(manager.refresh_catalogs(), 5.0)
+        except Exception as exc:  # noqa: BLE001 - cached and bundled models still list
+            logger.warning("model picker: catalog refresh failed: %s", type(exc).__name__)
+        acp_discovery.warm_in_background(profiles, force=refresh)
+        return acp_discovery.picker_answer(manager, acp_discovery.known_outcomes(profiles))
+
     # === Internal helpers ===
 
     def _profile_to_snapshot(

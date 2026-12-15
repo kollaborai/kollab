@@ -2085,10 +2085,12 @@ class AgentSocketServer:
         if not self._on_network_attach:
             return {"type": "error", "msg": "this agent cannot open agents from the network"}
         try:
-            path = await (self._on_network_attach(to, quiet=True) if quiet else self._on_network_attach(to))
+            reply = await (self._on_network_attach(to, quiet=True) if quiet else self._on_network_attach(to))
         except Exception as exc:
             return {"type": "error", "msg": str(exc) or type(exc).__name__}
-        return {"type": "network_attach", "socket_path": path}
+        if isinstance(reply, str):
+            reply = {"socket_path": reply}
+        return {**reply, "type": "network_attach"}
 
     async def _network_send_frames(self, to: str, content: str, wait_seconds: int):
         """The frames that answer one `network_send`: the handler's stream, or

@@ -593,6 +593,7 @@ export function SessionContextMeter({
         variant="ghost"
         size="sm"
         aria-label={label}
+        aria-description={reason ?? undefined}
         aria-expanded={expanded}
         aria-controls="session-context-card"
         aria-disabled={!available}
@@ -636,8 +637,18 @@ export function SessionContextMeter({
             </span>
           </>
         ) : (
-          <span className="text-muted-foreground ml-auto truncate">
-            {reason ?? "Loading…"}
+          <span
+            className="text-muted-foreground ml-auto truncate"
+            title={reason ?? undefined}
+          >
+            {reason ? (
+              <>
+                <span>Unavailable</span>
+                <span className="sr-only">{reason}</span>
+              </>
+            ) : (
+              "Loading…"
+            )}
           </span>
         )}
       </Button>

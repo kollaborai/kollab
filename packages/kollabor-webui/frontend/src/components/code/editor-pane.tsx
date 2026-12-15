@@ -4,11 +4,13 @@ import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs"
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { RefreshFilled } from "@aliimam/icons";
 import Markdown from "react-markdown";
+import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import type { editor } from "monaco-editor";
 import { Button } from "@/components/ui/button";
 import { EmptyEditorState } from "./empty-editor-state";
 import { saveWorkspaceFile } from "@/components/code/file-save";
+import { openWorkspaceFile } from "@/components/code/open-file";
 import { isDiffTab, isDirty, setBufferSaveNotice, usePane, useEditorStore } from "@/components/code/editor-store";
 import { getFileAccentColor } from "./file-tree";
 import { StatusBar } from "./status-bar";
@@ -148,6 +150,33 @@ function errorMessageOf(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+function markdownTarget(href: string | undefined, filePath: string, rootPath: string): { path: string; fragment: string } | null {
+  if (!href || href.startsWith("#")) return null;
+  try {
+    const encodedFilePath = filePath.split("/").map(encodeURIComponent).join("/");
+    const target = new URL(href, `file://${encodedFilePath}`);
+    if (target.protocol !== "file:" || target.host) return null;
+    const path = decodeURIComponent(target.pathname);
+    const root = rootPath.replace(/\/+$/, "") || "/";
+    const isInWorkspace = root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`);
+    if (!isInWorkspace || !/\.mdx?$/i.test(path)) return null;
+    return { path, fragment: target.hash.slice(1) };
+  } catch {
+    return null;
+  }
+}
+
+function scrollToMarkdownFragment(preview: HTMLElement | null, fragment: string): void {
+  if (!preview || !fragment) return;
+  try {
+    const id = decodeURIComponent(fragment);
+    const heading = Array.from(preview.querySelectorAll<HTMLElement>("[id]")).find((element) => element.id === id);
+    heading?.scrollIntoView?.({ block: "start" });
+  } catch {
+    // A malformed fragment cannot identify a heading.
+  }
+}
+
 interface EditorPaneProps {
   paneId: string;
   rootPath: string;
@@ -178,9 +207,18 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   const [mdPreview, setMdPreview] = useState(true);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const pendingFragment = useRef<{ path: string; fragment: string } | null>(null);
 
   const isMarkdown = file ? (file.ext === ".md" || file.ext === ".mdx") : false;
   const statusRight = isMarkdown ? "right-[72px]" : "right-4";
+
+  useEffect(() => {
+    const target = pendingFragment.current;
+    if (!target || !file || file.loading || !mdPreview || target.path !== file.path) return;
+    scrollToMarkdownFragment(previewRef.current, target.fragment);
+    pendingFragment.current = null;
+  }, [file, mdPreview]);
 
   // reset to preview mode when switching to a markdown file
   const prevPathRef = useRef<string | null>(null);
@@ -335,8 +373,44 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
       <div className="relative flex-1 overflow-hidden">
         {showMarkdownPreview ? (
           <div className="h-full overflow-y-auto">
-            <div className="mx-auto max-w-3xl px-8 py-8 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere] [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:break-word] [&_a]:text-highlight [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_pre]:my-3 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:bg-muted [&_pre]:p-3 [&_ul]:list-disc [&_ul]:pl-5">
-              <Markdown remarkPlugins={[remarkGfm]}>{file.content}</Markdown>
+            <div ref={previewRef} className="mx-auto max-w-3xl px-8 py-8 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere] [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:break-word] [&_a]:text-highlight [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_pre]:my-3 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:bg-muted [&_pre]:p-3 [&_ul]:list-disc [&_ul]:pl-5">
+              <Markdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeSlug]}
+                components={{
+                  a: ({ href, children, ...props }) => (
+                    <a
+                      href={href}
+                      {...props}
+                      onClick={(event) => {
+                        if (href?.startsWith("#")) {
+                          event.preventDefault();
+                          pendingFragment.current = null;
+                          scrollToMarkdownFragment(previewRef.current, href.slice(1));
+                          return;
+                        }
+                        const target = markdownTarget(href, file.path, rootPath);
+                        if (!target) return;
+                        event.preventDefault();
+                        pendingFragment.current = null;
+                        if (target.path === file.path) {
+                          scrollToMarkdownFragment(previewRef.current, target.fragment);
+                          return;
+                        }
+                        const fragmentTarget = target.fragment ? target : null;
+                        pendingFragment.current = fragmentTarget;
+                        void openWorkspaceFile(rootPath, target.path, { paneId, pin: true }).then((opened) => {
+                          if (!opened && pendingFragment.current === fragmentTarget) pendingFragment.current = null;
+                        });
+                      }}
+                    >
+                      {children}
+                    </a>
+                  ),
+                }}
+              >
+                {file.content}
+              </Markdown>
             </div>
           </div>
         ) : (

@@ -53,7 +53,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           # Matrix legs need separate caches; otherwise they race to save one key.
           cache-suffix: ${{ github.job }}-${{ matrix.shard.gem }}
@@ -177,7 +177,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends bubblewrap zsh
           bwrap --unshare-user --ro-bind / / true
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install workspace
         run: uv sync --all-packages --extra dev
@@ -201,7 +201,7 @@ jobs:
         with:
           python-version: "3.14"
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install workspace
         run: uv sync --all-packages --extra dev
@@ -234,7 +234,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: ${{ github.job }}-${{ matrix.lane }}
 
@@ -322,7 +322,7 @@ jobs:
           cat "$lanes" >> "$GITHUB_OUTPUT"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: ${{ github.job }}
 
@@ -370,7 +370,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: ${{ github.job }}
 
@@ -405,11 +405,11 @@ jobs:
           - lane: core
             suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
           - lane: learn
-            suites: learn,learn-loadouts
+            suites: learn,learn-loadouts,agent-model-restore-2312
           - lane: topics
             suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,chat-follow,trajectory-records,failed-turn-label,failed-turn-error
           - lane: notices
-            suites: learn-notices,learn-retries,mascot-host,gem-crown
+            suites: learn-notices,learn-retries,prompts-overlay,mascot-host,gem-crown
 
     steps:
       - uses: actions/checkout@v7
@@ -499,7 +499,7 @@ jobs:
           bwrap --unshare-user --ro-bind / / true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: ${{ github.job }}
 
@@ -548,7 +548,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: ${{ github.job }}
 
@@ -660,7 +660,7 @@ jobs:
           python scripts/verification/tmux_map.py > /dev/null
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: ${{ github.job }}
 
@@ -742,7 +742,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: ${{ github.job }}  # one cache per job, see ci.yml
 
