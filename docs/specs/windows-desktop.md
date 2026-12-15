@@ -87,6 +87,12 @@ stop. That is native daemon start plus local IPC (blockers 1 to 5), no provider
 and no model turn. It passes on windows-latest (binaries run 41102797314); a failure shows the
 runtime's own error in the job log.
 
+After staging, the job also runs `scripts/desktop_agent_shell_smoke.py
+--no-sandbox` against the packaged runtime to check `echo hi` and `git status`.
+Windows has no agent shell OS sandbox implementation, so this packaging smoke
+checks command execution only; sandbox enforcement remains covered on Linux and
+macOS.
+
 The packaging steps still run after a failed gate, so the Tauri Windows build,
 the NSIS installer and the installed-app smoke (`scripts/check_desktop_package_windows.py`:
 silent install, launch against an isolated fixture web UI, render, close to the

@@ -1,4 +1,6 @@
 {
+  "display_name": "Tech Dude",
+  "division": "Engineering",
   "description": "A tech-savvy agent that explores new technologies, keeps up with the latest trends, and helps with research and experimentation.",
   "tools": ["*"],
   "skills": [

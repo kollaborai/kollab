@@ -4,6 +4,12 @@ import type { Team, TeamLaunchResult, TeamMember } from "../../api.ts";
 
 export type TeamRow = { member: TeamMember; depth: number; lead: boolean };
 
+/** The role label beside the lead marker, without repeating the default Lead role. */
+export function teamRowRoleLabel(row: { member: Pick<TeamMember, "role">; lead: boolean }, fallback: string): string | null {
+  const label = row.member.role || fallback;
+  return row.lead && label === "Lead" ? null : label;
+}
+
 /** A team's seats as an outline: the lead, then each seat under whoever it reports to, in listing order. */
 export function teamRows(team: Pick<Team, "lead" | "members">): TeamRow[] {
   const names = new Set(team.members.map((member) => member.persona.name));

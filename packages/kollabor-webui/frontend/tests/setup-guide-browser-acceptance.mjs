@@ -53,7 +53,7 @@ async function main() {
     const animationPause = await view.page.addStyleTag({
       content: '[data-slot="dialog-content"] { animation-play-state: paused !important; }',
     });
-    await view.page.getByRole("button", { name: "Guided setup", exact: true }).click();
+    await view.page.getByRole("button", { name: "Guided Setup", exact: true }).click();
     const openingOpacity = await view.page.getByRole("dialog").evaluate((element) => getComputedStyle(element).opacity);
     assert.equal(
       openingOpacity,
@@ -104,7 +104,7 @@ async function main() {
         }),
       );
       await fresh.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-      await fresh.page.getByRole("button", { name: "Guided setup", exact: true }).click();
+      await fresh.page.getByRole("button", { name: "Guided Setup", exact: true }).click();
       await fresh.page.getByRole("heading", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "visible" });
       await fresh.page.getByTestId("setup-guide-next").click();
       await fresh.page.getByRole("tabpanel", { name: "Providers", exact: true }).waitFor({ state: "visible" });

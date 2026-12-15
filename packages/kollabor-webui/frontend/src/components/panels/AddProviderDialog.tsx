@@ -14,7 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+import { ModelVisibilityList } from "./ModelVisibilityList";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
 import { AdapterInstall } from "@/components/panels/AdapterInstall";
 
@@ -134,6 +134,7 @@ export function AddProviderDialog({
   const [model, setModel] = useState("");
   const [modelSearch, setModelSearch] = useState("");
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [hiddenModels, setHiddenModels] = useState<string[]>([]);
   const [apiFormat, setApiFormat] = useState<"openai" | "anthropic">("openai");
   const [flowId, setFlowId] = useState("");
   const [oauthContext, setOauthContext] = useState<Record<string, unknown>>({});
@@ -150,6 +151,8 @@ export function AddProviderDialog({
   const commandInputRef = useRef<HTMLInputElement | null>(null);
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const choice = CHOICES.find((item) => item.id === choiceId) ?? CHOICES[3];
+  const defaultModel = model.trim() || discoveredModels[0] || "";
+  const keptHidden = hiddenModels.filter((item) => item !== defaultModel);
   const editing = Boolean(profile);
   const duplicate = useMemo(() => profiles.some((item) =>
     item.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase() && item.name !== profile?.name,
@@ -177,6 +180,7 @@ export function AddProviderDialog({
     setModel(profile?.model ?? "");
     setDiscoveredModels([]);
     setModelSearch("");
+    setHiddenModels(profile?.hidden_models ?? []);
     setApiFormat(profile?.provider === "anthropic" ? "anthropic" : "openai");
     setStep(initialStep);
     setFlowId("");
@@ -242,7 +246,7 @@ export function AddProviderDialog({
   };
   const keyVariable = profile?.api_key_env || keyVariableFor(name || "provider");
   const save = async (): Promise<string | null> => {
-    if (!validateName()) { setStep("name"); return null; }
+    if (choice.kind !== "signin" && !validateName()) { setStep("name"); return null; }
     if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
     if (choice.kind === "key" && (!editing || profile?.api_key_env) && !readKeyFromEnv && !apiKey.trim()) { setError("Enter an API key."); return null; }
     const executable = command.trim();
@@ -259,6 +263,7 @@ export function AddProviderDialog({
         name: name.trim(), provider: choice.provider,
         ...(description.trim() ? { description: description.trim() } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") ? { model: model.trim() || discoveredModels[0] || "" } : {}),
+        ...((choice.kind === "key" || choice.kind === "custom") && keptHidden.length ? { hidden_models: keptHidden } : {}),
         ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
@@ -272,6 +277,7 @@ export function AddProviderDialog({
           ...(choice.kind !== "custom" && choice.provider !== profile.provider ? { provider: choice.provider } : {}),
           ...(description.trim() !== (profile.description ?? "") ? { description: description.trim() } : {}),
           ...(model.trim() && model.trim() !== profile.model ? { model: model.trim() } : {}),
+          ...((choice.kind === "key" || choice.kind === "custom") && keptHidden.join("\n") !== (profile.hidden_models ?? []).join("\n") ? { hidden_models: keptHidden } : {}),
           ...(apiKey ? { api_key: apiKey } : {}),
           ...(choice.kind === "key" && (readKeyFromEnv || profile?.api_key_env) ? { api_key_env: readKeyFromEnv ? keyVariable : "" } : {}),
           ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider } : {}),
@@ -393,10 +399,10 @@ export function AddProviderDialog({
     <DialogContent data-step={step} className="data-[step=connect]:h-[760px] flex h-[640px] max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-[min(760px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px]">
       <DialogHeader className="shrink-0 px-6 pt-6 pb-3 text-left">
         <DialogTitle>{editing ? "Edit Provider" : "Add Provider"}</DialogTitle>
-        <DialogDescription className="sr-only">Choose a provider, name it, and connect.</DialogDescription>
+        <DialogDescription className="sr-only">Choose a provider, name it when available, and connect.</DialogDescription>
         <ol aria-label="Add Provider steps" className="flex gap-6 pt-2 text-xs text-muted-foreground">
-          {(["provider", "name", "connect"] as const).map((item, index) => {
-            const complete = (["provider", "name", "connect"] as const).indexOf(step) > index;
+          {(choice.kind === "signin" ? ["provider", "connect"] as const : ["provider", "name", "connect"] as const).map((item, index) => {
+            const complete = step === "connect" || (step === "name" && item === "provider");
             return <li key={item} data-step-complete={complete || undefined} aria-current={step === item ? "step" : undefined} className={`flex items-center gap-1 ${step === item ? "border-b-2 border-highlight pb-2 font-semibold text-foreground" : "pb-2"}`}>{complete ? <TickCircleFilled aria-hidden="true" className="size-3 text-highlight" /> : `${index + 1} `}{item[0].toUpperCase() + item.slice(1)}</li>;
           })}
         </ol>
@@ -434,17 +440,15 @@ export function AddProviderDialog({
             {(choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 ? <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-model">Model</Label><Input ref={modelInputRef} id="provider-model" aria-label="Model" className="pointer-coarse:min-h-11" value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model name" />{checkedConnection ? <p className="text-muted-foreground text-xs">No models found. Enter a model name to continue.</p> : error ? <p className="text-muted-foreground text-xs">Enter a model name to continue.</p> : null}</div> : null}
           </div>
           {discoveredModels.length ? <div className="space-y-2" aria-label="Discovered Models">
-            <div className="flex items-center gap-3"><Input aria-label="Search models" className="pointer-coarse:min-h-11" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="Search models" /><div className="flex shrink-0 gap-3"><Button type="button" size="sm" variant="ghost" disabled>All On</Button><Button type="button" size="sm" variant="ghost" disabled>All Off</Button></div></div>
-            <div data-model-catalog className="max-h-64 overflow-y-auto rounded-lg bg-background/60 px-3 max-sm:max-h-none max-sm:overflow-visible">{discoveredModels.filter((item) => item.toLocaleLowerCase().includes(modelSearch.trim().toLocaleLowerCase())).map((item) => <div key={item} data-model-row className="flex min-h-8 items-center justify-between gap-3 border-b last:border-b-0"><span className="min-w-0 flex-1 break-words font-mono text-sm">{item}</span><Switch aria-label={`Model visibility unavailable ${item}`} checked disabled onCheckedChange={() => {}} /></div>)}</div>
-            <p className="text-muted-foreground text-xs">Choosing which models show: Not built yet.</p>
+            <ModelVisibilityList models={discoveredModels} hidden={hiddenModels} defaultModel={defaultModel} search={modelSearch} onSearch={setModelSearch} onHiddenChange={setHiddenModels} className="bg-background/60" rowClassName="min-h-8 pointer-coarse:min-h-11" />
           </div> : null}
         </div> : null}
         {error && step !== "connect" ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
       </div>
       <DialogFooter className="shrink-0 flex-col-reverse items-stretch justify-between gap-2 border-t bg-muted/30 px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? "name" : "provider")}>Back</Button>}</div>
+        <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? (choice.kind === "signin" ? "provider" : "name") : "provider")}>Back</Button>}</div>
         <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" && choice.kind !== "signin" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && !readKeyFromEnv && choice.kind !== "harness" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
-          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
+          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep(choice.kind === "signin" ? "connect" : "name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

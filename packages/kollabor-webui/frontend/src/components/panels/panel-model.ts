@@ -7,6 +7,7 @@ export type SettingsTab =
   | "configuration"
   | "network"
   | "phonelink"
+  | "security"
   | "voice"
   | "plugins"
   | "prompts"
@@ -14,7 +15,7 @@ export type SettingsTab =
   | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "agent-types" | "providers" | "phonelink" | "plugins" | "cron" | "goals"
+  "session" | "agent-types" | "providers" | "phonelink" | "security" | "plugins" | "cron" | "goals"
 >;
 export type SettingsIconKey =
   | "agent-types"
@@ -53,6 +54,7 @@ export const SETTINGS_TABS: readonly {
   },
   { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
   { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
+  { id: "security", label: "Security", scope: "Protect the phone app and command approvals", icon: "key" },
   { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: "microphone-2" },
   { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: "component" },
   {
@@ -75,8 +77,8 @@ export const SETTINGS_TABS: readonly {
   },
 ];
 
-/** Session controls are part of Agent Settings; app areas stay backed by real app content. */
-export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session");
+/** Session controls are part of Agent Settings; phone-only tabs are registered separately. */
+export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session" && item.id !== "security");
 
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {
@@ -162,6 +164,19 @@ export function displayTitle(text: string): string {
 /** An agent bundle's name for people ("creative-writer" reads "Creative Writer"); none is the default one. The API keeps the id. */
 export function bundleName(bundle?: string | null): string {
   return titleCase(bundle || "default");
+}
+
+/** A role's own title takes precedence over the label derived from its ID. */
+export function roleDisplayName(bundle?: string | null, displayName?: string | null): string {
+  return displayName || bundleName(bundle);
+}
+
+/** Look up the title in the effective bundles for the relevant folder. */
+export function roleNameFromBundles(
+  bundle: string | null | undefined,
+  bundles: readonly { name: string; display_name?: string | null }[],
+): string {
+  return roleDisplayName(bundle, bundles.find((item) => item.name === (bundle || "default"))?.display_name);
 }
 
 /** An online agent's state for people ("idle" reads "Idle"); one that reports none is Online. Every list of agents reads its status here. */

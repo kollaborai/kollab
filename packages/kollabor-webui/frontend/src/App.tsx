@@ -127,14 +127,16 @@ import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { navigateToLearn } from "@/learn/navigation";
-import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
+import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
+import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
 import {
   decideWhatsNew,
   readWhatsNewSeenRaw,
@@ -299,6 +301,7 @@ function RuntimeShell({
   const [status, setStatus] = useState<string | null>(null);
   const [panelSheetOpen, setPanelSheetOpen] = useState(false);
   const workspace = session.workspace ?? "";
+  const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
   // Code Editor, Git and Terminal work in the chat's folder; a chat without one shows Chat. So does a chat on
   // a plugin tab that is gone (its plugin turned off) or needs a folder this chat lacks.
@@ -450,6 +453,7 @@ function RuntimeShell({
             {shown === "chat" ? (
               <Thread
                 agents={targets.agents}
+                bundles={roleBundles}
                 commands={commands}
                 commandCatalogStatus={commandCatalogStatus}
                 onRetryCommands={() => setCommandCatalogRetry((retry) => retry + 1)}
@@ -468,7 +472,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount />}
+                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -497,7 +501,7 @@ function RuntimeShell({
               <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
                 <Suspense fallback={<ViewLoading />}>
                   <TerminalView
-                    key={`${session.device ?? ""}:${workspace}`}
+                    key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
@@ -575,6 +579,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
@@ -588,6 +593,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const hiddenAgents = useHiddenAgents(api);
   const sidebarOrder = useSidebarOrder(api);
   const [bundles, setBundles] = useState<AgentBundleEntry[]>([]);
+  const [bundlesWorkspace, setBundlesWorkspace] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState("default");
   // New Session's model and effort, picked with the profile; empty is the profile's own.
   const [selectedPick, setSelectedPick] = useState<Pick<ModelChoice, "provider" | "model" | "effort">>({
@@ -778,6 +784,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       const folder = workspacePathRef.current.trim();
       const p = await api.listProfiles(folder);
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+      setProfilesLoaded(true);
       // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
       if (!pickedByHandRef.current) {
         const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
@@ -843,17 +850,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A folder's own .kollab/agents add Types the others lack: ask again when the pick changes.
   useEffect(() => {
     let stale = false;
-    api
-      .listAgentBundles(workspacePath.trim())
-      .then((result) => {
-        if (!stale) setBundles(result.bundles || []);
-      })
-      .catch(() => {
-        if (!stale) setBundles([]);
-      });
-    return () => {
-      stale = true;
-    };
+    const workspace = workspacePath.trim();
+    api.listAgentBundles(workspace).then(
+      (result) => {
+        if (!stale) {
+          setBundles(result.bundles || []);
+          setBundlesWorkspace(workspace);
+        }
+      },
+      () => {
+        if (!stale) {
+          setBundles([]);
+          setBundlesWorkspace(workspace);
+        }
+      },
+    );
+    return () => { stale = true; };
   }, [workspacePath]);
 
   // The session's event stream carries what the chat's own stream does not: supervisor alerts, compaction, agent
@@ -1235,6 +1247,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
@@ -1253,8 +1266,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         // First run: nothing to restore and no dismissal on record.
         setSetupGuideOpen(true);
       }
-      // What's New never competes with a first run's setup guide.
-      if (!firstRun) {
+      // What's New never competes with a first run's setup guide or opens over the store demo.
+      if (!firstRun && !inStoreDemo(window.location.search)) {
         void (async () => {
           const decision = decideWhatsNew({
             result: await loadCanonicalWhatsNew(),
@@ -1321,7 +1334,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string } = {}): Promise<boolean> => {
+  const createSession = async (pick: {
+    identity?: string;
+    agent?: string;
+    workspace?: string;
+    resumeConversationId?: string;
+  } = {}): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1344,7 +1362,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
-        approval_mode: "trust_all",
+        resume_conversation_id: pick.resumeConversationId,
         workspace: folder || undefined,
       });
       if (start.model || start.effort) {
@@ -1381,13 +1399,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** Start an agent that ran here before, as itself: its vault brings back what it knew. */
-  const startOffline = (identity: string, workspace: string) => {
+  const startOffline = (identity: string, workspace: string, conversationId?: string) => {
     const bundle =
       identity === "koordinator" ? identity : agents.find((agent) => agent.name === identity)?.agent_type;
     return createSession({
       identity,
       agent: bundle && bundles.some((item) => item.name === bundle) ? bundle : undefined,
       workspace,
+      resumeConversationId: conversationId,
     });
   };
 
@@ -1595,6 +1614,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     },
   } : undefined;
 
+  // An agent on another computer: its daemon resolves a profile pick, so its Session settings list its profiles (#2304).
+  const remoteSettingsId = settingsOpen && settingsMode === "agent" && settingsSession?.device ? settingsSession.session_id : "";
+  const [remoteProfiles, setRemoteProfiles] = useState<{ session: string; profiles: Profile[] }>({ session: "", profiles: [] });
+  useEffect(() => {
+    if (!remoteSettingsId) return;
+    let live = true;
+    api.listProfiles("", remoteSettingsId).then(
+      (result) => live && setRemoteProfiles({ session: remoteSettingsId, profiles: result.profiles }),
+      () => live && setRemoteProfiles({ session: remoteSettingsId, profiles: [] }),
+    );
+    return () => { live = false; };
+  }, [remoteSettingsId]);
+  const settingsProfiles = settingsMode === "agent" && settingsSession?.device
+    ? remoteProfiles.session === settingsSession.session_id ? remoteProfiles.profiles : []
+    : profiles;
+
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
     // The notice for a failed New Session pick describes what the chat ran then. Once it runs anything else (a
@@ -1655,6 +1690,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   );
 
   return (
+    <PhoneAppSecurityBoundary>
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
       <AvatarImageProvider api={api}>
       <MediaImageProvider api={api}>
@@ -1665,6 +1701,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           whatsNewActive={whatsNewActive}
           sessions={sessions}
           profiles={profiles}
+          profilesLoaded={profilesLoaded}
           api={api}
           agents={agents}
           liveAgents={liveAgents}
@@ -1673,7 +1710,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
-          bundles={bundles}
+          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}
           workspacePath={workspacePath}
@@ -1784,7 +1821,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             // A live session, a halt waiter, or sessionless setup (#1114/#1115).
             session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
-            profiles={profiles}
+            profiles={settingsProfiles}
             onProfilesChanged={() => void loadProfiles()}
             open={settingsOpen}
             onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
@@ -2024,7 +2061,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     disabled={busy}
                   >
                     <Routing2Filled className="size-4" />
-                    Guided setup
+                    Guided Setup
                   </Button>
                 </div>
               </div>
@@ -2037,5 +2074,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       </MediaImageProvider>
       </AvatarImageProvider>
     </GemAppearanceProvider>
+    </PhoneAppSecurityBoundary>
   );
 }
