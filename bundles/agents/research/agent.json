@@ -1,4 +1,6 @@
 {
+  "display_name": "Research",
+  "division": "Core",
   "description": "Deep investigation agent - explores codebases without making changes",
   "tools": [
     "terminal",
@@ -23,7 +25,8 @@
     "codebase-analysis",
     "dependency-audit",
     "performance-profiling",
-    "security-review"
+    "security-review",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }

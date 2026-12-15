@@ -1264,6 +1264,15 @@ class PluginServiceControls:
 
 
 
+def _read_engine_entry(context, filename: str) -> tuple[Path, bytes]:
+    from kollabor_plugins.packages import _within
+
+    path = _within(context.root.resolve(), filename, "engine")
+    if not path.is_file():
+        raise ValueError("Engine entry is not a file")
+    return path, path.read_bytes()
+
+
 class PluginDispatcher:
     """A single ASGI mount that resolves approved routers on each request."""
 
@@ -1296,18 +1305,16 @@ class PluginDispatcher:
             await self._close(loaded)
 
     async def _load(self, context, revision: str, entrypoint: str) -> _LoadedPlugin:
-        from kollabor_plugins.packages import _SYMBOL, _within
+        from kollabor_plugins.packages import _SYMBOL
 
         if not isinstance(entrypoint, str) or entrypoint.count(":") != 1:
             raise ValueError("Invalid engine entry")
         filename, symbol = entrypoint.split(":")
         if not _SYMBOL.fullmatch(symbol):
             raise ValueError("Invalid engine symbol")
-        path = _within(context.root.resolve(), filename, "engine")
-        if not path.is_file():
-            raise ValueError("Engine entry is not a file")
+        path, source = await asyncio.to_thread(_read_engine_entry, context, filename)
         try:
-            vendor = _acquire_vendor(context.root)
+            vendor = await asyncio.to_thread(_acquire_vendor, context.root)
         except ValueError as exc:
             raise ValueError("Vendored module name clash or invalid vendor") from exc
         module_name = f"_kollab_plugin_engine_{uuid.uuid4().hex}"
@@ -1316,7 +1323,7 @@ class PluginDispatcher:
             module.__file__ = str(path)
             module.__package__ = ""
             sys.modules[module_name] = module
-            exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+            exec(compile(source, str(path), "exec"), module.__dict__)
             factory = getattr(module, symbol)
             router = factory(context)
             if not isinstance(router, APIRouter):

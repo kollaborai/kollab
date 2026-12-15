@@ -30,6 +30,7 @@ import {
   markPermissionPromptPreviewVisible,
   registerRecoveredPermissionPrompt,
 } from "@/permission-preview-state";
+import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
 
 export type PermissionArgs = {
   request_id?: string;
@@ -126,6 +127,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
   const [submitting, setSubmitting] = useState(false);
   const [stale, setStale] = useState(false);
   const [submissionError, setSubmissionError] = useState(false);
+  const [biometricMessage, setBiometricMessage] = useState("");
   const respond = useContext(PermissionResponseContext);
   const riskLevel = (payload.risk_level || "unknown").toLowerCase();
   const options = payload.acp_options ?? payload.details?.acp_options ?? [];
@@ -133,6 +135,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
   const submit = async (selected: PermissionResult) => {
     if (isResolved || submitting || stale || submissionError) return;
     setSubmitting(true);
+    setBiometricMessage("");
     // The full decision body: the prompt's owner ids plus the chosen answer.
     const body: PermissionResult = {
       ...selected,
@@ -150,10 +153,14 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
         // rather than leave the card locked.
         throw new Error(`Unexpected permission outcome: ${String(outcome)}`);
       }
-    } catch {
+    } catch (reason) {
       // A failed response may have reached the engine. Lock this card until a
       // refresh establishes whether the prompt is still pending.
       setSubmitting(false);
+      if (isBiometricApprovalRequiredError(reason)) {
+        setBiometricMessage(reason.message);
+        return;
+      }
       setSubmissionError(true);
     }
   };
@@ -202,6 +209,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
         ) : null}
         {resultPreview ? <ToolFallbackResult resultPreview={resultPreview} /> : null}
         {stale ? <p role="status" className="text-destructive text-xs">This permission request is no longer pending.</p> : null}
+        {biometricMessage ? <p role="status" className="text-muted-foreground text-xs">{biometricMessage}</p> : null}
         {submissionError ? <p role="status" className="text-destructive text-xs">Couldn't send the decision. Refresh to check whether it was applied.</p> : null}
         {submitting && !isResolved ? <p role="status" className="text-muted-foreground text-xs">Sending decision…</p> : null}
       </CardContent>

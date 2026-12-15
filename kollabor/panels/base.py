@@ -64,7 +64,26 @@ COMMAND_PANELS: dict[str, str] = {
     "setup": "setup",
     "connect": "connect",
     "mcp": "apps",
+    "skills": "apps",
+    "skill": "apps",
     "voice": "voice",
+}
+
+# Slash commands whose web screen is not a daemon panel (the browser owns the
+# screen; there is nothing to describe or act on). Same shape as COMMAND_PANELS:
+# the value is the screen key the web UI opens, listed in PANEL_LOCATIONS.
+# Every fullscreen command the web palette offers is in COMMAND_PANELS or here;
+# the rest are left out of the web palette (``list_commands``).
+COMMAND_SCREENS: dict[str, str] = {
+    "add-provider": "add-provider",
+    "login": "add-provider",
+    "agent": "agents",
+    "agents": "agents",
+    "updates": "updates",
+    "connect-screen": "connect",
+    "connect-guide": "connect",
+    "connect-halt": "connect",
+    "knocks": "connect",
 }
 
 # Where the web UI shows each panel. Used in the reply a command gives when it
@@ -79,6 +98,9 @@ PANEL_LOCATIONS: dict[str, str] = {
     "connect": "Settings → Network",
     "apps": "Apps (sidebar)",
     "voice": "Settings → Voice",
+    "add-provider": "Settings → Providers (Add Provider)",
+    "agents": "Agents",
+    "updates": "What's New",
 }
 
 FIELD_TYPES: tuple[str, ...] = (
@@ -274,9 +296,24 @@ def make_field(
     return field
 
 
+def command_surface(mode: str, panel: Optional[str], terminal_only: bool = False) -> str:
+    """Where a slash command works: ``web`` (opens a screen), ``both`` (runs in
+    chat) or ``terminal`` (a fullscreen view or picker with no web screen)."""
+    if panel:
+        return "web"
+    return "terminal" if terminal_only or mode == "altview" else "both"
+
+
+def screen_label(panel: Optional[str]) -> str:
+    """The screen a panel opens, as the palette shows it: ``Settings › Providers``."""
+    where = PANEL_LOCATIONS.get(panel or "", "")
+    return where.split(" (")[0].replace(" → ", " › ")
+
+
 def panel_for_command(command: str) -> Optional[str]:
     """The panel a slash command opens, or None. Accepts ``"/config"``."""
-    return COMMAND_PANELS.get(command.lstrip("/").strip().lower())
+    name = command.lstrip("/").strip().lower()
+    return COMMAND_PANELS.get(name) or COMMAND_SCREENS.get(name)
 
 
 def _module_panels(module: str) -> dict[str, Panel]:

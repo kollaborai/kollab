@@ -68,6 +68,27 @@ jobs:
     with:
       version: ${{ needs.validate.outputs.version }}
       source_ref: ${{ needs.validate.outputs.source_sha }}
+      # Releases ship Developer ID signed, notarized macOS apps (#2602). A
+      # missing or partial Apple secret set fails the build before it starts.
+      apple_signing_mode: developer-id
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+
+  mobile:
+    needs: [validate, source-validation]
+    uses: ./.github/workflows/mobile.yml
+    with:
+      upload: true
+      source_ref: ${{ needs.validate.outputs.source_sha }}
+    secrets: inherit
 
   build-packages:
     needs: [validate, binaries]
@@ -80,7 +101,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
