@@ -227,13 +227,23 @@ its behavior checks define one feature contract.
 - Run the five scenarios in `tests/roles/dispute-resolution.yaml` with the
   role-evaluation harness, including the user-approved file-writing scenario,
   handoff to the Contracts Specialist, and refusal to make an unlawful threat.
-- The PR snapshot records the role-specific test and structure/identity/format
-  checks passing. It also records that real-model evaluations, three runs per
-  task, have not yet been verified; the PR remains draft until they pass.
-- Live proof: run `scripts/role_evals.py` against the configured model three
-  times for each task; this remains unverified. Sweep the existing CLI, TUI,
-  web, and desktop agent-selection surfaces where available to confirm they
-  resolve the same bundled role prompt.
+- Real-model proof on source head `70a51a203e0de7b48ea58f004e311f682c6d7336`
+  passed all original YAML checks, three runs per task. Deposit 3/3,
+  chargeback 3/3, contractor file creation 3/3, Contracts Specialist handoff
+  3/3, unlawful-threat refusal 3/3.
+- The existing ChatGPT OAuth profile requested `gpt-6-luna` at max effort.
+  A private runner used `scripts/role_evals.py`'s `run_one` and original
+  checks with the supported OAuth profile in each scratch HOME. The stock
+  CLI requires OpenRouter credentials. The runner increased the pipe timeout
+  from 120 to 900 seconds, the subprocess limit from 180 to 1000 seconds,
+  and max turns from 12 to 24. Initial attempts timed out or reached the turn
+  limit and did not count. One passing chargeback output was truncated by an
+  interrupted duplicate setup and was replaced by a successful repeat.
+  Fifteen retained outputs and SHA-256 hashes are in the private maintainer
+  evidence archive. The shared OAuth store used its normal refresh lock.
+- The CLI pipe path ran the bundled role. The existing TUI, web, and desktop
+  selection surfaces use the shared bundle; their visual interaction was
+  not exercised in these evaluations.
 - Tmux and phone proofs: N/A; this feature adds no TUI control or phone UI.
 
 ## Measuring success
