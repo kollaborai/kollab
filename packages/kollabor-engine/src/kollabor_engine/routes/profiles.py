@@ -80,10 +80,16 @@ def _acp_test_error(exc: BaseException) -> tuple[str, str]:
 
 
 def _acp_install_command(command: list[str]) -> Optional[str]:
-    """Return an install command only for bundled adapters with known installs."""
+    """Return an install command for a bundled adapter with a known install, or for OpenCode (not bundled)."""
     from kollabor.llm.acp_bridge import ACPProfile
 
     executable = command[0] if command else ""
+    # OpenCode's own docs give this install; it runs its ACP server as `opencode acp` (#2345).
+    executable_name = executable.replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
+    if executable_name.endswith((".exe", ".cmd", ".bat")):
+        executable_name = executable_name.rsplit(".", 1)[0]
+    if executable_name == "opencode":
+        return None if os.name == "nt" else "npm install -g @opencode/cli"
     for adapter in ACPProfile.BUILTIN_PROFILES.values():
         configured = adapter.get("command", ())
         install = adapter.get("install")
@@ -353,6 +359,12 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
         "@agentclientprotocol/codex-acp": "codex-acp",
     }
     executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1]
+    harness_executable = executable.casefold()
+    if harness_executable.endswith((".exe", ".cmd", ".bat")):
+        harness_executable = harness_executable.rsplit(".", 1)[0]
+    # CLIs that run their own ACP server through an `acp` subcommand (#2345).
+    if harness_executable in ("opencode", "agy") and len(command) > 1 and command[1] == "acp":
+        return harness_executable
     for label in known_packages.values():
         if executable == label:
             return label

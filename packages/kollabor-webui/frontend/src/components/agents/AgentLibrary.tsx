@@ -74,6 +74,8 @@ function PersonaRow({
   // A role that only repeats the name (an inline team seat) adds nothing under it.
   const named = seat?.role || persona.role;
   const role = named === persona.display_name ? "" : named;
+  const duplicateLeadRole = lead && named.trim().toLowerCase() === "lead";
+  const subtitle = duplicateLeadRole ? "" : role || persona.personality || titleCase(persona.caste);
   const bundle = roleNameFromBundles(seat?.agent || persona.agent, bundles);
   const prompt = persona.prompt.trim();
   return (
@@ -102,7 +104,7 @@ function PersonaRow({
             {persona.display_name}
             {lead ? <span className="text-muted-foreground text-xs font-normal"> · Lead</span> : null}
           </span>
-          <span className="text-muted-foreground truncate text-xs">{role || persona.personality || titleCase(persona.caste)}</span>
+          <span className="text-muted-foreground truncate text-xs">{subtitle}</span>
         </span>
         <span className="text-muted-foreground hidden shrink-0 text-xs sm:inline">{bundle}</span>
         <ArrowDownFilled className={cn("text-muted-foreground size-4 shrink-0 transition-transform", open && "rotate-180")} />
@@ -404,7 +406,13 @@ function LibraryBody({
         <Label htmlFor="agents-folder" className="text-muted-foreground text-xs font-normal">
           Folder
         </Label>
-        <WorkspacePicker id="agents-folder" api={api} value={folder} onChange={setFolder} />
+        <WorkspacePicker
+          id="agents-folder"
+          api={api}
+          value={folder}
+          onChange={setFolder}
+          className="bg-transparent shadow-none hover:bg-transparent dark:bg-transparent dark:hover:bg-transparent"
+        />
       </div>
       <div role="tablist" aria-label="Agents" className="flex gap-4 px-5">
         <Tab active={tab === "rosters"} onClick={() => setTab("rosters")}>
