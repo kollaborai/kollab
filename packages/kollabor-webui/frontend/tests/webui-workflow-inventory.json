@@ -66,6 +66,25 @@
       ]
     },
     {
+      "name": "Agent model and effort restore",
+      "controls": [
+        "offline agent row",
+        "Session Controls model button"
+      ],
+      "states": [
+        "offline sidebar Start requests the saved choice",
+        "restored model, effort, and profile appear with prior conversation",
+        "folder defaults do not replace the saved choice"
+      ],
+      "status": "automated",
+      "suites": [
+        "agent-model-restore-2312"
+      ],
+      "coverage": [
+        "tests/agent-model-restore-2312-browser-acceptance.mjs"
+      ]
+    },
+    {
       "name": "Learn release notices",
       "controls": [
         "Learn notice links",
@@ -724,6 +743,26 @@
         "No complete browser workflow is registered in the required parallel suite."
       ],
       "limitation": "Real remote services and peer membership workflows require isolated service fixtures and are not automated here."
+    },
+    {
+      "name": "Responsive Prompts editor surface",
+      "controls": [
+        "Prompt section editor",
+        "Back to sections and Close editor",
+        "Prompt section row"
+      ],
+      "states": [
+        "open editor at phone, tablet and desktop widths",
+        "close and reopen editor at phone and tablet widths"
+      ],
+      "status": "partial",
+      "suites": [
+        "prompts-overlay"
+      ],
+      "coverage": [
+        "tests/acceptance/prompts-overlay-2360.browser.mjs (isolated fixture)"
+      ],
+      "limitation": "The fixture checks editor surface, navigation and overflow; it does not exercise prompt persistence, live data or physical devices."
     },
     {
       "name": "Apps, prompts and Gem Studio",
@@ -1396,6 +1435,7 @@
       "src/components/assistant-ui/thread.tsx:p:6",
       "src/components/assistant-ui/thread.tsx:p:7",
       "src/components/assistant-ui/thread.tsx:p:8",
+      "src/components/assistant-ui/thread.tsx:p:9",
       "src/components/assistant-ui/thread.tsx:span:1",
       "src/components/assistant-ui/tool-fallback.test.tsx:ChatStreamContentPreview:1",
       "src/components/assistant-ui/tool-fallback.test.tsx:ChatStreamStreamingContent:1",

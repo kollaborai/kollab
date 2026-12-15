@@ -127,8 +127,10 @@ import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
+import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { navigateToLearn } from "@/learn/navigation";
@@ -300,6 +302,7 @@ function RuntimeShell({
   const [status, setStatus] = useState<string | null>(null);
   const [panelSheetOpen, setPanelSheetOpen] = useState(false);
   const workspace = session.workspace ?? "";
+  const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
   // Code Editor, Git and Terminal work in the chat's folder; a chat without one shows Chat. So does a chat on
   // a plugin tab that is gone (its plugin turned off) or needs a folder this chat lacks.
@@ -451,6 +454,7 @@ function RuntimeShell({
             {shown === "chat" ? (
               <Thread
                 agents={targets.agents}
+                bundles={roleBundles}
                 commands={commands}
                 commandCatalogStatus={commandCatalogStatus}
                 onRetryCommands={() => setCommandCatalogRetry((retry) => retry + 1)}
@@ -576,6 +580,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
@@ -589,6 +594,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const hiddenAgents = useHiddenAgents(api);
   const sidebarOrder = useSidebarOrder(api);
   const [bundles, setBundles] = useState<AgentBundleEntry[]>([]);
+  const [bundlesWorkspace, setBundlesWorkspace] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState("default");
   // New Session's model and effort, picked with the profile; empty is the profile's own.
   const [selectedPick, setSelectedPick] = useState<Pick<ModelChoice, "provider" | "model" | "effort">>({
@@ -700,6 +706,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     /** What the chat ran when the notice was raised (`runningKey`): the notice describes that. */
     ran: string;
     retrying: boolean;
+    /** Whether a retry that applies keeps the pick: true only for a pick the user made by hand (#2312). */
+    remember: boolean;
   } | null>(null);
   const [creationError, setCreationError] = useState<string | null>(null);
   // The sidebar row being opened, and why it could not be: a failed open keeps
@@ -779,6 +787,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       const folder = workspacePathRef.current.trim();
       const p = await api.listProfiles(folder);
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+      setProfilesLoaded(true);
       // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
       if (!pickedByHandRef.current) {
         const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
@@ -844,17 +853,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A folder's own .kollab/agents add Types the others lack: ask again when the pick changes.
   useEffect(() => {
     let stale = false;
-    api
-      .listAgentBundles(workspacePath.trim())
-      .then((result) => {
-        if (!stale) setBundles(result.bundles || []);
-      })
-      .catch(() => {
-        if (!stale) setBundles([]);
-      });
-    return () => {
-      stale = true;
-    };
+    const workspace = workspacePath.trim();
+    api.listAgentBundles(workspace).then(
+      (result) => {
+        if (!stale) {
+          setBundles(result.bundles || []);
+          setBundlesWorkspace(workspace);
+        }
+      },
+      () => {
+        if (!stale) {
+          setBundles([]);
+          setBundlesWorkspace(workspace);
+        }
+      },
+    );
+    return () => { stale = true; };
   }, [workspacePath]);
 
   // The session's event stream carries what the chat's own stream does not: supervisor alerts, compaction, agent
@@ -1236,6 +1250,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
@@ -1306,23 +1321,28 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [workspacePath, startedFor]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
-  const startChoiceFor = async (folder: string): Promise<ModelChoice> => {
-    const shown = { profile: selectedProfile, ...selectedPick };
-    // The form shows this folder's default already, or a model picked by hand: that is what starts.
-    if (pickedByHandRef.current || folder === (startedFor ?? "")) return shown;
-    // This folder's answer is still on its way (or never came): ask now, so a session never starts on another
-    // folder's default.
-    try {
-      const result = await api.listProfiles(folder);
-      const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
-      return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
-    } catch {
-      return shown;
-    }
-  };
+  const startChoiceFor = (folder: string, forOfflineAgent = false): Promise<ModelChoice> =>
+    resolveStartChoice({
+      shown: { profile: selectedProfile, ...selectedPick },
+      folder,
+      startedFor,
+      pickedByHand: pickedByHandRef.current,
+      forOfflineAgent,
+      folderDefault: async () => {
+        const result = await api.listProfiles(folder);
+        const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
+        return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
+      },
+    });
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string } = {}): Promise<boolean> => {
+  const createSession = async (pick: {
+    identity?: string;
+    agent?: string;
+    workspace?: string;
+    restore?: boolean;
+    resumeConversationId?: string;
+  } = {}): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1334,8 +1354,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setCreationError(null);
     try {
       const folder = pick.workspace || workspacePath.trim();
-      const start = await startChoiceFor(folder);
-      const session = await api.createSession({
+      // An offline agent comes back on what it last ran on (#2312): the engine restores that. One that never
+      // ran starts on this folder's default (#957), as New Session does, and the engine says which it was.
+      const start: ModelChoice = await startChoiceFor(folder, Boolean(pick.restore));
+      const keptByHand = !pick.restore && pickedByHandRef.current; // only a pick made in the form is the agent's own
+      const created = await createWithPick((body) => api.createSession(body), {
+        restore_pick: pick.restore || undefined,
         profile: start.profile || "default",
         // Pin what New Session shows. "default" is only a placeholder until
         // such a bundle exists (the first daemon start seeds it).
@@ -1345,20 +1369,53 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
+        resume_conversation_id: pick.resumeConversationId,
         workspace: folder || undefined,
+        // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
+        // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
+        ...createRequestPick(start, keptByHand),
       });
-      if (start.model || start.effort) {
-        // A session starts on a profile; the picked model and effort go on next.
+      const session = created.session;
+      if (session.pick_save_warning) setError(session.pick_save_warning);
+      if (created.pickError) {
+        // The agent started on the profile's own: say why, and Try Again applies the chosen pick (#2312).
+        setPickFailure({
+          sessionId: session.session_id,
+          pick: start,
+          reason: created.pickError,
+          ran: runningKey(session),
+          retrying: false,
+          remember: keptByHand,
+        });
+      }
+      if (!created.pickError && needsFallbackApply(start, session)) {
+        // A session starts on a profile; the picked model and effort go on next. A restored one already runs its own.
         const pick = { ...start };
-        await applyModelChoice(api, session, pick).catch((reason) =>
+        // Only a model picked by hand in the form is the agent's own choice; a folder default is not kept (#2312).
+        await applyModelChoice(api, session, pick, keptByHand)
+          .then((applied) => {
+            if (applied.pick_save_warning) setError(applied.pick_save_warning);
+          })
+          .catch((reason) =>
           setPickFailure({
             sessionId: session.session_id,
             pick,
             reason: errorText(reason),
             ran: runningKey(stateAfterPick(reason, session)),
             retrying: false,
+            remember: keptByHand,
           }),
         );
+      }
+      const notTaken = pickNotTaken(session, keptByHand);
+      if (notTaken) {
+        // Say so rather than leave the agent on a default it was not picked for (#2312); Try Again re-applies the pick.
+        setPickFailure({
+          sessionId: session.session_id,
+          ...notTaken,
+          ran: runningKey(session),
+          retrying: false,
+        });
       }
       // The session list must hold the new chat before it becomes the active one.
       await loadSessions();
@@ -1381,13 +1438,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** Start an agent that ran here before, as itself: its vault brings back what it knew. */
-  const startOffline = (identity: string, workspace: string) => {
+  const startOffline = (identity: string, workspace: string, conversationId?: string) => {
     const bundle =
       identity === "koordinator" ? identity : agents.find((agent) => agent.name === identity)?.agent_type;
     return createSession({
       identity,
       agent: bundle && bundles.some((item) => item.name === bundle) ? bundle : undefined,
       workspace,
+      restore: true,
+      resumeConversationId: conversationId,
     });
   };
 
@@ -1613,6 +1672,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
+    // A pick that applied but could not be saved would be lost on restart (#2312): say so in the existing error banner.
+    if (updated.pick_save_warning) setError(updated.pick_save_warning);
     // The notice for a failed New Session pick describes what the chat ran then. Once it runs anything else (a
     // change made by hand, even one that only partly applied) the notice is no longer news; a change that did not
     // move it leaves the notice and its Try Again as they were.
@@ -1634,7 +1695,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const trying = { ...failed, retrying: true };
     setPickFailure(trying);
     try {
-      handleSessionUpdated(await applyModelChoice(api, session, failed.pick));
+      handleSessionUpdated(await applyModelChoice(api, session, failed.pick, failed.remember));
       setPickFailure((current) => (current === trying ? null : current)); // applied: the notice goes
     } catch (reason) {
       // Only the notice this retry started takes its failure: one dismissed meanwhile stays gone, and a newer
@@ -1682,6 +1743,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           whatsNewActive={whatsNewActive}
           sessions={sessions}
           profiles={profiles}
+          profilesLoaded={profilesLoaded}
           api={api}
           agents={agents}
           liveAgents={liveAgents}
@@ -1690,7 +1752,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
-          bundles={bundles}
+          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}
           workspacePath={workspacePath}
@@ -2041,7 +2103,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     disabled={busy}
                   >
                     <Routing2Filled className="size-4" />
-                    Guided setup
+                    Guided Setup
                   </Button>
                 </div>
               </div>
