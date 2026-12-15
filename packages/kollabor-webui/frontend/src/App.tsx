@@ -579,6 +579,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
@@ -783,6 +784,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       const folder = workspacePathRef.current.trim();
       const p = await api.listProfiles(folder);
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+      setProfilesLoaded(true);
       // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
       if (!pickedByHandRef.current) {
         const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
@@ -1245,6 +1247,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
@@ -1698,6 +1701,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           whatsNewActive={whatsNewActive}
           sessions={sessions}
           profiles={profiles}
+          profilesLoaded={profilesLoaded}
           api={api}
           agents={agents}
           liveAgents={liveAgents}

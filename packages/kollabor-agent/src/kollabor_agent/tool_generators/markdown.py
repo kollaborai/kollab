@@ -1,8 +1,7 @@
 """Generate markdown documentation from ToolDefinitions.
 
 Rendered into agent system prompts so the model knows how to
-write the correct XML syntax. Replaces the hand-maintained
-markdown files in bundles/agents/_base/sections/tool-reference/.
+write the correct XML syntax.
 """
 
 from ..tool_definition import ToolDefinition
