@@ -112,8 +112,11 @@ def _type_snapshot(slug: Optional[str]) -> Optional[dict[str, Any]]:
     if not store.valid_identifier(slug):
         raise HTTPException(status_code=500, detail="Agent type slug is invalid")
     try:
-        folder = store._type_dir(slug)
-        with locked_file(folder / ".lock", "a+", private=True):
+        lock_path = store.lock_path(slug)
+        if lock_path is None:
+            # A bundled role type has no user snapshot to lock against (#2972).
+            return store.get(slug)
+        with locked_file(lock_path, "a+", private=True):
             return store.get(slug)
     except FileNotFoundError:
         return None
@@ -992,10 +995,9 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
             raise HTTPException(status_code=400, detail="type must be a valid slug or null")
         store = AgentTypeStore()
         try:
-            type_folder = await asyncio.to_thread(store._type_dir, assigned_type)
+            type_lock = await asyncio.to_thread(store.lock_path, assigned_type)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=400, detail="Unknown agent type") from exc
-        type_lock = type_folder / ".lock"
     elif requested_sections is not None:
         raise HTTPException(status_code=400, detail="sections require an assigned type")
 
@@ -1012,9 +1014,8 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
         if current_assignment != assigned_type:
             raise HTTPException(status_code=409, detail="Agent type changed concurrently; retry")
         if assigned_type is not None:
-            assert type_lock is not None
-            # The outer type lock is held before _atomic_agent_write takes the
-            # per-agent definition lock.
+            # The outer type lock (when the type has a user snapshot) is held
+            # before _atomic_agent_write takes the per-agent definition lock.
             type_data_holder = type_data
         else:
             type_data_holder = None
@@ -1052,12 +1053,16 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
                     target_metadata, root, serialize_metadata, lock_dir=target_dir
                 )
                 return type_data
+        if assigned_type is not None:
+            # A bundled role type has no user snapshot to lock against (#2972).
+            assert isinstance(assigned_type, str)
+            type_data = store.get(assigned_type)
         if not (target_dir / "system_prompt.md").exists():
             _copy_agent_definition(source_dir, source_root, target_dir, root)
         _atomic_agent_write(
             target_metadata, root, serialize_metadata, lock_dir=target_dir
         )
-        return None
+        return type_data
 
     try:
         type_data = await asyncio.to_thread(write_definition)
