@@ -269,6 +269,21 @@ async function main() {
     await assertFocusShade(page.getByRole("textbox", { name: "Folder path" }));
     await page.getByRole("button", { name: /Other demo/ }).click();
     await assertFocusShade(page.locator("#team-launch-profile"));
+    const launchButton = page.getByRole("button", { name: "Launch Team", exact: true });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+      await assertFocusShade(launchButton);
+      await page.emulateMedia({ forcedColors: "active" });
+      const forcedFocus = await launchButton.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { background: style.backgroundColor, color: style.color, adjustment: style.forcedColorAdjust };
+      });
+      assert.equal(forcedFocus.adjustment, "none", `forced colors preserve focus contrast in ${theme} theme`);
+      assert.notEqual(forcedFocus.background, "rgba(0, 0, 0, 0)");
+      assert.notEqual(forcedFocus.color, "rgba(0, 0, 0, 0)");
+      await page.emulateMedia({ forcedColors: "none" });
+    }
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
     await page.getByRole("checkbox", { name: "Include Dana", exact: true }).waitFor({ state: "visible" });
     assert.equal(await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).count(), 0);
 
