@@ -1,6 +1,6 @@
 import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs";
 import { useState, useCallback, type DragEvent } from "react";
-import { ChevronRight, CircleX, Save } from "lucide-react";
+import { ArrowRight2Filled, CloseCircleFilled, ReceiveSquareFilled } from "@aliimam/icons";
 import { saveWorkspaceFile } from "@/components/code/file-save";
 import { useEditorStore, usePane, isDirty, setBufferSaveNotice } from "@/components/code/editor-store";
 import { getFileAccentColor } from "@/components/code/file-tree";
@@ -163,7 +163,7 @@ export function TabBar({ paneId, rootPath }: TabBarProps) {
               {segments.map((seg, si) => (
                 <span key={si} className="flex items-center gap-0.5 shrink-0">
                   {si > 0 && (
-                    <ChevronRight className="h-2 w-2 text-muted-foreground/50 shrink-0" />
+                    <ArrowRight2Filled className="h-2 w-2 text-muted-foreground/50 shrink-0" />
                   )}
                   <span className={si === segments.length - 1 ? undefined : "opacity-60"}>
                     {seg}
@@ -182,7 +182,7 @@ export function TabBar({ paneId, rootPath }: TabBarProps) {
                 title="Save (Cmd+S)"
                 aria-label="Save file"
               >
-                <Save className="h-3 w-3" />
+                <ReceiveSquareFilled className="h-3 w-3" />
               </button>
             )}
             <button
@@ -199,7 +199,7 @@ export function TabBar({ paneId, rootPath }: TabBarProps) {
               className="shrink-0 opacity-0 group-hover:opacity-60 hover:opacity-100 transition-all"
               aria-label="Close tab"
             >
-              <CircleX className="h-3 w-3" />
+              <CloseCircleFilled className="h-3 w-3" />
             </button>
             {showDropAfter && (
               <div className="absolute right-0 top-1 bottom-1 w-0.5 bg-foreground/40 rounded-full" />

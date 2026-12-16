@@ -23,7 +23,9 @@ Each side writes what the other sends into its own local socket: the requester
 into a one-shot private unix socket its caller connects to, the device into
 the agent's own socket. Requests to one peer are serialized by the transport,
 and each side's pump is the only sender on its channel, so each direction
-stays in order; ``seq`` makes a retried send harmless.
+stays in order. ``seq`` makes a retry harmless after a completed write; if
+drain is cancelled after the socket write, the receiver retires that channel
+because it cannot safely know whether retrying would duplicate bytes.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ import tempfile
 import time
 import weakref
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -113,6 +115,7 @@ class _Channel:
     path: Path | None = None
     send_seq: int = 0
     recv_seq: int = 0
+    recv_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     pump: asyncio.Task | None = None
     closed: bool = False
     close_task: asyncio.Task | None = None
@@ -364,27 +367,53 @@ class NetworkAttach:
             raise RelayError("invalid attach request")
         # This device answered every chunk of the request with a frame of its own.
         self._pacer.charge(_frames(len(str(payload.get("data") or ""))))
-        if seq < channel.recv_seq:
-            return {"ack": seq}  # a retried send that already landed
-        if seq != channel.recv_seq:
-            await self._close(channel, tell_peer=False, why=self._lost(channel))
-            return {"closed": True}
-        if not await self._allowed(channel):
-            await self._close(channel, tell_peer=False, why=self._withdrawn(channel))
-            return {"closed": True}
-        data = _unpack(payload.get("data"))
-        if data:
-            if channel.writer is None:
-                await self._close(channel, tell_peer=False)
+        async with channel.recv_lock:
+            if channel.closed:
                 return {"closed": True}
-            try:
-                channel.writer.write(data)
-                await asyncio.wait_for(channel.writer.drain(), WRITE_SECONDS)
-            except (OSError, asyncio.TimeoutError):
-                await self._close(channel, tell_peer=False, why=self._stopped(channel))
+            if seq < channel.recv_seq:
+                return {"ack": seq}  # a retried send that already landed
+            if seq != channel.recv_seq:
+                await self._close(channel, tell_peer=False, why=self._lost(channel))
                 return {"closed": True}
-        channel.recv_seq += 1
-        return {"ack": seq}
+            if not await self._allowed(channel):
+                await self._close(channel, tell_peer=False, why=self._withdrawn(channel))
+                return {"closed": True}
+            data = _unpack(payload.get("data"))
+            if data:
+                if channel.writer is None:
+                    await self._close(channel, tell_peer=False)
+                    return {"closed": True}
+                try:
+                    channel.writer.write(data)
+                    await asyncio.wait_for(channel.writer.drain(), WRITE_SECONDS)
+                except asyncio.CancelledError:
+                    # write() may already have admitted these bytes, while
+                    # recv_seq still names this frame. Retire the stream rather
+                    # than let a retry replay input with an unknown outcome.
+                    await self._close(
+                        channel,
+                        tell_peer=False,
+                        why=(
+                            f"input delivery outcome uncertain; closed "
+                            f"{channel.name} from {self._peer_name(channel.peer)}"
+                        ),
+                    )
+                    raise
+                except asyncio.TimeoutError:
+                    await self._close(
+                        channel,
+                        tell_peer=False,
+                        why=(
+                            f"input delivery outcome uncertain; closed "
+                            f"{channel.name} from {self._peer_name(channel.peer)}"
+                        ),
+                    )
+                    return {"closed": True}
+                except OSError:
+                    await self._close(channel, tell_peer=False, why=self._stopped(channel))
+                    return {"closed": True}
+            channel.recv_seq += 1
+            return {"ack": seq}
 
     async def _accept(self, peer: str, channel_id: str, payload: dict) -> dict:
         agent_id, name = payload.get("agent_id"), payload.get("name")

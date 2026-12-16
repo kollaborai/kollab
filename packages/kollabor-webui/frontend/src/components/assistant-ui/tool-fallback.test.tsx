@@ -30,6 +30,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/api", () => ({
   CHAT_STREAM_TOOL_OUTPUT_CHUNK_SIZE: 32768,
+  engineApi: {
+    getHistoryOutput: mocks.getHistoryOutput,
+    getChatStreamToolOutput: mocks.getChatStreamToolOutput,
+    getChatStreamContent: mocks.getChatStreamContent,
+  },
   EngineApi: class {
     getHistoryOutput = mocks.getHistoryOutput;
     getChatStreamToolOutput = mocks.getChatStreamToolOutput;

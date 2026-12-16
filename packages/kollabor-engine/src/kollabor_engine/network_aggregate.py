@@ -29,6 +29,8 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from kollabor_config.config_utils import get_config_directory
+
 STATE_NAME = "state.json"
 DEVICE_RECORD_NAME = "device.json"
 INDEX_NAME = "index.json"
@@ -40,7 +42,7 @@ STATE_LIMIT = 65536
 
 def _root(home: Optional[Path]) -> Path:
     """``~/.kollab`` unless a caller (a test playing another machine) pins one."""
-    return Path(home) if home is not None else Path.home() / ".kollab"
+    return Path(home) if home is not None else get_config_directory()
 
 
 def _read_json(path: Path, limit: int = STATE_LIMIT) -> Any:
@@ -112,6 +114,19 @@ def _merge_contacts(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [by_key[key] for key in order]
 
 
+def _local_machine_id(root: Path) -> Optional[str]:
+    """Read the stable local directory identity without creating one."""
+    try:
+        if (root / "machine-id").stat().st_size > 64:
+            return None
+        value = (root / "machine-id").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    if len(value) != 32 or any(char not in "0123456789abcdef" for char in value):
+        return None
+    return value
+
+
 def _network_block(slug: str, origin: str, name: str) -> Dict[str, Any]:
     return {"id": slug, "name": name or origin or slug, "trust": "", "devices": []}
 
@@ -143,14 +158,18 @@ def _ingest_remote_rows(
     network_id: str,
     network_name: str,
     device: str,
+    local_machine_id: Optional[str] = None,
 ) -> None:
     """Fold live daemon rows into their network's block, flat-list shaped.
 
     Rows are the ``agents`` a daemon's ``network_status`` answered: ``name``,
     ``device``, ``handle``, optional ``state``/``workspace``/``device_id``,
+    ``computer`` (the device row a joined folder sits under),
     ``agent_type`` (the bundle it runs), a harness agent's ``harness``/``acp_waiting`` and the ``current_tool``
     ({name, type}) the agent runs now, which its sidebar gem acts out.
-    This device's own row is skipped (the sidebar's local group is its own).
+    Role ``display_name`` and ``division`` are carried when the peer publishes them.
+    Rows from this machine are skipped by stable machine identity. Device names
+    are display labels and can collide across computers.
     """
     block = next((item for item in blocks if item["id"] == network_id), None)
     if block is None:
@@ -166,9 +185,18 @@ def _ingest_remote_rows(
             continue
         if own is None:
             own = device
-        if target == device:
-            continue  # this device's agents are the sidebar's local rows
-        device_row = _merge_device(block, target)
+        machine_id = row.get("machine_id")
+        if (
+            local_machine_id
+            and isinstance(machine_id, str)
+            and len(machine_id) == 32
+            and all(char in "0123456789abcdef" for char in machine_id)
+            and machine_id == local_machine_id
+        ):
+            continue  # this computer's agents are the sidebar's local rows
+        # A folder that joined through its computer sits under that computer (#1844).
+        computer = str(row.get("computer") or "")
+        device_row = _merge_device(block, computer if computer and computer != device else target)
         workspace_row = _merge_workspace(device_row, row.get("workspace") or "")
         agent = {
             "name": str(row.get("name") or ""),
@@ -180,6 +208,10 @@ def _ingest_remote_rows(
             agent["last_seen"] = row["last_seen"]  # "Seen 2h ago" on a row that is not up
         if row.get("agent_type"):
             agent["agent_type"] = str(row["agent_type"])
+        if row.get("display_name"):
+            agent["display_name"] = str(row["display_name"])
+        if row.get("division"):
+            agent["division"] = str(row["division"])
         if row.get("harness"):
             agent["harness"] = str(row["harness"])
             agent["acp_waiting"] = bool(row.get("acp_waiting"))
@@ -382,6 +414,7 @@ def aggregate_network_snapshot(
     """
     root = _root(home)
     blocks = _membership_blocks(home=root, workspace=workspace)
+    machine_id = _local_machine_id(root)
     live = live or {}
     answers = live.get("networks")
     if not isinstance(answers, list):
@@ -428,6 +461,7 @@ def aggregate_network_snapshot(
             network_id=target["id"],
             network_name=name,
             device=device,
+            local_machine_id=machine_id,
         )
     contacts = _merge_contacts(blocks)
     return {"networks": blocks, "contacts": contacts}

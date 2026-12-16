@@ -85,7 +85,9 @@ def make_world(responder="", loadouts=None, extra=None):
     api = FakeApiService(profiles["main"], profiles)
     api._config = Cfg(
         **{
-            RESPONDER_KEY: responder,
+            "kollabor.llm.jobs": {
+                "voice": {"use": responder},
+            },
             LOADOUTS_KEY: loadouts or {},
         }
     )
@@ -202,7 +204,9 @@ def make_panel_ctx(tmp_path, monkeypatch, responder="", loadouts=None, extra=Non
     _, pm = make_world(responder=responder, loadouts=loadouts, extra=extra)
     config_service = FakeConfigService(
         {
-            RESPONDER_KEY: responder,
+            "kollabor.llm.jobs": {
+                "voice": {"use": responder},
+            },
             LOADOUTS_KEY: loadouts or {},
         }
     )

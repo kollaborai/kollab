@@ -736,6 +736,7 @@ class NetworkControl:
         return bool(active) and seen == active
 
     def halt_snapshot(self, online: set[str] | None = None) -> dict[str, Any]:
+        self.found()  # a new network counts its founder before any join code (#2236)
         others_online_since_halt = self.note_online(online)
         view = self.view()
         book = self.halt_book()

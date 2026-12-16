@@ -89,11 +89,16 @@ WINDOWS_TARGETS = {
 def release_version(value: str = "") -> str:
     source = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     version = value.removeprefix("v") if value else source
-    if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?", version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:(?:\.dev\d+)|(?:[-+][A-Za-z0-9.-]+))?", version):
         raise ValueError(f"invalid release version: {version!r}")
     if version != source:
         raise ValueError(f"tag version {version} differs from source version {source}")
     return version
+
+
+def tauri_version(version: str) -> str:
+    """Map the Python nightly version to the equivalent SemVer prerelease."""
+    return version.replace(".dev", "-dev.")
 
 
 def digest(path: Path) -> str:
@@ -259,7 +264,7 @@ def stage(platform: str, source: Path, version: str) -> Path:
         # sign-macos.sh copies this tree into the built app and signs it.
         target = MACOS_TARGETS[platform]
         launcher = unpack_runtime(source, ROOT / "desktop/src-tauri/binaries" / f"app-runtime-{target}")
-        return check_staged(launcher, version, {"version": version, "bundle": {"targets": ["app"]}})
+        return check_staged(launcher, version, {"version": tauri_version(version), "bundle": {"targets": ["app"]}})
     if platform in WINDOWS_TARGETS:
         target, packages = WINDOWS_TARGETS[platform]
         destination = ROOT / "desktop/src-tauri/binaries" / f"kollab-{target}.exe"
@@ -273,7 +278,7 @@ def stage(platform: str, source: Path, version: str) -> Path:
         }
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
-        return check_staged(destination, version, {"version": version, "bundle": bundle})
+        return check_staged(destination, version, {"version": tauri_version(version), "bundle": bundle})
     target, packages = TARGETS[platform]
     # linuxdeploy rewrites ELFs under usr/bin and usr/lib, including a
     # scie's appended archive. Keep the verified CLI opaque under usr/share.
@@ -287,7 +292,7 @@ def stage(platform: str, source: Path, version: str) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
     destination.chmod(0o755)
-    return check_staged(destination, version, {"version": version, "bundle": bundle})
+    return check_staged(destination, version, {"version": tauri_version(version), "bundle": bundle})
 
 
 def check_staged(destination: Path, version: str, release_config: dict) -> Path:

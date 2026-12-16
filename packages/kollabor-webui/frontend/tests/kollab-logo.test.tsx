@@ -54,7 +54,8 @@ describe("KollabLogo", () => {
     );
     expect(html).toMatch(/^<span class="relative inline-block h-6 w-auto">/);
     expect(html).toContain('fill="currentColor"');
-    expect(html).not.toContain("invisible");
+    expect(html).toContain('class="h-full w-auto"');
+    expect(html).toMatch(/<canvas[^>]*\binvisible\b/);
     expect(html).toContain("<canvas");
     expect(html).toContain("inset-[-40%]");
   });

@@ -12,7 +12,9 @@ small and stdlib-only.
 - Represent RPC requests and responses with stable IDs.
 - Dispatch named methods to async handlers.
 - Provide client helpers for request/response calls.
-- Wrap common RPC errors such as timeout, missing method, and handler failure.
+- Apply each client's timeout across writer-lock acquisition, drain, and reply wait.
+- Encode server replies as NDJSON once for socket transports.
+- Return structured errors for malformed request dictionaries.
 - Provide Unix socket connection helpers with a larger buffer limit.
 
 ## Architecture

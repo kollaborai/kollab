@@ -1,11 +1,11 @@
 import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor/editor/editor.api.js";
 import "monaco-editor/editor/editor.main.js";
-import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
-import cssWorker from "monaco-editor/language/css/css.worker.js?worker";
-import htmlWorker from "monaco-editor/language/html/html.worker.js?worker";
-import jsonWorker from "monaco-editor/language/json/json.worker.js?worker";
-import tsWorker from "monaco-editor/language/typescript/ts.worker.js?worker";
+import editorWorker from "monaco-editor/editor/editor.worker.js?worker&inline";
+import cssWorker from "monaco-editor/language/css/css.worker.js?worker&inline";
+import htmlWorker from "monaco-editor/language/html/html.worker.js?worker&inline";
+import jsonWorker from "monaco-editor/language/json/json.worker.js?worker&inline";
+import tsWorker from "monaco-editor/language/typescript/ts.worker.js?worker&inline";
 
 /**
  * Monaco is bundled with the app and never loaded from a CDN. Importing this module configures the
@@ -14,7 +14,7 @@ import tsWorker from "monaco-editor/language/typescript/ts.worker.js?worker";
 
 export const KOLLAB_DARK_THEME = "kollab-dark";
 
-// Monaco starts one worker per language service. Vite turns each `?worker` import into its own chunk.
+// Inline workers keep Monaco's URLs valid when its signed module graph runs from Blob URLs.
 self.MonacoEnvironment = {
   getWorker(_workerId: string, label: string): Worker {
     switch (label) {

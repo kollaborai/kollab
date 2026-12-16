@@ -74,11 +74,11 @@ export function makeFixtures(options = {}) {
   };
   const poolEntries = options.poolEntries ?? [localCoder];
   const initialSessions = options.sessions ?? [];
-  const offlineAgents = [
+  let offlineAgents = [
     ...(options.offline ?? []),
     ...(options.additionalOfflineAgents ?? []),
   ];
-  const agents = { agents: poolEntries, live: [], active: [], available: poolEntries.map((entry) => entry.name) };
+  const agents = { agents: poolEntries, live: options.liveAgents ?? [], active: [], available: poolEntries.map((entry) => entry.name) };
   const profiles = {
     active: "default",
     providers: [],
@@ -158,6 +158,7 @@ export function makeFixtures(options = {}) {
 
     if (endpoint === "/sessions" && method === "POST") {
       createPayload = request.postDataJSON();
+      const restoredPick = createPayload.restore_pick && options.restoredPick;
       createdSession = {
         session_id: "learn-regression-session",
         name: "Learn regression session",
@@ -166,7 +167,21 @@ export function makeFixtures(options = {}) {
         profile: createPayload.profile ?? "default",
         workspace: createPayload.workspace ?? "/learn-demo",
         external: false,
+        ...(restoredPick
+          ? {
+              profile: restoredPick.profile,
+              provider: restoredPick.provider,
+              model: restoredPick.model,
+              effort: restoredPick.effort,
+              pick_restore: { ...restoredPick },
+            }
+          : {}),
       };
+      if (createPayload.restore_pick) {
+        offlineAgents = offlineAgents.filter(
+          (agent) => agent.identity !== createPayload.identity || agent.workspace !== createPayload.workspace,
+        );
+      }
       resolveCreate(createPayload);
       return json(route, createdSession);
     }
@@ -193,6 +208,10 @@ export function makeFixtures(options = {}) {
         })),
         discovery: { review: { status, more } },
       });
+    }
+    if (endpoint === "/loadouts") {
+      const loadouts = [{ name: "default", provider_profile: "default", model: "claude-test", effort: "" }];
+      return json(route, { loadouts, count: loadouts.length });
     }
     if (endpoint === "/rosters") {
       return json(route, { workspace: "/learn-demo", default: "test", rosters: [], problems: [] });
@@ -344,6 +363,7 @@ export function streamSnapshot(sessionId, history) {
         .filter((media) => media.ref && !media.failed)
         .map((media) => ({ type: "image", url: `/media/${encodeURIComponent(media.ref)}` })),
     ],
+    ...(Array.isArray(message.media) ? { media: message.media } : {}),
     created_at: "2026-11-26T00:00:00Z",
   }));
   return {
@@ -359,11 +379,12 @@ async function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-export async function openVite() {
+export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
   // Keep helper-only subprocesses light; browser suites load Vite on demand.
   const { createServer } = await import("vite");
   const server = await createServer({
     configFile: path.join(frontendRoot, "vite.config.ts"),
+    ...(configLoader ? { configLoader } : {}),
     root: frontendRoot,
     logLevel: "error",
     clearScreen: false,
@@ -371,7 +392,8 @@ export async function openVite() {
     // per suite) so concurrent suites never share the dep-optimizer cache in
     // node_modules/.vite, which serializes cold starts and can trigger
     // outdated-optimize-dep reloads mid-suite (#1022).
-    cacheDir: path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-vite-cache"),
+    cacheDir: cacheDir ?? path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-vite-cache"),
+    ...(optimizeDeps ? { optimizeDeps } : {}),
     server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
   await server.listen();
@@ -507,6 +529,12 @@ export async function waitForSessionReady(page, {
   }, { timeout: remainingTimeout() });
 }
 
+/** Learn opens from the footer's Help menu (#2301). */
+async function openLearn(page) {
+  await page.getByRole("button", { name: "Help", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Learn", exact: true }).click();
+}
+
 export async function waitForLesson(page, title) {
   await page.getByRole("heading", { level: 1, name: title, exact: true }).waitFor({ state: "visible" });
 }
@@ -517,7 +545,24 @@ async function verifyMobileLearnLayout(browser, baseUrl) {
     {
       name: "mobile preview preserves readable native size and can pan",
       run: async (page) => {
-        await page.goto(`${baseUrl}/learn?topic=networks`, { waitUntil: "domcontentloaded" });
+        const eagerProviderRequests = [];
+        page.on("request", (request) => {
+          if (new URL(request.url()).pathname.endsWith("/components/panels/Providers.tsx")) {
+            eagerProviderRequests.push(request.url());
+          }
+        });
+        let navigationError;
+        try {
+          await page.goto(`${baseUrl}/learn?topic=networks`, { waitUntil: "domcontentloaded" });
+        } catch (error) {
+          navigationError = error;
+        }
+        assert.equal(
+          eagerProviderRequests.length,
+          0,
+          "the Providers editor should not load as part of the Learn page startup",
+        );
+        if (navigationError) throw navigationError;
         await waitForLesson(page, "Connect");
         const main = page.getByRole("main", { name: "Learn", exact: true });
         await main.getByRole("button", { name: "Enlarge product preview", exact: true }).click();
@@ -615,6 +660,13 @@ export async function launchAcceptanceBrowser() {
   });
 }
 
+export async function pickModel(page, profile, model) {
+  const picker = page.getByRole("dialog");
+  await picker.getByRole("button", { name: profile, exact: true }).click();
+  await picker.getByRole("group", { name: profile, exact: true })
+    .getByRole("option", { name: model }).click();
+}
+
 async function main() {
   const captureCodeHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
   console.log(`Learn browser acceptance code head: ${captureCodeHead}`);
@@ -628,15 +680,16 @@ async function main() {
     const fixtures = makeFixtures({ discoveryFailureOnce: true, discoveryProgressOnce: true });
     const shell = await openPage(browser, baseUrl, fixtures);
     await shell.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).waitFor({ state: "visible" });
+    await shell.page.getByRole("button", { name: "Help", exact: true }).waitFor({ state: "visible" });
     await shell.page.getByText(/Learn Test Hub/).waitFor({ state: "visible" });
 
     await shell.page.getByText("Remote Coder", { exact: true }).waitFor({ state: "visible" });
 
     // Regress startup, Hub listing, agent launch, and profile selection with explicit API fixtures.
-    // Learn lives with the footer icons; contextual help stays in its related controls.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    // Learn lives in the footer's Help menu; contextual help stays in its related controls.
+    await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
+    assert.equal(await shell.page.getByRole("button", { name: "Help", exact: true }).getAttribute("aria-current"), "page");
     await waitForLesson(shell.page, "Connect");
     await shell.page.keyboard.press("Escape");
     await shell.page.waitForFunction(() => location.pathname === "/" && document.activeElement?.id === "app-main-pane");
@@ -649,13 +702,14 @@ async function main() {
     await manageProfiles.locator("..").getByRole("button", { name: "What is this?", exact: true }).click();
     await shell.page.getByRole("tooltip").filter({ hasText: "A profile picks the provider" }).first().waitFor({ state: "visible" });
 
-    // Exercise App -> AppSidebar -> ProfilesDialog, not just the isolated dialog fixture.
+    // Exercise App -> AppSidebar -> Settings Providers, including its Profiles table.
     await manageProfiles.click();
-    const profilesDialog = shell.page.getByRole("dialog", { name: "Profiles", exact: true });
-    await profilesDialog.waitFor({ state: "visible" });
-    await profilesDialog.getByText("default", { exact: true }).waitFor({ state: "visible" });
-    await profilesDialog.getByText("openai_responses · gpt-6-luna", { exact: true }).waitFor({ state: "visible" });
-    await profilesDialog.getByRole("button", { name: "Close", exact: true }).click();
+    const providersArea = shell.page.getByRole("tabpanel", { name: "Providers", exact: true });
+    await providersArea.waitFor({ state: "visible" });
+    await providersArea.locator("h2").filter({ hasText: "Profiles" }).waitFor({ state: "visible" });
+    await providersArea.getByTestId("profile-job-row").getByText("default", { exact: true }).waitFor({ state: "visible" });
+    await shell.page.keyboard.press("Escape");
+    await providersArea.waitFor({ state: "hidden" });
 
     await shell.page.getByRole("button", { name: "Agents", exact: true }).first().click();
     const agentLibrary = shell.page.getByRole("dialog", { name: "Agents", exact: true });
@@ -679,8 +733,7 @@ async function main() {
     await discoveryWarning.getByRole("button", { name: "Retry" }).click();
     await discoveryWarning.waitFor({ state: "hidden" });
     assert.equal(fixtures.refreshRequests(), 1);
-    await shell.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(shell.page, "review", /claude-haiku/);
     await shell.page.locator("#new-session-gem").click();
     await shell.page.getByRole("option", { name: /Local Coder/ }).click();
     const createWait = fixtures.createRequest;
@@ -731,14 +784,14 @@ async function main() {
     assert.ok(fixtures.requests.some((request) => request.endpoint === "/sessions/remote-session-1"));
 
     // Learn route entry/exit must preserve the existing main pane and restore keyboard focus.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
     await waitForLesson(shell.page, "Connect");
     await shell.page.getByRole("button", { name: "Close Learn", exact: true }).click();
     await shell.page.waitForFunction(() => location.pathname === "/" && document.activeElement?.id === "app-main-pane");
 
     // Topic navigation is a reference flow without completion controls.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    await openLearn(shell.page);
     const topics = shell.page.getByRole("navigation", { name: "Learn topics" });
     assert.equal(await topics.getByRole("button").count(), 11);
     await topics.getByRole("button", { name: "Agents", exact: true }).focus();

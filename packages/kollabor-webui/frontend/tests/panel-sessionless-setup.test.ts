@@ -46,17 +46,15 @@ test("getPanel and panelAction use the sessionless setup branch", async () => {
   ]);
 });
 
-test("sessionless panel name: halted folder keeps connect-halt, setup mount serves the tab's panel", () => {
+test("sessionless panel name: halted folder keeps connect-halt and Providers is a custom area", () => {
   assert.equal(sessionlessPanelName("network", "/f"), "connect-halt");
   assert.equal(sessionlessPanelName("network", ""), PANEL_NAME.network);
-  assert.equal(sessionlessPanelName("setup", ""), PANEL_NAME.setup);
-  assert.equal(PANEL_NAME.setup, "setup");
   assert.equal(PANEL_NAME.network, "connect");
 });
 
-test("sessionless tabs: halt shows Network and Plugins, the setup mount adds Provider", () => {
-  assert.deepEqual(sessionlessTabs(true), ["network", "plugins"]);
-  assert.deepEqual(sessionlessTabs(false), ["setup", "network", "plugins"]);
+test("sessionless Settings opens Providers first, alongside Network and Plugins", () => {
+  assert.deepEqual(sessionlessTabs(true), ["providers", "agent-types", "network", "plugins"]);
+  assert.deepEqual(sessionlessTabs(false), ["providers", "agent-types", "network", "plugins"]);
 });
 
 test("panelHostMount: sessioned, halt waiter, sessionless setup, and closed", () => {

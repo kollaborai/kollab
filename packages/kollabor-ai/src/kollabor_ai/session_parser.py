@@ -54,6 +54,9 @@ def parse_session_jsonl(file_path: Path) -> Optional[Dict[str, Any]]:
             except json.JSONDecodeError:
                 continue
 
+            if not isinstance(data, dict):
+                continue
+
             msg_type = data.get("type")
 
             if msg_type == "conversation_metadata":

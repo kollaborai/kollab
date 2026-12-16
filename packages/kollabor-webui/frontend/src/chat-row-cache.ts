@@ -9,6 +9,7 @@ export const CHAT_ROW_CACHE_MAX_BYTES = 1_800_000;
 export const CHAT_ROW_CACHE_MAX_SESSIONS = 12;
 const DATABASE = "kollab-chat-rows-v1";
 const STORE = "sessions";
+const DATABASE_VERSION = 2;
 
 export interface ChatRowCache {
   load(sessionId: string): Promise<ChatRow[] | null>;
@@ -18,11 +19,16 @@ export interface ChatRowCache {
 // A row in one of these states waits on the live daemon: saved, it would look live or offer a stale action.
 const UNSETTLED = new Set(["queued", "started", "joined", "pending", "open", "streaming", "running"]);
 
-/** The rows worth saving: the newest settled ones, without prompts, within the row and byte limits. */
-export function cacheableRows(rows: readonly ChatRow[]): ChatRow[] {
-  const newest = rows
+/** The rows that can affect the cache before its byte limit is applied. */
+export function cacheableRowCandidates(rows: readonly ChatRow[]): ChatRow[] {
+  return rows
     .filter((row) => row.kind !== "prompt" && !UNSETTLED.has(row.status))
     .slice(-CHAT_ROW_CACHE_MAX_ROWS);
+}
+
+/** The rows worth saving: the newest settled ones, without prompts, within the row and byte limits. */
+export function cacheableRows(rows: readonly ChatRow[]): ChatRow[] {
+  const newest = cacheableRowCandidates(rows);
   const encoder = new TextEncoder();
   let bytes = 2; // the array's brackets
   let start = newest.length;
@@ -59,18 +65,54 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
 let database: Promise<IDBDatabase> | null = null;
 
 function open(): Promise<IDBDatabase> {
-  database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE, { keyPath: "sessionId" });
+  if (database) return database;
+  const request = indexedDB.open(DATABASE, DATABASE_VERSION);
+  const pending = new Promise<IDBDatabase>((resolve, reject) => {
+    request.onupgradeneeded = (event) => {
+      if (event.oldVersion < 1) request.result.createObjectStore(STORE, { keyPath: "sessionId" });
+      if (event.oldVersion < 2) request.transaction?.objectStore(STORE).createIndex("updatedAt", "updatedAt");
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+  });
+  let managed: Promise<IDBDatabase>;
+  managed = pending.then((db) => {
+    db.onclose = () => {
+      if (database === managed) database = null;
+    };
+    db.onversionchange = () => {
+      db.close();
+      if (database === managed) database = null;
+    };
+    return db;
   }).catch((error) => {
-    database = null;
+    if (database === managed) database = null;
     throw error;
   });
-  return database;
+  database = managed;
+  return managed;
+}
+
+async function evictOldest(store: IDBObjectStore, preserveSessionId: string): Promise<void> {
+  const count = await requestResult<number>(store.count());
+  let excess = count - CHAT_ROW_CACHE_MAX_SESSIONS;
+  if (excess <= 0) return;
+  const request = store.index("updatedAt").openKeyCursor();
+  await new Promise<void>((resolve, reject) => {
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor || excess <= 0) {
+        resolve();
+        return;
+      }
+      if (cursor.primaryKey !== preserveSessionId) {
+        cursor.delete();
+        excess -= 1;
+      }
+      cursor.continue();
+    };
+  });
 }
 
 async function write(sessionId: string, rows: ChatRow[]): Promise<void> {
@@ -81,13 +123,7 @@ async function write(sessionId: string, rows: ChatRow[]): Promise<void> {
     store.delete(sessionId);
   } else {
     store.put({ sessionId, rows, updatedAt: Date.now() } satisfies StoredSession);
-    const records = await requestResult<StoredSession[]>(store.getAll());
-    const others = records
-      .filter((record) => record.sessionId !== sessionId)
-      .sort((left, right) => left.updatedAt - right.updatedAt);
-    for (const record of others.slice(0, Math.max(0, records.length - CHAT_ROW_CACHE_MAX_SESSIONS))) {
-      store.delete(record.sessionId);
-    }
+    await evictOldest(store, sessionId);
   }
   await done;
 }
@@ -99,7 +135,6 @@ let writes: Promise<void> = Promise.resolve();
 export const browserChatRowCache: ChatRowCache = {
   async load(sessionId) {
     try {
-      await writes;
       const transaction = (await open()).transaction(STORE, "readonly");
       const stored = await requestResult<StoredSession | undefined>(transaction.objectStore(STORE).get(sessionId));
       return stored ? storedRows(stored.rows) : null;

@@ -1,14 +1,24 @@
 # Code, Git and Terminal views
 
-The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat.
+The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat. An attached remote session gets its workspace from the remote daemon. While that fact is being read, the panel explains that Code Editor, Git and Terminal are unavailable; they appear after the remote daemon reports its working directory.
 
-- **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search.
+- **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search. Markdown preview links to workspace `.md` and `.mdx` files open those files in the editor.
 - **Git**: status, stage, commit, branches, stash, log, diff. It sits beside the same editor panes.
 - **Terminal**: a real shell in the session's folder.
 - **Gallery**: the images sent to this agent and the tool outputs its work spilled to disk. See below.
 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
+Terminal output is pushed over the attached daemon stream, so an idle terminal makes no polling RPCs. Engine terminal links
+are owned by the app lifecycle and end promptly when their request, session, or app closes.
+Direct terminal WebSocket connections complete their handshake before the socket's auth message is checked.
+
+The Git and Code views stay mounted so open files and shells survive switching back to Chat, but their background Git
+requests pause while the view or browser tab is hidden. Requests run one at a time and are cancelled when the view is
+hidden or closed. Git history loads when the Log tab is opened.
+
+Large workspaces keep the same expandable file tree. Folder contents load when a folder opens, and long folders can be
+continued with **Load more**.
 
 ## Gallery
 
@@ -16,7 +26,9 @@ The Gallery sits under Terminal in the session panel and shows for every chat, w
 
 - **Sent images** lists every image sent to the agent, newest first, as a grid. Click one for a full-size
   view; the viewer steps through them oldest first (the order they were sent) with the arrow keys, and
-  Escape or a click outside closes it.
+  Escape or a click outside closes it. The viewer controls stay light against the dark backdrop in either theme.
+  If the list cannot be loaded, the Gallery shows the request error
+  and a Retry action; artifact loading remains independent.
 - **Artifacts** lists the tool outputs too long to keep in the conversation (each session's
   `tool_outputs/` folder under the project data directory). Click one to read its text; a Download button
   saves it.
@@ -25,6 +37,10 @@ In the chat itself, an image you sent shows as a thumbnail in your message inste
 clicking it opens that exact image, even while the session image list is loading or unavailable. The engine
 keeps a copy of each sent image (up to 10 MB, common web formats) under the session's `media/` folder, so
 thumbnails survive restarts and reloads.
+
+To show a literal image token in chat text, write `[[imageN]]`; it displays as `[imageN]` and consumes
+no image slot. Real tokens use positive ASCII digits (leading zeroes are accepted). If an extra bracket
+is unmatched, a valid token inside it still counts and the stray bracket stays text.
 
 ## Settings
 
@@ -113,8 +129,8 @@ values. The same list comes from `GET /sessions/{id}/code/terminal/env`.
 A daemon started before Code, Git and Terminal were added has no `state.code_call` method, so the engine answers 502
 `daemon_outdated`. Terminal, Code and Git show the same recovery notice as the chat, including when the very first
 folder-list request of the Code or Git view is the one refused: an agent with no published version
-gets the `kollab --hub stop <name>` and Offline-row instruction; a versioned agent gets **Restart Agent** when that
-setting is on, or the `/restart` instruction when it is off. Terminal does not offer Retry for `daemon_outdated`, since
+gets **Restart Agent**; a versioned agent gets the same action regardless of the setting, because the route accepts
+user-requested restarts when it is off. Terminal does not offer Retry for `daemon_outdated`, since
 the same daemon would refuse the request again.
 
 ## Behaviors worth knowing

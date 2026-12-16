@@ -182,6 +182,20 @@ def _include_prereleases() -> bool:
         return False
 
 
+def prereleases_enabled_for_current_install(
+    preference: bool,
+    *,
+    is_binary_install: bool | None = None,
+    is_app_install: bool | None = None,
+) -> bool:
+    """Return whether the configured prerelease channel applies to this install."""
+    if is_binary_install is None:
+        is_binary_install = running_binary() is not None
+    if is_app_install is None:
+        is_app_install = app_launcher() is not None
+    return preference is True and is_binary_install and not is_app_install
+
+
 def _release_to_install() -> dict:
     """The release an upgrade installs: the latest stable one, or the newest including nightlies."""
     if not _include_prereleases():
@@ -289,7 +303,7 @@ def _download_with_progress(response, out, digest) -> None:
         print("", file=sys.stderr, flush=True)  # end the progress line
 
 
-def _upgrade_binary(binary: Path) -> AutoUpdateResult:
+def _upgrade_binary(binary: Path, latest_version: str | None = None) -> AutoUpdateResult:
     """Swap the running kollab binary for this machine's build of _release_to_install().
 
     The download must match the release's SHA-256 and start as the new version
@@ -309,6 +323,16 @@ def _upgrade_binary(binary: Path) -> AutoUpdateResult:
         release = _release_to_install()
         latest = release_version(str(release["tag_name"]))
         if not is_newer_version(current, latest):
+            if latest_version and is_newer_version(current, latest_version):
+                return AutoUpdateResult(
+                    False,
+                    (
+                        f"Kollab v{latest_version} is available, but v{current} remains installed. "
+                        "The binary updater found no newer release to install."
+                    ),
+                    "binary",
+                    changed=False,
+                )
             return AutoUpdateResult(True, f"Kollab is already up to date (v{current}).", "binary", changed=False)
         asset = f"kollab-{name}"
         urls = {item["name"]: item["browser_download_url"] for item in release.get("assets", [])}
@@ -407,7 +431,9 @@ def _upgrade_binary(binary: Path) -> AutoUpdateResult:
     return AutoUpdateResult(True, f"Kollab upgraded: v{current} -> v{latest} (via binary).", "binary")
 
 
-def run_auto_update(repo_root: Path | None = None) -> AutoUpdateResult:
+def run_auto_update(
+    repo_root: Path | None = None, *, latest_version: str | None = None
+) -> AutoUpdateResult:
     """Update the running Kollab install.
 
     A single-file binary swaps in the latest release's binary. Source checkouts
@@ -422,11 +448,25 @@ def run_auto_update(repo_root: Path | None = None) -> AutoUpdateResult:
         )
     binary = running_binary()
     if binary is not None:
+        if latest_version is not None:
+            return _upgrade_binary(binary, latest_version)
         return _upgrade_binary(binary)
 
     root = (repo_root or _current_source_root()).resolve()
     if _looks_like_source_checkout(root):
         source = run_source_update(repo_root=root)
+        if latest_version and source.success and not source.changed:
+            current = _installed_version()
+            if is_newer_version(current, latest_version):
+                return AutoUpdateResult(
+                    False,
+                    (
+                        f"Kollab v{latest_version} is available, but v{current} remains installed. "
+                        "The source checkout did not advance to the newer release."
+                    ),
+                    "source",
+                    changed=False,
+                )
         return AutoUpdateResult(source.success, source.message, "source", source.changed)
 
     method = _install_method()
@@ -463,6 +503,16 @@ def run_auto_update(repo_root: Path | None = None) -> AutoUpdateResult:
 
     after = _installed_version()
     if after == before:
+        if latest_version and is_newer_version(after, latest_version):
+            return AutoUpdateResult(
+                False,
+                (
+                    f"Kollab v{latest_version} is available, but v{after} remains installed. "
+                    f"The newer release could not be installed with Python {platform.python_version()}."
+                ),
+                method,
+                changed=False,
+            )
         return AutoUpdateResult(
             True, f"Kollab is already up to date (v{after}).", method, changed=False
         )

@@ -800,9 +800,7 @@ def test_set_and_get_default_loadout_persists_marker():
 
     assert manager.set_default("fast") is True
     assert manager.get_default() == "fast"
-    assert config.get("kollabor.llm.default_loadout") == {
-        "name": "fast", "level": "global"
-    }
+    assert config.get("kollabor.llm.jobs.default.use") == "fast"
 
 
 def test_set_default_rejects_unknown_loadout():

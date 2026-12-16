@@ -42,29 +42,65 @@ from typing import Any, Mapping, Optional, Protocol, runtime_checkable
 logger = logging.getLogger(__name__)
 
 # Modules that may export PANELS, in the order list_panels() loads them.
-PANEL_MODULES: tuple[str, ...] = ("config", "llm", "model", "setup", "connect", "apps", "voice")
+PANEL_MODULES: tuple[str, ...] = (
+    "config",
+    "llm",
+    "model",
+    "setup",
+    "providers",
+    "profiles",
+    "connect",
+    "apps",
+    "voice",
+)
 
 # Slash command (canonical name, no "/") -> the panel it opens in the web UI.
 COMMAND_PANELS: dict[str, str] = {
     "config": "config",
-    "llm": "llm",
+    "llm": "profiles",
+    "profiles": "profiles",
+    "providers": "providers",
     "model": "model",
     "setup": "setup",
     "connect": "connect",
     "mcp": "apps",
+    "skills": "apps",
+    "skill": "apps",
     "voice": "voice",
+}
+
+# Slash commands whose web screen is not a daemon panel (the browser owns the
+# screen; there is nothing to describe or act on). Same shape as COMMAND_PANELS:
+# the value is the screen key the web UI opens, listed in PANEL_LOCATIONS.
+# Every fullscreen command the web palette offers is in COMMAND_PANELS or here;
+# the rest are left out of the web palette (``list_commands``).
+COMMAND_SCREENS: dict[str, str] = {
+    "add-provider": "add-provider",
+    "login": "add-provider",
+    "agent": "agents",
+    "agents": "agents",
+    "updates": "updates",
+    "connect-screen": "connect",
+    "connect-guide": "connect",
+    "connect-halt": "connect",
+    "knocks": "connect",
 }
 
 # Where the web UI shows each panel. Used in the reply a command gives when it
 # runs where no terminal exists ("/config opens in Settings → Configuration").
 PANEL_LOCATIONS: dict[str, str] = {
     "config": "Settings → Configuration",
-    "llm": "Settings → Loadouts",
+    "llm": "Settings → Providers",
+    "profiles": "Settings → Providers",
+    "providers": "Settings → Providers",
     "model": "Settings → Model",
     "setup": "Settings → Setup",
     "connect": "Settings → Network",
     "apps": "Apps (sidebar)",
     "voice": "Settings → Voice",
+    "add-provider": "Settings → Providers (Add Provider)",
+    "agents": "Agents",
+    "updates": "What's New",
 }
 
 FIELD_TYPES: tuple[str, ...] = (
@@ -221,6 +257,7 @@ def make_field(
     secret: bool = False,
     action: Optional[str] = None,
     save_path: Optional[str] = None,
+    group: Optional[str] = None,
 ) -> dict[str, Any]:
     """One field in the wire format.
 
@@ -230,7 +267,8 @@ def make_field(
     maps an option to the text people read (the option stays what is saved, one
     with no label shows as itself). A picker control sets ``action``: the browser
     posts ``{path: value}`` to that action. ``save_path`` names the file a field
-    saves to when that is not the panel's own save target.
+    saves to when that is not the panel's own save target. ``group`` splits a
+    long section into named parts in the web UI.
     """
     field = {
         "path": path,
@@ -253,12 +291,29 @@ def make_field(
         field["action"] = action
     if save_path:
         field["save_path"] = save_path
+    if group:
+        field["group"] = group
     return field
+
+
+def command_surface(mode: str, panel: Optional[str], terminal_only: bool = False) -> str:
+    """Where a slash command works: ``web`` (opens a screen), ``both`` (runs in
+    chat) or ``terminal`` (a fullscreen view or picker with no web screen)."""
+    if panel:
+        return "web"
+    return "terminal" if terminal_only or mode == "altview" else "both"
+
+
+def screen_label(panel: Optional[str]) -> str:
+    """The screen a panel opens, as the palette shows it: ``Settings › Providers``."""
+    where = PANEL_LOCATIONS.get(panel or "", "")
+    return where.split(" (")[0].replace(" → ", " › ")
 
 
 def panel_for_command(command: str) -> Optional[str]:
     """The panel a slash command opens, or None. Accepts ``"/config"``."""
-    return COMMAND_PANELS.get(command.lstrip("/").strip().lower())
+    name = command.lstrip("/").strip().lower()
+    return COMMAND_PANELS.get(name) or COMMAND_SCREENS.get(name)
 
 
 def _module_panels(module: str) -> dict[str, Panel]:

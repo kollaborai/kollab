@@ -18,6 +18,26 @@ def _digest(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+def test_seed_history_includes_current_bundled_agent_files() -> None:
+    agents = Path(__file__).resolve().parents[2] / "bundles" / "agents"
+    history = config_utils._load_agent_seed_hashes()
+    assert history is not None
+
+    missing: list[str] = []
+    for agent in agents.iterdir():
+        for relative, path in config_utils._agent_seed_files(agent).items():
+            if path.name == ".DS_Store" or "__pycache__" in path.parts:
+                continue
+            # Git checkouts can seed the same text with either line ending.
+            content = path.read_bytes().replace(b"\r\n", b"\n")
+            known = history.get(agent.name, {}).get(relative, set())
+            for version in (content, content.replace(b"\n", b"\r\n")):
+                if hashlib.sha256(version).hexdigest() not in known:
+                    missing.append(f"{agent.name}/{relative}")
+                    break
+    assert not missing, f"Missing agent seed hashes: {sorted(missing)}"
+
+
 @pytest.fixture
 def agent_seed_layout(tmp_path, monkeypatch):
     bundle_root = tmp_path / "site-packages" / "bundles"

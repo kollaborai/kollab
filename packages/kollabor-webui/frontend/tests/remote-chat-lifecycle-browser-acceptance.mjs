@@ -3,7 +3,7 @@
 // stream (#1451). Uses the real App and a synthetic engine API; it never
 // contacts a real relay.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
@@ -296,8 +296,18 @@ async function main() {
     await shell?.page.screenshot({ path: path.join(process.env.KOLLAB_BROWSER_ARTIFACT_DIR || os.tmpdir(), "remote-chat-lifecycle-failure.png") }).catch(() => {});
     throw error;
   } finally {
-    await context?.close();
-    await server.close();
+    try {
+      await context?.close();
+    } finally {
+      try {
+        await server.close();
+      } finally {
+        if (profileDir) {
+          await rm(profileDir, { recursive: true, force: true });
+          await assert.rejects(access(profileDir), { code: "ENOENT" }, "Chromium profile must be removed");
+        }
+      }
+    }
   }
 }
 

@@ -1,8 +1,8 @@
-"""GET /profiles carries the default loadout, so New Session can start on it (#957).
+"""GET /profiles carries the Default job Profile, so New Session can start on it (#957).
 
-The terminal applies ``kollabor.llm.default_loadout`` when no profile is named. A web
-session always names one, so without this the form could only show the active profile's
-own saved model, which is not what the person set as the default.
+The terminal applies ``kollabor.llm.jobs.default.use`` when no Profile is named. A web
+session always names one, so without this the form could only show the active Profile's
+own saved model, which is not what the person set as Default.
 """
 
 import asyncio
@@ -27,7 +27,7 @@ class _Manager(ProfileManager):
 
 
 class _Config:
-    """The saved config the engine reads loadouts from: dotted keys over a dict."""
+    """The saved config the engine reads Profiles and jobs from: dotted keys over a dict."""
 
     def __init__(self, values):
         self.values = values
@@ -42,14 +42,18 @@ class _Config:
 
 
 def _llm(**extra):
+    llm = {
+        "loadouts": {
+            "luna-max": {"provider_profile": "oauth", "model": "gpt-6-luna", "effort": "max"},
+        },
+    }
+    legacy_default = extra.pop("default_loadout", None)
+    if legacy_default:
+        llm["jobs"] = {"default": {"use": legacy_default["name"]}}
+    llm.update(extra)
     return {
         "kollabor": {
-            "llm": {
-                "loadouts": {
-                    "luna-max": {"provider_profile": "oauth", "model": "gpt-6-luna", "effort": "max"},
-                },
-                **extra,
-            }
+            "llm": llm,
         }
     }
 
@@ -75,7 +79,7 @@ async def test_the_default_loadout_is_listed_with_the_profile_it_runs_on(get_pro
 
     assert response.status_code == 200
     body = response.json()
-    # not the profile's own saved model (gpt-5.6): the loadout's model and effort
+    # not the Profile's own saved model (gpt-5.6): the selected Profile's model and effort
     assert body["default_loadout"] == {
         "name": "luna-max",
         "profile": "oauth",
@@ -140,14 +144,14 @@ async def test_a_default_loadout_effort_wins_over_the_profiles_and_none_stays_no
 
 
 def _write_folder_config(folder, profiles=None, loadouts=None, default_loadout=None):
-    """A folder whose own .kollab layer carries private profiles and loadouts."""
+    """A folder whose own .kollab layer carries private profiles and jobs."""
     llm = {}
     if profiles:
         llm["profiles"] = profiles
     if loadouts:
         llm["loadouts"] = loadouts
     if default_loadout:
-        llm["default_loadout"] = default_loadout
+        llm["jobs"] = {"default": {"use": default_loadout["name"]}}
     (folder / ".kollab").mkdir(parents=True)
     (folder / ".kollab" / "config.json").write_text(json.dumps({"kollabor": {"llm": llm}}))
 
@@ -399,7 +403,7 @@ def folders(monkeypatch, tmp_path):
 
 
 def _project_default(name):
-    return {"kollabor": {"llm": {"default_loadout": {"name": name, "level": "project"}}}}
+    return {"kollabor": {"llm": {"jobs": {"default": {"use": name}}}}}
 
 
 async def _default_of(monkeypatch, workspace=None):

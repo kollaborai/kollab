@@ -2,6 +2,7 @@ import type { VoiceEventEnvelope, VoiceLatency, VoiceSessionState, VoiceSessionV
 
 export type VoiceLine = {
   turnId: string;
+  transcriptId: string | null;
   speaker: "user" | "assistant";
   revision: number;
   final: boolean;
@@ -23,9 +24,17 @@ export type VoiceRoomState = {
   bargedIn: boolean;
   /** The user is speaking right now (LiveKit active speaker). */
   userSpeaking: boolean;
+  /** The local microphone is disabled while the voice session remains live. */
+  micAvailable: boolean;
+  micMuted: boolean;
+  micPending: boolean;
+  micError: string | null;
   error: string | null;
   /** Last applied (generation, sequence), for resuming the event stream. */
   cursor: { generation: number; sequence: number } | null;
+  /** Incomplete chunks are scoped to this session and discarded on reset. */
+  voiceSessionId: string | null;
+  pendingTranscripts: Record<string, { count: number; parts: Record<number, string> }>;
 };
 
 export const initialRoomState: VoiceRoomState = {
@@ -38,8 +47,14 @@ export const initialRoomState: VoiceRoomState = {
   latency: null,
   bargedIn: false,
   userSpeaking: false,
+  micAvailable: false,
+  micMuted: false,
+  micPending: false,
+  micError: null,
   error: null,
   cursor: null,
+  voiceSessionId: null,
+  pendingTranscripts: {},
 };
 
 /** The voice is live: the mic is (or is about to be) open. */
@@ -65,32 +80,47 @@ export const remoteNotice = (s: VoiceRoomState, phone = false): string | null =>
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-// Chunks of one revision wait here until every piece has arrived.
-const pending = new Map<string, Map<number, string>>();
-
-function applyTranscript(lines: VoiceLine[], turnId: string | null, p: Record<string, unknown>): VoiceLine[] {
+function applyTranscript(
+  lines: VoiceLine[],
+  turnId: string | null,
+  voiceSessionId: string,
+  pending: VoiceRoomState["pendingTranscripts"],
+  p: Record<string, unknown>,
+): { lines: VoiceLine[]; pending: VoiceRoomState["pendingTranscripts"] } {
   const c = p as unknown as VoiceTranscriptChunk;
   const turn = c.turn_id ?? turnId;
-  if (!turn || (c.speaker !== "user" && c.speaker !== "assistant")) return lines;
+  if (!turn || (c.speaker !== "user" && c.speaker !== "assistant")) return { lines, pending };
   const count = Math.max(1, c.chunk_count ?? 1);
-  const key = `${turn}:${c.speaker}:${c.revision}`;
-  const parts = pending.get(key) ?? new Map<number, string>();
-  parts.set(c.chunk_index ?? 0, c.display_text_chunk ?? "");
-  pending.set(key, parts);
-  if (parts.size < count) return lines;
-  pending.delete(key);
-  const text = Array.from({ length: count }, (_, i) => parts.get(i) ?? "").join("");
-  const at = lines.findIndex((l) => l.turnId === turn && l.speaker === c.speaker);
-  const line: VoiceLine = { turnId: turn, speaker: c.speaker, revision: c.revision, final: Boolean(c.final), text };
-  if (at < 0) return [...lines, line];
+  const transcriptId = c.transcript_id ?? null;
+  const key = `${voiceSessionId}:${transcriptId ?? `${turn}:${c.speaker}`}:${c.revision}`;
+  const oldParts = pending[key] ?? { count, parts: {} };
+  const parts = { ...oldParts.parts, [c.chunk_index ?? 0]: c.display_text_chunk ?? "" };
+  const nextPending = { ...pending, [key]: { count, parts } };
+  if (Object.keys(parts).length < count) return { lines, pending: nextPending };
+  delete nextPending[key];
+  const text = Array.from({ length: count }, (_, i) => parts[i] ?? "").join("");
+  const at = lines.findIndex((l) =>
+    l.turnId === turn && l.speaker === c.speaker &&
+    (transcriptId ? l.transcriptId === transcriptId : l.transcriptId === null),
+  );
+  const line: VoiceLine = { turnId: turn, transcriptId, speaker: c.speaker, revision: c.revision, final: Boolean(c.final), text };
+  if (at < 0) return { lines: [...lines, line], pending: nextPending };
   const old = lines[at];
   // A final revision is never replaced; an older revision never wins.
-  if (old.final || c.revision < old.revision) return lines;
-  return lines.map((l, i) => (i === at ? line : l));
+  if (old.final || c.revision < old.revision) return { lines, pending: nextPending };
+  return { lines: lines.map((l, i) => (i === at ? line : l)), pending: nextPending };
 }
 
 /** Fold one voice-session SSE event into the room state. */
 export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): VoiceRoomState {
+  const changedSession = s.voiceSessionId !== null && s.voiceSessionId !== e.voice_session_id;
+  if (s.voiceSessionId === null || changedSession) {
+    s = {
+      ...s,
+      voiceSessionId: e.voice_session_id,
+      ...(changedSession ? { lines: [], pendingTranscripts: {} } : {}),
+    };
+  }
   const cursor = { generation: e.generation, sequence: e.sequence };
   const p = e.payload ?? {};
   switch (e.event) {
@@ -118,8 +148,22 @@ export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): Voic
         error: next === "error" || next === "resource_shortage" ? (str(p.detail) ?? "Voice failed.") : s.error,
       };
     }
-    case "voice.transcript":
-      return { ...s, cursor, lines: applyTranscript(s.lines, e.turn_id, p) };
+    case "voice.transcript": {
+      const folded = applyTranscript(
+        s.lines,
+        e.turn_id,
+        e.voice_session_id,
+        s.pendingTranscripts,
+        p,
+      );
+      return {
+        ...s,
+        cursor,
+        voiceSessionId: e.voice_session_id,
+        lines: folded.lines,
+        pendingTranscripts: folded.pending,
+      };
+    }
     case "voice.metrics":
       return {
         ...s,
@@ -142,6 +186,7 @@ export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): Voic
         view: snap ?? s.view,
         state: snap?.state ?? s.state,
         lines: fresh ? [] : s.lines,
+        pendingTranscripts: {},
       };
     }
     default:

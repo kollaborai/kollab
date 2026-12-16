@@ -96,7 +96,7 @@ async def test_no_body_keeps_existing_native_streaming_cancel_path(owner_bridge)
     flow = owner_bridge
     async with AsyncClient(transport=ASGITransport(app=flow.app), base_url="http://owned") as client:
         response = await client.post("/sessions/owned-engine/cancel")
-    await flow.session._active_turn_task
+    await next(iter(flow.session._cancel_tasks))
     assert response.json() == {"ok": True, "session_id": "owned-engine"}
     flow.llm.cancel_current_request.assert_called_once_with()
     flow.rpc.call.assert_not_awaited()
@@ -215,7 +215,8 @@ async def test_a_voice_turns_cancel_stops_only_that_voice_turn(owner_bridge, run
     flow.services.pop("acp_orchestrator")
     flow.llm._queue_processor = SimpleNamespace(open_voice_turn=running)
     flow.session.cancel_turn("voice-1")
-    await flow.session._active_turn_task
+    if flow.session._cancel_tasks:
+        await next(iter(flow.session._cancel_tasks))
     assert flow.llm.cancel_current_request.call_count == int(expected)
     told = [call.args[0] for call in flow.session.daemon.fan_out.call_args_list]
     assert ({"type": "turn_cancelled"} in told) is expected  # the windows hear only a real stop

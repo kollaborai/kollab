@@ -23,6 +23,7 @@ from kollabor_config.projects_sweep import (
     TMP_SLUG_PREFIX,
     TRASH_DIR_NAME,
     TRASH_META_FILE,
+    apply_sweep_plan,
     build_sweep_plan,
     run_projects_sweep,
 )
@@ -368,6 +369,38 @@ def test_purge_resurrect_guard_keeps_returned_workspace_state(tree):
     (root / TRASH_DIR_NAME / TRASH_META_FILE).write_text(json.dumps(meta))
     run_projects_sweep(root, mode="execute")
     assert entry.is_dir(), "resurrected workspaces must keep their state copy"
+
+
+def test_execute_rechecks_workspace_before_purging_planned_trash(tree):
+    root, workspaces = tree
+    source = workspaces / "workspace-returned-after-planning"
+    slug = encode_project_path(source)
+    trash_dir = root / TRASH_DIR_NAME
+    trash_dir.mkdir()
+    held = trash_dir / slug
+    held.mkdir()
+    saved_state = held / "session.json"
+    saved_state.write_text("saved state")
+    (trash_dir / TRASH_META_FILE).write_text(
+        json.dumps(
+            {
+                slug: {
+                    "moved_at": time.time() - 20 * 86400,
+                    "decoded": str(source),
+                    "original_name": slug,
+                }
+            }
+        )
+    )
+
+    plan = build_sweep_plan(root, retention_days=14)
+    assert len(plan.purges) == 1
+
+    source.mkdir()
+    report = apply_sweep_plan(root, plan, mode="execute")
+
+    assert saved_state.is_file(), "workspace state must survive a stale purge plan"
+    assert any("workspace reappeared" in line for line in report)
 
 
 def test_trash_without_meta_is_never_purged(tree):

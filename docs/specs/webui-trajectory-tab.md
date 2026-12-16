@@ -1,7 +1,7 @@
 ---
 title: WebUI Trajectory Tab
 created: 2026-08-21
-modified: 2026-10-07
+modified: 2026-12-05
 status: draft
 author: maintainers
 ---
@@ -295,13 +295,16 @@ right-side panel (or bottom sheet on narrow viewports) with tabs
 plain `<pre>` with `whitespace-pre-wrap` + `ScrollArea`; no markdown
 rendering in phase 1 (the summaries are single-line text by design).
 
-#### 6. live updates
+#### 6. live updates and history paging
 
-`TrajectoryView` opens `api.streamEvents(sessionId, signal)` and
-refetches history on `turn_complete` (and once on `error`). it must
-**not** refetch per token/tool event -- the ledger is a settled-view
-surface. abort the stream on unmount and session switch, mirroring
-`recoveryRef` handling in App.tsx.
+`App.tsx` owns the session's `/events` stream and passes a
+`refreshSignal` to `TrajectoryView` when that stream opens, reconnects,
+or receives a settled turn/error boundary. `TrajectoryView` consumes
+each signal once and does not open another stream. It loads one 50-row
+history page at a time, uses the older cursor for **Load Earlier**, and
+aborts superseded or unmounted history requests. A refresh merges the
+newest page into already loaded history, preserving older rows and
+deduplicating the overlap so newly settled records stay visible.
 
 ### phase 2 -- usage + timing from the engine
 

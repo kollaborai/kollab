@@ -87,6 +87,32 @@ class RpcServer:
         - ``serialization``: the handler's return value cannot be encoded to
           JSON even with ``default=str`` coercion
         """
+        response = await self._dispatch_request(request, caller_context=caller_context)
+        if not response.is_success:
+            return response
+
+        try:
+            json.dumps(response.result, default=str)
+        except (TypeError, ValueError) as exc:
+            logger.warning(
+                "rpc result not json-serializable for method %s: %s",
+                request.method,
+                exc,
+            )
+            return RpcResponse(
+                request_id=request.request_id,
+                error=f"result not json-serializable: {exc}",
+                error_kind="serialization",
+            )
+
+        return response
+
+    async def _dispatch_request(
+        self,
+        request: RpcRequest,
+        *,
+        caller_context: RpcCallerContext | None = None,
+    ) -> RpcResponse:
         handler = self._handlers.get(request.method)
         if handler is None:
             logger.warning("rpc method not found: %s", request.method)
@@ -113,21 +139,18 @@ class RpcServer:
         finally:
             _reset_rpc_caller_context(token)
 
-        try:
-            json.dumps(result, default=str)
-        except (TypeError, ValueError) as exc:
-            logger.warning(
-                "rpc result not json-serializable for method %s: %s",
-                request.method,
-                exc,
-            )
-            return RpcResponse(
-                request_id=request.request_id,
-                error=f"result not json-serializable: {exc}",
-                error_kind="serialization",
-            )
-
         return RpcResponse(request_id=request.request_id, result=result)
+
+    @staticmethod
+    def _request_from_wire(msg_data: dict[str, Any]) -> RpcRequest | RpcResponse:
+        try:
+            return RpcRequest.from_wire(msg_data)
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            return RpcResponse(
+                request_id=str(msg_data.get("request_id", "")),
+                error=f"invalid rpc request: {exc}",
+                error_kind="handler",
+            )
 
     async def handle_wire(
         self,
@@ -140,6 +163,38 @@ class RpcServer:
         Transport adapters (hub messenger, loopback bridge) use this to avoid
         reaching into ``RpcRequest``/``RpcResponse`` themselves.
         """
-        request = RpcRequest.from_wire(msg_data)
+        request = self._request_from_wire(msg_data)
+        if isinstance(request, RpcResponse):
+            return request.to_wire()
         response = await self.handle_request(request, caller_context=caller_context)
         return response.to_wire()
+
+    async def handle_wire_line(
+        self,
+        msg_data: dict[str, Any],
+        *,
+        caller_context: RpcCallerContext | None = None,
+    ) -> str:
+        """Dispatch a wire request and encode its NDJSON reply once."""
+        request = self._request_from_wire(msg_data)
+        if isinstance(request, RpcResponse):
+            response = request
+        else:
+            response = await self._dispatch_request(
+                request, caller_context=caller_context
+            )
+
+        try:
+            return json.dumps(response.to_wire(), default=str) + "\n"
+        except (TypeError, ValueError) as exc:
+            logger.warning(
+                "rpc result not json-serializable for method %s: %s",
+                request.method if isinstance(request, RpcRequest) else "<invalid>",
+                exc,
+            )
+            error_response = RpcResponse(
+                request_id=response.request_id,
+                error=f"result not json-serializable: {exc}",
+                error_kind="serialization",
+            )
+            return json.dumps(error_response.to_wire(), default=str) + "\n"

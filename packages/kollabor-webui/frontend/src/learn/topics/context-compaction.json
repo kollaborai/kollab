@@ -1,6 +1,6 @@
 {
   "id": "context-compaction",
-  "title": "Context compaction",
+  "title": "Context Compaction",
   "summary": "Long conversations compact automatically near the model’s context limit. Check the status and resend a rejected message when ready.",
   "workflows": [
     {

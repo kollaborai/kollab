@@ -59,7 +59,7 @@ async def test_reowned_pool_handle_detaches_on_restart_and_stops_on_delete(
     pool = DaemonPool()
     found = _found(process, tmp_path)
     try:
-        handle = await pool.adopt(
+        handle, _ = await pool.adopt(
             found["session_id"], found, owned=True, webui_owned=True
         )
         assert handle.owned is True
@@ -70,7 +70,7 @@ async def test_reowned_pool_handle_detaches_on_restart_and_stops_on_delete(
         # A fresh pool reowns the same PID from the durable row. Explicit stop
         # (the WebUI Delete path) now has authority to terminate it.
         next_pool = DaemonPool()
-        reowned = await next_pool.adopt(
+        reowned, _ = await next_pool.adopt(
             found["session_id"], found, owned=True, webui_owned=True
         )
         assert reowned.pid == process.pid
@@ -89,7 +89,7 @@ async def test_ordinary_external_adoption_remains_detach_only(
     pool = DaemonPool()
     found = _found(process, tmp_path)
     try:
-        handle = await pool.adopt(found["session_id"], found)
+        handle, _ = await pool.adopt(found["session_id"], found)
         assert handle.owned is False
         assert handle.webui_owned is False
         await pool.stop(found["session_id"])
@@ -103,7 +103,7 @@ async def test_engine_session_reown_delete_stops_owned_pid(monkeypatch: pytest.M
     created_at = datetime(2026, 10, 20, tzinfo=timezone.utc)
     daemon = SimpleNamespace(launcher=None)
     pool = SimpleNamespace(
-        adopt=AsyncMock(return_value=daemon),
+        adopt=AsyncMock(return_value=(daemon, False)),
         stop=AsyncMock(return_value=True),
         detach=AsyncMock(return_value=True),
     )
@@ -236,7 +236,7 @@ async def test_reowned_handle_never_signals_a_recycled_pid(
     pool = DaemonPool()
     found = _found(process, tmp_path)
     try:
-        handle = await pool.adopt(
+        handle, _ = await pool.adopt(
             found["session_id"], found, owned=True, webui_owned=True
         )
         assert handle.process_started_at is not None

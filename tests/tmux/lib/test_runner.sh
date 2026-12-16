@@ -37,6 +37,8 @@ from typing import Any
 
 SPEC_PATH = Path(sys.argv[1]).resolve()
 REPO_ROOT = Path(sys.argv[2]).resolve()
+sys.path.insert(0, str(REPO_ROOT / "tests" / "tmux" / "lib"))
+from cleanup_hub import cleanup_test_hub
 
 
 def _load_spec(path: Path) -> dict[str, Any]:
@@ -92,7 +94,7 @@ SPEC = _fill_ports(_load_spec(SPEC_PATH))
 CONFIG = SPEC.get("config") or {}
 NAME = str(SPEC.get("name") or SPEC_PATH.stem)
 SAFE_NAME = re.sub(r"[^A-Za-z0-9_.-]+", "-", NAME).strip("-") or "kollab-test"
-SOCKET_NAME = f"kollab-test-{os.getpid()}-{SAFE_NAME}"[:90]
+SOCKET_NAME = f"k-{os.getpid()}-{hashlib.sha256(NAME.encode()).hexdigest()[:12]}"
 SESSION_NAME = f"{SAFE_NAME}-{os.getpid()}"[:90]
 
 TERM_WIDTH = int(CONFIG.get("term_width", 120))
@@ -124,11 +126,11 @@ STARTED = False
 # applied as `env HOME=... <command>`, so a spec that sets its own HOME inside
 # its command (the throwaway-HOME specs) keeps it: the inner assignment wins.
 #
-# The hub's unix sockets live in /tmp/kollabor-hub/<hash of the project root>/,
-# outside HOME, and agents delete socket files they have no presence record
-# for. A spec that runs in this checkout (the owner's live folder) would share
-# that directory with the live agents, so such a spec also gets its own project
-# root (KOLLAB_PROJECT_ROOT, the knob behind `--project`).
+# Stable and dev hub sockets live beneath /tmp/kollabor-hub/<hash> and
+# /tmp/kollabor-hub-dev/<hash>, outside HOME. Agents delete socket files they
+# have no presence record for. A spec running in the owner's live folder would
+# share that directory with live agents, so it gets its own project root
+# (KOLLAB_PROJECT_ROOT, the knob behind `--project`).
 #
 # Opt-outs, in config: "real_home": true runs against the real HOME (loud
 # warning; only for a spec that needs the developer's providers or data),
@@ -136,12 +138,18 @@ STARTED = False
 REAL_HOME = CONFIG.get("real_home") is True
 FIRST_RUN = CONFIG.get("first_run") is True
 HOME_ENV = re.compile(r"(?<![A-Za-z0-9_])HOME=")
-SOCKET_DIR_ROOT = "/tmp/kollabor-hub/"
 TEST_HOME: Path | None = None
 RUN_ENV: dict[str, str] = {"KOLLAB_NO_KEYRING": "1", "KOLLAB_PICKER_WARM": "0"}
 # Variables of the developer's shell a spec must not inherit: the web UI would
 # also listen on that address (their VPN) and hand out the engine token there.
-UNSET_ENV = ("KOLLAB_WEBUI_HOSTS",)
+UNSET_ENV = (
+    "KOLLAB_WEBUI_HOSTS",
+    "KOLLAB_RUNTIME_CHANNEL",
+    "KOLLAB_RUNTIME_ORIGINAL_HOME",
+    "KOLLAB_RUNTIME_ENV_PREPARED",
+    "KOLLAB_CONFIG_DIR",
+    "KOLLAB_VOICE_ROOT",
+)
 
 
 def _start_commands() -> list[str]:
@@ -161,12 +169,19 @@ def _setup_home() -> None:
     TEST_HOME = Path(tempfile.mkdtemp(prefix="kollab-tmux-home-"))
     (TEST_HOME / "project").mkdir()
     if not FIRST_RUN:
-        kollab_dir = TEST_HOME / ".kollab"
-        kollab_dir.mkdir()
-        (kollab_dir / "config.json").write_text(
-            json.dumps({"application": {"setup_completed": True}}), encoding="utf-8"
-        )
-        (kollab_dir / "connect-guide-seen").touch()
+        # Source-mode `python main.py` switches HOME to `.kollab-dev`, then
+        # resolves its config beneath `.kollab-dev/.kollab`. Seed both channels
+        # because specs may also use an installed (stable) `kollab` command.
+        for kollab_dir in (
+            TEST_HOME / ".kollab",
+            TEST_HOME / ".kollab-dev" / ".kollab",
+        ):
+            kollab_dir.mkdir(parents=True)
+            (kollab_dir / "config.json").write_text(
+                json.dumps({"application": {"setup_completed": True}}),
+                encoding="utf-8",
+            )
+            (kollab_dir / "connect-guide-seen").touch()
     RUN_ENV["HOME"] = str(TEST_HOME)
     if not any(HOME_ENV.search(command) for command in _start_commands()):
         RUN_ENV["KOLLAB_PROJECT_ROOT"] = str(TEST_HOME / "project")
@@ -198,20 +213,30 @@ def _home_pids(match: str = "") -> list[int]:
         capture_output=True,
         check=False,
     ).stdout
-    needle = f" HOME={TEST_HOME}"
+    if TEST_HOME is None:
+        return []
+    # Source startup moves HOME to its dev namespace directory.
+    needles = (
+        f" HOME={TEST_HOME}",
+        f" HOME={TEST_HOME / '.kollab-dev'}",
+    )
     pids = []
     for line in out.splitlines():
         pid_text, _, rest = line.strip().partition(" ")
         if match and not re.search(match, rest):
             continue
-        at = rest.find(needle)
-        while at != -1:
-            end = at + len(needle)
-            if end == len(rest) or rest[end].isspace():
-                pids.append(int(pid_text))
-                break
-            at = rest.find(needle, end)
-    return [pid for pid in pids if pid != os.getpid()]
+        for needle in needles:
+            at = rest.find(needle)
+            while at != -1:
+                end = at + len(needle)
+                if end == len(rest) or rest[end].isspace():
+                    pids.append(int(pid_text))
+                    break
+                at = rest.find(needle, end)
+            else:
+                continue
+            break
+    return [pid for pid in dict.fromkeys(pids) if pid != os.getpid()]
 
 
 def _stop_home_processes() -> None:
@@ -253,30 +278,12 @@ def _remove_home() -> None:
     if TEST_HOME is None:
         return
     _stop_home_processes()
-    # A daemon killed hard leaves its socket file behind. Its presence record
-    # names it; drop that file and the (now empty) project directory.
-    for record in TEST_HOME.glob(".kollab/**/presence/*.json"):
-        try:
-            sock = json.loads(record.read_text(encoding="utf-8")).get("socket_path")
-            if isinstance(sock, str) and sock.startswith(SOCKET_DIR_ROOT):
-                Path(sock).unlink(missing_ok=True)
-                Path(sock).parent.rmdir()
-        except (OSError, ValueError):
-            pass
-    # A daemon that exited cleanly removed its socket but not the directory,
-    # keyed by a hash of the project data folder's name. Only the throwaway
-    # project's folder counts (its name holds the unique HOME name; one named
-    # after the checkout would be the live agents' key), and rmdir only takes
-    # an empty directory.
-    for project in TEST_HOME.glob(".kollab/projects/*"):
-        if TEST_HOME.name not in project.name:
-            continue
-        key = hashlib.sha256(project.name.encode()).hexdigest()[:12]
-        try:
-            Path(SOCKET_DIR_ROOT, key).rmdir()
-        except OSError:
-            pass
-    shutil.rmtree(TEST_HOME, ignore_errors=True)
+    # Shutdown owns socket removal. The read-only check preserves leftover state.
+    socket_root = Path("/tmp").resolve() / "kollabor-hub"
+    if cleanup_test_hub(TEST_HOME, TEST_HOME / "project", socket_root):
+        shutil.rmtree(TEST_HOME, ignore_errors=True)
+    else:
+        print(f"[WARN] Hub state remains or path is uncertain; preserving isolated HOME for inspection: {TEST_HOME}")
 
 
 def _tmux(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:

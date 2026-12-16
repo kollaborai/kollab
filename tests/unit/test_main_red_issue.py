@@ -39,6 +39,20 @@ class FakeGh:
             return json.dumps(self.issues)
         if path == "repos/owner/repo/issues?state=all&per_page=100":
             return json.dumps(self.issues + self.closed_issues)
+        if path.startswith("repos/owner/repo/issues/") and not path.endswith("/comments") and "--method" in args:
+            number = int(path.rsplit("/", 1)[1])
+            fields = {
+                args[i + 1].split("=", 1)[0]: args[i + 1].split("=", 1)[1]
+                for i, value in enumerate(args[:-1])
+                if value == "-f"
+            }
+            for issue in self.issues + self.closed_issues:
+                if issue["number"] == number:
+                    issue.update(fields)
+                    if issue in self.closed_issues and issue.get("state") == "open":
+                        self.closed_issues.remove(issue)
+                        self.issues.append(issue)
+                    return json.dumps(issue)
         if path == "repos/owner/repo/issues" and "--method" in args:
             fields = [
                 args[index + 1]
@@ -117,11 +131,14 @@ def test_closed_issue_still_deduplicates_the_same_commit():
     gh = FakeGh()
 
     open_main_red_issue("owner/repo", "7", gh=gh)
+    for issue in gh.issues:
+        issue["state"] = "closed"
     gh.closed_issues.extend(gh.issues)
     gh.issues.clear()
     open_main_red_issue("owner/repo", "7", gh=gh)
 
     assert len(gh.issue_posts) == 1
+    assert gh.issues[0]["state"] == "open"
     assert not gh.comment_posts
 
 
@@ -305,18 +322,7 @@ def test_overlapping_duplicate_cleanup_retries_comment_on_surviving_issue():
 
 
 def test_retry_cleans_existing_duplicate_markers():
-    class ExistingDuplicatesGh(FakeGh):
-        def __call__(self, args):
-            path = args[1]
-            if path.startswith("repos/owner/repo/issues/") and "--method" in args and "PATCH" in args:
-                number = int(path.rsplit("/", 1)[1])
-                for issue in self.issues:
-                    if issue["number"] == number:
-                        issue["state"] = "closed"
-                return json.dumps({"number": number, "state": "closed"})
-            return super().__call__(args)
-
-    gh = ExistingDuplicatesGh([{"number": 42, "html_url": "https://example.test/pull/42"}])
+    gh = FakeGh([{"number": 42, "html_url": "https://example.test/pull/42"}])
     gh.issues = [
         {
             "number": number,

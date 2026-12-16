@@ -151,6 +151,7 @@ class GoalRecord:
     created_at: float
     updated_at: float
     session_id: Optional[str] = None
+    goal_profile_name: Optional[str] = None
     turn_count: int = 0
     continuation_seq: int = 0
     tokens_used: Optional[float] = None
@@ -168,8 +169,8 @@ class GoalRecord:
     lease_epoch: int = 0
     record_version: int = 1
     execution_generation: int = 1
-    auto_turn_limit: int = 40
-    auto_time_limit_s: int = 7200
+    auto_turn_limit: int = 0
+    auto_time_limit_s: int = 0
     completion_declared: bool = False
     pause_requested: bool = False
     clear_requested: bool = False
@@ -246,6 +247,7 @@ CREATE TABLE IF NOT EXISTS goals (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
     session_id TEXT,
+    goal_profile_name TEXT,
     turn_count INTEGER NOT NULL DEFAULT 0,
     continuation_seq INTEGER NOT NULL DEFAULT 0,
     tokens_used REAL,
@@ -397,6 +399,7 @@ class GoalStore:
         self._conn.execute("PRAGMA synchronous=NORMAL")
         with self._lock, self._conn:
             self._conn.executescript(_SCHEMA)
+        self._upgrade_goal_profile_name()
         self._upgrade_submission_retention()
 
     # ------------------------------------------------------------------
@@ -404,7 +407,26 @@ class GoalStore:
     # ------------------------------------------------------------------
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
+
+    def _upgrade_goal_profile_name(self) -> None:
+        """Add the profile identity to goal rows created before it was stored."""
+        with self._lock:
+            self._begin()
+            try:
+                columns = {
+                    row["name"]
+                    for row in self._conn.execute("PRAGMA table_info(goals)")
+                }
+                if "goal_profile_name" not in columns:
+                    self._conn.execute(
+                        "ALTER TABLE goals ADD COLUMN goal_profile_name TEXT"
+                    )
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
 
     def _upgrade_submission_retention(self) -> None:
         """Add the settle stamp to a table saved without one, then drop expired identities."""
@@ -577,12 +599,13 @@ class GoalStore:
         project_root: str,
         session_id: Optional[str] = None,
         token_budget: Optional[float] = None,
-        auto_turn_limit: int = 40,
-        auto_time_limit_s: int = 7200,
+        auto_turn_limit: int = 0,
+        auto_time_limit_s: int = 0,
         attachment_refs: Optional[List[Dict[str, Any]]] = None,
         task_ids: Optional[List[str]] = None,
         scope_snapshot: Optional[Dict[str, Any]] = None,
         attachment_request_id: Optional[str] = None,
+        goal_profile_name: Optional[str] = None,
     ) -> GoalRecord:
         """Atomically create one goal. One `BEGIN IMMEDIATE` transaction.
 
@@ -599,6 +622,7 @@ class GoalStore:
             created_at=now,
             updated_at=now,
             session_id=session_id,
+            goal_profile_name=goal_profile_name,
             token_budget=token_budget,
             auto_turn_limit=auto_turn_limit,
             auto_time_limit_s=auto_time_limit_s,
@@ -631,10 +655,10 @@ class GoalStore:
                 self._conn.execute(
                     """INSERT INTO goals
                        (goal_id, conversation_uid, objective, status, project_root,
-                        created_at, updated_at, session_id, token_budget,
+                        created_at, updated_at, session_id, goal_profile_name, token_budget,
                         auto_turn_limit, auto_time_limit_s, attachment_refs,
                         task_ids, scope_snapshot)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         record.goal_id,
                         record.conversation_uid,
@@ -644,6 +668,7 @@ class GoalStore:
                         record.created_at,
                         record.updated_at,
                         record.session_id,
+                        record.goal_profile_name,
                         record.token_budget,
                         record.auto_turn_limit,
                         record.auto_time_limit_s,

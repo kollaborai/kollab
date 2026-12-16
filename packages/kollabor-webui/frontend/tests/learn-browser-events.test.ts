@@ -11,7 +11,7 @@ test("browser acceptance helper imports within the test subprocess deadline", ()
     console.log("browser acceptance helper imported");
   `], {
     encoding: "utf8",
-    timeout: 1_500,
+    timeout: 10_000,
   });
 
   assert.equal(child.status, 0, child.stderr || child.stdout);

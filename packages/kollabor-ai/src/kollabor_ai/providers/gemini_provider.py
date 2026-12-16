@@ -140,7 +140,7 @@ class GeminiProvider(LLMProvider):
             logger.info(f"Gemini provider initialized (model={self.model})")
 
         except Exception as e:
-            logger.error(f"Failed to initialize Gemini client: {redact_error_media(str(e))}")
+            logger.error(f"Failed to initialize Gemini API client: {redact_error_media(str(e))}")
             raise
 
     async def call(
@@ -534,4 +534,4 @@ class GeminiProvider(LLMProvider):
         if self._client:
             await self._client.aclose()
             self._client = None
-            logger.debug("Gemini client closed")
+            logger.debug("Gemini API client closed")

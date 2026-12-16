@@ -1131,7 +1131,7 @@ def test_service_actions_restart_and_redacted_log(tmp_path, monkeypatch):
 
     from kollabor_ai import profile_manager
     from kollabor_plugins import services
-    from kollabor_plugins.packages import files_sha256
+    from kollabor_plugins.packages import files_sha256, secret_key
 
     monkeypatch.setattr(auth, "_token_file", lambda: tmp_path / "absent-engine-token")
     monkeypatch.setattr(auth, "get_token", lambda: "user-token-value")
@@ -1151,7 +1151,11 @@ def test_service_actions_restart_and_redacted_log(tmp_path, monkeypatch):
         services, "control_service", lambda plugin, service, action: calls.append((plugin, service, action))
     )
     monkeypatch.setattr(services, "_recorded_process_alive", lambda path: False)
-    monkeypatch.setattr(profile_manager, "_keyring_get", lambda name: "secret-value" if name == "EXAMPLE" else None)
+    monkeypatch.setattr(
+        profile_manager,
+        "_keyring_get",
+        lambda name: "secret-value" if name == secret_key("hello", "EXAMPLE") else None,
+    )
     app = create_app()
     with TestClient(app) as client:
         run = home / "plugin-data" / "hello" / "run"

@@ -199,6 +199,25 @@ class ACPHubTools:
                           "identity": arguments.get("identity"),
                           "llm": arguments.get("llm")}})
             return {"success": result.success, "text": result.output, "error": result.error}
+        if name in {"task_checkpoint", "task_complete"}:
+            task_id = str(arguments.get("task_id") or "")
+            ledger = getattr(self.hub, "_task_ledger", None)
+            identity = getattr(getattr(self.hub, "_identity", None), "identity", None)
+            if ledger is not None and identity:
+                card = ledger.get(task_id)
+                if card is None or card.assignee != identity:
+                    return {
+                        "success": False,
+                        "text": "",
+                        "error": f"task {task_id} is not assigned to this agent",
+                    }
+            handler = (self.hub._handle_task_checkpoint_tool if name == "task_checkpoint"
+                       else self.hub._handle_task_complete_tool)
+            result = await handler({"id": uuid.uuid4().hex,
+                                    "task_id": task_id,
+                                    "note": str(arguments.get("note") or ""),
+                                    "result": str(arguments.get("result") or "")})
+            return {"success": result.success, "text": result.output, "error": result.error}
         if name not in {"hub_msg", "hub_ask"}:
             raise ValueError(f"unknown Hub tool {name}")
         target = str(arguments.get("to") or "").strip()

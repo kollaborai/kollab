@@ -14,6 +14,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import secrets
 import sys
 import time
@@ -26,10 +27,21 @@ from .device_names import contact_route_hex
 
 logger = logging.getLogger(__name__)
 
+
+def _connection_quota_ip(source_ip: str) -> str:
+    address = ipaddress.ip_address(source_ip)
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/56", strict=False))
+    return str(address)
+
+
 LEASE_SECONDS = 35
 LEASE_RENEW_SECONDS = 10
 ROUTE_TIMEOUT_SECONDS = 3
-MAX_BACKPLANE_MESSAGE_BYTES = 64 * 1024
+# Keep the private route envelope within the public WebSocket frame budget while
+# reserving enough room for its metadata around the largest accepted ciphertext.
+MAX_CIPHERTEXT_CHARS = 448 * 1024
+MAX_BACKPLANE_MESSAGE_BYTES = 512 * 1024
 MAX_ROOM_MEMBERS = 256
 MAX_WORK_QUEUE_ITEMS = 4096
 MAX_WORK_QUEUE_BYTES = 16 * 1024 * 1024
@@ -56,6 +68,31 @@ LINK_WITHDRAWAL_SECONDS = 5 * 60
 
 class RelayBackendError(RuntimeError):
     """The shared relay backend is unavailable or returned invalid data."""
+
+
+def _validate_source_byte_budget(
+    source_ip: str, byte_cost: int, capacity: int, rate: float
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    if (
+        not isinstance(source_ip, str)
+        or type(byte_cost) is not int
+        or byte_cost < 1
+        or type(capacity) is not int
+        or capacity < 1
+        or isinstance(rate, bool)
+        or not isinstance(rate, (int, float))
+        or not math.isfinite(rate)
+        or rate < 0
+    ):
+        raise RelayBackendError("invalid source byte budget parameters")
+    try:
+        return ipaddress.ip_address(source_ip)
+    except ValueError as exc:
+        raise RelayBackendError("invalid source address for byte budget") from exc
+
+
+class RelayRouteTooLargeError(ValueError):
+    """A single cross-worker route exceeds the relay's frame budget."""
 
 
 def relay_owner_key(node_id: str) -> str:
@@ -109,6 +146,7 @@ class InMemoryBackend:
         self.limits = limits
         self.connections: dict[str, tuple[str, str]] = {}
         self.source_counts: Counter[str] = Counter()
+        self.source_byte_buckets: dict[str, tuple[float, float]] = {}
         self.rooms: dict[str, dict[str, PeerRecord]] = {}
         self.enrollment_offers: dict[str, dict[str, Any]] = {}
         self.enrollment_lookup_index: dict[str, str] = {}
@@ -146,21 +184,58 @@ class InMemoryBackend:
     async def reserve_connection(
         self, connection_id: str, source_ip: str
     ) -> str | None:
+        quota_ip = _connection_quota_ip(source_ip)
         if len(self.connections) >= self.limits.max_connections_per_node:
             return None
-        if self.source_counts[source_ip] >= self.limits.max_connections_per_source:
+        if self.source_counts[quota_ip] >= self.limits.max_connections_per_source:
             return None
         self.connections[connection_id] = (source_ip, connection_id)
-        self.source_counts[source_ip] += 1
+        self.source_counts[quota_ip] += 1
         return connection_id
 
     async def release_connection(
         self, connection_id: str, source_ip: str, reservation: str | None
     ) -> None:
         if self.connections.pop(connection_id, None) is not None:
-            self.source_counts[source_ip] -= 1
-            if self.source_counts[source_ip] <= 0:
-                del self.source_counts[source_ip]
+            quota_ip = _connection_quota_ip(source_ip)
+            self.source_counts[quota_ip] -= 1
+            if self.source_counts[quota_ip] <= 0:
+                del self.source_counts[quota_ip]
+
+    async def consume_source_byte_budget(
+        self,
+        source_ip: str,
+        byte_cost: int,
+        *,
+        capacity: int,
+        rate: float,
+    ) -> bool:
+        address = _validate_source_byte_budget(source_ip, byte_cost, capacity, rate)
+        if byte_cost > capacity:
+            return False
+        now = time.monotonic()
+        source = address.compressed
+        bucket = self.source_byte_buckets.get(source)
+        if bucket is None:
+            if len(self.source_byte_buckets) >= self.limits.max_connections_per_node:
+                if rate > 0:
+                    refill_seconds = capacity / rate
+                    for old_source, (_, updated_at) in tuple(
+                        self.source_byte_buckets.items()
+                    ):
+                        if now - updated_at >= refill_seconds:
+                            self.source_byte_buckets.pop(old_source, None)
+                if len(self.source_byte_buckets) >= self.limits.max_connections_per_node:
+                    return False
+            tokens, updated_at = float(capacity), now
+        else:
+            tokens, updated_at = bucket
+        tokens = min(capacity, tokens + max(0.0, now - updated_at) * rate)
+        admitted = tokens >= byte_cost
+        if admitted:
+            tokens -= byte_cost
+        self.source_byte_buckets[source] = (tokens, now)
+        return admitted
 
     async def register_room(
         self, room_hash: str, member: PeerRecord
@@ -327,16 +402,23 @@ class InMemoryBackend:
                 self.enrollment_rate.pop(key, None)
         self._prune_enrollment_nonces(now)
         return {
-            "rate_sources": len(self.enrollment_rate),
+            "rate_sources": sum(
+                key.startswith("enrollment:") for key in self.enrollment_rate
+            ),
             "nonce_records": self.enrollment_nonce_count,
         }
 
     async def consume_enrollment_rate(
-        self, source_hash: str, *, limit: int, window_ms: int
+        self,
+        source_hash: str,
+        *,
+        limit: int,
+        window_ms: int,
+        rate_scope: str = "enrollment",
     ) -> bool:
         now = time.monotonic()
         slot = int(now * 1000) // window_ms
-        bucket = f"{source_hash}:{slot}"
+        bucket = f"{rate_scope}:{source_hash}:{slot}"
         for key, (_, expires_at) in list(self.enrollment_rate.items()):
             if expires_at <= now:
                 self.enrollment_rate.pop(key, None)
@@ -345,7 +427,8 @@ class InMemoryBackend:
             return False
         if (
             bucket not in self.enrollment_rate
-            and len(self.enrollment_rate) >= ENROLLMENT_MAX_RATE_SOURCES
+            and sum(key.startswith(f"{rate_scope}:") for key in self.enrollment_rate)
+            >= ENROLLMENT_MAX_RATE_SOURCES
         ):
             return False
         self.enrollment_rate[bucket] = (current + 1, now + window_ms / 1000)
@@ -804,6 +887,30 @@ redis.call('ZADD', KEYS[2], now + tonumber(ARGV[3]), ARGV[1])
 redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[3]) * 2)
 redis.call('PEXPIRE', KEYS[2], tonumber(ARGV[3]) * 2)
 return 1
+"""
+
+_CONSUME_SOURCE_BYTE_BUDGET = """
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + tonumber(t[2]) / 1000
+local cost = tonumber(ARGV[1])
+local capacity = tonumber(ARGV[2])
+local rate = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+local tokens = tonumber(redis.call('HGET', KEYS[1], 'tokens'))
+local updated = tonumber(redis.call('HGET', KEYS[1], 'updated'))
+if not tokens or not updated then
+  tokens = capacity
+  updated = now
+end
+tokens = math.min(capacity, tokens + math.max(0, now - updated) / 1000 * rate)
+local admitted = 0
+if tokens >= cost then
+  tokens = tokens - cost
+  admitted = 1
+end
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'updated', now)
+redis.call('PEXPIRE', KEYS[1], ttl)
+return admitted
 """
 
 _CONSUME_ENROLLMENT_RATE = """
@@ -1367,7 +1474,9 @@ class RedisRelayBackend:
             raise RelayBackendError("relay backend is not ready")
         if not await self.owner_valid():
             raise RelayBackendError("relay worker no longer owns its node identity")
-        source_hash = hashlib.sha256(source_ip.encode("ascii")).hexdigest()
+        source_hash = hashlib.sha256(
+            _connection_quota_ip(source_ip).encode("ascii")
+        ).hexdigest()
         lease_ms = LEASE_SECONDS * 1000
         node_key = self._node_quota_key(self.node_id)
         ip_key = self._ip_key(source_hash)
@@ -1688,14 +1797,19 @@ class RedisRelayBackend:
             raise RelayBackendError("relay lease renewal failed") from exc
 
     async def consume_enrollment_rate(
-        self, source_hash: str, *, limit: int, window_ms: int
+        self,
+        source_hash: str,
+        *,
+        limit: int,
+        window_ms: int,
+        rate_scope: str = "enrollment",
     ) -> bool:
         try:
             result = await self._redis.eval(
                 _CONSUME_ENROLLMENT_RATE,
                 2,
-                self._enrollment_rate_key(source_hash),
-                self._enrollment_rate_index_key(),
+                self._enrollment_rate_key(source_hash, rate_scope),
+                self._enrollment_rate_index_key(rate_scope),
                 limit,
                 window_ms,
                 source_hash,
@@ -1705,6 +1819,41 @@ class RedisRelayBackend:
             return int(result) == 1
         except Exception as exc:
             raise RelayBackendError("enrollment rate limiter is unavailable") from exc
+
+    async def consume_source_byte_budget(
+        self,
+        source_ip: str,
+        byte_cost: int,
+        *,
+        capacity: int,
+        rate: float,
+    ) -> bool:
+        try:
+            address = _validate_source_byte_budget(
+                source_ip, byte_cost, capacity, rate
+            )
+            if byte_cost > capacity:
+                return False
+            source_hash = hashlib.sha256(address.packed).hexdigest()
+            ttl_ms = (
+                max(1_000, math.ceil(capacity / rate * 1_000) + 1_000)
+                if rate > 0
+                else 60_000
+            )
+            result = await self._redis.eval(
+                _CONSUME_SOURCE_BYTE_BUDGET,
+                1,
+                self._source_byte_budget_key(source_hash),
+                byte_cost,
+                capacity,
+                rate,
+                ttl_ms,
+            )
+            return int(result) == 1
+        except Exception as exc:
+            if isinstance(exc, RelayBackendError):
+                raise
+            raise RelayBackendError("source byte budget is unavailable") from exc
 
     async def consume_enrollment_nonce(
         self,
@@ -2073,6 +2222,8 @@ class RedisRelayBackend:
             )
         except asyncio.TimeoutError:
             return False
+        except RelayRouteTooLargeError:
+            raise
         except RelayBackendError:
             raise
         except Exception as exc:
@@ -2124,6 +2275,20 @@ class RedisRelayBackend:
                 if parsed is None:
                     continue
                 kind, payload = parsed
+                if kind == "rejected_route":
+                    negative_ack = _negative_route_ack(payload)
+                    try:
+                        self._ack_queue.put_nowait(negative_ack)
+                    except asyncio.QueueFull:
+                        await self._publish_node(
+                            negative_ack["reply_node"],
+                            {
+                                "type": "ack",
+                                "route_id": negative_ack["route_id"],
+                                "ok": False,
+                            },
+                        )
+                    continue
                 if kind in {"probe", "ack"}:
                     self._handle_control_message(kind, payload)
                     continue
@@ -2217,6 +2382,9 @@ class RedisRelayBackend:
             return None
         if message["type"] != "route" or self._state is None:
             return None
+        can_acknowledge = _is_id(message.get("reply_node")) and _is_id(
+            message.get("route_id")
+        )
         required = {
             "type",
             "route_id",
@@ -2233,7 +2401,7 @@ class RedisRelayBackend:
             "ticket",
         }
         if set(message) != required:
-            return None
+            return ("rejected_route", message) if can_acknowledge else None
         kind, ticket = message["kind"], message["ticket"]
         if (
             kind not in ("message", "knock", "knock_answer")
@@ -2241,7 +2409,7 @@ class RedisRelayBackend:
             or len(ticket) > 2048
             or (kind == "knock") != bool(ticket)
         ):
-            return None
+            return ("rejected_route", message) if can_acknowledge else None
         if (
             not _is_id(message["route_id"])
             or not _is_id(message["reply_node"])
@@ -2254,9 +2422,9 @@ class RedisRelayBackend:
             or not _is_id(message["id"])
             or not isinstance(message["ciphertext"], str)
             or not message["ciphertext"]
-            or len(message["ciphertext"]) > 48 * 1024
+            or len(message["ciphertext"]) > MAX_CIPHERTEXT_CHARS
         ):
-            return None
+            return ("rejected_route", message) if can_acknowledge else None
         return "route", message
 
     def _handle_control_message(self, kind: str, message: dict[str, Any]) -> None:
@@ -2370,6 +2538,10 @@ class RedisRelayBackend:
         return f"kollab:relay:quota:{{ip-{source_hash}}}:leases"
 
     @staticmethod
+    def _source_byte_budget_key(source_hash: str) -> str:
+        return f"kollab:relay:byte:{{ip-{source_hash}}}:budget"
+
+    @staticmethod
     def _enrollment_key(offer_id: str) -> str:
         return f"kollab:relay:enrollment:{{mailbox}}:offer:{offer_id}"
 
@@ -2382,12 +2554,14 @@ class RedisRelayBackend:
         return "kollab:relay:enrollment:{mailbox}:active-offers"
 
     @staticmethod
-    def _enrollment_rate_key(source_hash: str) -> str:
-        return f"kollab:relay:enrollment:{{mailbox}}:rate:{source_hash}"
+    def _enrollment_rate_key(source_hash: str, rate_scope: str = "enrollment") -> str:
+        prefix = "" if rate_scope == "enrollment" else f"{rate_scope}:"
+        return f"kollab:relay:enrollment:{{mailbox}}:rate:{prefix}{source_hash}"
 
     @staticmethod
-    def _enrollment_rate_index_key() -> str:
-        return "kollab:relay:enrollment:{mailbox}:rate-sources"
+    def _enrollment_rate_index_key(rate_scope: str = "enrollment") -> str:
+        suffix = "" if rate_scope == "enrollment" else f":{rate_scope}"
+        return f"kollab:relay:enrollment:{{mailbox}}:rate-sources{suffix}"
 
     @staticmethod
     def _enrollment_nonce_key(principal_hash: str) -> str:
@@ -2517,7 +2691,7 @@ def validate_backend_url(url: str, *, cluster: bool) -> None:
 def _bounded_json(value: dict[str, Any]) -> str:
     encoded = json.dumps(value, separators=(",", ":"), ensure_ascii=True)
     if len(encoded.encode("utf-8")) > MAX_BACKPLANE_MESSAGE_BYTES:
-        raise RelayBackendError("internal route exceeds bounded backplane frame")
+        raise RelayRouteTooLargeError("internal route exceeds bounded backplane frame")
     return encoded
 
 

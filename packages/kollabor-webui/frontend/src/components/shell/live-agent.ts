@@ -22,6 +22,19 @@ export function liveAgentOf(who: Asker, live: readonly LiveAgent[]): LiveAgent |
 }
 
 /**
+ * What Agent Settings offers for a session (#2300). Appearance: an agent that runs here (`agent`, its hub agent),
+ * or one on another computer, whose look is kept by its device. The Hub card: an agent on this computer only;
+ * another computer's hub membership is not this one's to read or switch.
+ */
+export function agentSettingsAreas(
+  session: Pick<Session, "identity" | "device">,
+  agent: LiveAgent | undefined,
+): { appearance: boolean; hub: boolean } {
+  const named = Boolean(session.identity);
+  return { appearance: named && Boolean(agent || session.device), hub: named && !session.device };
+}
+
+/**
  * `pool` as one chat's hub sees it. The pool holds one agent per name (the
  * engine's folder first), so another folder's koordinator would answer for this
  * chat's. Here each name is the agent running it in the chat's folder, and the

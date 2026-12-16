@@ -115,7 +115,7 @@ async def _opens_view(mgr):
             "config",
             "/config opens in Settings → Configuration in the web UI",
         ),
-        ("/ld", "ld", "/llm opens in Settings → Loadouts in the web UI"),
+        ("/llm", "llm", "/llm opens in Settings → Providers in the web UI"),
         ("/m", "m", "/model opens in Settings → Model in the web UI"),
         ("/wizard", "wizard", "/setup opens in Settings → Setup in the web UI"),
         (

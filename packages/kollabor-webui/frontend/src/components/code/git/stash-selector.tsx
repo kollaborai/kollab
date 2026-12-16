@@ -1,17 +1,9 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
+import { useSequentialPoll } from "@/hooks/use-sequential-poll";
 
 import { useState, useCallback, useEffect, useRef, type RefObject } from "react";
-import {
-  Archive,
-  ArrowRight,
-  CheckCircle2,
-  CircleAlert,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArchiveFilled, ArrowRightFilled, TickCircleFilled, InfoCircleFilled, RefreshFilled, AddFilled, TrashFilled, CloseCircleFilled } from "@aliimam/icons";
 import { cva } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 import type {
@@ -26,6 +18,7 @@ import type {
 
 interface StashSelectorProps {
   sessionId: string;
+  active?: boolean;
   /** The chat's folder; every git request sends it as `workspace`. */
   workspace: string;
   onStashApplied?: (stashId: string) => void;
@@ -149,12 +142,14 @@ async function gitPost<T>(
   workspace: string,
   sessionId: string,
   action: string,
-  payload?: Record<string, unknown>
+  payload?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const res = await codeFetch("/api/git", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ workspace, action, ...payload }),
+    signal,
   }, { sessionId, root: workspace });
 
   const body: unknown = await res.json().catch(() => null);
@@ -215,7 +210,7 @@ function StashRow({
             FOCUS_RING
           )}
         >
-          <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          <ArrowRightFilled className="h-3 w-3" aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -228,7 +223,7 @@ function StashRow({
             FOCUS_RING
           )}
         >
-          <Trash2 className="h-3 w-3" aria-hidden="true" />
+          <TrashFilled className="h-3 w-3" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -289,7 +284,7 @@ function CreateStashDialog({
             aria-label="Close create stash dialog"
             className={cn("p-1 text-foreground/40 transition-colors hover:text-foreground/70", FOCUS_RING)}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <CloseCircleFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -410,7 +405,7 @@ function ApplyStashConfirmDialog({
             aria-label="Close apply stash dialog"
             className={cn("p-1 text-foreground/40 transition-colors hover:text-foreground/70", FOCUS_RING)}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <CloseCircleFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -423,7 +418,7 @@ function ApplyStashConfirmDialog({
             role="note"
             className="flex items-start gap-2 rounded bg-amber-500/15 px-3 py-2 text-[10px] text-amber-600"
           >
-            <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <InfoCircleFilled className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Applying a stash can cause merge conflicts if the working tree has diverged.</span>
           </div>
         </div>
@@ -508,7 +503,7 @@ function ApplyStashDialog({
             aria-label="Close apply stash dialog"
             className={cn("p-1 text-foreground/40 transition-colors hover:text-foreground/70", FOCUS_RING)}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <CloseCircleFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -516,7 +511,7 @@ function ApplyStashDialog({
         <div className="max-h-96 space-y-4 overflow-y-auto p-4">
           {loading && (
             <div role="status" aria-label={`Applying ${stashLabel}`} className="flex justify-center py-4">
-              <Loader2 className="h-4 w-4 animate-spin text-foreground/50" aria-hidden="true" />
+              <MetaballLoader size={16} className="text-foreground/50" aria-hidden="true" />
             </div>
           )}
 
@@ -527,7 +522,7 @@ function ApplyStashDialog({
                   role="alert"
                   className={conflictBadgeVariants({ severity: "conflict" })}
                 >
-                  <CircleAlert className="h-3 w-3" aria-hidden="true" />
+                  <InfoCircleFilled className="h-3 w-3" aria-hidden="true" />
                   {" "}{conflictCount} {conflictCount === 1 ? "file has" : "files have"} merge conflicts
                 </div>
               </div>
@@ -571,7 +566,7 @@ function ApplyStashDialog({
             </div>
           ) : !loading ? (
             <div role="status" className="flex items-center gap-2 rounded bg-highlight/15 px-3 py-2 text-[10px] text-highlight">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <TickCircleFilled className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Stash applied successfully</span>
             </div>
           ) : null}
@@ -642,7 +637,7 @@ function DropStashConfirmDialog({
             aria-label="Close delete stash dialog"
             className={cn("p-1 text-foreground/40 transition-colors hover:text-foreground/70", FOCUS_RING)}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <CloseCircleFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -717,6 +712,7 @@ function DropStashConfirmDialog({
 export function StashSelector({
   sessionId,
   workspace,
+  active = true,
   onStashApplied,
 }: StashSelectorProps) {
   // ── state management ──────────────────────────────────────────────────────
@@ -741,23 +737,27 @@ export function StashSelector({
   const [dropLoading, setDropLoading] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // True while any mutation is in flight — pauses background polling so we
   // don't clobber the list mid-operation.
   const isMutating = createLoading || applyLoading || dropLoading;
 
   // ── fetch stashes ─────────────────────────────────────────────────────────
-  const fetchStashes = useCallback(async () => {
+  const fetchStashes = useCallback(async (signal?: AbortSignal) => {
     try {
-      const result = await gitPost<GitStashListResult>(workspace, sessionId, "list_stashes");
-      setStashes(result.stashes || []);
-      setError(null);
+      const result = await gitPost<GitStashListResult>(workspace, sessionId, "list_stashes", undefined, signal);
+      if (!signal?.aborted) {
+        setStashes(result.stashes || []);
+        setError(null);
+      }
     } catch (e) {
-      setError(String(e));
-      setStashes([]);
+      if (!signal?.aborted) {
+        setError(String(e));
+        setStashes([]);
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [workspace, sessionId]);
 
@@ -822,7 +822,8 @@ export function StashSelector({
         } else {
           onStashApplied?.(stash.id);
           await fetchStashes();
-          setTimeout(() => {
+          if (closeTimer.current) clearTimeout(closeTimer.current);
+          closeTimer.current = setTimeout(() => {
             setShowApplyDialog(null);
           }, 2000);
         }
@@ -865,24 +866,11 @@ export function StashSelector({
     [workspace, sessionId, fetchStashes]
   );
 
-  // ── effects ───────────────────────────────────────────────────────────────
-  useEffect(() => {
-    fetchStashes();
-  }, [fetchStashes]);
+  useSequentialPoll({ active: active && !isMutating, intervalMs: 5000, poll: fetchStashes });
 
-  // Background polling — paused while any mutation is in flight so the list
-  // isn't refreshed out from under an ongoing create/apply/drop.
-  useEffect(() => {
-    if (isMutating) return;
-
-    pollRef.current = setInterval(() => {
-      fetchStashes();
-    }, 5000);
-
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, [fetchStashes, isMutating]);
+  useEffect(() => () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+  }, []);
 
   // ── render ────────────────────────────────────────────────────────────────
   return (
@@ -890,7 +878,7 @@ export function StashSelector({
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between bg-muted/30 px-3 py-2">
         <div className="flex items-center gap-2">
-          <Archive className="h-4 w-4 text-foreground/50" aria-hidden="true" />
+          <ArchiveFilled className="h-4 w-4 text-foreground/50" aria-hidden="true" />
           <span className="text-[11px] font-medium text-foreground/70" aria-live="polite" aria-atomic="true">
             {stashes.length} {stashes.length === 1 ? "stash" : "stashes"}
           </span>
@@ -906,7 +894,7 @@ export function StashSelector({
               FOCUS_RING
             )}
           >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <RefreshFilled className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -921,7 +909,7 @@ export function StashSelector({
               FOCUS_RING
             )}
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <AddFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -934,7 +922,7 @@ export function StashSelector({
             aria-label="Loading stashes"
             className="flex h-32 items-center justify-center"
           >
-            <Loader2 className="h-4 w-4 animate-spin text-foreground/50" aria-hidden="true" />
+            <MetaballLoader size={16} className="text-foreground/50" aria-hidden="true" />
           </div>
         )}
 

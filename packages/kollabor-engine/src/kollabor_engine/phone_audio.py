@@ -253,10 +253,10 @@ class PhoneAudioManager:
             # remains the voice owner after the pending-opening entry is removed.
             self._pending.discard(pending)
             self._release_voice(pending.phone, pending.voice_session_id)
-            if bridge is not None:
-                await asyncio.shield(self._close_bridge(bridge))
             if failure is not None:
                 _settle(pending.future, error=failure)
+            if bridge is not None:
+                await wait_capped({self._close_bridge(bridge)})
 
     async def tick(
         self, phone: str, session: object, call_id: str, n: int, mic: bytes
@@ -333,6 +333,7 @@ class PhoneAudioManager:
                     call.bridge_drops_seen = upstream
                     overflow = max(0, len(call.out) - QUEUE_BYTES)
                     if overflow:
+                        overflow = (overflow + 1) & ~1
                         del call.out[:overflow]
                         call.dropped += overflow // 2
                     take = min(len(call.out), MAX_AUDIO_BYTES) & ~1
@@ -349,8 +350,8 @@ class PhoneAudioManager:
                 except asyncio.CancelledError:
                     raise
                 except PhoneCallError as exc:
-                    await self._end(call, cause="bridge_error")
                     _settle(pending.future, error=exc)
+                    await self._end(call, cause="bridge_error")
                     return
                 except Exception:
                     logger.warning("phone call tick failed", exc_info=True)
@@ -391,14 +392,26 @@ class PhoneAudioManager:
             raise PhoneCallError("call_forbidden")
         await self._end(call, cause="closed")
 
-    async def invalidate(self, phone: str, cause: str = "invalidated") -> None:
+    async def invalidate(
+        self, phone: str, cause: str = "invalidated", *, session: object | None = None
+    ) -> None:
         openers = []
         for pending in list(self._pending):
-            if pending.phone == phone:
+            if pending.phone == phone and (
+                session is None or pending.session is session
+            ):
+                self._pending.discard(pending)
                 self._cancel_opening(pending, openers)
-        await wait_capped(openers)
+                self._release_voice(pending.phone, pending.voice_session_id)
+        calls = []
         call = self._calls.get(phone)
-        if call is not None:
+        if call is not None and (session is None or call.session is session):
+            if self._calls.get(phone) is call:
+                del self._calls[phone]
+            self._release_voice(call.phone, call.voice_session_id)
+            calls.append(call)
+        await wait_capped(openers)
+        for call in calls:
             await self._end(call, cause=cause)
 
     async def shutdown(self) -> None:

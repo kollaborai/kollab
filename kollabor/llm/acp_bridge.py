@@ -35,6 +35,8 @@ from acp.schema import (
 from kollabor.version import __version__
 
 from .acp_state import ACPBinding
+from .adapter_cli import installed_cli_env
+from .node_runtime import find_node
 
 _ACP_OWNER_TOKEN_ENV = "KOLLAB_ACP_OWNER_TOKEN"
 
@@ -143,9 +145,26 @@ class ACPProfile:
         data.update(overrides)
         return cls.from_dict(name, data)
 
+    def _builtin_name(self) -> str:
+        return self.builtin_key(self.name, self.command)
+
+    @classmethod
+    def builtin_key(cls, name: str, command: list[str] | None = None) -> str:
+        """The built-in adapter a profile runs: by its name, else by its command.
+
+        Add Provider suggests names like "Claude Code", so the name alone misses (#2664).
+        """
+        if name in cls.BUILTIN_PROFILES:
+            return name
+        command = command[0] if command else ""
+        return next(
+            (key for key, value in cls.BUILTIN_PROFILES.items() if value["command"][0] == command),
+            "",
+        )
+
     @property
     def install_guidance(self) -> str:
-        install = self.BUILTIN_PROFILES.get(self.name, {}).get("install")
+        install = self.BUILTIN_PROFILES.get(self._builtin_name(), {}).get("install")
         return f"Install the adapter with: {install}" if install else (
             f"Install the ACP adapter for profile '{self.name}' and retry."
         )
@@ -175,7 +194,7 @@ class ACPProfile:
         return bool(path and candidate.is_file() and os.access(candidate, os.X_OK))
 
     def _managed_adapter_path(self) -> str:
-        builtin = self.BUILTIN_PROFILES.get(self.name)
+        builtin = self.BUILTIN_PROFILES.get(self._builtin_name())
         if not builtin or self.command[0] != builtin["command"][0]:
             return ""
         path = str(
@@ -185,7 +204,7 @@ class ACPProfile:
         return path + ".cmd" if _on_windows() else path
 
     def _previous_managed_adapter_paths(self, *, for_binding: bool = False) -> tuple[str, ...]:
-        builtin = self.BUILTIN_PROFILES.get(self.name)
+        builtin = self.BUILTIN_PROFILES.get(self._builtin_name())
         if not builtin or (not for_binding and self.command[0] != builtin["command"][0]):
             return ()
         root = Path.home() / ".local" / "share" / "kollab" / "acp-adapters"
@@ -199,7 +218,7 @@ class ACPProfile:
         self, binding: ACPBinding, cwd: str, command: tuple[str, ...]
     ) -> bool:
         """Identify an old managed Codex binding whose executable changed."""
-        if (self.name != "codex-cli" or binding.profile != self.name
+        if (self._builtin_name() != "codex-cli" or binding.profile != self.name
                 or binding.workspace != os.path.realpath(cwd)
                 or not binding.command or not command):
             return False
@@ -269,19 +288,22 @@ class ACPProfile:
             or not executable
             or not self._is_executable_file(executable)
         ):
-            executable = next(
-                (
-                    candidate
-                    for candidate in (
-                        self._login_shell_path(),
-                        shutil.which(self.command[0]) or "",
-                        preferred_managed,
-                        *previous_candidates,
-                    )
-                    if self._is_executable_file(candidate)
-                ),
-                "",
-            )
+            if os.path.isabs(self.command[0]) and self._is_executable_file(self.command[0]):
+                executable = self.command[0]
+            else:
+                executable = next(
+                    (
+                        candidate
+                        for candidate in (
+                            self._login_shell_path(),
+                            shutil.which(self.command[0]) or "",
+                            preferred_managed,
+                            *previous_candidates,
+                        )
+                        if self._is_executable_file(candidate)
+                    ),
+                    "",
+                )
         if not executable:
             raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
         executable = os.path.abspath(executable)
@@ -291,9 +313,10 @@ class ACPProfile:
         resolved_dir = os.path.dirname(executable)
         node_path = ""
         try:
-            first_line = Path(executable).read_text(errors="ignore").splitlines()[0]
+            with Path(executable).open("rb") as executable_file:
+                first_line = executable_file.readline(4096).decode(errors="ignore")
             if first_line.startswith("#!") and "env node" in first_line:
-                node_path = self._login_shell_node()
+                node_path = self._login_shell_node() or find_node()
                 node_file = Path(node_path)
                 if not node_path or not node_file.is_file() or not os.access(node_file, os.X_OK):
                     raise ACPError(
@@ -325,6 +348,8 @@ class ACPProfile:
         safe_env["PATH"] = os.pathsep.join(path_prefix + ([original_path] if original_path else []))
         if node_path:
             safe_env.setdefault("ACP_NODE", node_path)
+        for key, value in installed_cli_env(executable).items():
+            safe_env.setdefault(key, value)
         return (executable, *self.command[1:]), safe_env, cwd
 
     def _login_shell_node(self) -> str:
@@ -661,6 +686,11 @@ anchor, status = int(sys.argv[1]), int(sys.argv[2])
 pid = os.fork()
 if pid == 0:
     os.close(status)
+    # Let go of the adapter's pipes before the anchor's interpreter starts,
+    # so a failed exec reaches end-of-file at once, not after that startup.
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
     anchor_env = dict(os.environ)
     anchor_env.pop("KOLLAB_ACP_OWNER_TOKEN", None)
     anchor_script = '''
@@ -669,9 +699,6 @@ anchor = int(sys.argv[1])
 os.setpgid(0, 0)
 for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     signal.signal(signum, signal.SIG_IGN)
-null = os.open(os.devnull, os.O_RDWR)
-for fd in (0, 1, 2):
-    os.dup2(null, fd)
 try:
     while os.read(anchor, 1):
         pass
@@ -1103,7 +1130,10 @@ class ACPRunner:
         # appended login guidance) is display-only (#549, #720).
         is_auth = exc.code == -32000 and any(hint in message.lower() for hint in auth_hints)
         if is_auth:
-            message += " " + self.profile.LOGIN_GUIDANCE.get(self.profile.name, "Log in using this harness's CLI.")
+            message += " " + self.profile.LOGIN_GUIDANCE.get(
+                ACPProfile.builtin_key(self.profile.name, getattr(self.profile, "command", None)),
+                "Log in using this harness's CLI.",
+            )
         error_class = (
             "authentication" if is_auth
             else "refusal" if any(hint in message.lower() for hint in refusal_hints)
@@ -2452,6 +2482,14 @@ class ACPRunner:
                 while group_members_remain and loop.time() < deadline:
                     await asyncio.sleep(min(0.05, max(0, deadline - loop.time())))
                     group_members_remain = self._owned_process_group_exists()
+                if process is not None and connection is None and stderr_task is None:
+                    # Startup can fail before ACP or the stderr task owns the
+                    # pipes. Reap the process output before releasing it; a
+                    # process that still holds a pipe gets one second, not a hang.
+                    try:
+                        await asyncio.wait_for(process.communicate(), timeout=1.0)
+                    except (asyncio.TimeoutError, OSError, ValueError):
+                        pass
                 if tracker is not None:
                     tracker.cancel()
                     await asyncio.gather(tracker, return_exceptions=True)

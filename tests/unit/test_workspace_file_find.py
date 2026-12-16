@@ -197,6 +197,9 @@ async def test_general_terminals_preserve_harmless_programs_outside_search_scope
     command = "printf '%s\\n' find | cat"
     if send:
         executor.tmux_plugin = MagicMock()
+        executor.tmux_plugin.get_session_status = AsyncMock(
+            return_value={"success": True, "sandbox_state": "active"}
+        )
         executor.tmux_plugin.send_to_session.return_value = {"success": True}
         result = await executor._execute_terminal_command({
             "type": "terminal_send", "id": "send", "session_name": "shell", "text": command,

@@ -1113,8 +1113,8 @@ async def test_cancelled_active_close_keeps_its_bridge_tracked():
 
 
 @pytest.mark.asyncio
-async def test_cancel_during_fenced_bridge_close_still_releases_voice(monkeypatch):
-    """A cancel that lands mid bridge-close still gives the voice session back."""
+async def test_failed_open_settles_before_fenced_bridge_close_finishes(monkeypatch):
+    """A fenced opener settles its waiter while its bridge close remains pending."""
     gate = asyncio.Event()
     bridges = []
     monkeypatch.setattr(phone_audio, "SHUTDOWN_CAP_S", 0.05)
@@ -1139,8 +1139,8 @@ async def test_cancel_during_fenced_bridge_close_still_releases_voice(monkeypatc
     await asyncio.sleep(0.01)
     await manager.close("phone-a", session, CALL)  # fences the pending open
     await asyncio.sleep(0.1)  # the fenced open is now waiting inside its bridge close
-    opening.cancel()
-    with pytest.raises(asyncio.CancelledError):
+    assert opening.done()
+    with pytest.raises(PhoneCallError):
         await opening
     result = await manager.open("phone-b", object(), "b" * 32, VOICE, 0)
     assert result["ok"] is True  # not call_busy: phone-a's reservation was released

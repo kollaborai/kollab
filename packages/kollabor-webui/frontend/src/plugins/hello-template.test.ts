@@ -34,6 +34,7 @@ describe("bundled Hello web development loop", () => {
     expect(existsSync(dts), "src/kollab-plugin.d.ts exists").toBe(true);
     const declarations = readFileSync(dts, "utf8");
     const sdk = readFileSync(join(frontend, "src/plugins/sdk.ts"), "utf8");
+    expect(declarations).toContain("get<T = unknown>(path: string, signal?: AbortSignal): Promise<T>;");
     const contract = sdk.slice(sdk.indexOf("export type OpenTarget"), sdk.indexOf("/** The app's own components"));
     expect(declarations).toContain(contract.trim());
     expect(declarations).toContain('declare module "@kollab/plugin"');

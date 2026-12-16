@@ -53,7 +53,7 @@ async def voice_provider(
 ) -> AsyncIterator[None]:
     """Run model calls on the voice profile with the voice reasoning, then put chat's back.
 
-    The quick model (kollabor.voice.responder_model, a loadout name) wins: it
+    The Voice job Profile wins: it
     may name another provider, whose own profile and credentials carry the
     call (an OpenRouter fast model while the chat runs elsewhere). Without
     one, the profile switches only when the turn's voice profile differs from

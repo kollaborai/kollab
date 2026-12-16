@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
 import {
   CHAT_STREAM_PART_PAGE_SIZE,
-  EngineApi,
+  engineApi,
+  type EngineApi,
   type ChatStreamPartsPage,
 } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,7 @@ import {
   type ChatStreamPartsPreviewMarker,
 } from "./chat-stream";
 
-const chatStreamPartsApi = new EngineApi();
+const chatStreamPartsApi = engineApi;
 const RecoveredPermissionPromptPart = RecoveredPermissionPrompt as FC<{
   id: string;
   data: unknown;

@@ -413,7 +413,7 @@ class ConnectAltView(AltView):
             self._write_line(2, y + 5, self._validation_error, width, _bad)
         self._write_line(2, y + 7, "tab switch  enter submit  esc cancel", width, paint_keys)
         hints = [
-            "no code? run /connect code on a device already on the network",
+            "no code? run /connect code in a folder already on the network",
             "using another relay? press tab and type its domain",
         ]
         if self._on_attach is not None:

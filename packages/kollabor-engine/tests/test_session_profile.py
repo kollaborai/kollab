@@ -55,10 +55,10 @@ def _mirror_profile(monkeypatch, **fields):
     return profile
 
 
-def test_a_fresh_session_reports_no_effort_and_no_vision(live_session):
+def test_a_fresh_session_allows_best_effort_vision_for_unknown_model(live_session):
     state = live_session.to_dict()
     assert state["effort"] == ""
-    assert state["supports_vision"] is False
+    assert state["supports_vision"] is True
 
 
 @pytest.mark.asyncio
@@ -124,7 +124,7 @@ async def test_switching_back_keeps_the_override_the_daemon_still_holds(
     response = await client.post("/sessions/sess_profile/profile", json={"name": "fake"})
 
     assert response.json()["effort"] == "max"
-    assert response.json()["supports_vision"] is False
+    assert response.json()["supports_vision"] is True
 
 
 @pytest.mark.asyncio

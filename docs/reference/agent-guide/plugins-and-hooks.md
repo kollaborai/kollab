@@ -36,6 +36,13 @@ Event bus (`kollabor_events.bus`) coordinates:
 - **LLMHookSystem** (`kollabor/llm/`) - Request/response interception
 
 ### Plugin System Details
+
+Packaged web CSS is checked for potential scope escapes by
+`kollabor_plugins.plugin_styles` before terminal and web install confirmation.
+It uses `tinycss2` to traverse blocks and a conservative containment proof;
+unknown selector forms warn rather than passing on a scope-shaped substring.
+Keep the warning advisory and the supported proof documented in `docs/specs/plugins.md`.
+
 **Discovery locations (in order):**
 1. `<package_root>/plugins/` (pip install)
 2. `./plugins/` (development mode)

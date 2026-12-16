@@ -34,10 +34,14 @@ def make_app(monkeypatch, engine_url="http://127.0.0.1:7433", transport=None):
 
 async def call(app, client_ip, method, url, **kwargs):
     transport = httpx.ASGITransport(app=app, client=(client_ip, 50000))
-    async with httpx.AsyncClient(
-        transport=transport, base_url=TEST_ORIGIN
-    ) as client:
-        return await client.request(method, url, **kwargs)
+    lifespan_app = app
+    while not hasattr(lifespan_app, "router"):
+        lifespan_app = lifespan_app.app
+    async with lifespan_app.router.lifespan_context(lifespan_app):
+        async with httpx.AsyncClient(
+            transport=transport, base_url=TEST_ORIGIN
+        ) as client:
+            return await client.request(method, url, **kwargs)
 
 
 def test_uvicorn_client_address_is_not_rewritten_by_proxy_headers():

@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 /**
  * gallery-view.tsx - one agent's Gallery (#1088): the images sent to it and
  * the tool outputs its work spilled to disk. Sent images open the shared
@@ -5,9 +6,10 @@
  * with their text and a download.
  */
 import { useCallback, useEffect, useMemo, useState, type FC } from "react";
-import { DownloadIcon, Loader2Icon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ImportFilled, RefreshFilled } from "@aliimam/icons";
 
-import type { EngineApi, MediaEntry } from "@/api";
+import { errorText, type EngineApi, type MediaEntry } from "@/api";
 import { MediaThumb, useMediaViewer } from "@/components/media/media-view";
 import { cn } from "@/lib/utils";
 
@@ -22,37 +24,45 @@ function formatBytes(bytes: number): string {
 
 const SentImages: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId }) => {
   const [media, setMedia] = useState<MediaEntry[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const openViewer = useMediaViewer();
 
   useEffect(() => {
     setMedia(null);
-    setFailed(false);
+    setLoadError(null);
     let current = true;
     api
       .listMedia(sessionId)
       .then((response) => {
         if (current) setMedia(response.media);
       })
-      .catch(() => {
-        if (current) setFailed(true);
+      .catch((error: unknown) => {
+        if (current) setLoadError(errorText(error));
       });
     return () => {
       current = false;
     };
-  }, [api, sessionId]);
+  }, [api, attempt, sessionId]);
 
   // The list is oldest first; the grid reads newest first like a camera roll,
   // while the viewer steps through them in the order they were sent.
   const grid = useMemo(() => (media ? [...media].reverse() : []), [media]);
 
-  if (failed) {
-    return <p className={EMPTY}>Could not load sent images.</p>;
+  if (loadError) {
+    return (
+      <div role="alert" className={`${EMPTY} flex flex-col items-center gap-3`}>
+        <p>Could not load sent images: {loadError}</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
+          <RefreshFilled className="size-4" aria-hidden="true" /> Retry
+        </Button>
+      </div>
+    );
   }
   if (!media) {
     return (
       <p className={EMPTY}>
-        <Loader2Icon className="mx-auto size-4 animate-spin" aria-label="Loading sent images" />
+        <MetaballLoader size={16} className="mx-auto" aria-label="Loading sent images" />
       </p>
     );
   }
@@ -66,9 +76,9 @@ const SentImages: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId 
         return (
           <MediaThumb
             key={entry.ref}
-            ref_={entry.ref}
+            ref_={entry.ref} sessionId={sessionId}
             className="aspect-square size-auto w-full"
-            onOpen={openViewer ? () => openViewer(media, position) : undefined}
+            onOpen={openViewer ? () => openViewer(media, position, sessionId) : undefined}
           />
         );
       })}
@@ -140,7 +150,7 @@ const Artifacts: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId }
   if (!artifacts) {
     return (
       <p className={EMPTY}>
-        <Loader2Icon className="mx-auto size-4 animate-spin" aria-label="Loading artifacts" />
+        <MetaballLoader size={16} className="mx-auto" aria-label="Loading artifacts" />
       </p>
     );
   }
@@ -180,7 +190,7 @@ const Artifacts: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId }
                       className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs transition"
                       data-testid={`artifact-download-${entry.name}`}
                     >
-                      <DownloadIcon className="size-3.5" />
+                      <ImportFilled className="size-3.5" />
                       Download
                     </button>
                   </div>

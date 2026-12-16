@@ -163,6 +163,8 @@ Room-change messages coalesce while queued. If another change arrives while that
 
 After an abrupt worker death, the supervisor checks the shared owner-key TTL before starting its replacement. It waits for lease expiry and keeps the backend's `SET NX` ownership fence intact; a graceful worker shutdown releases its token-owned lease immediately. Once the replacement acquires ownership, it clears stale per-node quota reservations. This coordinates workers that share the same node identity. Multi-host deployments still require distinct, stable `node_prefix` values per supervisor.
 
+The supervisor probes workers on its three-second cadence and stops an unhealthy worker in a background task, so a slow shutdown does not pause readiness checks for healthy siblings. Unix-socket probes reuse one client session per worker. A worker healthy for 60 seconds clears its consecutive-failure backoff while its lifetime restart count remains visible. Shutdown bounds stdout-log draining to three seconds. `status.json` is written off the event loop only when readiness or worker state changes.
+
 The managed Valkey sidecar has container resource limits. Kollab imposes no per-worker CPU, RSS or process-count limits; set those through the host service manager/container policy. Descriptors are checked at start (below). No production capacity ceiling has been measured by these source guardrails.
 
 ## Capacity and descriptor limits

@@ -6,10 +6,11 @@ Thread-safe via lock.
 """
 
 import logging
-import os
-import tempfile
 import threading
 from pathlib import Path
+
+from kollabor_config.atomic_write import write_text_atomic
+from kollabor_config.file_lock import locked_file
 
 logger = logging.getLogger(__name__)
 
@@ -25,13 +26,16 @@ class Scratchpad:
 
     def __init__(self, vault_dir: Path) -> None:
         self._path = vault_dir / "scratchpad.md"
+        # Lock a stable sibling: locking the data file itself would split the
+        # lock identity when atomic replacement installs a new inode.
+        self._lock_path = self._path.with_name(f".{self._path.name}.lock")
         self._lock = threading.Lock()
 
     def write(self, content: str) -> None:
         """Overwrite scratchpad with new content."""
         content = content[:SCRATCHPAD_MAX]
         try:
-            with self._lock:
+            with self._lock, locked_file(self._lock_path, private=True):
                 self._write_atomically(content)
         except (OSError, UnicodeError):
             logger.warning("scratchpad write failed")
@@ -39,32 +43,12 @@ class Scratchpad:
 
     def _write_atomically(self, content: str) -> None:
         """Replace the note only after its full contents have been written."""
-        temporary_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                dir=self._path.parent,
-                prefix=f".{self._path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as temporary_file:
-                temporary_path = Path(temporary_file.name)
-            assert temporary_path is not None
-            temporary_path.write_text(content, encoding="utf-8")
-            os.replace(temporary_path, self._path)
-            temporary_path = None
-        finally:
-            if temporary_path is not None:
-                try:
-                    temporary_path.unlink()
-                except FileNotFoundError:
-                    pass
-                except OSError:
-                    logger.warning("scratchpad temporary file cleanup failed")
+        write_text_atomic(self._path, content)
 
     def append(self, line: str) -> None:
         """Append a line to scratchpad. Truncates oldest if over max."""
         try:
-            with self._lock:
+            with self._lock, locked_file(self._lock_path, private=True):
                 try:
                     current = self._path.read_text()
                 except FileNotFoundError:
@@ -80,7 +64,7 @@ class Scratchpad:
     def get(self) -> str:
         """Get current scratchpad contents."""
         try:
-            with self._lock:
+            with self._lock, locked_file(self._lock_path, private=True):
                 return self._path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return ""
@@ -91,7 +75,7 @@ class Scratchpad:
     def clear(self) -> None:
         """Wipe the scratchpad."""
         try:
-            with self._lock:
+            with self._lock, locked_file(self._lock_path, private=True):
                 try:
                     self._path.unlink()
                 except FileNotFoundError:

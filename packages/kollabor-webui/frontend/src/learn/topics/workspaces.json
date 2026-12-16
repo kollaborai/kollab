@@ -8,16 +8,16 @@
       "label": "Start a project session",
       "summary": "Choose the project folder before choosing an agent and beginning a session.",
       "entry": {
-        "prerequisite": "Session Options is the sliders button beside + at the top of the sidebar.",
+        "prerequisite": "The Agent button is the person icon at the top of the sidebar.",
         "ui": [
-          "Session Options",
+          "Agent button",
           "Workspace"
         ],
         "command": "cd <workspace> && kollab"
       },
       "steps": [
         {
-          "action": "In the Web UI, select the workspace folder from the sidebar workspace picker or New Session."
+          "action": "In the Web UI, select the workspace folder from the sidebar workspace picker or the sidebar's Agent button."
         },
         {
           "action": "Choose an available agent for that workspace."

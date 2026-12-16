@@ -123,7 +123,8 @@ test("the panel renders the refresh control and loading state before data arrive
   expect(html).toContain('aria-label="Refresh cron jobs"');
   expect(html).toContain("Refresh");
   expect(html).toContain("Loading scheduled jobs");
-  expect(html).toContain("run /hub cron delete in the terminal of");
+  expect(html).not.toContain("/hub cron");
+  expect(html).not.toContain("terminal");
 });
 
 test("a partial empty roster says unavailable agents have unknown jobs", () => {
@@ -167,7 +168,9 @@ test("the panel shell loads on mount, refreshes read-only, and keeps the hint vi
   expect(html).toContain("Loading scheduled jobs…");
   expect(html).toContain('aria-label="Refresh cron jobs"');
   expect(html).toContain("Read-only");
-  expect(html).toContain("/hub cron delete");
+  expect(html).toContain("Manage a job with the agent named in its row");
+  expect(html).not.toContain("/hub cron");
+  expect(html).not.toContain("terminal");
 });
 
 /** The opening tag that directly wraps the first occurrence of `text`. */

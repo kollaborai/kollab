@@ -69,6 +69,7 @@ export type VoiceEventEnvelope = {
 
 export type VoiceTranscriptChunk = {
   turn_id: string;
+  transcript_id?: string;
   speaker: "user" | "assistant";
   revision: number;
   final: boolean;

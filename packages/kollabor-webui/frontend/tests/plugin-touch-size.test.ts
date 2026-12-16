@@ -92,8 +92,10 @@ describe("touch close-button spacing", () => {
     expect(sessionPanelSource).toMatch(/<SheetContent[^>]*className="[^"]*pointer-coarse:pt-14/);
   });
 
-  it("keeps the mobile trajectory content below the enlarged close target", () => {
-    expect(trajectorySource).toMatch(/<SheetContent[^>]*className="[^"]*pointer-coarse:pt-14/);
+  it("keeps trajectory details inline without a mobile sheet close target", () => {
+    expect(trajectorySource).toContain("<TrajectoryTable");
+    expect(trajectorySource).toContain("<TrajectoryWaterfall");
+    expect(trajectorySource).not.toContain("<SheetContent");
   });
 });
 

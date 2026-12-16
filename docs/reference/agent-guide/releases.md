@@ -11,7 +11,21 @@ Version managed centrally in `pyproject.toml`:
 Files reading version: `kollabor/application.py`, `kollabor/cli.py`, `kollabor_config.loader`
 
 To prepare a release version, update the root and workspace metadata, frontend
-and desktop versions together, then run `scripts/check_version_parity.py`.
+and desktop versions together (`desktop/src-tauri/tauri.conf.json` and the iOS
+`gen/apple/project.yml` and `gen/apple/kollab-desktop_iOS/Info.plist`), then run
+`scripts/check_version_parity.py`.
+
+### PhoneLink API compatibility
+
+The computer supports the latest three PhoneLink app API versions. Bump the
+engine's `api_version` when a phone route change is breaking, then set
+`min_client_api` to the oldest API still supported (for API `N`,
+`max(1, N - 2)`). The phone app sets its own `api_version` and
+`min_host_api`; optional behavior is available only when the computer lists it
+in `features`. `MIN_HOST_VERSION` in
+`packages/kollabor-webui/frontend/src/phonelink/version-gate.ts` names the first
+release whose computer sends that API (0.33.0 for API 1): when raising
+`min_host_api`, or if the handshake ships in a different release, update it too.
 
 Build provenance is separate from the release version. Python wheel/binary
 builds embed the exact source branch and full HEAD SHA in `kollabor._build_info`;
@@ -28,9 +42,11 @@ a dedicated writer worktree and DRAFT PR, with the three required CI checks
 (`ci/security-scan`, `ci/standards-check`, `ci/tests`). Keep the integration
 checkout source-read-only.
 
-1. In a worktree branch `release/X.Y.Z` from current `origin/main`, bump every
-   package version and inter-package constraint to `X.Y.Z`, update `uv.lock`,
-   run `python scripts/changelog.py build` to fold `changes/` into
+1. In a worktree branch `release/X.Y.Z` from current `origin/main`, review
+   PhoneLink route changes and bump `api_version` for any breaking change;
+   verify `min_client_api` still keeps the latest three app API versions
+   supported. Then bump every package version and inter-package constraint to
+   `X.Y.Z`, update `uv.lock`, run `python scripts/changelog.py build` to fold `changes/` into
    `[Unreleased]`, and move `[Unreleased]` entries into matching byte-identical
    changelogs.
 2. Commit by explicit paths, push normally, and open a DRAFT release PR.
@@ -98,18 +114,26 @@ reports the release, so the two never install it at once.
 ## Nightly Builds
 
 `.github/workflows/nightly.yml` runs at 09:00 UTC and on manual dispatch, on
-`main` only. When main's head has no `nightly-*` tag yet and its `ci/tests`
-check passed, it stamps `X.Y.(Z+1).devYYYYMMDDHHMM` into
-every pyproject, every `kollabor-*` constraint and the frontend `package.json`
-(`scripts/nightly_version.py --stamp`; build only, never committed). It then
-builds the four binaries with the same `build_binary.py --expect-version` smoke
-test that releases run, and publishes them as a prerelease tagged
-`nightly-<version>`. The release-tag ruleset protects `v*`, so nightly tags never
-use that form. The workflow keeps the newest 14 nightlies. Desktop apps and PyPI
-are not built nightly.
+`main` only. When main's head has no complete `nightly-*` release yet and its
+`ci/tests` check passed, it stamps `X.Y.(Z+1).devYYYYMMDDHHMM` into the Python,
+frontend, and Tauri desktop versions (`scripts/nightly_version.py --stamp`;
+build only, never committed). It calls the same cross-platform workflow as a
+stable release to build CLI binaries, macOS apps, Linux packages, and the
+Windows installer from that source commit. Packages and runtimes report the
+same nightly version. Each artifact has a SHA-256 sidecar; the release includes
+source commit, test check, and workflow run provenance. The release remains a
+draft until the complete manifest and provenance pair upload, so retries can
+finish partial uploads without making them installable. The release-tag
+ruleset protects `v*`, so nightly tags never use that form. The workflow keeps
+the newest 14 nightlies. PyPI is not built nightly.
 
-`kollabor.updates.include_prereleases` is the nightly channel, honored only by
-the single-file binary (`running_binary()` set, `app_launcher()` unset). The
+`kollabor.updates.include_prereleases` is the CLI nightly channel, honored only
+by the single-file binary (`running_binary()` set, `app_launcher()` unset).
+macOS desktop apps follow the channel named by their installed version: stable
+apps query only stable releases, while nightly apps select only complete nightly
+desktop releases and verify the package checksum, provenance checksum, and
+tagged source commit before installing. A failed post-swap verification
+restores the prior app. The
 update cache saves the release tag and prerelease flag alongside the version,
 and a cache from the other channel is refetched. Older caches without those
 metadata fields use the stable `v<version>` and non-prerelease defaults. With

@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -102,6 +103,8 @@ class HandoverStore:
         self._lock_file: Any = None
         self._data: Optional[Dict[str, Any]] = None
         self._acquired = False
+        # Persistence callbacks can run concurrently in worker threads.
+        self._sessions_lock = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -148,6 +151,7 @@ class HandoverStore:
                     "shutdown": False,
                 },
                 "sessions": [dict(row) for row in records],
+                "recent": [dict(row) for row in (previous or {}).get("recent", [])],
             }
             self._write()
             self._acquired = True
@@ -210,74 +214,129 @@ class HandoverStore:
         except Exception as exc:
             logger.debug("could not add session-log path to handover metadata: %s", exc)
 
-        sessions = self._data["sessions"]
-        updated = [row for row in sessions if row.get("session_id") != session_id]
-        updated.append(record)
-        self._data["sessions"] = updated
-        try:
-            self._write()
-        except BaseException:
-            self._data["sessions"] = sessions
-            raise
+        with self._sessions_lock:
+            self._require_acquired()
+            sessions = self._data["sessions"]
+            updated = [row for row in sessions if row.get("session_id") != session_id]
+            updated.append(record)
+            self._data["sessions"] = updated
+            try:
+                self._write()
+            except BaseException:
+                self._data["sessions"] = sessions
+                raise
 
     def remove_session(self, session_id: str) -> None:
         """Remove a session only after its explicit stop has succeeded."""
-        self._require_acquired()
-        sessions = self._data["sessions"]
-        retained = [row for row in sessions if row.get("session_id") != session_id]
-        if len(retained) == len(sessions):
-            return
-        # A pre-replacement write failure keeps this row visible and retryable.
-        self._data["sessions"] = retained
-        try:
-            self._write()
-        except BaseException:
-            self._data["sessions"] = sessions
-            raise
-
-
-    def prune_dead_sessions(self) -> int:
-        """Drop dead records and identical aliases of the same live process."""
-        self._require_acquired()
-        sessions = self._data["sessions"]
-        retained = [
-            row
-            for row in sessions
-            if process_matches(
-                int(row.get("daemon_pid", 0) or 0),
-                float(row.get("daemon_started_at", 0) or 0),
-            )
-        ]
-        # A prior engine could register one daemon twice. Remove only aliases
-        # with identical process, socket, workspace and conversation metadata;
-        # retain the oldest session ID and never touch the conversation log.
-        fingerprints: Dict[tuple, Dict[str, Any]] = {}
-        for row in retained:
-            fingerprint = (
-                row["daemon_pid"], row["daemon_started_at"], row["identity"],
-                _normalized_path(row["workspace"]), _normalized_path(row["socket_path"]),
-                row.get("conversation_id") or "", row.get("session_log") or "",
-            )
-            previous = fingerprints.get(fingerprint)
-            if previous is None or row["created_at"] < previous["created_at"]:
-                fingerprints[fingerprint] = row
-        canonical_ids = {id(row) for row in fingerprints.values()}
-        retained = [row for row in retained if id(row) in canonical_ids]
-        removed = len(sessions) - len(retained)
-        if removed:
+        with self._sessions_lock:
+            self._require_acquired()
+            sessions = self._data["sessions"]
+            retained = [row for row in sessions if row.get("session_id") != session_id]
+            if len(retained) == len(sessions):
+                return
+            # A pre-replacement write failure keeps this row visible and retryable.
             self._data["sessions"] = retained
             try:
                 self._write()
             except BaseException:
                 self._data["sessions"] = sessions
                 raise
-        return removed
+
+
+    def prune_dead_sessions(self) -> int:
+        """Drop dead records and identical aliases of the same live process."""
+        with self._sessions_lock:
+            self._require_acquired()
+            sessions = self._data["sessions"]
+            for row in sessions:
+                if not process_matches(
+                    int(row.get("daemon_pid", 0) or 0),
+                    float(row.get("daemon_started_at", 0) or 0),
+                ):
+                    self._archive_record(row)
+            retained = [
+                row
+                for row in sessions
+                if process_matches(
+                    int(row.get("daemon_pid", 0) or 0),
+                    float(row.get("daemon_started_at", 0) or 0),
+                )
+            ]
+            # A prior engine could register one daemon twice. Remove only aliases
+            # with identical process, socket, workspace and conversation metadata;
+            # retain the oldest session ID and never touch the conversation log.
+            fingerprints: Dict[tuple, Dict[str, Any]] = {}
+            for row in retained:
+                fingerprint = (
+                    row["daemon_pid"], row["daemon_started_at"], row["identity"],
+                    _normalized_path(row["workspace"]), _normalized_path(row["socket_path"]),
+                    row.get("conversation_id") or "", row.get("session_log") or "",
+                )
+                previous = fingerprints.get(fingerprint)
+                if previous is None or row["created_at"] < previous["created_at"]:
+                    fingerprints[fingerprint] = row
+            canonical_ids = {id(row) for row in fingerprints.values()}
+            retained = [row for row in retained if id(row) in canonical_ids]
+            removed = len(sessions) - len(retained)
+            if removed:
+                self._data["sessions"] = retained
+                try:
+                    self._write()
+                except BaseException:
+                    self._data["sessions"] = sessions
+                    raise
+            return removed
+
+    def _archive_record(self, record: Dict[str, Any]) -> None:
+        conversation_id = record.get("conversation_id")
+        identity = record.get("identity")
+        workspace = record.get("workspace")
+        if not all(isinstance(value, str) and value for value in (conversation_id, identity, workspace)):
+            return
+        recent = self._data.setdefault("recent", [])
+        key = (identity, _normalized_path(workspace))
+        archived = {
+            "identity": identity,
+            "workspace": workspace,
+            "conversation_id": conversation_id,
+            "created_at": float(record.get("created_at") or time.time()),
+        }
+        self._data["recent"] = [
+            row for row in recent
+            if (row.get("identity"), _normalized_path(row.get("workspace"))) != key
+        ] + [archived]
+
+    def archive_session(self, session_id: str) -> None:
+        """Remember a stopped Web UI chat so its offline agent can resume it."""
+        with self._sessions_lock:
+            self._require_acquired()
+            record = next(
+                (row for row in self._data["sessions"] if row.get("session_id") == session_id),
+                None,
+            )
+            if record is None:
+                return
+            previous = list(self._data.get("recent", []))
+            self._archive_record(record)
+            if self._data["recent"] != previous:
+                self._write()
+
+    def last_conversation(self, identity: str, workspace: str) -> str:
+        """Return the stopped Web UI conversation for an offline agent."""
+        self._require_acquired()
+        folder = _normalized_path(workspace)
+        for row in self._data.get("recent", []):
+            if row.get("identity") == identity and _normalized_path(row.get("workspace")) == folder:
+                conversation_id = row.get("conversation_id")
+                return conversation_id if isinstance(conversation_id, str) else ""
+        return ""
 
     def prepare_handover(self) -> int:
         """Flush the already durable records before an orderly UI restart."""
-        self._require_acquired()
-        self._write()
-        return len(self._data["sessions"])
+        with self._sessions_lock:
+            self._require_acquired()
+            self._write()
+            return len(self._data["sessions"])
 
     def reown_rows(self, discovered: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Build safe adoption rows for stored processes still matching presence.
@@ -328,31 +387,32 @@ class HandoverStore:
         return results
 
     def close(self, *, graceful: bool = True) -> None:
-        # Mark a completed lifespan before releasing the lock. This lets a new
-        # app instance reown safely even when embedded/test use restarts the
-        # server within one long-lived Python process. Abrupt death never writes
-        # this marker and is still detected through PID plus creation time.
-        try:
-            if graceful and self._acquired and self._data is not None:
-                previous_owner = dict(self._data["owner"])
-                self._data["owner"]["shutdown"] = True
-                self._data["owner"]["shutdown_at"] = time.time()
-                try:
-                    self._write()
-                except OSError:
-                    self._data["owner"] = previous_owner
-                    # The marker is an optimization; PID plus start time still
-                    # detects this owner after exit. A failed marker write must
-                    # never keep the lock or break engine shutdown.
-                    logger.exception(
-                        "could not write the shutdown marker for port %s", self.port
-                    )
-                except BaseException:
-                    self._data["owner"] = previous_owner
-                    raise
-        finally:
-            self._release_file_lock()
-            self._acquired = False
+        with self._sessions_lock:
+            # Mark a completed lifespan before releasing the lock. This lets a new
+            # app instance reown safely even when embedded/test use restarts the
+            # server within one long-lived Python process. Abrupt death never writes
+            # this marker and is still detected through PID plus creation time.
+            try:
+                if graceful and self._acquired and self._data is not None:
+                    previous_owner = dict(self._data["owner"])
+                    self._data["owner"]["shutdown"] = True
+                    self._data["owner"]["shutdown_at"] = time.time()
+                    try:
+                        self._write()
+                    except OSError:
+                        self._data["owner"] = previous_owner
+                        # The marker is an optimization; PID plus start time still
+                        # detects this owner after exit. A failed marker write must
+                        # never keep the lock or break engine shutdown.
+                        logger.exception(
+                            "could not write the shutdown marker for port %s", self.port
+                        )
+                    except BaseException:
+                        self._data["owner"] = previous_owner
+                        raise
+            finally:
+                self._release_file_lock()
+                self._acquired = False
 
     def _matches_presence(self, record: Dict[str, Any], present: Dict[str, Any]) -> bool:
         if str(present.get("session_id")) != str(record.get("session_id")):
@@ -414,6 +474,7 @@ class HandoverStore:
             or not isinstance(data.get("port"), int)
             or not isinstance(data.get("owner"), dict)
             or not isinstance(data.get("sessions"), list)
+            or ("recent" in data and not isinstance(data.get("recent"), list))
         ):
             raise HandoverManifestError(f"unsupported or malformed handover manifest: {self.path}")
         owner = data["owner"]
@@ -437,6 +498,16 @@ class HandoverStore:
                 or not isinstance(row.get("profile", {}), dict)
             ):
                 raise HandoverManifestError(f"invalid session row in handover manifest: {self.path}")
+        for row in data.get("recent", []):
+            if (
+                not isinstance(row, dict)
+                or any(
+                    not isinstance(row.get(key), str) or not row[key]
+                    for key in ("identity", "workspace", "conversation_id")
+                )
+                or not isinstance(row.get("created_at"), (int, float))
+            ):
+                raise HandoverManifestError(f"invalid recent conversation row in handover manifest: {self.path}")
         return data
 
     def _write(self) -> None:

@@ -10,6 +10,14 @@ this page holds the reference for one area. Read it before you change that area.
 
 Both initialize `TerminalLLMChat` in `kollabor/application.py`.
 
+Runtime path helpers live in the stdlib-only `kollabor_paths` module shipped by
+the config workspace package; `kollabor_config.config_utils` re-exports them.
+Use these helpers for global and project paths, including model-free relay
+code. Dev global state resolves to `~/.kollab-dev/.kollab/` before and after
+startup. CLI environment preparation lasts for one invocation and is restored
+on return or exception. The standalone relay ships the path helpers without
+loading configuration services or preparing provider sessions.
+
 ## Configuration System
 
 ACP profiles may set `session_mode` to an advertised adapter mode to override the Approval Mode mapping; full access requires an explicit choice.
@@ -39,6 +47,7 @@ ACP profiles may set `session_mode` to an advertised adapter mode to override th
 - Local (`L`): Saves to `.kollab/config.json` in cwd (project-specific overrides)
 - Global (`G`): Saves to `~/.kollab/config.json` (user-wide settings)
 - Only overrides (diff from defaults) are persisted, not the full config tree
+- Creating a missing global or local config writes only that layer; other layers still apply in memory but are not copied into the new file
 - **Reload:** `ConfigService` polls the config files' mtimes once a second on the event loop (no watchdog) and reloads, notifying callbacks, when another process saved. Its own writes refresh the stored mtimes, so a save is not reloaded twice.
 
 ### Dynamic System Prompts with `<trender>` Tags

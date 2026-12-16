@@ -42,8 +42,9 @@ WS_URL = "wss://relay.example/relay/v1/ws"
 class _Session:
     """Stands in for aiohttp.ClientSession: opens sockets on the in-process relay."""
 
-    def __init__(self, relay: TestClient):
+    def __init__(self, relay: TestClient, resolver):
         self.relay = relay
+        self.resolver = resolver
 
     def __call__(self, **_kwargs):
         return self
@@ -61,8 +62,9 @@ class _Session:
 class _Aiohttp:
     """The aiohttp module, except that sessions and connectors are local."""
 
-    def __init__(self, relay: TestClient):
-        self.ClientSession = _Session(relay)
+    def __init__(self, relay: TestClient, resolver):
+        self.resolver = resolver
+        self.ClientSession = _Session(relay, resolver)
 
     def TCPConnector(self, **_kwargs):  # noqa: N802 - mirrors aiohttp
         return object()
@@ -80,11 +82,17 @@ def _home_in_tmp(tmp_path, monkeypatch):
 @pytest_asyncio.fixture
 async def relay(monkeypatch):
     monkeypatch.setattr(service, "ENROLLMENT_RATE_LIMIT", 1000)
+    resolver = relay_client.dns.asyncresolver.Resolver(configure=False)
+    monkeypatch.setattr(
+        relay_client.dns.asyncresolver,
+        "Resolver",
+        lambda: pytest.fail("stranger delivery tests must not read system DNS"),
+    )
     config = service.RelayConfig(ORIGIN, "a" * 32, dev_in_memory=True)
     test_client = TestClient(TestServer(service.create_app(config)))
     await test_client.start_server()
 
-    monkeypatch.setattr(relay_client, "aiohttp", _Aiohttp(test_client))
+    monkeypatch.setattr(relay_client, "aiohttp", _Aiohttp(test_client, resolver))
     try:
         yield test_client
     finally:
@@ -151,7 +159,10 @@ async def make_member(tmp_path, name: str, device: str) -> Member:
     )
     hub._relay_agent = bridge
     bridge.commands = RelayCommands(
-        workspace, state_dir=bridge.owner.state_dir, agent_bridge=bridge
+        workspace,
+        state_dir=bridge.owner.state_dir,
+        agent_bridge=bridge,
+        resolver=relay_client.aiohttp.resolver,
     )
     hub._relay_commands = bridge.commands
     bridge._state()

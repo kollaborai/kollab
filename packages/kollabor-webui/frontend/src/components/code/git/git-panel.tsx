@@ -1,11 +1,13 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Archive, Clock, GitBranch, Loader2, Minus, Plus, RefreshCw } from "lucide-react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
+import { ArchiveFilled, ClockFilled, Hierarchy2Filled, RefreshFilled, MinusFilled, AddFilled } from "@aliimam/icons";
 import { useEditorStore } from "@/components/code/editor-store";
 import { BranchSelector } from "@/components/code/git/branch-selector";
 import { StashSelector } from "@/components/code/git/stash-selector";
 import { Button } from "@/components/ui/button";
 import { codeFetch, OUTDATED_NOTICE, unwrapCodeData } from "@/lib/code-fetch";
+import { useSequentialPoll } from "@/hooks/use-sequential-poll";
 import { DaemonNotice, type DaemonNoticeProps } from "@/components/code/DaemonNotice";
 import type {
   GitLogEntry,
@@ -90,7 +92,7 @@ function FileRow({
               title="Stage file"
               className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-highlight"
             >
-              <Plus className="h-3 w-3" />
+              <AddFilled className="h-3 w-3" />
             </button>
           )}
           {canUnstage && (
@@ -103,7 +105,7 @@ function FileRow({
               title="Unstage file"
               className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-amber-600"
             >
-              <Minus className="h-3 w-3" />
+              <MinusFilled className="h-3 w-3" />
             </button>
           )}
         </div>
@@ -232,6 +234,7 @@ type ActiveView = "status" | "stash" | "log";
 
 export interface GitPanelProps {
   sessionId: string;
+  active?: boolean;
   /** Absolute path of the folder the chat runs in (the session's workspace). */
   workspace: string;
   daemonNotice: DaemonNoticeProps;
@@ -241,7 +244,7 @@ export interface GitPanelProps {
   onOpenDiff: (absPath: string, headContent: string | null) => void;
 }
 
-export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpenDiff }: GitPanelProps) {
+export function GitPanel({ sessionId, workspace, active = true, daemonNotice, onOpenFile, onOpenDiff }: GitPanelProps) {
   // A commit's patch is a read-only tab with no file on disk behind it, and the diff props
   // cannot open one, so that tab goes to the editor store directly.
   const openVirtualFile = useEditorStore((s) => s.openVirtualFile);
@@ -255,14 +258,16 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
   const [activeView, setActiveView] = useState<ActiveView>("status");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const statusRevision = useRef(0);
 
   // POST /api/git with the action body and the folder; the envelope's data comes back or its error throws.
   const gitPost = useCallback(
-    async <T,>(body: Record<string, unknown>): Promise<T> => {
+    async <T,>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> => {
       const res = await codeFetch("/api/git", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspace, ...body }),
+        signal,
       }, { sessionId, root: workspace });
       const payload: unknown = await res.json();
       return unwrapCodeData<T>(payload);
@@ -270,43 +275,40 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
     [sessionId, workspace],
   );
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const revision = statusRevision.current;
     try {
-      setStatus(await gitPost<GitStatusResult>({ action: "status" }));
-      setError(null);
+      const next = await gitPost<GitStatusResult>({ action: "status" }, signal);
+      if (!signal?.aborted && revision === statusRevision.current) {
+        setStatus(next);
+        setError(null);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to read git status");
+      if (!signal?.aborted && revision === statusRevision.current) {
+        setError(e instanceof Error ? e.message : "Failed to read git status");
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [gitPost]);
 
-  const refreshLog = useCallback(async () => {
+  const refreshLog = useCallback(async (signal?: AbortSignal) => {
     try {
-      const data = await gitPost<{ entries: GitLogEntry[] }>({ action: "log" });
-      setLogEntries(data.entries ?? []);
+      const data = await gitPost<{ entries: GitLogEntry[] }>({ action: "log" }, signal);
+      if (!signal?.aborted) setLogEntries(data.entries ?? []);
     } catch {
       // The log is secondary; the status view carries the error when it matters.
     }
   }, [gitPost]);
 
-  // First load, then poll the status while the panel is mounted.
-  useEffect(() => {
-    void refresh();
-    void refreshLog();
-    const id = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(id);
-  }, [refresh, refreshLog]);
-
-  // Opening the log view reloads it.
-  useEffect(() => {
-    if (activeView === "log") void refreshLog();
-  }, [activeView, refreshLog]);
+  useSequentialPoll({ active: active && !busy, intervalMs: POLL_MS, poll: refresh });
+  useSequentialPoll({ active: active && activeView === "log", intervalMs: null, poll: refreshLog });
 
   // Stage, unstage, commit and push all answer with the new status; a failed call sets the banner.
   const mutate = useCallback(
     async (body: Record<string, unknown>, failure: string): Promise<GitStatusMutation | null> => {
       setBusy(true);
+      statusRevision.current += 1;
       try {
         const result = await gitPost<GitStatusMutation>(body);
         if (result.status) setStatus(result.status);
@@ -321,6 +323,11 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
     },
     [gitPost],
   );
+
+  const refreshAfterStash = useCallback(() => {
+    statusRevision.current += 1;
+    void refresh();
+  }, [refresh]);
 
   const handleStage = useCallback(
     (path: string) => void mutate({ action: "stage", paths: [path] }, "Stage failed"),
@@ -348,11 +355,11 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
     if (!result) return;
     if (result.ok) {
       setCommitMsg("");
-      void refreshLog();
+      if (activeView === "log") void refreshLog();
     } else {
       setError("Commit failed. Make sure files are staged.");
     }
-  }, [commitMsg, mutate, refreshLog]);
+  }, [activeView, commitMsg, mutate, refreshLog]);
 
   const handlePush = useCallback(async () => {
     const result = await mutate({ action: "push" }, "Push failed");
@@ -421,7 +428,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
       </div>
     );
   }
@@ -439,7 +446,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
   return (
     <div className="flex h-full flex-col">
       <div className="shrink-0 px-2 py-1.5">
-        <BranchSelector sessionId={sessionId} workspace={workspace} />
+        <BranchSelector sessionId={sessionId} workspace={workspace} active={active} />
       </div>
 
       {/* view tabs and header actions */}
@@ -449,10 +456,10 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
             <span className="font-mono">{totalChanges}</span>
           </TabButton>
           <TabButton title="Stashes" active={activeView === "stash"} onClick={() => setActiveView("stash")}>
-            <Archive className="h-3 w-3" />
+            <ArchiveFilled className="h-3 w-3" />
           </TabButton>
           <TabButton title="Log" active={activeView === "log"} onClick={() => setActiveView("log")}>
-            <Clock className="h-3 w-3" />
+            <ClockFilled className="h-3 w-3" />
           </TabButton>
         </div>
         <div className="flex items-center gap-1">
@@ -465,7 +472,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
                 title="Refresh"
                 className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
               >
-                <RefreshCw className="h-3 w-3" />
+                <RefreshFilled className="h-3 w-3" />
               </button>
               {totalChanges > 0 && (
                 <button
@@ -491,7 +498,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
 
       {activeView === "stash" && (
         <div className="flex-1 overflow-hidden">
-          <StashSelector sessionId={sessionId} workspace={workspace} onStashApplied={() => void refresh()} />
+          <StashSelector sessionId={sessionId} workspace={workspace} active={active} onStashApplied={refreshAfterStash} />
         </div>
       )}
 
@@ -570,7 +577,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
           <div className="flex shrink-0 flex-col gap-1.5 bg-muted/40 p-2">
             <div className="flex items-center justify-between">
               <div className="flex min-w-0 items-center gap-1.5">
-                <GitBranch className="h-3 w-3 shrink-0 text-muted-foreground" />
+                <Hierarchy2Filled className="h-3 w-3 shrink-0 text-muted-foreground" />
                 <span className="truncate font-mono text-[10px] text-muted-foreground">
                   {status?.branch ?? "…"}
                 </span>

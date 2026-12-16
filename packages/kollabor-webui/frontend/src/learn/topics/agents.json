@@ -10,13 +10,13 @@
       "entry": {
         "prerequisite": "Open the workspace that contains the agent you want.",
         "ui": [
-          "Session Options",
+          "Agent button",
           "Agent"
         ]
       },
       "steps": [
         {
-          "action": "Open Session Options beside +, then choose the agent in Agent. Use the Agents button at the bottom of the sidebar to inspect rosters and roles first if needed."
+          "action": "Open the Agent button at the top of the sidebar, then choose the agent in Agent. Use the Agents button beside it to inspect rosters and roles first if needed."
         },
         {
           "action": "Choose Workspace and Model, then select Start Session.",

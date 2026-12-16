@@ -115,6 +115,8 @@ from .supervisor import (
     SupervisorState,
     ack_handoff,
     begin_handoff,
+    runs_on_acp,
+    task_report_calls,
     unacked_handoffs,
 )
 from .supervisor import (
@@ -602,6 +604,16 @@ def _safe_semantic_id(tool_data: dict, primary_keys: List[str]) -> str:
     return ""
 
 
+def _task_reminder_text(task: Any, acp: bool) -> str:
+    """The task cron reminder, naming report calls the assignee can run (#2322)."""
+    checkpoint, complete = task_report_calls(task.id, acp)
+    return (
+        f"[task reminder: {task.id}] {task.directive}\n"
+        f"report to: {task.report_to}\n"
+        f"use {checkpoint} to save progress or {complete} when done."
+    )
+
+
 class HubPlugin(BasePlugin):
     """Zero-config agent mesh with elected coordinator.
 
@@ -619,6 +631,8 @@ class HubPlugin(BasePlugin):
 
     # The `--as roster/name` the agent was launched with, if any.
     _persona_ref = ""
+    SPAWN_PRESENCE_TIMEOUT_SECONDS = 5.0
+    SPAWN_PRESENCE_POLL_SECONDS = 0.25
 
     def __init__(
         self,
@@ -667,6 +681,7 @@ class HubPlugin(BasePlugin):
         self._cli_waiter_acp_outcomes: Dict[str, bool] = {}
         # The inbound remote request whose turn this agent is running.
         self._net_turn: Optional[_NetworkTurn] = None
+        self._detached_result_reported = False
         self._rpc_server: Optional[Any] = None  # kollabor_rpc.RpcServer; see _start_hub
         # Daemon-owned WebUI queue intake and attachment custody. Provider
         # dispatch remains disabled until its atomic adapter is composed.
@@ -701,6 +716,7 @@ class HubPlugin(BasePlugin):
 
         # State
         self._roster: List[Dict] = []
+        self._roster_changed_event = asyncio.Event()
         self._acp_hub_token = secrets.token_urlsafe(32)
         self._acp_hub_generation = 1
         self._startup_task: Optional[asyncio.Task] = None
@@ -1362,12 +1378,15 @@ class HubPlugin(BasePlugin):
         model = self._active_model_details()[2]
 
         # Create identity (AgentRuntime is the unified superset)
+        active_agent_name = (
+            getattr(agent_mgr, "active_agent_name", None) if agent_mgr else None
+        ) or "default"
+        get_active_agent = getattr(agent_mgr, "get_agent", None) if agent_mgr else None
+        active_agent = get_active_agent(active_agent_name) if callable(get_active_agent) else None
         self._identity = AgentRuntime(
-            name=(
-                (getattr(agent_mgr, "active_agent_name", None) or "default")
-                if agent_mgr
-                else "default"
-            ),
+            name=active_agent_name,
+            display_name=getattr(active_agent, "display_name", ""),
+            division=getattr(active_agent, "division", ""),
             profile=(
                 getattr(profile_mgr, "active_profile_name", "") if profile_mgr else ""
             )
@@ -1991,15 +2010,21 @@ class HubPlugin(BasePlugin):
         #     → explicit identity under an ACP harness
         def _extract_hub_spawn(m):
             attrs = tag_attrs(m.group(1))
+            body = (m.group(2) or "").strip()
             return {
                 "name": attrs.get("name", "").strip(),
                 "identity": attrs.get("identity", "").strip(),
                 "agent_type_override": attrs.get("type", "").strip(),
                 "llm": attrs.get("llm", "").strip(),
-                "task": m.group(2).strip(),
+                "task": body or attrs.get("task", "").strip(),
             }
 
-        spawn_pat = tag_pattern("hub_spawn", required={"name": "some"})
+        # Accept the body form (``<hub_spawn name="coder">task</hub_spawn>``)
+        # and the self-closing attribute form (``<hub_spawn name="coder"
+        # task="..."/>``) that OpenRouter models write. A pattern that only
+        # matched the body form left the self-closing tag on screen as raw
+        # text and never ran the spawn (#2931).
+        spawn_pat = tag_pattern("hub_spawn", required={"name": "some"}, end="body/>")
         response_parser.register_plugin_tag(
             "hub_spawn", spawn_pat, "hub_spawn", _extract_hub_spawn
         )
@@ -5523,11 +5548,13 @@ class HubPlugin(BasePlugin):
             spawn_args["llm"] = requested_llm
 
         result = await self._handle_spawn_command(spawn_args)
+        succeeded = result.startswith("Created agent '")
         return ToolExecutionResult(
             tool_id=tool_data.get("id", "unknown"),
             tool_type="hub_spawn",
-            success=True,
-            output=result,
+            success=succeeded,
+            output=result if succeeded else "",
+            error="" if succeeded else result,
         )
 
     async def _handle_hub_queue_tool(self, tool_data: dict):
@@ -5818,6 +5845,18 @@ class HubPlugin(BasePlugin):
             priority=HookPriority.PREPROCESSING.value,
         )
         await self.event_bus.register_hook(session_state_hook)
+
+        # This help nudge is independent of the mesh and Crystal stores. Solo
+        # agents should get the same pointer when their active profile has the
+        # operations skill available.
+        skill_nudge_hook = Hook(
+            name="hub_contextual_skill_nudge",
+            plugin_name=self.name,
+            event_type=EventType.USER_INPUT_POST,
+            callback=self._kollabor_skill_nudge_on_input,
+            priority=HookPriority.DISPLAY.value,
+        )
+        await self.event_bus.register_hook(skill_nudge_hook)
 
         # A solo agent serves its host (socket, presence, working/idle state)
         # and nothing else: no relay, roster, <hub_msg>, broadcast or nudges.
@@ -6647,6 +6686,7 @@ class HubPlugin(BasePlugin):
             self._roster = [
                 a for a in roster_all if a.get("agent_id") != self._identity.agent_id
             ]
+            self._roster_changed_event.set()
 
             # Start background tasks
             hb_interval = 5
@@ -6897,6 +6937,21 @@ class HubPlugin(BasePlugin):
         except Exception:
             pass
 
+    def _claim_vacant_coordinator(self) -> None:
+        """Take the coordinator role a folder's coordinator left (#2240).
+
+        Only hub start and leaving solo ran the election, so when the
+        coordinator exited the folder had none, and join codes were refused.
+        The lock decides: while another agent holds it, this changes nothing.
+        """
+        identity = self._identity
+        if self._solo or self._election is None or not identity or identity.is_coordinator:
+            return
+        if self._election.try_become_coordinator(identity):
+            identity.is_coordinator = True
+            self._election.update_identity(identity)
+            logger.info("hub: %s took the coordinator role", identity.identity)
+
     async def _heartbeat_loop(self, interval: float) -> None:
         """Periodically update presence and check for dead agents."""
         while True:
@@ -6927,16 +6982,20 @@ class HubPlugin(BasePlugin):
                     # discover_agents, etc.) and attempt reconnection.
                     if self._socket_server and self._identity:
                         sock_path = str(self._socket_server.socket_path)
-                        if sock_path and not os.path.exists(sock_path):
+                        if sock_path and not self._socket_server.socket_path_matches_bound_socket():
                             logger.warning(
-                                f"Socket vanished: {sock_path}. "
+                                f"Socket path changed: {sock_path}. "
                                 "Attempting reconnection..."
                             )
                             try:
-                                await self._socket_server.stop()
-                                new_path = await self._socket_server.start()
-                                self._identity.socket_path = new_path
-                                logger.info(f"Socket reconnected: {new_path}")
+                                if await self._socket_server.reconnect_if_socket_path_changed():
+                                    self._identity.socket_path = str(
+                                        self._socket_server.socket_path
+                                    )
+                                    logger.info(
+                                        "Socket reconnected: %s",
+                                        self._identity.socket_path,
+                                    )
                             except Exception as e:
                                 logger.error(f"Socket reconnection failed: {e}")
 
@@ -6945,6 +7004,9 @@ class HubPlugin(BasePlugin):
                     # manager's internal cache for sync callers.
                     await self._presence.discover_agents_async()
                     self._roster = self._presence.get_roster_summary()
+                    self._roster_changed_event.set()
+
+                    self._claim_vacant_coordinator()
 
                     # If coordinator, check for dead agents and clean up
                     if self._identity.is_coordinator:
@@ -7829,6 +7891,7 @@ class HubPlugin(BasePlugin):
                         "is_coordinator": bool(
                             getattr(a, "is_coordinator", False)
                         ),
+                        "tags": getattr(a, "tags", None) or {},
                     }
                 )
         decisions, self._supervisor_state = evaluate_supervisor(
@@ -8294,6 +8357,8 @@ class HubPlugin(BasePlugin):
         agents = await self._presence.discover_agents_async()
         for agent in agents:
             if agent.identity == task.assignee:
+                if runs_on_acp(agent):
+                    reminder_msg.content = _task_reminder_text(task, acp=True)
                 return await self._deliver_to_agent(agent, reminder_msg)
         return False
 
@@ -8581,14 +8646,7 @@ class HubPlugin(BasePlugin):
                                 from_agent=self._identity.agent_id,
                                 from_identity="task-cron",
                                 to=task.assignee,
-                                content=(
-                                    f"[task reminder: {task.id}]"
-                                    f" {task.directive}\n"
-                                    f"report to: {task.report_to}\n"
-                                    f'use <task_checkpoint id="{task.id}">note</task_checkpoint> to save'
-                                    f' progress or <task_complete id="{task.id}">result</task_complete>'
-                                    " when done."
-                                ),
+                                content=_task_reminder_text(task, acp=False),
                                 scope=MessageScope.DIRECT.value,
                                 metadata={
                                     "task_cron": True,
@@ -10184,6 +10242,7 @@ class HubPlugin(BasePlugin):
                     isinstance(a, dict) for a in parsed
                 ):
                     self._roster = parsed
+                    self._roster_changed_event.set()
                 else:
                     logger.warning(
                         f"Ignoring malformed roster_update from "
@@ -11359,6 +11418,7 @@ class HubPlugin(BasePlugin):
             )
             if my_tasks:
                 task_lines = ["", "--- active tasks (DO NOT FORGET) ---"]
+                acp_worker = runs_on_acp(self._identity)
                 for task in my_tasks:
                     task_lines.append(
                         f"task {task.id} from {task.assigner}"
@@ -11383,15 +11443,15 @@ class HubPlugin(BasePlugin):
                             f" ({task.snooze_remaining_str()} left)"
                         )
                     task_lines.append("")
-                task_lines.append(
-                    "when done, use:"
-                    ' <task_complete id="TASK_ID">result</task_complete>'
-                )
-                task_lines.append(
-                    "to checkpoint progress:"
-                    ' <task_checkpoint id="TASK_ID">'
-                    "progress note</task_checkpoint>"
-                )
+                    if acp_worker:
+                        checkpoint, complete = task_report_calls(task.id, True)
+                        task_lines.append(f"when done, use {complete}")
+                        task_lines.append(f"to checkpoint progress, use {checkpoint}")
+                        task_lines.append("")
+                if not acp_worker:
+                    checkpoint, complete = task_report_calls("TASK_ID", False)
+                    task_lines.append(f"when done, use {complete}")
+                    task_lines.append(f"to checkpoint progress, use {checkpoint}")
                 task_lines.append(
                     "to request QA:"
                     ' <task_qa id="TASK_ID">'
@@ -12471,6 +12531,197 @@ class HubPlugin(BasePlugin):
 
         return data
 
+    @staticmethod
+    def _is_kollabor_harness_help_request(user_content: str) -> bool:
+        """Match Kollab operations and plugin-creation requests."""
+        text = re.sub(r"\s+", " ", user_content.casefold()).strip()
+        if not text:
+            return False
+
+        is_mascot_request = HubPlugin._is_kollabor_mascot_creation_request(text)
+        is_plugin_request = bool(
+            re.search(
+                r"\b(?:build|create|make|add|write|develop|extend|implement|help|"
+                r"how)\b.{0,48}\bplugin\b|"
+                r"\bplugin\b.{0,48}\b(?:build|create|make|add|write|develop|"
+                r"extend|implement|help)\b",
+                text,
+            )
+            and re.search(
+                r"\b(?:kollab(?:or)?|this app|the app|harness)\b|"
+                r"\b(?:custom|new)\b.{0,24}\bplugin\b|"
+                r"\bplugin\b.{0,24}\b(?:custom|new)\b",
+                text,
+            )
+        )
+        if is_plugin_request:
+            has_kollab_context = bool(
+                re.search(r"\b(?:kollab(?:or)?|this app|the app|harness)\b", text)
+            )
+            has_other_product_target = bool(
+                re.search(
+                    r"\b(?:for|in|on)\s+(?:my|the)\s+"
+                    r"(?:[\w.-]+\s+)?(?:server|site|website|game|editor|bot|platform|app)\b",
+                    text,
+                )
+                or re.search(
+                    r"\b(?:for|in|on)\s+(?:(?:my|the|our|your|a|an)\s+)?"
+                    r"(?!kollab(?:or)?\b|agent\b|project\b|workflow\b|"
+                    r"plugin\b|me\b|us\b|you\b|them\b)[a-z][\w.-]*\b",
+                    text,
+                )
+            )
+            if has_kollab_context or not has_other_product_target:
+                return True
+
+        # A mascot task has its own, more specific skill. Keep it out of the
+        # general harness route unless the request also asks about operations.
+        if is_mascot_request and not re.search(
+            r"\b(?:cron|crontab|schedule|network|relay|global|config|service|"
+            r"connect|project state)\b|\.kollab|/connect",
+            text,
+        ):
+            return False
+
+        # Repository implementation and debugging questions have their own
+        # development skill. The plugin-creation case above is intentional.
+        if re.search(
+            r"\b(?:source code|codebase|implementation|implement(?:ed|ing)?|"
+            r"unit tests?|pytest)\b|"
+            r"\bdebug(?:ging)?\b.{0,32}\b(?:source|code|codebase|implementation)\b",
+            text,
+        ):
+            return False
+
+        asks_for_help = re.search(
+            r"\b(?:how|what|where|why|help|explain|configure|configuration|"
+            r"set up|setup|install|connect|join|schedule|cron|find|locate|run|"
+            r"start|keep|show|tell|add|change|edit|enable|disable|which|"
+            r"compare|difference|is|are|do|does|can|could|use|using)\b",
+            text,
+        )
+        asks_about_kollab = re.search(
+            r"\b(?:kollab(?:or)?|this app|the app|harness)\b|"
+            r"\b(?:hub[_ -]cron(?:[_ -](?:add|list|delete))?|crontab|"
+            r"cron jobs?|agent (?:cron|schedule|schedules|job|jobs)|"
+            r"global (?:agent|agents|skill|skills|config|state|data|folder|path)|"
+            r"project (?:folder|state)|"
+            r"(?:self-hosted|private|own) relay|"
+            r"(?:set up|setup) (?:a )?(?:private )?relay|relay (?:setup|server|domain)|"
+            r"(?:my|our) own (?:private )?network|"
+            r"(?:own|self[- ]hosted|independent) network|"
+            r"(?:my|our|own|private|self[- ]hosted) directory|"
+            r"connect (?:the )?agents?|"
+            r"agents?\b.{0,24}\b(?:always[- ]on|online)|"
+            r"always[- ]on\b.{0,20}\bagents?|"
+            r"agents?\b.{0,24}\bnetwork)\b|"
+            r"\bnetwork\b.{0,24}\bagents?\b|"
+            r"\.kollab|/connect",
+            text,
+        )
+        return bool(asks_for_help and asks_about_kollab)
+
+    @staticmethod
+    def _is_kollabor_mascot_creation_request(user_content: str) -> bool:
+        """Match requests to create or change an agent mascot."""
+        text = re.sub(r"\s+", " ", user_content.casefold()).strip()
+        asks_for_mascot_work = re.search(
+            r"\b(?:how|help|make|create|build|design|draw|change|customi[sz]e|"
+            r"edit|install|generate|want|need|show|add|give|new)\b",
+            text,
+        )
+        names_external_mascot_target = re.search(
+            r"\bmascot\b.{0,48}\bfor\s+(?:(?:my|our|the|a|an)\s+)?"
+            r"[a-z][\w.-]*\b",
+            text,
+        )
+        has_kollab_mascot_context = re.search(
+            r"\b(?:kollab(?:or)?|this app|the app|agent|gem)\b", text
+        )
+        if names_external_mascot_target and not has_kollab_mascot_context:
+            return False
+
+        mascot_topic = re.search(
+            r"\bmascot\b|"
+            r"\b(?:agent|gem)\b.{0,24}\b(?:character|avatar|new look)\b|"
+            r"\b(?:character|avatar|new look)\b.{0,24}\b(?:agent|gem)\b|"
+            r"\b(?:agent|gem)\b.{0,24}\b(?:hat|headwear)\b|"
+            r"\b(?:hat|headwear)\b.{0,24}\b(?:agent|gem)\b",
+            text,
+        )
+        return bool(asks_for_mascot_work and mascot_topic)
+
+    async def _kollabor_skill_nudge_on_input(self, data, event=None):
+        """Point matching requests to relevant skills in the active catalog."""
+        user_content = content_to_text(data.get("message") or "").strip()
+        if (
+            not user_content
+            or user_content.startswith("/")
+            or user_content.startswith("<sys_msg>")
+        ):
+            return data
+
+        relevant_skill_names = []
+        if self._is_kollabor_harness_help_request(user_content):
+            relevant_skill_names.append("kollabor-harness")
+        if self._is_kollabor_mascot_creation_request(user_content):
+            relevant_skill_names.append("mascot-creation")
+        if not relevant_skill_names:
+            return data
+
+        event_bus = self.event_bus
+        try:
+            state_service = (
+                event_bus.get_service("state_service") if event_bus else None
+            )
+        except Exception:
+            logger.debug("Kollab skill nudge state service unavailable")
+            return data
+        if state_service is None or not hasattr(state_service, "list_skills"):
+            return data
+
+        try:
+            skill_snapshot = await state_service.list_skills()
+        except Exception:
+            logger.debug("Kollab harness help nudge: skill catalog unavailable")
+            return data
+
+        skills = getattr(skill_snapshot, "skills", ()) or ()
+        available_skill_names = {getattr(skill, "name", "") for skill in skills}
+        relevant_skill_names = [
+            name for name in relevant_skill_names if name in available_skill_names
+        ]
+        if not relevant_skill_names:
+            return data
+
+        try:
+            llm_service = event_bus.get_service("llm_service") if event_bus else None
+        except Exception:
+            logger.debug("Kollab skill nudge LLM service unavailable")
+            return data
+        if llm_service is None or not hasattr(llm_service, "inject_system_message"):
+            return data
+
+        skill_names = ", ".join(f"`{name}`" for name in relevant_skill_names)
+        nudge_text = (
+            f"[Kollab help] The active agent has these relevant skills in its "
+            f"available-skills catalog: {skill_names}. Read each skill's listed "
+            "SKILL.md path before answering. Use current runtime checks for live "
+            "state; do not activate skills for unrelated requests."
+        )
+        try:
+            async with self._history_lock:
+                await llm_service.inject_system_message(
+                    nudge_text,
+                    subtype="kollabor_skill_nudge",
+                )
+        except Exception:
+            # Do not log exception details here: upstream errors can carry
+            # conversation context even though this hook only injects a static nudge.
+            logger.debug("Kollab skill nudge injection failed")
+
+        return data
+
     async def _crystal_nudge_on_input(self, data, event=None):
         """Inject relevant crystallized memories when user input matches.
 
@@ -12773,19 +13024,66 @@ class HubPlugin(BasePlugin):
         # turns can include plain text plus pending tool calls; routing those
         # intermediate progress lines wakes the coordinator repeatedly.
         turn_completed = data.get("turn_completed")
+        if cleaned and not has_pending_tool_work and turn_completed is not False:
+            await self._report_detached_result(cleaned)
+
         if (
             not had_tags
             and cleaned
             and not has_pending_tool_work
             and turn_completed is not False
         ):
-            if not (getattr(self, "_relay_agent", None) and self._relay_agent.active):
+            if (
+                not self._detached_result_reported
+                and not (
+                    getattr(self, "_relay_agent", None)
+                    and self._relay_agent.active
+                )
+            ):
                 await self._maybe_route_to_coordinator(cleaned)
 
         if getattr(self, "_relay_agent", None):
             await self._relay_agent.finish_response(data)
 
         return data
+
+    async def _report_detached_result(self, result: str) -> bool:
+        """Queue a detached child's final result for its spawning Hub identity."""
+        identity = self._identity
+        parent = str(getattr(identity, "parent_identity", "") or "").strip()
+        child = str(getattr(identity, "identity", "") or "").strip()
+        if (
+            self._detached_result_reported
+            or not identity
+            or not parent
+            or parent == child
+        ):
+            return False
+
+        content = redact_secrets(result.strip())[:8000]
+        if not content:
+            return False
+
+        message = HubMessage(
+            action="message",
+            from_agent=identity.agent_id,
+            from_identity=child,
+            to=parent,
+            content=f"[detached agent result: {child}]\n{content}",
+            scope=MessageScope.DIRECT.value,
+            force=True,
+            metadata={"task_report": True, "detached_result": True},
+        )
+        try:
+            rejections = await self._route_message(message)
+        except Exception:
+            logger.warning("detached agent result delivery failed", exc_info=True)
+            return False
+        if rejections:
+            logger.warning("detached agent result rejected: %s", rejections)
+            return False
+        self._detached_result_reported = True
+        return True
 
     def _decide_sender_delivery(self, message: HubMessage):
         """Decide whether this local sender may route a hub message."""
@@ -12850,7 +13148,9 @@ class HubPlugin(BasePlugin):
         except Exception as e:
             logger.debug("hub delivery trace failed: %s", e)
 
-    async def _route_message(self, message: HubMessage) -> List[Tuple[str, str]]:
+    async def _route_message(
+        self, message: HubMessage, *, input_source: str | None = None
+    ) -> List[Tuple[str, str]]:
         """Route a message according to its explicit scope.
 
         Direct messages go only to ``message.to``. Project/team/broadcast
@@ -12912,7 +13212,14 @@ class HubPlugin(BasePlugin):
                     **({"waiting": True} if (message.metadata or {}).get("acp_waiting") else {}),
                 )
             except RelayError as exc:
-                return [(message.to, str(exc) or type(exc).__name__)]
+                detail = str(exc) or type(exc).__name__
+                if "run kollab --" in detail.casefold() or "in a terminal" in detail.casefold():
+                    detail = self._surface_copy(
+                        detail,
+                        "This engine version cannot connect to this relay. The message was not sent.",
+                        input_source=input_source,
+                    )
+                return [(message.to, detail)]
             refusal = _receipt_refusal(receipt)
             if refusal:
                 if receipt.get("reason") == "recipient_unavailable" or (
@@ -13063,6 +13370,18 @@ class HubPlugin(BasePlugin):
 
         for agent in agents:
             if agent.agent_id == my_id:
+                if message.scope == MessageScope.DIRECT.value and (
+                    message.metadata or {}
+                ).get("schedule_id"):
+                    # The schedule timer runs in the coordinator, so a fire for
+                    # this very agent is a message to ourselves: hand it to our
+                    # own receiver instead of dropping it (#2027).
+                    if await self._on_message_received(message) is False:
+                        rejections.append(
+                            (agent.identity, "the agent refused the scheduled message")
+                        )
+                    else:
+                        delivered_identities.add(agent.identity)
                 continue
             try:
                 delivered = await self._deliver_to_agent(agent, message)
@@ -13685,11 +14004,17 @@ class HubPlugin(BasePlugin):
                     "org",
                     "[team] [mission]",
                     "Choose a team, roster, lead, and mission to launch",
+                    terminal_only=True,
                 ),
                 SubcommandInfo("orgs", "", "List available teams"),
-                SubcommandInfo("feed", "", "Live dashboard of agent activity"),
                 SubcommandInfo(
-                    "console", "", "Agent management console (sidebar + feed)"
+                    "feed", "", "Live dashboard of agent activity", terminal_only=True
+                ),
+                SubcommandInfo(
+                    "console",
+                    "",
+                    "Agent management console (sidebar + feed)",
+                    terminal_only=True,
                 ),
                 SubcommandInfo("spawn", "<name> <task>", "Spawn a new agent"),
                 SubcommandInfo(
@@ -14797,6 +15122,7 @@ class HubPlugin(BasePlugin):
             args_str = " ".join(command_or_args.args) if command_or_args.args else ""
         else:
             args_str = str(command_or_args)
+        input_source = getattr(command_or_args, "_input_source", None)
 
         parts = args_str.strip().split(maxsplit=1)
         subcmd = parts[0] if parts else "status"
@@ -14856,10 +15182,12 @@ class HubPlugin(BasePlugin):
                 return text
             return self._format_whoami()
         elif subcmd == "msg":
-            text = await self._write_hub_via_state_service("hub_send_msg", rest)
+            text = await self._write_hub_via_state_service(
+                "hub_send_msg", rest, input_source=input_source
+            )
             if text is not None:
                 return text
-            return await self._handle_msg_command(rest)
+            return await self._handle_msg_command(rest, input_source=input_source)
         elif subcmd == "broadcast":
             text = await self._write_hub_via_state_service("hub_broadcast", rest)
             if text is not None:
@@ -14879,7 +15207,7 @@ class HubPlugin(BasePlugin):
         elif subcmd == "vaults":
             return self._format_all_vaults()
         elif subcmd == "org":
-            return await self._handle_org_command(rest)
+            return await self._handle_org_command(rest, input_source=input_source)
         elif subcmd == "orgs":
             return self._format_orgs()
         elif subcmd == "feed":
@@ -14892,7 +15220,9 @@ class HubPlugin(BasePlugin):
             return await self._handle_capture_command(rest)
         elif subcmd == "stop":
             # Typed in this session's chat, so the operator (#1408).
-            return await self._handle_stop_command(rest, operator=True)
+            return await self._handle_stop_command(
+                rest, operator=True, input_source=input_source
+            )
         elif subcmd == "agents":
             return await self._handle_agents_command()
         elif subcmd == "cron":
@@ -14914,11 +15244,20 @@ class HubPlugin(BasePlugin):
         elif subcmd == "metrics":
             return self._format_metrics()
         elif subcmd == "dns":
-            return await self._handle_dns_command(rest)
+            return await self._handle_dns_command(rest, input_source=input_source)
         else:
             return self._format_status()
 
-    async def _handle_dns_command(self, args: str) -> str:
+    @staticmethod
+    def _surface_copy(
+        cli_text: str, webui_text: str, *, input_source: str | None = None
+    ) -> str:
+        """Choose guidance from the input request's surface."""
+        return webui_text if input_source == UserInputSource.WEBUI.value else cli_text
+
+    async def _handle_dns_command(
+        self, args: str, *, input_source: str | None = None
+    ) -> str:
         """Handle /hub dns subcommands: resolve, find, trust, leaderboard, endorse, keys, endpoint, connect."""
         parts = args.strip().split(maxsplit=1)
         if parts and parts[0] == "connect":
@@ -14926,7 +15265,12 @@ class HubPlugin(BasePlugin):
                 parts[1] if len(parts) > 1 else ""
             )
         if not _DNS_AVAILABLE:
-            return "dns: PyNaCl not installed\nrun: pip install pynacl"
+            return self._surface_copy(
+                "dns: PyNaCl not installed\nrun: pip install pynacl",
+                "Agent DNS is unavailable because this engine is missing a required "
+                "dependency. Other Hub controls remain available.",
+                input_source=input_source,
+            )
         if not self._dns_registry:
             return "dns: not initialized (hub not started as agent)"
 
@@ -15334,6 +15678,35 @@ class HubPlugin(BasePlugin):
             return None
         return f"not allowed on a remote device; ask {target} to do it"
 
+    def _spawn_identity_is_online(self, identity: str) -> bool:
+        """Check the live presence source for a newly spawned identity."""
+        return bool(
+            self._presence
+            and any(
+                peer.identity == identity
+                for peer in self._presence.scan_all_presence()
+            )
+        )
+
+    async def _wait_for_spawn_presence(self, identity: str) -> bool:
+        """Wait for a child to publish presence, waking on roster refreshes."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.SPAWN_PRESENCE_TIMEOUT_SECONDS
+        while True:
+            self._roster_changed_event.clear()
+            if self._spawn_identity_is_online(identity):
+                return True
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            try:
+                await asyncio.wait_for(
+                    self._roster_changed_event.wait(),
+                    timeout=min(self.SPAWN_PRESENCE_POLL_SECONDS, remaining),
+                )
+            except asyncio.TimeoutError:
+                continue
+
     async def _handle_spawn_command(self, rest: Any) -> str:
         """Handle /hub spawn <name> <task>.
 
@@ -15727,7 +16100,42 @@ class HubPlugin(BasePlugin):
             **({"harness": True} if harness else {}),
         )
         if not result:
+            if resolved_identity and self._change_feed:
+                self._change_feed.release(
+                    resolved_identity, f"hub_identity:{resolved_identity}"
+                )
             return f"Failed to create agent (identity: {resolved_identity}, type: {effective_agent_type})"
+
+        if not await self._wait_for_spawn_presence(resolved_identity):
+            startup_output = ""
+            capture_output = getattr(orch.orchestrator, "capture_output", None)
+            if callable(capture_output):
+                try:
+                    startup_output = str(capture_output(resolved_identity, 20) or "")
+                except Exception:
+                    logger.exception(
+                        "Could not capture startup output for agent %s", resolved_identity
+                    )
+            startup_detail = "\n".join(startup_output.splitlines()[-8:]).strip()[-2000:]
+            if not startup_detail:
+                startup_detail = "no child startup output was captured"
+            logger.error(
+                "Spawned agent %s (type: %s) did not join the Hub roster. "
+                "Child startup output: %s",
+                resolved_identity,
+                effective_agent_type,
+                startup_detail,
+            )
+            if resolved_identity and self._change_feed:
+                self._change_feed.release(
+                    resolved_identity, f"hub_identity:{resolved_identity}"
+                )
+            return (
+                f"error: agent '{resolved_identity}' (agent type: "
+                f"{effective_agent_type}) did not join the Hub roster within "
+                f"{self.SPAWN_PRESENCE_TIMEOUT_SECONDS:g}s. "
+                f"Startup output: {startup_detail}"
+            )
 
         # --- Build response (identity is known upfront, no discovery needed) ---
         description = f"harness: {resolved_profile}" if harness else f"agent type: {effective_agent_type}"
@@ -16049,7 +16457,9 @@ class HubPlugin(BasePlugin):
 
         return {process.pid for process in psutil.Process().parents()}
 
-    async def _operator_stop_all(self) -> str:
+    async def _operator_stop_all(
+        self, *, input_source: str | None = None
+    ) -> str:
         """`/hub stop all` typed by the operator (#1408).
 
         Stops every live agent in this folder's hub through the same per-agent
@@ -16124,14 +16534,28 @@ class HubPlugin(BasePlugin):
             lines.append(f"\nstill running: {count} agent(s) in other folders")
             for folder, names in sorted(elsewhere.items()):
                 lines.append(f"  {folder}: {', '.join(sorted(names))}")
-                lines.append(
+                cli_instruction = (
                     "    stop those too: KOLLAB_PROJECT_ROOT={} kollab --hub stop all".format(
                         shlex.quote(folder)
                     )
                 )
+                lines.append(
+                    self._surface_copy(
+                        cli_instruction,
+                        f"    Agents in {folder} remain active. Review that folder "
+                        "in the sidebar to stop them.",
+                        input_source=input_source,
+                    )
+                )
         return "\n".join(lines)
 
-    async def _handle_stop_command(self, rest: str, operator: bool = False) -> str:
+    async def _handle_stop_command(
+        self,
+        rest: str,
+        operator: bool = False,
+        *,
+        input_source: str | None = None,
+    ) -> str:
         """Handle /hub stop <name|all>.
 
         Sends shutdown signals via hub sockets. ``operator`` is the person
@@ -16152,7 +16576,7 @@ class HubPlugin(BasePlugin):
             return "hub not active"
 
         if target.lower() == "all" and operator and not self._under_hub_agent():
-            return await self._operator_stop_all()
+            return await self._operator_stop_all(input_source=input_source)
 
         if target.lower() == "all":
             # Scan machine-wide so owned agents are found even if they're
@@ -16694,9 +17118,10 @@ class HubPlugin(BasePlugin):
         """Replace schedules.json with ``rows`` for the Web UI (#612, stage 4).
 
         Only the coordinator takes it. A secondary on a network forwards the
-        whole list to the primary (the only writer; its push brings it back);
-        a primary, or a device on no network, writes the file and wakes the
-        grid timer.
+        whole list to the primary (the only writer; its push brings it back)
+        and wakes its own grid timer, since workspaces on one machine share
+        the file; a primary, or a device on no network, writes the file and
+        wakes the grid timer.
         """
         from kollabor_config.config_utils import get_config_directory
 
@@ -16738,6 +17163,11 @@ class HubPlugin(BasePlugin):
                         "error": "the network primary did not take the change "
                         f"({reply['error']})"
                     }
+                # A second workspace on this machine shares the file the
+                # primary just wrote, and its timer may own a row in it (#1923).
+                timer = getattr(self, "_schedule_timer", None)
+                if timer is not None:
+                    timer.wake()
                 return {"ok": True, "via": "primary"}
         ScheduleStore(get_config_directory() / "schedules.json").save(clean)
         timer = getattr(self, "_schedule_timer", None)
@@ -17463,7 +17893,11 @@ class HubPlugin(BasePlugin):
         return str(result)
 
     async def _write_hub_via_state_service(
-        self, method_name: str, args_str: str
+        self,
+        method_name: str,
+        args_str: str,
+        *,
+        input_source: str | None = None,
     ) -> Optional[str]:
         """Try a state_service hub-write rpc; return None if unavailable.
 
@@ -17490,7 +17924,12 @@ class HubPlugin(BasePlugin):
                 parts = args_str.split(maxsplit=1)
                 if len(parts) < 2:
                     return "usage: /hub msg <agent> <message>"
-                result = await fn(parts[0], parts[1])
+                kwargs = (
+                    {"input_source": input_source}
+                    if input_source is not None
+                    else {}
+                )
+                result = await fn(parts[0], parts[1], **kwargs)
             elif method_name == "hub_broadcast":
                 if not args_str.strip():
                     return "usage: /hub broadcast <message>"
@@ -17792,7 +18231,9 @@ class HubPlugin(BasePlugin):
             f"error: agent '{target}' is not online and has no runnable pool identity"
         )
 
-    async def _handle_msg_command(self, args: str) -> str:
+    async def _handle_msg_command(
+        self, args: str, *, input_source: str | None = None
+    ) -> str:
         parts = args.split(maxsplit=1)
         if len(parts) < 2:
             return "usage: /hub msg <agent> <message>"
@@ -17805,7 +18246,7 @@ class HubPlugin(BasePlugin):
             content=content,
             scope=self._resolve_scope(target),
         )
-        rejections = await self._route_message(msg)
+        rejections = await self._route_message(msg, input_source=input_source)
         if rejections:
             parts = [f"{ident}: {reason}" for ident, reason in rejections]
             if parse_handle(target) is not None:
@@ -18296,7 +18737,9 @@ class HubPlugin(BasePlugin):
             )
         return "\n".join(lines)
 
-    async def _handle_org_command(self, args: str) -> str:
+    async def _handle_org_command(
+        self, args: str, *, input_source: str | None = None
+    ) -> str:
         """Open the roster picker and launch the selected effective team."""
         from .org_launcher import OrgLauncher, list_organizations, load_organization
         from .rosters import LibraryError, effective_team, team_launch_order
@@ -18330,7 +18773,12 @@ class HubPlugin(BasePlugin):
             picker = OrgPickerAltView(teams, team=selected_team, mission=mission)
             pushed = await stack_mgr.push(picker, "hub-org-picker", reuse=False)
         except AltViewUnavailable:
-            return "team picker requires an interactive terminal; use `kollab --hub org`"
+            return self._surface_copy(
+                "team picker requires an interactive terminal; use `kollab --hub org`",
+                "The team picker is unavailable here. Open Team Launch in the "
+                "sidebar to choose a team.",
+                input_source=input_source,
+            )
         except Exception as exc:
             logger.exception("Failed to open the team picker")
             return f"could not open team picker: {type(exc).__name__}: {exc}"
@@ -18379,7 +18827,24 @@ class HubPlugin(BasePlugin):
         if selection.mission:
             lines.append(f"\nmission: {selection.mission}")
 
-        lines.extend(launch.notes(team, selection.mission))
+        notes = launch.notes(team, selection.mission)
+        for index, note in enumerate(notes):
+            if note.startswith("mission not sent,"):
+                notes[index] = self._surface_copy(
+                    note,
+                    f"The mission was not sent because {team.lead} is already "
+                    f"online. Open {team.lead}'s chat to send it.",
+                    input_source=input_source,
+                )
+            elif "did not come online, so the launch stopped there" in note:
+                failed = note.split(" did not come online", 1)[0]
+                notes[index] = self._surface_copy(
+                    note,
+                    f"The team launch stopped because {failed} did not come online. "
+                    "Agents that started remain active.",
+                    input_source=input_source,
+                )
+        lines.extend(notes)
         return "\n".join(lines)
 
     def _format_orgs(self) -> str:
@@ -18823,10 +19288,16 @@ class HubPlugin(BasePlugin):
                 self._presence.publish()
         turn = getattr(self, "_acp_network_turns", {}).get(request_id)
         if waiting and turn is not None:
-            line = (
-                f"{self._identity.identity} is waiting for your OK: "
-                f"{payload.get('title') or 'Tool permission'} · open it: "
-                f"kollab --attach {self._identity.identity}"
+            title = payload.get("title") or "Tool permission"
+            cli_line = (
+                f"{self._identity.identity} is waiting for your OK: {title} · "
+                f"open it: kollab --attach {self._identity.identity}"
+            )
+            line = self._surface_copy(
+                cli_line,
+                f"{self._identity.identity} is waiting for your approval: {title}. "
+                "Review the pending request in this chat.",
+                input_source=payload.get("_kollab_input_source"),
             )
             message = HubMessage(action="message", from_agent=self._identity.agent_id,
                 from_identity=self._identity.identity, to=turn.handle, content=line,
@@ -18951,7 +19422,7 @@ class HubPlugin(BasePlugin):
 
         return {"network": network, "device": device, "trust": trust, "agents": agents}
 
-    async def _handle_network_attach_request(self, to: str, *, quiet: bool = False) -> str:
+    async def _handle_network_attach_request(self, to: str, *, quiet: bool = False) -> dict:
         """Answer a local `network_attach`: a one-shot socket to agent@device.
 
         The web UI opens an agent on another computer through this
@@ -18964,10 +19435,9 @@ class HubPlugin(BasePlugin):
         if relay is None:
             await self._start_relay_agent()
             relay = getattr(self, "_relay_agent", None)
-        if relay is None or not hasattr(relay, "attach"):
+        if relay is None:
             raise ValueError("opening agents from the network is not available on this build")
-        handle_text = format_handle(*handle)
-        return await (relay.attach(handle_text, quiet=True) if quiet else relay.attach(handle_text))
+        return await relay.attach_details(format_handle(*handle), quiet=quiet)
 
     async def _handle_network_send_request(
         self, to: str, content: str, wait_seconds: int

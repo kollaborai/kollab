@@ -14,6 +14,8 @@ import subprocess
 from typing import Any, Dict, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from kollabor_ai.notifications import EnvQueue
 
 
@@ -30,14 +32,7 @@ class _FakeBus:
 
 
 def _run(coro):
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            raise RuntimeError("loop closed")
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    return loop.run_until_complete(coro)
+    return asyncio.run(coro)  # its own loop, closed when the call returns (#1879)
 
 
 # ---------------------------------------------------------------------------
@@ -73,6 +68,7 @@ async def _async_noop(*args, **kwargs):
     return None
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_grant_env_notification_undelivered_is_logged(caplog):
     """When the env rail is down the grant still works and the outage
     shows up as a warning."""
@@ -86,6 +82,7 @@ def test_grant_env_notification_undelivered_is_logged(caplog):
     assert "file-read" in warnings[0].getMessage()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_revoke_env_notification_undelivered_is_logged(caplog):
     """When the env rail is down the revoke still works and the outage
     shows up as a warning."""
@@ -100,6 +97,7 @@ def test_revoke_env_notification_undelivered_is_logged(caplog):
     assert "file-read" in warnings[0].getMessage()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_grant_env_notification_delivered_when_queue_present(caplog):
     """With the env rail healthy, no NOT-delivered warning is emitted."""
     queue = EnvQueue()
@@ -150,6 +148,7 @@ def test_mcp_connect_env_notification_delivered_when_queue_present(caplog):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_kill_process_group_process_lookup_logged(caplog):
     from kollabor_agent.shell_executor import ShellExecutor
 
@@ -169,6 +168,7 @@ def test_kill_process_group_process_lookup_logged(caplog):
     ), "expected debug log for process-kill skip"
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_kill_unix_process_group_process_lookup_logged(caplog):
     from kollabor_agent.shell_executor import ShellExecutor
 
@@ -317,6 +317,7 @@ def _build_task_manager(cleanup_interval: int = 1):
     )
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_task_monitor_janitor_reaps_completed_tasks(caplog):
     """The monitor loop's contract: it reaps done tasks so the tracked
     set does not grow unbounded."""

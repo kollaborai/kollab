@@ -3,9 +3,9 @@ name: Stale PR sweeper
 # Issue #718. Daily sweep of open PRs with no new commit AND no review
 # activity for 5+ days (drafts included, listed first). Output is ONE digest
 # (this run's summary plus an artifact) and the `status/stale` label added
-# to each flagged PR; `status/no-stale` opts a PR out entirely. Flag-only by
-# design: the script has no close, comment, label
-# removal, or draft-state code path. Humans and koordinator decide actions.
+# to each flagged PR and removes it after recent commit/review activity;
+# `status/no-stale` opts a PR out entirely. The script never closes, comments
+# per PR, or changes draft state. Humans and koordinator decide other actions.
 # A workflow is used instead of a hub cron because scheduled automation must
 # run regardless of whether any local hub agent is online, and the GitHub
 # token already carries the least-privilege read/label scope needed here.
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Report only; skip applying the stale label"
+        description: "Report only; skip changing labels"
         type: boolean
         default: false
 
@@ -35,11 +35,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || github.sha }}
           persist-credentials: false
 
-      - name: Sweep open PRs (flag-only)
+      - name: Sweep open PRs
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

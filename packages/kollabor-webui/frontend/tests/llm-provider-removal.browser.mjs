@@ -53,7 +53,7 @@ try {
     const emptyConfirmation = page.getByRole("status");
     await emptyConfirmation.getByText(/Press Confirm to remove the Gemini provider/).waitFor();
     if (width >= 820) {
-      const emptyCard = page.getByRole("heading", { name: "Models — Gemini" }).locator("xpath=..")
+      const emptyCard = page.getByRole("heading", { name: "GEMINI MODELS" }).locator("xpath=..")
         .locator("div.rounded-lg");
       const reason = await emptyCard.getByText("no models — catalog unavailable").boundingBox();
       const confirmationBox = await emptyConfirmation.boundingBox();
@@ -65,7 +65,7 @@ try {
     await page.getByRole("button", { name: "Remove Gemini provider Models — Gemini" }).click();
     await page.getByRole("status").getByText(/Press Confirm to remove the Gemini provider/).waitFor();
     await page.getByRole("button", { name: "Confirm Models — Gemini" }).click();
-    await page.getByRole("heading", { name: "Models — Gemini" }).waitFor({ state: "detached" });
+    await page.getByRole("heading", { name: "GEMINI MODELS" }).waitFor({ state: "detached" });
     assert.equal(await page.evaluate(() => window.llmProviderRemovalCalls), 1);
 
     const remove = page.getByRole("button", { name: "Remove Anthropic provider claude-model" });
@@ -91,7 +91,7 @@ try {
     const confirmShot = `llm-provider-remove-${width}-confirm.png`;
     await page.screenshot({ path: path.join(screenshotDir, confirmShot), fullPage: true });
     await page.getByRole("button", { name: "Confirm claude-model" }).click();
-    await page.getByRole("heading", { name: "Models — OpenAI" }).waitFor();
+    await page.getByRole("heading", { name: "OPENAI MODELS" }).waitFor();
     assert.equal(await page.getByText("claude-model").count(), 0);
     assert.equal(await page.evaluate(() => window.llmProviderRemovalCalls), 2);
     const bounds = await page.evaluate(() => ({

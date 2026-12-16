@@ -7,23 +7,25 @@ const engine = vi.hoisted(() => ({ treeCalls: 0, rejectFirstTree: null as ((erro
 
 vi.mock("@/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api")>();
+  const MockEngineApi = class {
+    async request(url: string) {
+      if (url.includes("/code/fs/tree")) {
+        engine.treeCalls += 1;
+        if (engine.treeCalls === 1) {
+          return new Promise((_resolve, reject) => { engine.rejectFirstTree = reject; });
+        }
+        return new Response(JSON.stringify({ success: true, data: { tree: [] } }), { status: 200 });
+      }
+      if (url.includes("/code/fs/file")) {
+        return new Response(JSON.stringify({ success: true, data: {} }), { status: 200 });
+      }
+      throw new Error("Unexpected code request");
+    }
+  };
   return {
     ...actual,
-    EngineApi: class {
-      async request(url: string) {
-        if (url.includes("/code/fs/tree")) {
-          engine.treeCalls += 1;
-          if (engine.treeCalls === 1) {
-            return new Promise((_resolve, reject) => { engine.rejectFirstTree = reject; });
-          }
-          return new Response(JSON.stringify({ success: true, data: { tree: [] } }), { status: 200 });
-        }
-        if (url.includes("/code/fs/file")) {
-          return new Response(JSON.stringify({ success: true, data: {} }), { status: 200 });
-        }
-        throw new Error("Unexpected code request");
-      }
-    },
+    EngineApi: MockEngineApi,
+    engineApi: new MockEngineApi(),
   };
 });
 

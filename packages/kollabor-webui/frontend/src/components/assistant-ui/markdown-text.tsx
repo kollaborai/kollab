@@ -12,7 +12,7 @@ import {
 import remarkGfm from "remark-gfm";
 import { type FC, memo, useState } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { TickCircleFilled, CopyFilled } from "@aliimam/icons";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { cn } from "@/lib/utils";
@@ -58,10 +58,10 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
       </span>
       <TooltipIconButton tooltip="Copy" onClick={onCopy}>
         {!isCopied && (
-          <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
+          <CopyFilled className="animate-in zoom-in-75 fade-in duration-150" />
         )}
         {isCopied && (
-          <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
+          <TickCircleFilled className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
         )}
       </TooltipIconButton>
     </div>
@@ -200,7 +200,7 @@ export const defaultComponents = memoizeMarkdownComponents({
           className,
         )}
       >
-        {checked ? <CheckIcon className="size-2.5" strokeWidth={3} /> : null}
+        {checked ? <TickCircleFilled className="size-2.5" strokeWidth={3} /> : null}
       </span>
     ) : (
       <input className={className} type={type} checked={checked} {...props} />

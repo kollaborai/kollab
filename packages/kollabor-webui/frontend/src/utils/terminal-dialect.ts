@@ -1,8 +1,8 @@
 /**
- * Agents write for the terminal (bundles/agents/_base/sections/meta/
- * terminal-formatting.md): plain "[x]" / "[ ]" checkboxes under lowercase
- * labels such as "todo:". Rewrite the checkboxes as GFM task items so the web
- * shows a checklist. Fenced code passes through untouched.
+ * Agents write todo lists as plain "[x]" / "[ ]" lines under a lowercase
+ * "todo:" label (bundles/agents/_base/sections/meta/output-formatting.md).
+ * Rewrite the checkboxes as GFM task items so the web shows a checklist.
+ * Fenced code passes through untouched.
  */
 export function terminalDialectToMarkdown(text: string): string {
   let fenced = false;

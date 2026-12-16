@@ -19,7 +19,7 @@ type Job = {
   action?: "install" | "update"; plugin_id?: string; commit?: string; files_sha256?: string;
   source?: string; ref?: string; previous_commit?: string; changed_folders?: string[];
   omitted_changed_folders: number; review_complete: boolean;
-  error?: string | null; warning?: string | null;
+  error?: string | null; warning?: string | null; css_warning?: string | null;
   manifest?: { name?: string; version?: string; description?: string; uses?: unknown; services?: unknown;
     omitted?: { services?: number; uses?: number; service_secrets?: number; contributions?: number };
     python?: unknown; engine?: unknown; web?: unknown; agents?: unknown; contributes?: unknown; hooks?: unknown; mcp?: unknown };
@@ -214,6 +214,7 @@ export function normalizeReviewJob(value: unknown): NormalizedJob | null {
     review_complete: reviewComplete,
     error: errorText,
     warning: warningText,
+    css_warning: safePluginText(raw.css_warning, 1200) ?? null,
     manifest,
   };
 }
@@ -279,8 +280,8 @@ export function pluginReviewOmissionSummary(job: Pick<Job, "manifest" | "omitted
 export function describeUses(value: unknown): { throughKollab: string[]; onItsOwn: string[]; other: string[] } {
   const uses = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
   const throughKollab = [
-    ...(uses.includes("agents") || uses.includes("agents:unattended")
-      ? ["Agent runs are not available yet."] : []),
+    ...(uses.includes("agents:unattended") ? ["Can start agents that use tools without asking you."]
+      : uses.includes("agents") ? ["Can start agents that ask before using tools."] : []),
     ...uses.filter(item => item.startsWith("secret:")).map(item => `Can request the secret ${item.slice(7)} through Kollab.`),
   ];
   const onItsOwn = uses.flatMap(item => {
@@ -528,7 +529,7 @@ export function PluginInstallDialog({ api, action, pluginId, onClose, onApplied,
         event.preventDefault();
         urlInputRef.current?.focus();
       }
-    }} onCloseAutoFocus={onRestoreFocus} className="flex max-h-[100dvh] min-h-0 flex-col overflow-hidden sm:max-w-[640px] max-sm:h-[100dvh] max-sm:max-w-none max-sm:rounded-none">
+    }} onCloseAutoFocus={onRestoreFocus} className="flex min-h-0 flex-col overflow-hidden sm:max-w-[640px] max-sm:h-[100dvh] max-sm:max-w-none max-sm:rounded-none">
       <DialogHeader><DialogTitle>{action === "install" ? "Add Plugin" : "Update Plugin"}</DialogTitle>
         <DialogDescription>Review the exact source and permissions before anything is installed or run.</DialogDescription></DialogHeader>
       <div role="region" tabIndex={0} aria-label="Plugin review details" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
@@ -541,6 +542,7 @@ export function PluginInstallDialog({ api, action, pluginId, onClose, onApplied,
         {job?.status === "cancelling" && !error ? <p ref={progressRef} tabIndex={-1} role="status" className="text-muted-foreground text-sm">Cancelling plugin review…</p> : null}
         {job?.status === "complete" ? <p role="status" className="text-muted-foreground text-sm">Plugin {action === "install" ? "added" : "updated"}.</p> : null}
         {job?.warning ? <p role="alert" className="break-words text-sm">{job.warning}</p> : null}
+        {job?.css_warning ? <p role="alert" className="break-words text-sm">{job.css_warning}</p> : null}
         {job?.status === "error" ? <p role="alert" className="text-destructive break-words text-sm">{job.error || "Plugin review failed."}</p> : null}
         {job?.status === "cancelled" ? <p role="status" className="text-muted-foreground text-sm">Plugin review was cancelled. You can start another review.</p> : null}
         {reviewAvailable && job && !job.review_complete ? <p role="alert" className="text-destructive break-words text-sm">

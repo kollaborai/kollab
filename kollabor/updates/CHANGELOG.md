@@ -7,6 +7,619 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-15
+
+### Added
+- `kollabor-harness` now covers Kollab operations, plugin creation, scheduling,
+  and self-hosted networks. Contextual Hub nudges point to the relevant
+  available skill, including `mascot-creation` for agent mascots and hats. The
+  hook checks the active catalog and works in solo mode without Crystal. (#2836)
+- Open settings for a connected device from Network → Devices. Open networks allow remote settings edits by default. Each device can turn off incoming edits while keeping its settings readable to authorized peers.
+- Add an AST mutation-testing pilot for config, hook, hub-delivery, and permission paths, with
+  deterministic samples, changed-line filtering, isolated test execution, and a measured score /
+  cost report. Add behavioral regression assertions for surviving high-risk mutations. (#2814)
+- Add a history-ranked Kollab unit-test fast tier with conservative full-suite fallback and measured selection coverage (#2814).
+- `uninstall.sh` (macOS, Linux) and `uninstall.ps1` (Windows) remove every Kollab install they find, its
+  `kollab service` units and running processes; `--purge` also deletes settings, conversations and the API
+  keys in the OS keyring, and `--dry-run` only lists what would go (#2780).
+- Preview installed characters’ available animations in Appearance (#2779).
+- App reviewers can pair with a disposable hosted Kollab computer using a review token (#2642).
+- Add Restaurant Manager, Kitchen Manager, Real Estate Agent Assistant, Transaction Coordinator, Property Manager, Estimator, Scheduler & Dispatcher, Small Business Advisor, Reputation Manager, and Website & Local SEO Manager roles with playbooks and evaluations. (#2615)
+- Add the Dispute Resolution Specialist role, with a dispute playbook skill and behavior evals, for chargebacks, refunds, deposits, unpaid invoices and claim denials (#2607).
+- Route Personal Crew and Small Business Crew disputes to the Dispute Resolution Specialist (#2607).
+- Team members can start in their own folder and stay connected to their team's Hub (#2346).
+- Add Provider: OpenCode and Antigravity CLI are now harness choices. Each starts its own ACP server (`opencode acp`, `agy acp`) with the app's own tools and sign-in. On macOS and Linux, Check Connection suggests OpenCode's npm install when it is missing; Windows package managers are unsupported (#2345).
+- Add Provider: the search under the provider tiles finds 13 more OpenAI format API providers: Cerebras, DeepInfra, DeepSeek, Fireworks AI, Groq, Hugging Face, Mistral, Moonshot (Kimi), Nebius Token Factory, Perplexity, Together AI, xAI and Z.ai. Picking one fills in a Custom Endpoint with its name and the base URL from its own docs (#2344).
+- Settings > Providers shows Signed In or Not Signed In for ACP harnesses and the ChatGPT OAuth profile, on both rows and details. Harness state comes only from the last Check Connection and disappears when its launch inputs change or the engine restarts; OAuth state comes from the existing local login marker without refreshing tokens (#2342).
+- Store phone users can unpair their phone and erase its saved PhoneLink data from Settings > Computers (#2156).
+- Store phone builds can lock with Face ID or fingerprint and require device authentication before approving commands (#2152).
+- PhoneLink now identifies incompatible phone app and computer API versions and gives a direct update path (#2150).
+- Store phone builds include an offline, read-only demo with a sample chat, terminal, files, and records (#2148).
+
+### Changed
+- Show role titles from agent metadata throughout the web UI while keeping their existing IDs (#2608)
+- Share coding rules through an engineering pack included by bundled roles (#2605).
+- Use Provider and Profile wording in terminal, command, Hub, and context threshold messages (#2349).
+- The web UI sidebar footer shows four icons: Learn and What’s New open from one Help menu, and Gem Studio opens from Agent Settings > Appearance (#2301).
+
+### Fixed
+- Improve image viewer control contrast in light theme. (#2944)
+- Correct the CLI help model override example to use the OpenAI sign-in profile (#2938)
+- PR overlap alerts now ignore shared filenames alone and consolidate matches into one comment on the newer PR (#2934).
+- A `hub_spawn` written as a self-closing XML tag (`<hub_spawn name="coder" task="..."/>`) or with the task in the `task` attribute is now parsed, hidden from the reply text, and shown as a tool call card in the web UI instead of raw XML (#2931).
+- Avoid false failures when the engine handover test's fake owner registers slowly under load (#2870).
+- Signal handover lifecycle tests tolerate delayed owner registration and shutdown under load (#2868).
+- Tests and docs no longer carry a developer's absolute home-folder path: tmux specs use the repo's own venv, and browser proofs write screenshots under the frontend's `dist/` unless given a folder (#2850).
+- Network Access shows newly pending join requests automatically while its section is open (#2831).
+- tmux specs seed source-mode dev configuration and use short, spec-hashed sockets that fit macOS path limits (#2829, #2830).
+- The network roster now filters local agent mirrors by machine identity while preserving same-name peers on other computers (#2826).
+- The Agent Type tab explains an empty shared-type store and identifies the bundled agent role (#2818).
+- Hub spawn confirms the child joined the roster before reporting success (#2816).
+- Provider Profile edits now preserve saved state and report a failure when configuration writes fail (#2815).
+- Show actionable storage errors when saving model Profiles and keep renames with edits atomic. (#2813)
+- Developer ID builds sign the macOS `.dmg` before notarizing it and publish a `.dmg.sha256` that matches the stapled image (#2812).
+- Role evaluations now use the same project path as their child processes when the temporary directory is a symbolic link (#2794).
+- README screenshot demo agents now start with names the CLI resolves as loadouts (#2791).
+- Refine the web UI setup label, context status, composer and user message corners (#2759).
+- Starting an offline agent reopens its last saved Web UI conversation; New Chat remains fresh (#2755).
+- Fresh Web UI installs skip the What's New announcement until a later release (#2750).
+- Empty assistant replies show a notice in the turn (#2745).
+- The chat model picker hides unadded built-in profiles and their discovery warnings (#2744).
+- The Agents library uses a singular label for a roster or team with one agent (#2742).
+- Windows desktop releases smoke agent shell commands through the staged runtime without the unavailable OS sandbox (#2740).
+- Engines started directly from source checkouts and their session daemons now use the same isolated dev runtime state (#2733).
+- The single-agent launch sheet now fits its contents on larger screens and stays full-height on phones (#2724).
+- Add neutral glyphs to the Local ACP Command and Custom Endpoint provider cards (#2723).
+- Web UI workflow inventory keys stay stable when controls move within a file (#2703).
+- Windows desktop packaging checks staged agent shell echo and git status commands (#2693).
+- ChatGPT setup skips the unused name step and displays ChatGPT as its provider label (#2653).
+- Release builds of the macOS desktop app are Developer ID signed and notarized, so the `.dmg` opens without the Privacy & Security "Open Anyway" step (#2602).
+- A Developer ID release stops before the build if Apple rejects the notarization login (#2602).
+- Team roster rows show the lead role once beside the lead's name (#2597).
+- The Agents folder picker displays its icon and name without a shaded frame, with keyboard focus still visible (#2597).
+- The team launch reporting tree no longer repeats the lead's `Lead` role (#2576).
+- Markdown preview links to workspace Markdown files open in the Code Editor without navigating away from the app (#2562).
+- The prompt section editor now covers the underlying list on small screens, keeping its title and controls readable (#2360).
+- An agent started from the sidebar, or brought back after an app restart, runs on the model and effort last picked for it. If that pick cannot be restored, the chat shows a notice with Try Again instead of silently running the profile default (#2312).
+- Agent Settings > Session of an agent on another computer lists that computer's profiles, not this computer's (#2304).
+- Gem Studio remains reachable from Agent Settings when a selected local agent has stopped (#2301).
+- The model picker of an agent on another computer lists that computer's models instead of failing with "The full model list did not load." (#2296)
+- Terminal tabs and their live shells now persist when switching between agent sessions (#2255).
+- A queued message in the web UI shows only in the Queued messages box; it enters the chat when a turn takes it (#2254).
+- Unknown slash commands use the same concise reply in chat and command help (#2175).
+- Web and phone-created sessions now use the computer's approval mode and configured loadout (#2170).
+- The Android app switcher no longer shows the open chat, terminal or file: Android 13 and later turn off the recents screenshot, and older versions blank it while the app is paused (#2152).
+- The Web UI keeps model choices loaded during startup and pauses discovery polling while its page is hidden (#2105).
+- Voice calls recover after brief event-stream drops and keep PhoneLink bridges present during reconnects. (#2096)
+- Relay connections now throttle frame and byte bursts without dropping clients for a single overrun. Idle client pacing refills once, raw PhoneLink mux rejections reach their owning session, and the per-source byte budget is shared across workers through the relay backend (#2060).
+- Failed image attachments keep their original positions in live and restored chat bubbles, and `[[imageN]]` stays literal. (#1148)
+
+### Security
+- The phone app keeps page navigation within its bundled screen, opens approved external links in the phone browser, and applies a strict mobile Content Security Policy (#2097).
+
+## [0.32.0] - 2026-12-12
+
+### Added
+- Providers: each model a Provider lists now has an on and off switch, in Add Provider and in a Provider's details, with All On and All Off. Only the models left on show in the web and terminal model pickers, and the Provider's default model always shows (#2343).
+- ChatGPT, OpenAI API, OpenRouter, Azure OpenAI and OpenCode show their brand marks in Add Provider, the Providers list and Setup's provider choices. The one-color marks turn white in the dark theme (#2689).
+- Agents can make mascots: the bundled `mascot-creation` skill copies a starter (a gem hat, a 2D character or a 3D character with its hat), edits it to your brief and installs it. `kollab --mascot new <starter> <folder>` and `kollab --mascot install <folder>` do the same by hand, with the checks Apps uses. Guide: `docs/guides/make-your-own-mascot.md` (#2635).
+- Apps lists the bundled mascots (Clay Walker, Puddle, Hamburger Hat) under Mascots. Add checks the package with the engine's mascot validator and copies it into `~/.kollab/mascots/`, and Agent Settings → Appearance lists it without a restart; Remove takes it out again (#2634).
+- Agent Settings → Appearance → Hat lists installed gem hats (profile `gem.crown.v1`, such as the Hamburger Hat example) under Installed, and the gem wears the picked one on hair, fur and every cut in place of its built-in, born or seasonal hat (#2632).
+- Agent Settings → Appearance lists the characters installed in `~/.kollab/mascots/` under Avatar, with a tab per slot a character offers (Hat for headwear), and the agent shows as the picked character wherever its avatar does (#2631).
+- Add structure and real-model behavior evaluation gates for bundled roles (#2606).
+
+### Fixed
+- Empty replies from local OpenAI-compatible streams now show an error; Ollama endpoints include context-length guidance (#2746).
+- The PhoneLink browser proof loads Playwright only after its harness is ready (#2738).
+- The model picker shows the Codex and Claude Code marks for Profiles added in Settings > Providers, in its left rail, under each model and on the Model button, instead of a letter (#2766).
+- Document the GLB extension and node naming rules for mascot creation (#2762).
+- Flat avatars now use the same agent color in rows, the composer, and Appearance settings (#2761).
+- New Session in the web UI starts on the Profile marked Default in Settings > Providers, including a Profile on Claude Code or Codex and one set after the page loaded (#2743).
+- The gem routine integrity test now has enough time to complete (#2728).
+- Windows smoke checks now read Hub presence from the launched checkout's runtime channel (#2697).
+- Saving agent looks no longer undoes looks another window saved after this one opened; only the fields you changed are saved over them (#2629).
+- Agent shell CI and desktop release checks now exercise OS sandbox behavior on Linux and macOS (#1920).
+
+## [0.31.0] - 2026-12-12
+
+### Added
+- Every page and view a web plugin adds now gets a slash command that opens it, named from its id. A command the plugin declares itself with the same name wins, and a built-in command keeps its name (#2677).
+- The web command list now says where each command works (`surfaces`) and which screen it opens (`screen`). The command palette shows the screen name beside each command that opens one and never lists commands that only work in the terminal (#2676).
+- Quitting the Kollab app can now keep your agents running: choose it in Settings under When Kollab Quits, or answer when Kollab asks (#2674).
+- Launch one agent from the Agents library with a chosen Profile and folder (#2572).
+- Providers can read API keys from a named environment variable (#2393).
+- `tests/docker/network_e2e/run.sh` runs a pre-release check in Docker: three machines join a network by code, message each other on a real OpenRouter model, and knock across networks (#2142).
+- Development and nightly runtimes keep configuration, sessions, caches, service identities, and provider credentials in an isolated namespace (#1447).
+
+### Removed
+- Removed the old guided provider setup wizard. No command opened it any more: `/setup` and first run use the Add Provider dialog. It was also the one place that showed part of an API key on screen (#2627, #2623).
+
+### Fixed
+- Prevent voice admission listeners from accumulating across engine tests (#2717).
+- The desktop app's AppImage environment tests run only on Linux and macOS, so the Windows release build no longer fails on them (#2714).
+- Harness connection checks report sign-in requirements, and New Profile explains why a harness has no models (#2712).
+- A failed Check Connection in Settings > Providers shows the sign-in message instead of a raw error code such as `authentication_required` (#2711).
+- Claude Code and Codex sessions now run the `claude` or `codex` you already have installed, when it is at least as new as the copy the adapter bundles; with none installed they keep the bundled copy.
+- Settings > Providers names each harness's adapter instead of showing a masked placeholder (#2698).
+- OpenAI and ChatGPT setups now default to gpt-6-luna, a model the ChatGPT catalog offers, instead of the deprecated gpt-5.6-luna (#2675).
+- Launch sheets offer the Profiles added or changed in Settings > Providers, not only No Profile (#2672).
+- The web chat commands `/add-provider` and `/agent` now open the Add Provider dialog and the Agents screen instead of saying they need the terminal. Every other command with a web screen (`/providers`, `/profiles`, `/mcp`, `/updates` and more) opens it too, and terminal-only views no longer appear in the web command palette.
+- The model picker now marks the model a chat runs on, scrolls to it and shows the harness brand mark on its chip, lists each provider once instead of repeating the built-in Claude Code and Codex models, and the session sidebar no longer repeats the harness, model and token lines.
+- Add Provider and the Providers list now show the brand mark beside Claude Code, Codex, Anthropic API and Gemini API (#2668).
+- Adding Claude Code or Codex no longer asks you to run an npm command: Kollab shows an Install button that installs its own adapter, and it finds Node.js even when the app is opened from the Dock. The command stays under Show Command (#2667).
+- A Claude Code or Codex harness added with its suggested name ("Claude Code", "Codex") now starts and lists its models. Kollab finds its own adapter by the harness command instead of requiring the names claude-code or codex-cli (#2664).
+- A Profile's name can be changed from Edit Profile in Settings > Providers, and its Default, Voice and Utility picks follow the new name (#2663).
+- Adding ChatGPT now saves the newest model your ChatGPT plan offers, instead of the outdated gpt-5.6-luna. A model you pick yourself is kept (#2662).
+- Settings > Providers keeps showing ChatGPT after Kollab restarts. A ChatGPT sign-in rebuilt from stored tokens is no longer treated as a built-in profile, so the Providers list no longer comes up empty (#2656).
+- Add Provider now adds ChatGPT: after you sign in, Add Provider saves the sign-in instead of failing with "Model is required", Check Connection no longer appears for ChatGPT, and the button reads Signed In once the sign-in succeeds (#2651).
+- An agent running on an ACP harness such as Codex or Claude Code starts again after an in-place restart or an update, instead of exiting with "--model/--effort are not supported for ACP profile" (#2650).
+- Plugin agent runs no longer count prompt tokens served from the provider cache against their token limit or the plugin's daily cap (#2637).
+- The Linux desktop AppImage starts kollab instead of always showing the install page: kollab and the browser no longer inherit the AppImage's Python and library paths (#2567).
+- OpenAI-compatible quota errors now identify the usage limit and suggest choosing another Profile (#2510).
+- Engine artifact, media, plugin, prompt, and MCP config routes keep the event loop responsive during local file access (#2462).
+- Keep dev relay signing and network state in the selected namespace, and restore the caller's environment after CLI commands (#1447).
+
+### Security
+- Upgrade the Linux desktop's Tauri GTK/WebKit dependencies so its runtime graph uses patched GLib 0.22 (#2601).
+
+## [0.30.0] - 2026-12-11
+
+### Added
+- Settings > Plugins shows each secret a plugin was granted as Saved or Not Saved and saves it from the web UI, then starts the processes that use it (#2590).
+- The profile API now configures ACP harness commands and environment values while returning redacted arguments and environment names only (#2347).
+- Team launches now let people choose a Profile per member in the web UI or set repeatable terminal `--member-profile NAME=PROFILE` flags. Members without an override keep their saved Profile (#2339).
+- Settings now includes Providers and a Profiles table for managing Default, Voice, and Utility job assignments, with an Add Provider dialog and no separate Loadouts, Model, or Setup areas. (#2330)
+
+### Changed
+- The docs now have one Providers and Profiles page in place of the loadout, profile and setup pages (#2348).
+- The Networks Learn walkthrough and captions now reflect the current settings navigation (#2305)
+
+### Fixed
+- The mobile store app now shows the chat and its message box after it connects, and its buttons no longer get the pairing screen's borders (#2560).
+- Invalid configuration versions are reported as recoverable config errors instead of crashing config loading (#2586).
+- Long member names and roles wrap in the team launch reporting tree on narrow screens (#2581).
+- Reloading an empty config now clears previously loaded settings (#2570).
+- Project sweeps recheck workspace provenance before purging quarantined state (#2563).
+- The mobile store app now opens the chat after it connects, instead of showing that the phone app did not render (#2557).
+
+### Security
+- Saved harness commands and arguments stay private; edits preserve them unchanged or replace the complete command (#2347).
+
+## [0.29.1] - 2026-12-10
+
+### Fixed
+- The mobile store app now connects to the relay saved in its invite (#2552).
+- Agent creation rejects names that could write outside the agents directory (#2543).
+- Web UI tool rows preserve shell commands and harness titles as written (#2504).
+- The Web UI keeps its composer, touch controls and terminal polling usable on phones (#2162).
+- Git and Code views pause background requests when hidden, and Git history loads only when opened (#2100).
+- Stopping a plugin service while it is starting no longer briefly shows it as running again (#1602).
+
+## [0.29.0] - 2026-12-09
+
+### Added
+- Agent Settings now lets you edit an agent's role prompt, choose shared prompt sections, and edit provider variants for its Agent Type (#2139).
+- Route conversation compaction summaries and session titles through the Utility Profile, with its fallback and then Default used when needed (#2340).
+- Voice model failures name the Voice fallback Profile and show how to switch to it explicitly (#2341).
+- Agent Settings now shows read-only MCP server status and a Plugins setup note (#2129).
+
+### Changed
+- Make phone chat denser, support mascot resizing and side-drawer pulls by touch, and use a black session backdrop (#2495).
+- Release media capture records the current scripted product demo and creates MP4, WebM and poster assets (#1846).
+- Refresh the README screenshots from the v0.28.0 release (#1846).
+- Refresh the Hub Messaging Learn image to match the current web interface (#2305).
+
+### Fixed
+- Creating a missing config file no longer rewrites an existing local config (#2517).
+- Newly created config files keep profiles and keys from other layers out of the new layer (#2526).
+- OpenAI-compatible insufficient quota errors are classified as usage limits and stop retrying (#2510).
+- Disconnecting an MCP server from a session closes it for that session without changing saved settings (#2492).
+- Fixed iOS and Android store builds to find the frontend assets package (#2535).
+
+## [0.28.0] - 2026-12-09
+
+### Added
+- `kollab plugin secret <plugin-id> <NAME>` saves a secret a plugin was granted, without echoing it. Each plugin's secrets are kept apart from model keys and other plugins (#2357).
+- Gems shuffle through animation routines in every mode instead of playing one loop: each resting, thinking, busy,
+  reading, talking, done, dreaming and stuck gem picks one of 12 to 18 routines at random and switches every few
+  seconds. Errors get routines of their own (Pound It slams the keys), every hat is redrawn with real shading,
+  and gems dress up for six more holidays: New Year, Valentine's Day, St. Patrick's Day, Easter, Fourth of July
+  and Thanksgiving (#2326).
+- Default, Voice and Utility now use Profiles from one jobs setting; startup migrates the previous picks once, and the engine provides Profile and job routes (#2250).
+- Goals no longer stop at 40 turns or 2 hours by default: they run until a reviewer judges them done. A new Goals settings area (TUI `/config` and web Settings) sets optional turn, time and token limits, and the reviewer's prompt and profile; `/goal` also takes `--turns`, `--time` and `--budget` when you start a goal (#2234).
+- Phone app store builds ship the interface, styles, and editor workers, skip app update checks, and show a single offline screen until the paired computer connects (#2147).
+- Agent Settings has an Agent Type tab: it lists the shared types with how many agents use each, opens one to edit,
+  uses it for this agent with Undo, creates a new one, and saves edits as a copy or for every agent that uses it (#2050).
+- Plugins can start agent runs: `ctx.agents.run()` and `POST /plugins/{id}/agents`, with a tool list, approval
+  mode, time limit, token limit and a daily cap (#1028).
+- A run reports its model and, when the model has a known price, its cost.
+- The web UI sidebar lists a running plugin agent under a group named after its plugin.
+
+### Changed
+- The terminal now manages provider connections with `/providers`, displays redacted endpoint details, manages model Profiles and Default/Voice/Utility picks with `/profiles` (alias `/llm`), and adds connections through the Provider, Name and Connect wizard at `/setup` (#2338).
+- The website can prepare documentation and screenshot updates after a stable Kollab release (#2324).
+- Site release notifications use a short-lived GitHub App token, with scheduled reconciliation if notification fails (#2323).
+- Refreshed Learn media for eleven topics to match the current UI (#2305)
+- Refreshed the System Prompts image in Learn to match the current interface (#2305).
+- Clarify that current-build network acceptance is unestablished without live source and installed-package runs (#2195).
+- Plugin installation warns when the built stylesheet contains selectors outside its plugin scope (#1204).
+
+### Fixed
+- Fix session context checks on Linux so missing tools and Kubernetes configuration are reported correctly (#1677).
+- The sidebar logo now keeps its flat mark visible without a broken canvas when glass rendering cannot start or loses its context (#2305).
+- Settings rows and option buttons retain visible shades in the light theme (#2484).
+- File tools accept filenames containing consecutive dots while still rejecting parent-directory traversal (#2482).
+- The pull request definition-of-done check no longer fails with an unrecognized `--event-name` argument on pull requests that are behind `main` (#2474).
+- Invalid non-object JSONL records no longer hide otherwise readable conversations from session history (#2467).
+- The ACP bridge startup timeout test allows scheduler delays while confirming a stuck launcher times out (#2438).
+- Make the Prompts editor wider with resizable columns and an expand control (#2358).
+- A plugin background process whose secret cannot be read now shows an error naming it instead of staying at starting (#2352).
+- The PhoneLink lesson now explains how to link the installed phone app again from its reconnect message after a link is removed. (#2331)
+- Release screenshots avoid an unanswered demo startup and fall back to a collapsed tool card when an edit diff is unavailable (#2325).
+- An agent on an ACP harness can save progress on and finish a Hub task with the kollab-hub `task_checkpoint` and `task_complete` tools, and task reminders name those tools instead of tags it cannot run, so the reminder stops repeating (#2322).
+- Main-red issues refresh and reopen correctly, stale opt-outs lose stale labels, and overlapping-file PRs are detected (#2320).
+- Direct terminal WebSocket connections reach the terminal authentication flow instead of failing with HTTP 500 (#2314).
+- Opening a session by a malformed agent@computer name is refused instead of creating a local session under that name (#2311).
+- Windows release agent smoke allows a cold runtime to start without timing out (#2309).
+- Agent Settings of an agent on another computer offers Appearance, and no longer shows a Hub card that said the running agent was not running. (#2300)
+- An agent in another folder of this computer no longer shows a second time under the network, as a device named for its folder. (#2299)
+- The MCP Hub server and its tools work with MCP 2.3.0. (#2283)
+- Stabilized host-load-sensitive terminal, hub presence, and tool-shell unit tests (#2262).
+- Web UI galleries show sent-image request errors and let you retry loading the images (#2258).
+- Bundled agents now write replies in markdown that reads cleanly in both the terminal and the web UI (bold, bullets, numbered lists, inline code, fenced code; no tables, headings or emojis), and their todo example uses the `todo:` label the web task panel reads. Settings > Prompts names every bundled section in Title Case instead of showing its first line, an include tag or a blank name (#2256).
+- The web UI no longer says "Goal completed" under a `/goal` message as soon as the goal starts; the reply shows the command's own text, and a failed command still says "Goal failed" (#2232).
+- Comment-triggered DoD checks skip stale verdicts when a pull request head moves during fact collection (#2231).
+- Automatic startup updates report when the known newer release remains uninstalled (#2230).
+- The Web UI composer uses a short “Message…” placeholder on phone-width screens so it fits beside the agent's gem (#2199).
+- Hub status queries network details through a reachable local agent when the coordinator is unreachable (#2189).
+- Keep a pending approval available above the Web UI composer and hold new messages until it is answered (#2176).
+- The Code editor shows the top folder as soon as it opens and loads the full file tree in the background, once per open instead of twice; on the phone a large repository no longer waits for the whole tree (#2141, #2101).
+- Stopping plugin loads cancels their pending fetches and timers, while plugin API polling pauses in hidden tabs and cleans up on unmount (#2107).
+- Reduced Web UI chat cache work during streaming and recovered the cache when the browser closes its database handle (#2103).
+- Web UI requests recover together when the engine rotates its token, and malformed event streams release their reader (#2102).
+- PhoneLink starts with a smaller chat bundle and loads signed Code and Terminal modules when opened (#2099).
+- PhoneLink validates online directory status and opens saved cached apps while offline (#2098).
+- Voice session events release disconnected subscribers, publish state changes immediately, and discard terminal session data after a bounded replay grace (#2094).
+- RPC replies serialize once, malformed requests return structured errors, and client timeouts cover blocked writes (#2093).
+- Voice replies keep their final transcript and show each response across tool calls (#2092).
+- PhoneLink microphone mute keeps assistant playback and the call active until unmuted (#2090).
+- Session and network presence refreshes no longer block the engine event loop, and concurrent roster writes stay complete (#2086).
+- Assistant streams preserve events across disconnects and clean up handover timers when sessions close (#2084).
+- Cancelled or failed chat streams now release their daemon subscribers, and token deltas avoid unnecessary deep copies (#2080)
+- Web UI session history no longer revives cleared disk messages or loses incremental prefixes, and daemon disconnects promptly clear pending permission prompts (#2078).
+- Hub presence scans and daemon lifecycle I/O no longer stall active engine streams (#2077).
+- Engine daemon reconnects now release failed sockets, back off after short sessions, and reap detached launchers (#2076)
+- WebUI static assets avoid repeated frontend scans, compress and cache hashed bundles, and close plugin asset snapshots safely (#2075).
+- The WebUI keeps engine configuration responsive and streams proxied requests while preserving upstream headers (#2074).
+- Keep relay health probes moving during worker teardown, reset restart backoff after sustained health, and bound supervisor log drains and status writes (#2070).
+- PhoneLink reconnects promptly when the app returns to the foreground or network, and stale socket sends no longer delay a replacement connection (#2056).
+- Records loads one history page at a time, follows the app's existing event stream, cancels stale requests, and correctly marks successful tool calls (#2054).
+- PhoneLink Terminal tabs use an encrypted WebSocket tunnel and no longer occupy ordinary request slots while idle (#2053).
+- The web UI no longer says "Send was not confirmed" under a message the agent received but could not answer; it says the agent hit an error on that message, and keeps the retry advice for a send that never reached the agent (#2043).
+- Tool result display handles missing output and error text without interrupting the agent turn (#2041).
+- A failed engine turn shows its reason once in the failed reply row and does not suggest resending an accepted input (#2040).
+- The web UI chat follows a reply that grows past the bottom of the screen, so new lines no longer slide under the message box (#2035).
+- Large inputs with many unmatched plugin tags are parsed with fewer allocations (#2010).
+- Web UI browser acceptance runs remove temporary suite homes and Chromium profiles after cleanup (#2008).
+- Trajectory record details wrap long text to fit phone screens (#1990)
+- OpenAPI checks now gate changes, resource leak checks isolate prior tests, and goal store shutdown waits for active operations (#1978).
+- Plugin install CSS warnings require a containment proof and inspect nested grouping rules instead of trusting scope-shaped text (#1204).
+
+### Security
+- The web UI now uses a patched DOMPurify version for Monaco's dependency (#2294).
+- Updated the Web UI's DOMPurify dependency to a patched release (#2293).
+- The web UI now resolves Monaco's DOMPurify dependency to a patched release (#2291).
+
+## [0.27.0] - 2026-12-07
+
+### Added
+- Learn topics now show their matching icons, and session panel hover cards show the context card and working view shortcut (#2140).
+- Agents can share ordered, provider-aware prompt sections through reusable Agent Types (#2050).
+- Agent Types can now be created, edited, and restored from Settings (#1676).
+
+### Changed
+- ACP docs, specs and provider UI tests now call the Google agent app Antigravity CLI and use `agy acp` in its launch example (#2163).
+- The feature spec template now asks for a priority score, user experience including the phone path, every surface touched, configuration, packaging, security, a build plan, a success measure and the docs and site pages to update (#2157).
+- PhoneLink streams app traffic and Terminal output over one encrypted push connection, uses hybrid post-quantum key exchange with current peers, and opens the verified cached app while reconnecting (#2051).
+- Add a boundary-aware verifier and guide for agent-network acceptance evidence (#938)
+
+### Fixed
+- An agent with a restricted tool list can now report a goal's outcome: tool scopes no longer refuse `goal_report`, so such a goal completes instead of repeating that it is done until it hits its turn limit (#2251).
+- When a folder's coordinator agent exits, another agent in that folder takes the coordinator role on its next heartbeat, so join codes from that folder work again without restarting an agent (#2240).
+- The only counting machine on a network can no longer stop counting, which left no machine able to add a device; a network already stuck this way counts that machine again, and one-click join refusals no longer end with two periods (#2238).
+- Use This Computer's Network is offered as soon as the other folder starts its network, not only after it made a join code (#2236).
+- `npm run inventory:workflow` rewrites the web UI control inventory after a `.tsx` change, and the inventory test names it when the list is out of date (#2205).
+- The New Session agent menu shows each agent's saved look for the selected folder (#2165).
+- The tagged-text performance regression check now compares input sizes to avoid load-sensitive timing failures (#2145).
+- One-click folder joins are offered only through a local network owner that can admit the folder (#2135).
+- Rebuilding an agent's system prompt now installs it on the running session daemon (#2133).
+- Running chats pick up an agent's updated skills from the next turn after a definition save (#2110).
+- Terminal output streams over the daemon connection, and engine terminal links are cleaned up with their app and session (#2088).
+- History paging avoids repeated full-history serialization and cursor-key reads no longer double-close descriptors (#2083).
+- Plugin engine requests now share reloads, recheck enabled state after retirement, and consistently guard forwarded local-only routes (#2081).
+- Phone voice calls recover cleanly when a phone reconnects, and audio teardown preserves PCM16 alignment and bridge errors (#2079).
+- WebUI binding resolves IPv6 interface netmasks to the correct private subnet (#2072).
+- Keep relay reads responsive while sending immediate replies, and bound and cancel incoming knock work (#2066).
+- Keep relay health and peer leases current when room updates encounter stalled sockets (#2061).
+- Hub daemons recover when their socket path is replaced, and status marks refusing sockets unreachable (#1796).
+- The web UI can restart older agents in place; outdated-agent notices always offer Restart Agent, regardless of the preference. It gets page-based recovery guidance for engine, network, voice, and Hub errors. Shared network panel handlers select browser copy on the server while terminal sessions retain CLI wording. (#1459)
+- The Web UI setup guide stays dismissed when saved progress has an unknown step (#1327).
+
+### Security
+- Engine authentication rejects empty and non-ASCII tokens and stores generated tokens atomically with owner-only permissions (#2071).
+- Relay admission limits now aggregate IPv6 addresses by `/56`, keep WebSocket knock budgets independent from HTTP enrollment traffic, and derive short-code lookup tags with scrypt (#2064).
+- Cross-worker relay sends now honor the 448 KiB ciphertext limit without taking down a relay worker on an oversized route (#2059).
+
+## [0.26.4] - 2026-12-05
+
+### Added
+- Context meters now highlight usage near the compaction threshold and identify when staged compaction will apply before the next message (#2116).
+- Drag the context card marker to set a session or loadout compaction threshold (#2114).
+- Agent Settings now lets you choose which built-in tools an agent can use in a workspace (#2112).
+- Agent Settings lets you assign bundled skills for an agent in the selected workspace (#2109).
+- Added per-session context and Compact Now engine APIs for native and ACP sessions (#1681).
+- The Web UI engine API can read and edit agent prompts, tools and skills with global or project scope, while keeping bundled definitions unchanged (#1677).
+
+### Changed
+- Settings pages use the approved layouts for network, phone linking, schedules, prompts, plugins, and setup (#2038)
+- Plugin rows and Agent Cron Jobs use the approved Settings layouts (#2038)
+- The session panel now shows inline approval choices, MCP connection counts, New Chat, and live context details (#2015)
+- The sidebar header opens Session Options from one person button, and the footer no longer repeats Agents while Hidden Agents announces its count (#2003).
+- Unified web UI busy states on the metaball loader, with one shared WebGL context across sizes and an SVG fallback when WebGL is unavailable or lost (#1941).
+- Show the current provider, model and effort as one clickable row that opens the searchable model picker (#1678).
+- The web UI Settings dialog has a compact left menu with filled icons, a switch between App Settings and Agent Settings,
+  and on phones a menu that opens each page; setup providers and session profiles are direct choices (#1676).
+
+### Fixed
+- The context meter refreshes after turns and compaction, and approval mode changes no longer reload MCP state (#2106).
+- Records loads its history once when it opens, instead of twice with the first load thrown away (#2054).
+- An open terminal tab on the phone no longer holds one of the request slots the other pages share, so pages load while a terminal is open (#2053).
+- A turn no longer ends with "list index out of range" when a tool returns only blank text, such as the capture of an agent that has just started; a turn that fails for another reason now logs the line that raised (#2036).
+- **Taps on the phone cost one trip to your computer instead of two to four**: a request with a small body or none now travels as one message and its reply carries the response. Through a relay with two workers a simple read went from about 0.4 to 0.14 seconds and a small save from about 0.65 to 0.24 seconds (#2033).
+- Remote lookups now report connection failures instead of misidentifying an unreachable agent as offline (#2032).
+- Routed directory lookups keep signed peer requests valid across slower transit hops (#2031).
+- **The phone app sends a tap's requests at once**: the phone spaced every message 130 ms apart, even after a quiet minute, so opening a chat trickled out over seconds. It now sends up to 12 messages at once and paces itself only when it gets near the relay's limit; 16 requests at once went from 4.2 to 2.7 seconds through a relay with two workers (#2029).
+- A schedule aimed at the coordinator's own agent now reaches that agent and runs a turn; before, the fire was logged as delivered and then dropped (#2027).
+- **The phone app answers taps right away while agents are idle**: a live event stream with nothing to send held one of the phone's two request slots for 15 seconds at a time, and the app keeps three streams open, so a tap could wait 15 to 30 seconds. Waiting streams now have their own slots and ordinary requests have four. Measured through a relay with two workers: 15.4 seconds before, 0.33 seconds after, with two idle streams open (#2021).
+- Close the captured subprocess output pipe after reading a peer start token, preventing a `ResourceWarning` (#1998).
+- The network attach test now waits for the agent-side stream writer to finish closing (#1968).
+- Release publishing waits for PyPI's workspace package listings to catch up before exposing `kollab` (#1882).
+- Manual Binaries runs derive macOS desktop asset versions from the staged runtime when no version is supplied (#1873).
+- Linux and Windows desktop package checks now match the stable or nightly package identity (#1872).
+- Web UI helper startup checks now tolerate slower child process imports (#1855).
+- The stale PR sweeper removes `status/stale` after recent activity and lists removals in its digest (#1797).
+
+## [0.26.3] - 2026-12-04
+
+### Added
+- Each agent has one Settings dialog for its appearance, live session controls and Hub switch (#1946).
+- The folded session rail now peeks open near the pointer or keyboard focus, with a button to keep it open (#1943).
+- Sidebar agent mascots, the home and welcome gems and the composer gem grow when you scroll up over them and shrink back when you scroll down; each place keeps its own size (#1933).
+
+### Changed
+- Code and Git use the shared workspace picker to choose folders on the agent's computer (#1945).
+- Trajectory records now open their details inline in the Table and Waterfall views (#1944).
+- Refreshed the chat shell, menu guidance, provider marks, and Learn topic titles (#1942).
+- Every icon in the web UI now comes from one filled icon set (@aliimam/icons) instead of lucide outline icons (#1940).
+- The chat recorder (`npm run record:chat`) opens each flow on a fresh browser profile and adds three permission-prompt flows: `prompt-stop`, `prompt-turn-ended` and `prompt-stale-stop` (#1451).
+
+### Removed
+- Removed the redundant Who Is Online menu and roster panel; agent messaging guidance remains in Learn under Hub messaging (#1680).
+
+### Fixed
+- **The phone app no longer gets stuck on "Getting Kollab from your computer"**: a relay with more than one worker dropped the larger pieces of the phone app whenever the phone and the computer were connected to different workers, so a first load (a new link, or the first launch after the computer was updated) could wait 30 seconds and then fail. The computer now sends the app in pieces small enough to always pass. The fix is on the computer, so it works through a relay that has not been updated (#1977).
+- Relay self-host tests close child process output pipes after shutdown (#1912).
+- **The phone app's home screen icon is the Kollab mark**: the iOS and Android phone apps carried the stock icon of the toolkit they are built with. Both now use the same white mark on black as the Mac and Windows apps. A phone gets the new icon when the app is built and installed again (#1971).
+- **A phone whose link was removed can link again without reinstalling the app**: when the Kollab phone app cannot reach your computer, its "Reconnecting to your computer…" bar now has a Scan QR Code button that opens the app's link screen. Before this, removing a phone in Settings → PhoneLink left the app waiting forever, and the only way back was to delete it and install it again. The bar is served by the relay and your computer, so the phone app itself needs no reinstall (#1967).
+- Bootstrap logging closes a file handler that cannot be attached to an already configured root logger (#1932).
+- Explicit shell cancellation remains safe when run cleanup races a detached child (#1906).
+- The Gallery lists each sent image once; it showed the queue copy and the model-upload copy of every picture (#1924).
+- Chat images and the Gallery now show the images and tool outputs of an agent opened in a different folder than the one the app engine started from; they were blank or broken before (#1919).
+- PhoneLink settings opened from another device say that phones are managed on the computer running Kollab,
+  instead of showing setup steps and a retry button that cannot work there (#1901).
+- **The phone app no longer hides its top row under the iPhone status bar**: the notice line, the chat header, the sidebar, the session panel and dialogs now start below the status bar. The phone app is served by your computer, so the fix reaches a phone once Kollab on that computer is updated to this release; the phone app itself needs no reinstall (#1893).
+- Selecting another chat cancels a pending remote-agent open so a late result cannot switch the view (#1619).
+- The session panel reports MCP configuration failures and session-only servers accurately (#923).
+
+## [0.26.2] - 2026-12-04
+
+### Changed
+- Agent terminal commands run without the OS sandbox by default again, so GitHub (`gh`), network access,
+  `git commit` and package installs work as they did before 0.25. Turn the sandbox on with
+  `tools.agent_shell_sandbox.enabled`; Trust All always runs without it (#1947).
+
+### Fixed
+- A fresh install or release binary no longer picks up `opentelemetry-api` 1.46.0, which made the engine
+  answer every request with an error so the web UI and desktop app never loaded (#1954).
+- The weekly first-push CI pass rate now counts required checks only and excludes incomplete or superseded cancelled runs (#1794).
+
+### Security
+- On Linux the agent shell sandbox hides credential stores that lie inside the run folder: with the home folder as
+  run folder, a shell command could read and write `~/.ssh`, `~/.kollab` and the other hidden stores (#1918).
+
+## [0.26.1] - 2026-12-04
+
+### Fixed
+- A schedule saved for an agent in a second workspace on the same computer now fires: that workspace wakes its schedule timer after the save instead of sleeping until it restarts (#1923).
+- On macOS with zsh as the login shell, agent terminal commands run again: since 0.25.0 every command ended
+  with exit code 1 and no output. Redirects to `/dev/null`, here-documents, `mktemp` and `git` work in the agent shell (#1915).
+- **The Terminal screen now works in the phone app and in a web UI served on a private address**: both reach the engine through the web UI, which carries plain requests only, so the terminal now runs over requests there (a WebSocket is still used on the computer itself). The fix arrives with the computer's Kollab update; the phone app needs no reinstall (#1896).
+
+### Security
+- The macOS agent shell sandbox no longer lets a command read the arguments of other processes, refuses a run
+  folder that is the disk root or contains the home folder, protects credential stores under a home folder with
+  non-ASCII characters in its name, denies writing to credential stores, and hides `~/.config/git` (#1915).
+
+## [0.26.0] - 2026-12-03
+
+### Added
+- A workflow stages a scripted demo after each published release and captures the five README screenshots with no login (#1846).
+- Voice mode can mute and resume its microphone without ending the session (#1412).
+
+### Fixed
+- On touch screens the composer's voice, send and stop buttons stay inside the input box and one line of text
+  sits level with them. An empty composer stays one line tall: a placeholder that does not fit is cut at the
+  edge (with an ellipsis in Safari) instead of wrapping (#1908).
+- The coordinator reports exact-build live acceptance as incomplete when a required source-mode or installed-package run is missing, failed, or unverifiable (#1884).
+- Release reviews validate the model directory snapshot prepared with the release instead of checking against changing live catalogs (#1861).
+- Network-agent work cannot be reported complete without exact-build source and installed-package acceptance runs (#1843).
+- Send Now batches now forward through the engine to daemon-backed agents (#1802).
+- The composer-clear browser acceptance harness now accepts repeated thread mounts (#1732).
+- Define safe failure and concurrency contracts for user and agent state, and serialize concurrent scratchpad updates across instances (#951).
+
+## [0.25.1] - 2026-12-03
+
+### Added
+- A folder on a computer that is already on a network joins it in one click: Settings > Network offers
+  Use This Computer's Network, with no join code to make or type. The screen now says "This folder is not on a
+  network yet" where it used to say "This computer" (#1844).
+- Other computers show a folder that joined through its computer under that computer, in a row named for the
+  folder, instead of as a device of its own (#1844).
+
+### Changed
+- Documented source and installed-package network acceptance records tied to exact source and artifact identities (#1811).
+
+### Fixed
+- The Linux and Windows desktop app builds pass their start-up check again: the check now serves a web UI the app recognizes as its own release channel (#1867).
+- CI jobs now stop after bounded timeouts so hung steps cannot hold required checks indefinitely (#1821).
+- The PhoneLink browser proof now follows the chat stream for recent and older messages and lazy tool output (#1820).
+- Coordinator completion reports require both live source-mode and installed-package acceptance runs when specified (#1814).
+
+### Security
+- Agent terminal shells run in an OS sandbox with writes limited to the run folder, credential stores hidden, network off by default, and sandbox state shown in session lists (#1037).
+
+## [0.25.0] - 2026-12-02
+
+### Added
+- Allow `.github/pr-gates.toml` to exempt configured dependency-update bots and non-fork `merge-flow/` batch PRs from the `linked_issue` DoD gate (#1815).
+- A browser acceptance suite covers plugin message tags across streamed completion and responsive chat widths (#1468).
+- Nightly desktop apps install side by side with stable apps, show their channel and version, and use an isolated runtime and ports (#1448).
+- Pipe runs can stop at per-run token or known-cost limits with a distinct budget result (#990).
+
+### Changed
+- Desktop release packaging leaves its temporary staging directory to the hosted runner's lifecycle (#1759).
+- Image input now tries unlisted models by default, honors explicit catalog denials, and preserves rejected attachments as private session artifacts with actionable guidance (#1169).
+
+### Fixed
+- PhoneLink keeps the load error and its Try Again button on screen when the connection reports a new state after the failure. (#1798)
+- Phone app downloads stay within the relay backplane message limit: engine chunks are 32 KiB, down from 160 KiB (#1798).
+- `/upgrade` reports when a newer release stays unavailable after a package install attempt, including the Python version (#1795).
+- The PR hygiene gate requires linked issue references to point to a separate issue (#1790).
+- OpenAI configuration rejects boolean `max_tokens` values (#1780).
+- Desktop app updates show their stage through restart and offer recovery after failure (#1764).
+- Stable release desktop packaging uses the normalized release version when checking and naming app bundles (#1745).
+- Remote attach closes the channel and reports uncertain input delivery when a write is cancelled or times out (#1664).
+- Remote agent sessions show Code Editor, Git, and Terminal as soon as the remote workspace is known, with an explanation while it is unavailable. (#1660)
+- Test Connection now checks ACP profiles through an isolated adapter session and prompt (#1657).
+- Large workspaces retain the expandable Code file tree and load folder contents on demand (#1517).
+- Relay clients can use a supplied DNS resolver for controlled connection environments (#1513).
+- The Web UI history error banner's Retry action is at least 44px high on touch screens (#1325).
+- Keep the Web UI welcome guide dismissed when recovering an unknown saved step (#1317).
+- Make Hub relay-order queue assertions wait for delivery, avoiding timing-related CI failures (#1228).
+- Oversized daemon conversation RPC replies are paged below the frame limit, and dropped replies log their method and request ID (#1161).
+
+## [0.24.0] - 2026-12-01
+
+### Added
+- Nightly releases now include checksummed desktop packages with commit provenance, and macOS desktop apps update only within their installed release channel (#1446).
+- Pipe mode can stop after a configured number of model requests with `--max-turns` (#988).
+- Add a maintained, checked inventory of Web UI browser workflows and coverage gaps (#910).
+- Document the ACP protocol v2 migration and verification plan (#1649).
+- Pipe runs can choose a process-local tool approval mode with `--approval`; calls that need confirmation return promptly with a needs-approval result (#991).
+- Pipe mode accepts `--tools` to narrow a run to named tools allowed by its agent bundle (#989).
+- Pipe mode can emit a JSON result with status, tool calls, usage, and session ID using `--json` (#890).
+- Scheduled hub jobs persist across restarts, sync to joined devices, and fire prompts to their agents on a fixed grid. The web UI Schedules tab adds, edits, pauses and deletes them, and still lists each agent's in-memory hub cron jobs (#612).
+
+### Changed
+- Spawned agents now outlive their spawner's clean shutdown by default, with an opt-in setting to stop them (#1537).
+- Testing rules: a PR's new tests go in a new test file named for its issue, so PRs that add tests stop clashing in shared test files (#1506).
+- Clarify that workspace filename discovery is bounded only through `file-find`; general terminal commands are not a workspace sandbox (#1421).
+- ACP harness chats now expose Send Now for queued inputs (#1371).
+- Clarify that Hub rebirth acknowledges historical stream events without replaying them and uses the TaskLedger for current assignments (#1004).
+- Clarify ACP profile setup and date the adapter-specific qualification evidence (#943).
+- Tests now compare complete engine and browser gem birth appearances against one shared fixture (#909).
+
+### Removed
+- Removed the built-in PR Chain sidebar, dialog, engine routes, and state reader; use the installable plugin instead (#1672).
+
+### Fixed
+- `/llm` matches filter words across loadout settings and preserves harness activation errors; session-only selection is excluded (#908).
+- The PR readiness gate accepts branches with a recent merge-base and reports stale or conflicting branches (#1705).
+- The PR overlap bot no longer reports merge-flow batch PRs, which only land other approved PRs, as possible duplicates (#1692).
+- `/hub stop all` remains available to operators in Kollab chat; the CLI refuses Hub agent process trees, including code terminals hosted by an agent daemon, and reports failed caller checks distinctly (#1661).
+- ACP sessions start in a sandbox mode chosen from the current Approval Mode, and an ACP profile can opt into another advertised mode with `session_mode` (#1648).
+- Hub-triggered restarts keep detached agents detached and resume their current conversation (#1621).
+- Web UI: the message box clears as soon as a sent message shows in the chat, including for agents on another computer. A failed send puts the text and images back. (#1617)
+- Plain-text Web UI messages and slash commands can reach older running agents (#1535).
+- Agent restarts keep the active provider profile and model and resume the existing conversation after the harness starts (#1516).
+- Settled stale cancellations no longer drop later queued messages or Send Now, a remote-task Stop still waits for its relay cleanup, held Send Now items explain when dispatch is unavailable, and cancellation logs name their origin and generation (#1515).
+- Tests: the detached ACP child test waits for a slow-starting driver up to the driver's own 45 s alarm instead of 8 s, and a timeout reports what it saw (#1511).
+- Tests: the process enumeration fuzz test no longer fails when the test worker's own pid is one of the pids it generates (#1509).
+- Hub: connecting to a relay no longer fails when the machine has no DNS configured; the private-range check no longer builds a resolver, and the web UI source-archive test builds with the installed hatchling instead of downloading it (#1508).
+- Session-readiness child-process checks now allow for cold startup while preserving their behavior assertions (#1492).
+- Type submitted media slots to allow failed image placeholders alongside stored refs (#1491).
+- Browser acceptance tests no longer time out while loading their helper modules (#1487).
+- Learn browser event tests allow their child Node processes enough time to complete (#1486).
+- The native Learn browser-event tests allow acceptance child processes time to start before their own behavior deadlines are checked (#1485).
+- Learn session readiness checks start without eagerly loading browser runtime dependencies (#1484).
+- The session-readiness regression checks allow the browser helper enough time to load (#1483).
+- The deferred ACP lifecycle cleanup check runs with its required host process scan in sanctioned CI (#1480).
+- The deferred ACP lifecycle integration test runs with its sanctioned process-scan authorization (#1478).
+- The desktop Hello View browser proof waits for the plugin tab to finish loading before clicking it (#1470).
+- The PR-chain binary-mode check now ignores unrelated file opens during route requests (#1457).
+- Learn browser acceptance deadline checks no longer time out while loading browser-only dependencies (#1456).
+- Web plugin icons, long names, failure titles, and renderer conflict reporting handle renderer review follow-ups (#1444).
+- Live plugin tool renderers receive native tool call arguments when the call starts (#1443).
+- The Web UI reports the effective model and effort without guessing that an environment override caused every mismatch, and restarting the agent preserves its active profile and model selection (#1442).
+- Web UI MCP server names now truncate before their connection status on phone screens (#1440).
+- Preserve non-Linux voice transcription files while detached Whisper writers may still be active (#1438).
+- Non-Linux Telegram voice transcription stops Whisper descendants that are still attached to it when a transcription times out or is cancelled (#1437).
+- Visual text-wrapping test output now points to its source issue (#1306) (#1423).
+- Run the slash command catalog browser acceptance proof in the web UI CI suite (#1419).
+- Chat thread controls now provide 44px touch targets on coarse pointers (#1418).
+- The welcome guide keeps its dismissed state when saved progress points to an unknown step (#1386).
+- Show session deletion failures in the active chat while leaving the session open (#1384).
+- Branching the active conversation preserves image content and hides internal voice instructions from previews and displayed history (#1369).
+- Setup guide and What's New browser acceptance suites run in CI (#1360).
+- Cached nightly releases retain their original tag and prerelease status (#1354).
+- `/goal` status now shows the correct resume option after automatic time and turn limits (#1345).
+- `web-fetch` reads JSON-LD scripts with MIME parameters, including graph-wrapped articles (#1341).
+- Web fetch now uses page description metadata when it contains more text than the extracted page content (#1340).
+- The web-fetch regex fallback preserves page text after self-closing SVG icons (#1339).
+- Web-fetch extracts HTML meta descriptions ahead of semantic page content (#1338).
+- Voice transcription cancellation no longer waits indefinitely for detached descendants to close inherited pipes (#1337).
+- Correct the unified tool loading RFC to document the 120-second foreground terminal default (#1334).
+- Timed-out foreground commands terminate background children left in their process group (#1333).
+- Cancelling a running terminal call also stops later calls in the same tool batch (#1332)
+- The unified tool loading RFC now gives the correct 120-second default for foreground terminal commands (#1331).
+- Corrected the unified tool loading RFC's foreground terminal timeout description (#1330).
+- Shortened the saved conversation history error status beside its Retry button (#1326).
+- Darkened the light-theme error text token so history errors meet contrast requirements (#1324).
+- Surface unreadable task cards in handoff supervision and preserve their task messages during compaction (#1323).
+- Rebirth context identifies unreadable TaskLedger cards instead of reporting that no work is assigned (#1322).
+- `/hub status` marks the idle-supervisor task counts incomplete when task cards cannot be read (#1321).
+- `/hub work` marks partial TaskLedger results as unavailable and never reports unreadable cards as an empty queue (#1320).
+- `/hub work` marks its open-card count partial when task cards cannot be read (#1319).
+- Hub JSON captures keep each Hub box once and retain rendered output beside state markers (#1311).
+- Agent prompts and Settings preserve saved shared header instructions after an upgrade (#1310).
+- Hub session state updates report unknown fields instead of silently ignoring them (#1307).
+- The `/agent` editor explains why global and bundled agents are read-only and no longer offers a failing Save action (#1304).
+- MCP startup failure handling is resilient to a concurrent connection close while stderr is draining (#1298).
+- The slow-MCP integration test now formats its temporary directories consistently and documents the Windows cleanup window accurately (#1297).
+- Hub agents restore saved session context on their first model request after restart (#1296).
+- CI fails tests when an unawaited coroutine hides an assertion (#934)
+- The local Homebrew smoke test no longer replaces an installed formula by default and checks exact CLI versions (#932).
+- Give Git-only agent bundles a structured read-only Git tool without granting terminal access; linked worktrees are refused because their shared object store can expose another checkout (#895).
+- Empty agent tool lists now deny all tools, and invalid agent metadata prevents loading (#893).
+- Secure RPCs no longer wait behind queued network attach stream frames (#885).
+- Network membership revocation tests use the relay transport without starting nested TLS mesh exchanges (#884).
+- The F6 kill-switch test checks a tool PID's start time before cleanup signals it, avoiding kills to a reused PID (#879).
+- ACP Hub binding tests inspect real adapter process arguments when the adapters are installed (#860).
+- Windows halt smoke timeouts now include presence, halted waiter, and waiter log diagnostics (#840).
+
+### Security
+- Mixed-case 19-character GitHub tokens are detected and redacted in plugin diagnostics (#1460).
+
 ## [0.23.2] - 2026-11-27
 
 ### Added

@@ -1,8 +1,21 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, PanelLeft, Plus, Terminal, X } from "lucide-react";
+import {
+  RefreshFilled,
+  SidebarLeftFilled,
+  AddFilled,
+  Code1Filled,
+  CloseCircleFilled,
+} from "@aliimam/icons";
 
-import { DaemonNotice, type DaemonNoticeProps } from "@/components/code/DaemonNotice";
-import { FloatingFileSidebar, useFileSidebarVisibility } from "@/components/code/floating-sidebar";
+import {
+  DaemonNotice,
+  type DaemonNoticeProps,
+} from "@/components/code/DaemonNotice";
+import {
+  FloatingFileSidebar,
+  useFileSidebarVisibility,
+} from "@/components/code/floating-sidebar";
 
 import { TerminalViewer } from "@/components/terminal/terminal-viewer";
 import {
@@ -12,7 +25,10 @@ import {
   shellName,
   type TerminalEnvReport,
 } from "@/components/terminal/terminal-env";
-import { useTerminalWsConnection, type TerminalWsStatus } from "@/components/terminal/use-terminal-ws-connection";
+import {
+  useTerminalWsConnection,
+  type TerminalWsStatus,
+} from "@/components/terminal/use-terminal-ws-connection";
 import { Button } from "@/components/ui/button";
 import { codeFetch, setCodeSession, unwrapCodeData } from "@/lib/code-fetch";
 import { cn } from "@/lib/utils";
@@ -24,15 +40,45 @@ export interface TerminalViewProps {
   /** The computer the session runs on; empty for this one. Shown before the folder so the machine is plain. */
   device?: string;
   workspace: string;
+  /** Pauses HTTP fallback polling while another session view is visible. */
+  pollingEnabled?: boolean;
   /** True when the agent now runs the engine version after a daemon_outdated response. */
   agentIsCurrent?: boolean;
   daemonNotice: DaemonNoticeProps;
 }
 
+interface PersistedTerminalViewState {
+  tabs: TerminalTabState[];
+  activeId: number;
+  nextId: number;
+}
+
+const persistedTerminalViews = new Map<string, PersistedTerminalViewState>();
+
 interface TerminalTabState {
   id: number;
   /** Bumped by Retry. The tab remounts, so its connection is closed and a new session starts. */
   generation: number;
+}
+
+export function usePersistentTerminalViewState(persistenceKey: string) {
+  const [tabs, setTabs] = useState<TerminalTabState[]>(
+    () => persistedTerminalViews.get(persistenceKey)?.tabs ?? [{ id: 1, generation: 0 }],
+  );
+  const [activeId, setActiveId] = useState(
+    () => persistedTerminalViews.get(persistenceKey)?.activeId ?? 1,
+  );
+  const nextIdRef = useRef(persistedTerminalViews.get(persistenceKey)?.nextId ?? 2);
+
+  useEffect(() => {
+    persistedTerminalViews.set(persistenceKey, {
+      tabs,
+      activeId,
+      nextId: nextIdRef.current,
+    });
+  }, [persistenceKey, tabs, activeId]);
+
+  return { tabs, setTabs, activeId, setActiveId, nextIdRef };
 }
 
 /** What a tab tells the view about its connection: enough for the header and nothing more. */
@@ -45,8 +91,10 @@ interface TerminalTabReport {
 interface TerminalTabProps {
   id: number;
   sessionId: string;
+  device?: string;
   workspace: string;
   active: boolean;
+  pollingEnabled: boolean;
   onReport: (id: number, report: TerminalTabReport) => void;
   /** Hands the panel the function that ends this tab's shell; null when the tab unmounts. */
   onRegister: (id: number, endSession: (() => void) | null) => void;
@@ -56,23 +104,31 @@ interface TerminalTabProps {
 }
 
 /**
- * One terminal tab. It owns one ws connection and draws its viewer. Unmounting the tab only
- * disconnects: the shell keeps running on the server until the user closes the tab with its X.
+ * One terminal tab. It owns one persistent connection and draws its viewer. Unmounting the tab
+ * detaches the view but leaves the shell running until the user closes the tab with its X.
  * Inactive tabs stay mounted so their sessions keep streaming while another tab is shown.
  */
 function TerminalTab({
   id,
   sessionId,
+  device,
   workspace,
   active,
+  pollingEnabled,
   onReport,
   onRegister,
   onRetry,
   agentIsCurrent,
   daemonNotice,
 }: TerminalTabProps) {
-  const connection = useTerminalWsConnection({ sessionId, workspace });
-  const { status, errorMessage, errorCode, reconnecting, refusal, close } = connection;
+  const connection = useTerminalWsConnection({
+    sessionId,
+    workspace,
+    identity: `${sessionId}\0${device ?? ""}\0${workspace}\0${id}`,
+    pollingEnabled,
+  });
+  const { status, errorMessage, errorCode, reconnecting, refusal, close } =
+    connection;
 
   useEffect(() => {
     onReport(id, { status, reconnecting, refusal });
@@ -90,13 +146,19 @@ function TerminalTab({
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 px-6 text-center">
           {status === "connecting" && (
             <>
-              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              <MetaballLoader
+                size={16}
+                className="text-muted-foreground"
+                aria-hidden="true"
+              />
               <p className="text-xs text-muted-foreground" aria-live="polite">
                 {reconnecting ? "Reconnecting..." : "Connecting..."}
               </p>
             </>
           )}
-          {status === "closed" && <p className="text-xs text-muted-foreground">Shell ended.</p>}
+          {status === "closed" && (
+            <p className="text-xs text-muted-foreground">Shell ended.</p>
+          )}
           {status === "error" &&
             (errorCode === DAEMON_OUTDATED_CODE && !agentIsCurrent ? (
               <DaemonNotice {...daemonNotice} />
@@ -104,12 +166,18 @@ function TerminalTab({
               <p className="text-xs text-muted-foreground">
                 {errorCode === DAEMON_OUTDATED_CODE
                   ? "The agent is running the engine version. Retry to reconnect."
-                  : errorMessage ?? "Could not reach the terminal server."}
+                  : (errorMessage ?? "Could not reach the terminal server.")}
               </p>
             ))}
           {(status === "closed" ||
-            (status === "error" && (errorCode !== DAEMON_OUTDATED_CODE || agentIsCurrent))) && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onRetry(id)}>
+            (status === "error" &&
+              (errorCode !== DAEMON_OUTDATED_CODE || agentIsCurrent))) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => onRetry(id)}
+            >
               Retry
             </Button>
           )}
@@ -138,7 +206,10 @@ async function readCodeData<T>(path: string): Promise<T | null> {
 }
 
 /** The shell's configured path (settings) and the hidden-variable report (env). Both reads run together. */
-async function readTerminalHeader(): Promise<{ shell: string; env: TerminalEnvReport | null }> {
+async function readTerminalHeader(): Promise<{
+  shell: string;
+  env: TerminalEnvReport | null;
+}> {
   const [settings, env] = await Promise.all([
     readCodeData<{ shell?: unknown }>("/code/settings"),
     readCodeData<TerminalEnvReport>("/code/terminal/env"),
@@ -152,14 +223,17 @@ export function TerminalView({
   sessionId,
   workspace,
   device,
+  pollingEnabled = true,
   agentIsCurrent = false,
   daemonNotice,
 }: TerminalViewProps) {
-  const [tabs, setTabs] = useState<TerminalTabState[]>(() => [{ id: 1, generation: 0 }]);
-  const [activeId, setActiveId] = useState(1);
-  const [reports, setReports] = useState<Partial<Record<number, TerminalTabReport>>>({});
+  const persistenceKey = `${sessionId}\0${device ?? ""}\0${workspace}`;
+  const { tabs, setTabs, activeId, setActiveId, nextIdRef } =
+    usePersistentTerminalViewState(persistenceKey);
+  const [reports, setReports] = useState<
+    Partial<Record<number, TerminalTabReport>>
+  >({});
   const [header, setHeader] = useState<TerminalHeaderInfo | null>(null);
-  const nextIdRef = useRef(2);
   // Each tab's end-session function. Closing or retrying a tab calls it; closing the panel does not.
   const sessionEndersRef = useRef(new Map<number, () => void>());
 
@@ -190,10 +264,13 @@ export function TerminalView({
     });
   }, []);
 
-  const registerTab = useCallback((id: number, endSession: (() => void) | null) => {
-    if (endSession) sessionEndersRef.current.set(id, endSession);
-    else sessionEndersRef.current.delete(id);
-  }, []);
+  const registerTab = useCallback(
+    (id: number, endSession: (() => void) | null) => {
+      if (endSession) sessionEndersRef.current.set(id, endSession);
+      else sessionEndersRef.current.delete(id);
+    },
+    [],
+  );
 
   const newTab = () => {
     const id = nextIdRef.current;
@@ -219,14 +296,18 @@ export function TerminalView({
     // A retry starts a new shell, so the old session is ended first.
     sessionEndersRef.current.get(id)?.();
     setTabs((current) =>
-      current.map((tab) => (tab.id === id ? { ...tab, generation: tab.generation + 1 } : tab))
+      current.map((tab) =>
+        tab.id === id ? { ...tab, generation: tab.generation + 1 } : tab,
+      ),
     );
   };
 
   const activeTab = tabs.find((tab) => tab.id === activeId);
   const activeReport = activeTab ? reports[activeTab.id] : undefined;
   // With no tab open there is no session, so the window reads "closed".
-  const activeStatus: TerminalWsStatus = activeTab ? (activeReport?.status ?? "connecting") : "closed";
+  const activeStatus: TerminalWsStatus = activeTab
+    ? (activeReport?.status ?? "connecting")
+    : "closed";
 
   const sidebar = useFileSidebarVisibility();
   const folder = workspace.split("/").filter(Boolean).slice(-2).join("/");
@@ -252,14 +333,21 @@ export function TerminalView({
             aria-label="Terminals sidebar"
             aria-pressed={sidebar.visible}
             title="Terminals sidebar"
-            className={cn(sidebar.visible ? "bg-accent text-accent-foreground" : "text-muted-foreground")}
+            className={cn(
+              sidebar.visible
+                ? "bg-accent text-accent-foreground"
+                : "text-muted-foreground",
+            )}
             onClick={sidebar.toggle}
           >
-            <PanelLeft className="h-4 w-4" />
+            <SidebarLeftFilled className="h-4 w-4" />
           </Button>
         )}
         <span className="min-w-0 truncate">
-          Terminal <span className="font-mono text-[10px] font-normal text-muted-foreground">{folderLabel}</span>
+          Terminal{" "}
+          <span className="font-mono text-[10px] font-normal text-muted-foreground">
+            {folderLabel}
+          </span>
         </span>
         {shell && (
           <span className="max-w-[8rem] shrink-0 truncate font-mono text-[10px] font-normal text-muted-foreground">
@@ -267,17 +355,26 @@ export function TerminalView({
           </span>
         )}
         {envLabel && (
-          <span className="shrink-0 text-[10px] font-normal text-muted-foreground" title={envTitle}>
+          <span
+            className="shrink-0 text-[10px] font-normal text-muted-foreground"
+            title={envTitle}
+          >
             {envLabel}
           </span>
         )}
         {activeReport?.reconnecting && (
-          <span className="shrink-0 text-[10px] font-normal text-muted-foreground" aria-live="polite">
+          <span
+            className="shrink-0 text-[10px] font-normal text-muted-foreground"
+            aria-live="polite"
+          >
             Reconnecting
           </span>
         )}
         {activeStatus === "attached" && activeReport?.refusal && (
-          <span className="min-w-0 break-words text-[10px] font-normal text-muted-foreground" title={activeReport.refusal}>
+          <span
+            className="min-w-0 break-words text-[10px] font-normal text-muted-foreground"
+            title={activeReport.refusal}
+          >
             {activeReport.refusal}
           </span>
         )}
@@ -294,10 +391,14 @@ export function TerminalView({
               className="text-muted-foreground"
               onClick={newTab}
             >
-              <Plus className="h-4 w-4" />
+              <AddFilled className="h-4 w-4" />
             </Button>
           </div>
-          <div className="flex flex-col gap-0.5 px-2 pb-2" role="tablist" aria-label="Terminals">
+          <div
+            className="flex flex-col gap-0.5 px-2 pb-2"
+            role="tablist"
+            aria-label="Terminals"
+          >
             {tabs.map((tab, index) => {
               const label = `Terminal ${index + 1}`;
               const isActive = tab.id === activeId;
@@ -309,7 +410,7 @@ export function TerminalView({
                     "group flex items-center gap-1 rounded-md py-1 pl-2 pr-1 text-xs",
                     isActive
                       ? "bg-accent text-accent-foreground"
-                      : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                      : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                   )}
                 >
                   <button
@@ -319,7 +420,7 @@ export function TerminalView({
                     onClick={() => setActiveId(tab.id)}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
-                    <Terminal className="h-3.5 w-3.5 shrink-0" />
+                    <Code1Filled className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{label}</span>
                     {status !== "attached" && (
                       <span className="shrink-0 text-[10px] text-muted-foreground">
@@ -334,7 +435,7 @@ export function TerminalView({
                     title="Close terminal"
                     className="rounded p-0.5 hover:bg-muted"
                   >
-                    <X className="h-3 w-3" />
+                    <CloseCircleFilled className="h-3 w-3" />
                   </button>
                 </div>
               );
@@ -348,8 +449,10 @@ export function TerminalView({
               key={`${tab.id}:${tab.generation}`}
               id={tab.id}
               sessionId={sessionId}
+              device={device}
               workspace={workspace}
               active={tab.id === activeId}
+              pollingEnabled={pollingEnabled}
               onReport={reportTab}
               onRegister={registerTab}
               onRetry={retryTab}

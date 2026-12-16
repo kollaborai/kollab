@@ -1786,6 +1786,9 @@ async def test_issuer_requires_explicit_decision_after_proof(
     assert pending_request.credential_categories == credential_categories
     assert pending_request.profile_summary == provisioning_plan.display
     assert "proof_token" not in repr(pending_request)
+    # #1844: the request names its own offer, so a one-click join accepts only it.
+    assert pending_request.offer_id == offer_id
+    assert offer_id not in repr(pending_request)
     assert transport.decision is None
     assert relay.state.approvals == []
     assert owner_directory.members() == ()

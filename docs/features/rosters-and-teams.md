@@ -43,10 +43,28 @@ Kollab: the bad persona or file is skipped and listed under `problems` in
 
 In the web UI, New Session's **Agent** field lists the folder's roster first and every
 other roster's personas after it (each with its picture and job title); picking one
-fills in its **Type**. The sidebar's **Agents** button shows every roster and team and
-launches a team into a folder (**Launch Team**). Rows, the chat header and the settings
+fills in its **Type**. The sidebar's **Agents** button shows every roster and team with
+singular or plural agent counts, and can launch a team into a folder (**Launch Team**).
+Rows, the chat header and the settings
 call a persona by its display name.
 Long names wrap in the Agents list on narrow screens so the full label stays readable.
+In a team roster, a lead's “Lead” label appears beside the name without repeating below it.
+
+Gem birth appearance uses lowercase ASCII slug names, matching the engine's
+identity contract. Appearance keys for another folder or device can include
+Unicode in the location suffix (for example, `lapis@東京🪩`).
+
+The engine and browser fallback share a versioned birth appearance contract in
+`tests/fixtures/gem-birth-appearance.v1.json`. If a deliberate draw or wardrobe
+change alters a birth, update both the `engine` and `browser` values for the
+affected cases from their production implementations, then run
+`python -m pytest packages/kollabor-engine/tests/test_issue_909_birth_appearance_contract.py`
+and, from `packages/kollabor-webui/frontend`,
+`npx vitest run tests/issue-909-birth-appearance.test.ts`. Keep both sides
+independently checked against the fixture; do not copy one implementation's
+output into both expected values. A recorded bare coat uses `hair: "none"` to
+mark that its draw is final; the browser fallback omits that field, so the test
+normalizes this representation before comparing the complete appearance.
 
 Web/engine: `GET /rosters`, `GET /teams`, `POST /teams/<name>/launch {"workspace": "..."}`.
 Contract and every field: [docs/specs/rosters-and-teams.md](../specs/rosters-and-teams.md).

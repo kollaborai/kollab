@@ -43,6 +43,7 @@ PHONE_DIAGNOSTIC_EVENTS = frozenset(
         "freeze",
         "visibility_hidden",
         "visibility_visible",
+        "wake_probe",
         "online",
         "offline",
         "render_failure",
@@ -53,6 +54,7 @@ PHONE_DIAGNOSTIC_EVENTS = frozenset(
         "relay_socket_closed",
         "relay_reconnecting",
         "relay_error",
+        "relay_host_session_changed",
     }
 )
 

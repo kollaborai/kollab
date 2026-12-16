@@ -1,6 +1,7 @@
 """Configuration service providing high-level configuration operations."""
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -94,7 +95,11 @@ class ConfigService:
                 complete_config = self.config_loader.load_complete_config()
                 self.config_manager.config = complete_config
                 self._cached_config = complete_config.copy()
-                if not self.config_loader.save_merged_config(complete_config):
+                # This file has no user values yet. Persist only its empty layer;
+                # complete_config may include profiles and keys from other layers.
+                if not self.config_loader.save_merged_config(
+                    {}, save_path=self.config_manager.config_path
+                ):
                     self._config_error = self.config_loader.config_load_error or (
                         "The configuration could not be saved. Check permissions and retry."
                     )
@@ -336,20 +341,37 @@ class ConfigService:
                     if not safe_set(existing, key_path, value):
                         raise ValueError("Invalid config path")
                 write_text_atomic(save_path, json.dumps(existing, indent=2, ensure_ascii=False))
-                if not self.config_loader._record_file_snapshot(save_path):
-                    self._config_error = self.config_loader.config_load_error
-                    return False
+                snapshot_ok = self.config_loader._record_file_snapshot(save_path)
                 for key_path, value in changes.items():
                     safe_set(self.config_manager.config, key_path, value)
                 self._note_own_write(save_path)
             self._config_error = self.config_loader.config_load_error
             logger.info("Saved %d config key(s) to %s", len(changes), save_path)
+            if not snapshot_ok:
+                logger.warning(
+                    "Config was saved, but its post-write snapshot could not be read"
+                )
             return True
         except Exception as e:
-            self._config_error = self.config_loader.config_load_error or (
-                "The configuration could not be saved. Check permissions and retry."
+            storage_errnos = {errno.ENOSPC}
+            quota_errno = getattr(errno, "EDQUOT", None)
+            if quota_errno is not None:
+                storage_errnos.add(quota_errno)
+            if isinstance(e, OSError) and e.errno in storage_errnos:
+                self._config_error = (
+                    "Not enough disk space or storage quota to save configuration. "
+                    "Free space or increase the quota, then retry."
+                )
+            else:
+                self._config_error = self.config_loader.config_load_error or (
+                    "The configuration could not be saved. Check permissions and retry."
+                )
+            error_number = e.errno if isinstance(e, OSError) else None
+            logger.error(
+                "Failed to save config keys (%s, errno=%s)",
+                type(e).__name__,
+                error_number,
             )
-            logger.error("Failed to save config keys (%s)", type(e).__name__)
             return False
 
     def reload(self) -> bool:

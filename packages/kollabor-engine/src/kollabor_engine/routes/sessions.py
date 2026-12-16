@@ -13,12 +13,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not-found]
+from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 from pydantic import BaseModel
 
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
+from kollabor_config.atomic_write import write_text_atomic
 
-from .. import hidden_agents, sidebar_order
+from .. import agent_models, hidden_agents, sidebar_order
 from ..daemon_pool import get_daemon_pool
 from ..folders import hub_folder
 from ..history_paging import (
@@ -32,6 +34,7 @@ from ..history_paging import (
 from ..hub_bridge import HubBridge, network_daemons
 from ..media_store import attach_media_to_rows, count_image_tokens, slot_count
 from ..network_aggregate import merge_view_and_memberships
+from ..plugin_agent_runs import plugin_names_by_pid
 from ..server import get_session_registry, open_named_session
 from ..session import INLINE_PROFILE, EngineSession
 from ..workspace_folder import folder_or_400
@@ -153,8 +156,11 @@ def _reserve_session_id(
 
     A generated name ends in a random token, so two members of one team launch
     should never draw the same; if they do, redraw. A requested ID is the
-    caller's to fix.
+    caller's to fix. An id with "@" names an agent on another computer: one
+    that did not open there is never made a local session (#2311).
     """
+    if requested_id and "@" in requested_id:
+        raise HTTPException(status_code=400, detail=f"{requested_id} is not an agent@computer name")
     with _session_reservation_lock:
         for _ in range(1 if requested_id else 20):
             session_id = requested_id or generate_session_name()
@@ -196,15 +202,31 @@ class CreateSessionRequest(BaseModel):
     # None (or the placeholder "default") names no profile: the persona's or the
     # agent's applies, else the active profile, which New Session also starts on.
     profile: Optional[str] = None
+    # The Launch sheet's explicit Default choice also overrides an agent Profile;
+    # its explicit False makes ``profile`` a choice, even a Profile named "default".
+    use_default_profile: Optional[bool] = None
     agent: Optional[str] = None
     identity: Optional[str] = None
+    # Start the agent on the model and effort last picked for it (#2312). The reply's
+    # ``pick_restore`` says what was asked and, when it did not apply, why.
+    restore_pick: bool = False
+    # A model and effort chosen for this start (New Session's form or its folder default). They go on the daemon's
+    # launch like a saved pick, so no turn can reach it on the profile's own first (#2312). ``remember`` keeps them as
+    # the agent's own pick, for a choice the user made by hand; a default is never kept.
+    model: Optional[str] = None
+    effort: Optional[str] = None
+    remember: bool = False
     system_prompt: Optional[str] = None
     # Instructions for this agent from whoever launched it (a team seat: role,
     # reporting chain). The daemon adds them to its hub context
     # (KOLLAB_LAUNCH_BRIEF); a bundle's own prompt is untouched.
     launch_brief: Optional[str] = None
     workspace: Optional[str] = None
-    approval_mode: str = "trust_all"
+    # Internal launch override: keep a member in its team's project Hub while
+    # the daemon works in a different workspace.
+    hub_project_root: Optional[str] = None
+    # Omission keeps the daemon's configured mode; callers can still pin one for this session.
+    approval_mode: Optional[str] = None
     mcp_servers: List[str] = []
     metadata: dict = {}
     credentials: Optional[Credentials] = None
@@ -212,12 +234,15 @@ class CreateSessionRequest(BaseModel):
     session_id: Optional[str] = (
         None  # caller-supplied ID (proxy pre-generates to enable token injection)
     )
+    resume_conversation_id: Optional[str] = None
 
 
 class SetProfileRequest(BaseModel):
     name: str
     model: Optional[str] = None
     effort: Optional[str] = None
+    # False: the client applied a default or a retry, not a choice, so the agent is not pinned to it (#2312).
+    remember: bool = True
 
 
 def _sanitize_system_prompt(prompt: Optional[str]) -> Optional[str]:
@@ -245,7 +270,12 @@ def _sanitize_system_prompt(prompt: Optional[str]) -> Optional[str]:
     return prompt
 
 
-def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]:
+def _resolve_agent(
+    name: str,
+    workspace: Optional[str] = None,
+    *,
+    provider_id: Optional[str] = None,
+) -> Optional[dict]:
     """Load agent definition by name: local, then global, then bundled (AgentManager's order).
 
     The local tier is ``workspace``'s own ``.kollab/agents``, the folder the
@@ -274,7 +304,9 @@ def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]
         if not agent_obj:
             return None
 
-        system_prompt = agent_obj.get_full_system_prompt(agent_manager=am)
+        system_prompt = agent_obj.get_full_system_prompt(
+            agent_manager=am, provider_id=provider_id
+        )
 
         # Read mcp_servers from agent.json directly (not parsed by Agent.from_directory)
         mcp_servers: list = []
@@ -298,6 +330,8 @@ def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]
             "mcp_servers": mcp_servers,
             "tools": list(getattr(agent_obj, "tools", []) or []),
             "hub": hub,
+            "_agent_object": agent_obj,
+            "_agent_manager": am,
         }
     except Exception as e:
         logger.warning(f"Failed to resolve agent '{name}': {e}")
@@ -315,15 +349,37 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
     # The one folder rule (workspace_folder.py) runs before anything starts. Everything below reads the
     # checked folder, never the request's own text.
-    workspace = folder_or_400(body.workspace) if body.workspace else None
+    workspace = (
+        await asyncio.to_thread(folder_or_400, body.workspace)
+        if body.workspace
+        else None
+    )
+    hub_project_root = (
+        await asyncio.to_thread(folder_or_400, body.hub_project_root)
+        if body.hub_project_root
+        else None
+    )
+
+    if body.resume_conversation_id:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", body.resume_conversation_id):
+            raise HTTPException(status_code=400, detail="Invalid conversation id")
+        from kollabor_config.config_utils import get_project_data_dir
+
+        conversation_dir = get_project_data_dir(Path(workspace or os.getcwd())) / "conversations"
+        conversation_id = body.resume_conversation_id
+        if not (
+            (conversation_dir / f"{conversation_id}.jsonl").is_file()
+            or (conversation_dir / "snapshots" / f"{conversation_id}_snapshot.json").is_file()
+        ):
+            raise HTTPException(status_code=404, detail="Saved conversation not found")
 
     # A persona names its own bundle and profile; what the caller set wins.
-    apply_persona(body, workspace)
+    await asyncio.to_thread(apply_persona, body, workspace)
 
     # Resolve agent definition if requested
     agent_data = None
     if body.agent:
-        agent_data = _resolve_agent(body.agent, workspace)
+        agent_data = await asyncio.to_thread(_resolve_agent, body.agent, workspace)
         if agent_data is None:
             raise HTTPException(
                 status_code=404, detail=f"Agent '{body.agent}' not found"
@@ -343,10 +399,31 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # caller's profile wins; agent profile used only when the caller names none.
     # "default" in a bundle's agent.json (coder has it) is no preference, only the
     # built-in auto-detect profile's own name.
-    effective_profile = body.profile
+    effective_profile = None if body.use_default_profile else body.profile
     agent_profile = agent_data.get("profile") if agent_data else None
-    if agent_profile not in (None, "", "default") and body.profile in (None, "default"):
+    chose_profile = body.use_default_profile is False and bool(body.profile)
+    if (
+        not body.use_default_profile
+        and not chose_profile
+        and agent_profile not in (None, "", "default")
+        and body.profile in (None, "default")
+    ):
         effective_profile = agent_profile
+
+    # An agent started from the sidebar runs on what it last ran on. Resolved before the daemon exists, so
+    # its first turn is on that model; a pick that cannot be honored stops the start instead of running a default.
+    saved_pick = None
+    if body.restore_pick and body.identity:
+        try:
+            saved_pick = agent_models.recall(body.identity, workspace)
+        except agent_models.StoreUnreadable as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=f"The saved model choice for {body.identity} could not be read, so it was not started on a "
+                f"default: {exc}. Repair or remove that file, or pick a model in New Session.",
+            ) from exc
+        if saved_pick:
+            effective_profile = saved_pick["profile"]
 
     # Merge MCP servers: deduplicate, agent's list appended to caller's
     effective_mcp_servers = list(body.mcp_servers)
@@ -426,10 +503,12 @@ async def create_session(body: CreateSessionRequest, request: Request):
                                 "attachment failed; retry the attach."
                             )
                         raise HTTPException(status_code=503, detail=detail) from e
-            return attached_session.to_dict()
+            return await asyncio.to_thread(attached_session.to_dict)
 
-    # Load profile from credentials or ProfileManager
+    # Load profile from credentials or ProfileManager. Provider connections
+    # take precedence over Profiles (loadouts) with the same name.
     profile: Optional[LLMProfile] = None
+    selected_loadout: Any = None
 
     if body.credentials:
 
@@ -456,13 +535,58 @@ async def create_session(body: CreateSessionRequest, request: Request):
         # folder-scoped read GET /profiles uses; the engine's own folder only
         # when none was named (#972).
         pm = ProfileManager(local_folder=Path(workspace)) if workspace else ProfileManager()
+        if not effective_profile:
+            # No profile from the caller or the agent: the Profile marked
+            # Default in Settings > Providers, else the active connection.
+            selected_loadout = _default_job_loadout(pm)
+            if selected_loadout is not None:
+                effective_profile = selected_loadout.provider_profile
         effective_profile = effective_profile or pm.active_profile_name
         profile = pm.get_profile(effective_profile)
+        if profile is None:
+            from kollabor_ai.loadout_manager import LoadoutManager
+
+            from .loadouts import _get_config
+
+            selected_loadout = LoadoutManager(pm, config=_get_config()).get(effective_profile)
+            if selected_loadout is not None:
+                profile = pm.get_profile(selected_loadout.provider_profile)
+        if not profile and saved_pick:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{body.identity} last ran on profile '{effective_profile}', which no longer exists, so it "
+                "was not started on a default. Add that profile back, or pick a model for it in New Session.",
+            )
         if not profile:
             raise HTTPException(
                 status_code=404, detail=f"Profile '{effective_profile}' not found"
             )
         assert profile is not None  # narrowed by raise above
+        if saved_pick and _retired_model(profile, saved_pick["model"]):
+            raise HTTPException(
+                status_code=409,
+                detail=f"{body.identity} last ran on {saved_pick['model']}, which the model catalog has retired for "
+                f"profile '{effective_profile}', so it was not started on a default. Pick another in New Session.",
+            )
+
+    # A pick chosen just now that the engine can name as unlaunchable is refused before any daemon exists, marked so
+    # the client may start once more on the profile's own. A launch that merely fails is never marked: it may be
+    # about anything, and a second create would hide it.
+    if saved_pick is None and (body.model or body.effort) and not body.credentials:
+        why = _unlaunchable_pick(profile, effective_profile, body.model or "", body.effort or "")
+        if why:
+            return _pick_refused(409, why)
+
+    # Provider variants use the canonical engine provider id from the resolved
+    # profile, never a display label or the profile's user-facing name.
+    if body.agent and agent_data and agent_data.get("_agent_object"):
+        from kollabor_ai.prompt_renderer import canonical_provider_id
+
+        agent_data["system_prompt"] = agent_data["_agent_object"].get_full_system_prompt(
+            agent_manager=agent_data["_agent_manager"],
+            provider_id=canonical_provider_id(getattr(profile, "provider", None)),
+        )
+        safe_system_prompt = agent_data["system_prompt"] or body.system_prompt
 
     # Match the normal CLI's memorable session IDs. Reserve both caller-supplied
     # and generated IDs before constructing or spawning a daemon so concurrent
@@ -470,10 +594,11 @@ async def create_session(body: CreateSessionRequest, request: Request):
     session_id = _reserve_session_id(registry, body.session_id)
     try:
         try:
-            session = EngineSession(
+            session = await asyncio.to_thread(
+                EngineSession,
                 session_id=session_id,
                 profile=profile,
-                approval_mode=body.approval_mode,
+                approval_mode=body.approval_mode or "",
                 workspace=workspace,
                 system_prompt=safe_system_prompt,
                 mcp_server_names=effective_mcp_servers,
@@ -485,9 +610,22 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 # daemon: attachable by this engine, invisible to the mesh.
                 solo=bool(agent_data) and agent_data.get("hub") is False,
                 webui_owned=handover_store is not None,
+                hub_project_root=hub_project_root,
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        # A harness (ACP) refuses --model/--effort: its daemon takes the pick from the environment, before it is ready.
+        acp = getattr(profile, "provider", "") == "acp"
+        launch = saved_pick
+        if launch is None and (body.model or body.effort) and not body.credentials:
+            launch = {
+                "profile": getattr(profile, "name", None) or effective_profile or "",
+                "model": body.model or "",
+                "effort": body.effort or "",
+            }
+        if launch:
+            session.launch_pick = {"model": launch["model"], "effort": launch["effort"]}
+            session.launch_pick_profile = launch["profile"]
 
         if handover_store is not None:
             session.on_persistence_changed = handover_store.register_session
@@ -498,18 +636,29 @@ async def create_session(body: CreateSessionRequest, request: Request):
         # stop the candidate daemon before the error leaves this route.
         async def persist_spawned(candidate: EngineSession) -> None:
             if handover_store is not None:
-                handover_store.register_session(candidate)
+                await asyncio.to_thread(handover_store.register_session, candidate)
 
         try:
             if handover_store is None:
-                await session.initialize()
+                if body.resume_conversation_id:
+                    await session.initialize(
+                        resume_conversation_id=body.resume_conversation_id
+                    )
+                else:
+                    await session.initialize()
             else:
-                await session.initialize(on_spawned=persist_spawned)
+                if body.resume_conversation_id:
+                    await session.initialize(
+                        on_spawned=persist_spawned,
+                        resume_conversation_id=body.resume_conversation_id,
+                    )
+                else:
+                    await session.initialize(on_spawned=persist_spawned)
             # Refresh metadata once initialization has a conversation ID and
             # the daemon has had time to publish its session-log path. The first
             # callback above remains the crash-safe early registration.
             if handover_store is not None:
-                handover_store.register_session(session)
+                await asyncio.to_thread(handover_store.register_session, session)
         except asyncio.CancelledError:
             await _shutdown_failed_session(session, session_id)
             if handover_store is not None and session.daemon is None:
@@ -532,11 +681,161 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
         registry[session_id] = session
 
+        if selected_loadout is not None:
+            try:
+                await apply_profile_loadout(session, selected_loadout)
+            except Exception as exc:
+                registry.pop(session_id, None)
+                await _shutdown_failed_session(session, session_id)
+                if handover_store is not None:
+                    handover_store.remove_session(session_id)
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Profile '{selected_loadout.name}' could not be applied: {exc}",
+                ) from exc
+
         logger.info("Session %s created", session_id)
         remember_workspace(getattr(session, "workspace", None))
-        return session.to_dict()
+        restore = save_warning = None
+        if launch:
+            # a pick sent to be kept is one the user chose; a folder default or Learn launch is only requested
+            which = "saved" if saved_pick else ("chosen" if body.remember else "requested")
+            restore = await _check_restored(session, launch, acp, which=which)
+            if saved_pick is None and body.remember and "error" not in restore:
+                save_warning = await _remember_confirmed(session, launch["profile"])
+        session_data = await asyncio.to_thread(session.to_dict)
+        return {
+            **session_data,
+            **({"pick_restore": restore} if restore else {}),
+            **({"pick_save_warning": save_warning} if save_warning else {}),
+        }
     finally:
         _release_session_id(session_id)
+
+
+def _unlaunchable_pick(profile: Any, name: Any, model: str, effort: str) -> str:
+    """Why a chosen model/effort can never launch on the profile, or "". Only what the catalog states for sure."""
+    if getattr(profile, "provider", "") == "acp":
+        return ""  # a harness's models are its own
+    if model and _retired_model(profile, model):
+        return f"{model} is retired from the model catalog for profile '{name}'."
+    if getattr(profile, "provider", "") == "custom":
+        return ""  # a custom endpoint's effort support is not described by the shared model catalog
+    from kollabor_ai.model_registry import effort_levels
+
+    # No model named: the launch model is not known here (a loadout may change it), so an effort alone is not judged.
+    levels = effort_levels(model) if model else None
+    if effort and levels is not None and effort not in levels:
+        taken = ", ".join(levels) or "none"
+        return f"{model} takes no reasoning effort '{effort}' (it takes: {taken})."
+    return ""
+
+
+def _pick_refused(status: int, detail: str) -> JSONResponse:
+    """A launch carrying a chosen pick failed and its daemon is already stopped: no session exists, so the client may
+    start the agent once more on the profile's own. Any other failure carries no such mark and is never retried."""
+    return JSONResponse(status_code=status, content={"detail": detail, "pick_refused": True})
+
+
+def _remember_snapshot(session: Any, snapshot: Any, fallback_name: str) -> Optional[str]:
+    """Keep what the daemon reports as the agent's pick, never the requested value. Returns why it was not saved."""
+    confirmed = _live_model(snapshot)
+    if confirmed is None:
+        return "The agent did not confirm its model, so the pick was not kept for a restart."
+    return remember_pick(
+        session,
+        getattr(snapshot, "name", None) or fallback_name,
+        confirmed,
+        getattr(snapshot, "effort", None) or "",
+    )
+
+
+async def _remember_confirmed(session: Any, profile: str) -> Optional[str]:
+    """Read back what the daemon runs after a start on a chosen pick and keep it."""
+    try:
+        snapshot = await session.state.get_active_profile()
+    except Exception as exc:
+        return f"What {profile} runs could not be read back, so the pick was not kept for a restart: {exc}"
+    return _remember_snapshot(session, snapshot, profile)
+
+
+def remember_pick(session: Any, profile: str, model: str, effort: str) -> Optional[str]:
+    """Keep what a user picked as its agent's last pick (#2312). The values are the daemon's answer to the
+    switch, never the session's mirror. Returns why it was not saved, else None."""
+    identity = getattr(getattr(session, "daemon", None), "identity", "") or getattr(session, "requested_identity", None)
+    if not identity or not profile:
+        return "This chat has no agent identity or profile, so its model pick cannot be kept for a restart."
+    session.launch_pick = {"model": model, "effort": effort}  # a respawn of this agent starts on it
+    session.launch_pick_profile = profile
+    return agent_models.remember(identity, getattr(session, "workspace", None), profile, model, effort)
+
+
+def _retired_model(profile: Any, model: str) -> bool:
+    """True when the catalog lists ``model`` for the profile's provider only as retired. A model the catalog
+    does not know (a custom endpoint's own) is not retired: it cannot be judged."""
+    if not model:
+        return False
+    from kollabor_ai.model_registry import list_models_for_provider
+
+    provider = getattr(profile, "provider", "")
+    live = {name for name, _ in list_models_for_provider(provider)}
+    return model not in live and model in {name for name, _ in list_models_for_provider(provider, True)}
+
+
+async def _check_restored(
+    session: Any, pick: Dict[str, str], harness: bool = False, which: str = "saved"
+) -> Dict[str, str]:
+    """A daemon started on the saved pick (a native one on its command line, a harness one from its environment,
+    applied before it was ready for a turn): read back what it runs. ``error`` says where it does not match, so
+    the client shows it.
+
+    A blank saved effort is the model's own default: the picker's "no level" row, which clears a profile's
+    configured effort. A native daemon that still reports one gets it cleared here. A harness keeps its own level
+    (its blank row means "the harness's"), so a blank effort is not compared there."""
+    try:
+        snapshot = await session.state.get_active_profile()
+    except Exception as exc:
+        return {**pick, "error": f"What {pick['profile']} runs could not be read back: {exc}"}
+    apply_profile_mirror(
+        session,
+        getattr(snapshot, "name", None) or pick["profile"],
+        _live_model(snapshot, pick["model"] or None),
+        getattr(snapshot, "effort", None),
+        snapshot=snapshot,
+    )
+    if not harness and not pick["effort"] and getattr(snapshot, "effort", ""):
+        logger.warning(
+            "session %s: its launch did not clear the profile's configured effort; clearing it now",
+            getattr(session, "session_id", "?"),
+        )
+        try:
+            snapshot = await session.state.set_active_profile(pick["profile"], model=pick["model"] or None, effort="")
+        except Exception as exc:
+            return {**pick, "error": f"{pick['profile']} could not clear its configured effort: {exc}"}
+        apply_profile_mirror(
+            session,
+            getattr(snapshot, "name", None) or pick["profile"],
+            _live_model(snapshot, pick["model"] or None),
+            getattr(snapshot, "effort", None),
+            snapshot=snapshot,
+        )
+    model = _live_model(snapshot) or ""
+    effort = getattr(snapshot, "effort", "") or ""
+    wrong = [
+        f"{name} {have}"
+        for name, saved, have in (("model", pick["model"], model), ("effort", pick["effort"], effort))
+        if (saved and saved != have) or (name == "effort" and not saved and have and not harness)
+    ]
+    if wrong:
+        return {**pick, "error": f"{pick['profile']} kept " + " and ".join(wrong) + f" instead of the {which} pick."}
+    return pick
+
+
+def _replacing_agent(session: Any) -> bool:
+    """An old agent's Restart Agent is starting its replacement, or waits for Try Again."""
+    task = getattr(session, "_restart_task", None)
+    in_flight = task is not None and not task.done()
+    return in_flight or getattr(session, "_outdated_restart_pending", False) is True
 
 
 async def _reap_dead_sessions(handover_store: Any = None) -> None:
@@ -548,19 +847,27 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
     whose daemon is dead is not a session — stop reporting it as one.
     """
     registry = get_session_registry()
-    for session_id in [sid for sid, s in registry.items() if not s.alive]:
+    dead_session_ids = []
+    for sid, session in registry.items():
+        if not await asyncio.to_thread(lambda: session.alive) and not _replacing_agent(session):
+            dead_session_ids.append(sid)
+    for session_id in dead_session_ids:
         session = registry.pop(session_id, None)
         if session is None:
             continue
         try:
             await session.shutdown()
             if handover_store is not None and session.webui_owned:
+                handover_store.archive_session(session_id)
                 handover_store.remove_session(session_id)
         except Exception as e:
             logger.warning("reaping dead session %s: %s", session_id, e)
 
 
-async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any]:
+async def _network_snapshot(
+    registry: Dict[str, EngineSession],
+    sessions: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """Every network this computer is on, asked of the agents running here.
 
     Folders can be on different networks, so every live agent on this computer
@@ -577,7 +884,7 @@ async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any
     answer means no network to show: no remote rows.
     """
     fallback = socket.gethostname().split(".")[0]
-    here = os.path.realpath(os.getcwd())
+    here = await asyncio.to_thread(lambda: os.path.realpath(os.getcwd()))
     skip = {
         key
         for session in registry.values()
@@ -590,7 +897,7 @@ async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any
     }
     answers: List[Dict[str, Any]] = []
     try:
-        async with aclosing(network_daemons(skip)) as found:
+        async with aclosing(network_daemons(skip, sessions=sessions)) as found:
             async for row, status in found:
                 # Named for people (relay_commands.network_label: "home-net  via
                 # kollabor.ai"); the memberships on disk know it as "home-net".
@@ -809,7 +1116,7 @@ def _network_view(live: Dict[str, Any], now: Optional[float] = None) -> Dict[str
     try:
         if stored != cache:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(stored))
+            write_text_atomic(path, json.dumps(stored))
     except OSError as exc:
         logger.debug("Could not save the network roster: %s", exc)
 
@@ -875,7 +1182,18 @@ def _offline_agents(
         # A persona of any roster keeps its name, picture and color offline.
         known = persona_in(name, here)
         look = {key: known[key] for key in ("display_name", "avatar", "color", "caste") if known.get(key)}
-        rows.append({"identity": name, "workspace": here, "last_ran": last_ran, **look})
+        conversation_id = (
+            _handover_store.last_conversation(name, here)
+            if _handover_store is not None
+            else ""
+        )
+        rows.append({
+            "identity": name,
+            "workspace": here,
+            "last_ran": last_ran,
+            **({"conversation_id": conversation_id} if conversation_id else {}),
+            **look,
+        })
     return rows
 
 
@@ -888,13 +1206,18 @@ async def list_sessions():
     """
     await _reap_dead_sessions(_handover_store)
     registry = get_session_registry()
-    found = HubBridge().discover_sessions(use_cache=False)
+    found = await asyncio.to_thread(HubBridge().discover_sessions, use_cache=False)
     # A terminal can switch conversations (/new, /resume): keep the name current.
     names = {row.get("session_id"): row.get("name") for row in found}
     for session in registry.values():
+        refresh_workspace = getattr(session, "_schedule_remote_workspace_refresh", None)
+        if callable(refresh_workspace):
+            refresh_workspace()
         if getattr(session, "external", False) and names.get(session.session_id):
             session.display_name = names[session.session_id]
-    sessions = [s.to_dict() for s in registry.values()]
+    sessions = await asyncio.gather(
+        *(asyncio.to_thread(session.to_dict) for session in registry.values())
+    )
     local_ids = {str(item.get("session_id")) for item in sessions}
     local_pids = {item.get("daemon_pid") for item in sessions} - {0, None}
     pool = get_daemon_pool()
@@ -907,21 +1230,30 @@ async def list_sessions():
     ]
     rows = sessions + discovered
     hidden_agents.stamp_instances(rows, found)
-    order_state = sidebar_order.read_order_state()
+    plugin_pids = await asyncio.to_thread(
+        plugin_names_by_pid, Path.home() / ".kollab"
+    )
+    for row in rows:
+        if row.get("daemon_pid") in plugin_pids:
+            row["plugin"] = plugin_pids[row["daemon_pid"]]
+    order_state = await asyncio.to_thread(sidebar_order.read_order_state)
+    live_network = await _network_snapshot(registry, sessions=found)
     network = merge_view_and_memberships(
-        _network_view(await _network_snapshot(registry))
+        await asyncio.to_thread(_network_view, live_network)
     )
     return {
         "sessions": rows,
         "discovered": discovered,
         "active_count": len(sessions) + len(discovered),
-        "offline": _offline_agents(found, registry),
+        "offline": await asyncio.to_thread(_offline_agents, found, registry),
         # The rows the user hid, for every client of this engine (hidden_agents.py).
         "hidden": hidden_agents.visible({row["instance"] for row in rows}),
         "order": order_state.order,
         "order_revision": order_state.revision,
         "order_warning": order_state.warning,
-        "network": _mark_local_network_agents(network, registry, pool),
+        "network": await asyncio.to_thread(
+            _mark_local_network_agents, network, registry, pool
+        ),
     }
 
 
@@ -931,7 +1263,7 @@ async def get_session(session_id: str):
     registry = get_session_registry()
     session = registry.get(session_id)
     if session:
-        return session.to_dict()
+        return await asyncio.to_thread(session.to_dict)
     raise HTTPException(status_code=404, detail="Session not found")
 
 
@@ -981,6 +1313,144 @@ async def get_session_state(session_id: str):
     }
 
 
+@router.get("/{session_id}/context")
+async def get_session_context(session_id: str):
+    """Return context usage and compaction status for one live session."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not await asyncio.to_thread(lambda: session.alive):
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+
+    profile = getattr(session, "profile", None)
+    if getattr(profile, "provider", "") == "acp":
+        usage = getattr(session, "acp_usage", {}) or {}
+        used = usage.get("used")
+        window = usage.get("size")
+        available = used is not None and window is not None
+        return {
+            "used": used,
+            "window": window,
+            "hard_cap": None,
+            "threshold": None,
+            "threshold_source": None,
+            "enabled": None,
+            "estimated": False,
+            "status": "available" if available else "unavailable",
+            "source": "acp",
+        }
+
+    try:
+        state = getattr(session, "state", None) or getattr(
+            getattr(session, "daemon", None), "state", None
+        )
+        snapshot = await state.get_context_compaction_snapshot()
+        to_dict = getattr(snapshot, "to_dict", None)
+        if callable(to_dict):
+            snapshot = to_dict()
+        if not isinstance(snapshot, dict):
+            raise TypeError("context snapshot must be an object")
+    except Exception as exc:
+        logger.warning("Session %s context snapshot failed: %s", session_id, exc)
+        raise HTTPException(
+            status_code=502, detail="Context status unavailable"
+        ) from exc
+
+    return {
+        "used": snapshot.get("current_prompt_tokens"),
+        "window": snapshot.get("model_context_window_tokens"),
+        "hard_cap": snapshot.get("hard_cap_tokens"),
+        "threshold": snapshot.get("automatic_compaction_threshold_tokens"),
+        "threshold_source": snapshot.get("threshold_source"),
+        "enabled": (
+            snapshot.get("automatic_compaction_enabled")
+            if snapshot.get("available", True)
+            else None
+        ),
+        "estimated": snapshot.get("current_prompt_tokens_estimated"),
+        "status": (
+            snapshot.get("compaction_status")
+            if snapshot.get("available", True)
+            else "unavailable"
+        ),
+        "source": "daemon",
+    }
+
+
+@router.put("/{session_id}/context/threshold")
+async def set_session_context_threshold(session_id: str, body: Dict[str, Any]):
+    """Set a live session or active-loadout context compaction threshold."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not await asyncio.to_thread(lambda: session.alive):
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+    if getattr(getattr(session, "profile", None), "provider", "") == "acp":
+        raise HTTPException(status_code=409, detail="ACP sessions manage compaction themselves")
+
+    tokens = body.get("tokens")
+    scope = body.get("scope")
+    if scope not in {"session", "loadout"}:
+        raise HTTPException(status_code=400, detail="scope must be session or loadout")
+    if tokens is not None and (isinstance(tokens, bool) or not isinstance(tokens, int)):
+        raise HTTPException(status_code=400, detail="tokens must be an integer or null")
+
+    state = getattr(session, "state", None) or getattr(
+        getattr(session, "daemon", None), "state", None
+    )
+    try:
+        current = await state.get_context_compaction_snapshot()
+        to_dict = getattr(current, "to_dict", None)
+        if callable(to_dict):
+            current = to_dict()
+        if not isinstance(current, dict) or not current.get("available", True):
+            raise HTTPException(status_code=409, detail="Context status unavailable")
+        window = current.get("model_context_window_tokens")
+        if not isinstance(window, int) or window <= 0:
+            raise HTTPException(status_code=409, detail="Context window is unknown")
+        if current.get("automatic_compaction_enabled") is False:
+            raise HTTPException(status_code=409, detail="Automatic compaction is disabled")
+        hard_limit = current.get("hard_cap_tokens")
+        if not isinstance(hard_limit, int) or hard_limit <= 0:
+            hard_limit = min(window, 272_000)
+        floor = min(40_000, hard_limit)
+        if tokens is not None and not floor <= tokens <= hard_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"tokens must be between {floor} and {hard_limit}",
+            )
+        await state.set_context_threshold(tokens, scope)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Session %s threshold update failed: %s", session_id, exc)
+        raise HTTPException(status_code=502, detail="Context threshold update failed") from exc
+    return await get_session_context(session_id)
+
+
+@router.post("/{session_id}/compact")
+async def compact_session(session_id: str):
+    """Run Compact Now through the session's daemon."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not await asyncio.to_thread(lambda: session.alive):
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+    try:
+        state = getattr(session, "state", None) or getattr(
+            getattr(session, "daemon", None), "state", None
+        )
+        result = await state.compact_command("now")
+    except Exception as exc:
+        logger.warning("Session %s Compact Now failed: %s", session_id, exc)
+        raise HTTPException(status_code=502, detail="Compact Now failed") from exc
+    return {"result": result}
+
+
 @router.get("/{session_id}/goal")
 async def get_session_goal(session_id: str):
     """Return the daemon's persisted goal binding for its current conversation."""
@@ -1018,6 +1488,40 @@ def _live_model(snapshot: Any, fallback: Optional[str] = None) -> Optional[str]:
     if getattr(snapshot, "provider", "") == "acp":
         return model
     return model or fallback
+
+
+def _default_job_loadout(pm: Any) -> Any:
+    """The Default job's Profile record, or None when unset or unresolvable."""
+    try:
+        from kollabor_ai.jobs import resolve
+
+        from .loadouts import _get_config
+
+        return resolve(_get_config(), pm, "default")
+    except Exception as exc:
+        logger.warning("Could not read the Default job Profile: %s", exc)
+        return None
+
+
+async def apply_profile_loadout(session: Any, loadout: Any) -> None:
+    """Apply a named Profile's model and effort to a started session.
+
+    The session starts on the loadout's provider connection. This second step
+    sets the model and effort once the daemon is available, then mirrors the
+    daemon's resulting active Profile in the engine session list.
+    """
+    snapshot = await session.state.set_active_profile(
+        loadout.provider_profile,
+        model=loadout.model,
+        effort=loadout.effort or None,
+    )
+    apply_profile_mirror(
+        session,
+        loadout.provider_profile,
+        _live_model(snapshot, loadout.model),
+        getattr(snapshot, "effort", None) or loadout.effort or None,
+        snapshot=snapshot,
+    )
 
 
 def apply_profile_mirror(
@@ -1071,15 +1575,25 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     try:
-        snapshot = await session.state.set_active_profile(
-            body.name,
-            model=body.model,
-            effort=body.effort,
-        )
+        if getattr(session, "device", ""):
+            from kollabor.state.snapshots import ProfileSnapshot
+
+            from .device_settings import request_device_settings
+
+            remote = await request_device_settings(session, "session_profile", body.model_dump())
+            snapshot = ProfileSnapshot.from_dict(remote)
+        else:
+            snapshot = await session.state.set_active_profile(
+                body.name,
+                model=body.model,
+                effort=body.effort,
+            )
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
@@ -1099,12 +1613,16 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
         snapshot=snapshot,
     )
 
+    save_warning = None
+    if body.remember:
+        save_warning = _remember_snapshot(session, snapshot, body.name)
     result = getattr(snapshot, "to_dict", None)
     return {
+        **({"pick_save_warning": save_warning} if save_warning else {}),
         "ok": True,
         "session_id": session_id,
         "profile": result() if callable(result) else snapshot,
-        **session.to_dict(),
+        **(await asyncio.to_thread(session.to_dict)),
     }
 
 
@@ -1131,7 +1649,7 @@ async def patch_session(session_id: str, request: Request):
         enabled = body["hub"]
         if not isinstance(enabled, bool):
             raise HTTPException(status_code=400, detail="hub must be true or false")
-        if not session.alive:
+        if not await asyncio.to_thread(lambda: session.alive):
             raise HTTPException(status_code=409, detail="Session daemon is not running")
         try:
             await session.state.set_hub_participation(enabled)
@@ -1249,11 +1767,15 @@ async def get_session_token(session_id: str, request: Request):
 
 
 @router.delete("/{session_id}")
-async def delete_session(session_id: str):
+async def delete_session(session_id: str, request: Request):
     registry = get_session_registry()
-    session = registry.pop(session_id, None)
+    session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    from .code import close_terminal_links_for_session
+
+    await close_terminal_links_for_session(request, session_id)
+    registry.pop(session_id, None)
     # A Delete whose owner-record removal failed already stopped the daemon:
     # retry only the durable part, never stop a stopped agent again.
     if not getattr(session, "deletion_pending", False):
@@ -1448,9 +1970,24 @@ async def restart_agent(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     try:
-        outcome = await session.state.restart_agent()
+        pending_replacement = getattr(session, "_outdated_restart_pending", False)
+        if pending_replacement:
+            outcome = await session.restart_outdated_agent()
+        else:
+            outcome = await session.state.restart_agent()
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if pending_replacement or str(exc) != "this agent is too old to restart itself: quit it and start it again":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            outcome = await session.restart_outdated_agent()
+        except ValueError as restart_error:
+            raise HTTPException(status_code=409, detail=str(restart_error)) from restart_error
+        except Exception as restart_error:
+            logger.exception("session %s could not restart its older agent", session_id)
+            raise HTTPException(
+                status_code=503,
+                detail="The agent could not be restarted by this engine.",
+            ) from restart_error
     return {"ok": True, "session_id": session_id, **outcome}
 
 
@@ -1477,6 +2014,11 @@ async def get_system_prompt(session_id: str):
 async def rebuild_system_prompt(session_id: str):
     """Rebuild system prompt by rendering <trender> tags.
 
+    A session started for an agent is composed again from the agent's current
+    files, as create_session built it: the role prompt rendered, an agent
+    type's current sections inserted raw (#2050). Other sessions re-render the
+    prompt they were created with.
+
     Security note: Only renders prompts that were set at session creation time
     (which have already been sanitized). User-provided trender tags are blocked.
     """
@@ -1484,6 +2026,10 @@ async def rebuild_system_prompt(session_id: str):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    rebuilt = await _rebuild_agent_session_prompt(session, session_id)
+    if rebuilt is not None:
+        return rebuilt
 
     # Get raw prompt - what the session was created with, falling back to
     # whatever the daemon currently has installed.
@@ -1531,6 +2077,30 @@ async def rebuild_system_prompt(session_id: str):
             "warning": f"Rendering failed: {type(e).__name__}",
         }
 
+    return await _install_rebuilt_prompt(session, session_id, rendered)
+
+
+async def _rebuild_agent_session_prompt(session, session_id: str) -> Optional[dict]:
+    """Resolve and install an agent prompt through the engine's composition path."""
+    if not getattr(session, "agent", None):
+        return None
+
+    from kollabor_ai.prompt_renderer import canonical_provider_id
+
+    agent_data = await asyncio.to_thread(
+        _resolve_agent,
+        session.agent,
+        session.workspace,
+        provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
+    )
+    if agent_data and agent_data.get("system_prompt"):
+        return await _install_rebuilt_prompt(
+            session, session_id, agent_data["system_prompt"]
+        )
+    return None
+
+
+async def _install_rebuilt_prompt(session, session_id: str, rendered: str) -> dict:
     # Install the rendered prompt on the daemon, which owns the conversation
     session.system_prompt = rendered
     try:
@@ -1661,7 +2231,7 @@ async def disconnect_server(session_id: str, server_name: str):
             )
 
         tools_removed = server.tool_count
-        await session.state.disable_mcp_server(server_name)
+        await session.state.disconnect_mcp_server(server_name)
         session.mcp_server_names = [
             name for name in session.mcp_server_names or [] if name != server_name
         ]

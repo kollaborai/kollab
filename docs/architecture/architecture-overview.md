@@ -52,6 +52,11 @@ kollab/
 | kollabor-rpc | Daemon/attach transport and RPC helpers | RpcServer, RpcClient |
 | kollabor-webui | Browser client for engine sessions, tools, permissions, MCP, and hub | `kollabor-webui` |
 
+The engine keeps hub presence scans, Git root resolution, local IPC status
+queries, and process metadata checks off its event loop. Daemon startup reserves
+an identity only while updating pool state; waiting for a process or socket does
+not block lifecycle operations for other sessions.
+
 ## Data Flow
 
 ```

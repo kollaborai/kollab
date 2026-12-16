@@ -25,7 +25,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from check_desktop_package import SmokeUI, wait_log
+from check_desktop_package import SmokeUI, package_channel, smoke_port, wait_log
 
 # Command lines of the runtime the app starts: the CLI, its engine and its UI server.
 RUNTIME = ("--web-ui", "kollabor_engine", "kollabor_webui")
@@ -206,6 +206,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("installer", type=Path)
     installer = parser.parse_args().installer.resolve()
+    channel = package_channel(installer)
     # The logs this prints can hold text the runner's cp1252 console cannot encode, as kollabor/cli.py knows.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     # This folder is the app's home. Under RUNNER_TEMP (D:\a\_temp) it is as deep as C:\Users\<20-letter name>:
@@ -224,7 +225,8 @@ def main() -> None:
         shown = subprocess.run([str(runtime), "--version"], capture_output=True, text=True, timeout=600)
         assert shown.returncode == 0, f"installed runtime --version failed:\n{shown.stdout}{shown.stderr}"
         env = {**os.environ, "KOLLAB_DESKTOP_SELFTEST_CLOSE": "1", "USERPROFILE": str(root), "HOME": str(root)}
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), SmokeUI) as server:
+        SmokeUI.channel = channel
+        with http.server.ThreadingHTTPServer(("127.0.0.1", smoke_port(channel)), SmokeUI) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             env["KOLLAB_WEBUI_PORT"] = str(server.server_address[1])
             log = root / "desktop.log"

@@ -78,14 +78,15 @@ describe("SessionPanel with plugins", () => {
   it("with no plugins it shows only kollab's own views and rows", () => {
     const shown = text(panel());
     expect(shown).toContain("Chat Trajectory Code Editor Git Terminal Gallery");
-    expect(shown).toMatch(/MCP Servers .*Who Is Online .*Settings Clear History/);
+    expect(shown).toMatch(/MCP Servers .*Settings New Chat/);
+    expect(shown).not.toContain("Who Is Online");
     expect(panel()).not.toContain("data-plugin");
   });
 
-  it("puts plugin rows after Who Is Online and before Settings", () => {
+  it("puts plugin rows after MCP Servers and before Settings", () => {
     putHello();
     const shown = text(panel());
-    expect(shown).toMatch(/Who Is Online [^A-Z]*Hello Row Settings/);
+    expect(shown).toMatch(/MCP Servers [^A-Z]*Hello Row Settings/);
   });
 
   it("lists plugin views after Gallery, and hides one that needs a folder in a chat with none", () => {

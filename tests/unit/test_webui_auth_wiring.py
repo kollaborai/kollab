@@ -42,12 +42,12 @@ class TestWebUiConfigShipsToken:
             "kollabor_engine.auth.read_token_from_disk", lambda: "test-token-123"
         )
 
-        client = TestClient(
+        with TestClient(
             create_app("http://127.0.0.1:9999"),
             base_url="http://127.0.0.1",
             client=("127.0.0.1", 12345),
-        )
-        body = client.get("/api/config").json()
+        ) as client:
+            body = client.get("/api/config").json()
 
         assert body["engine_url"] == "http://127.0.0.1:9999"
         assert body["token"] == "test-token-123"

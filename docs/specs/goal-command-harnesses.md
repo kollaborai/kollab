@@ -7,10 +7,181 @@ date: 2026-09-20
 
 # Provider-neutral `/goal` command and continuation contract
 
+## Current contract amendment: issue #2234
+
+Issue: #2234
+Status: Implemented in PR #2249
+Owner: Kollab
+Priority score: N/A: this amendment records the accepted scope of issue #2234. Blocks go-live: no
+
+This amendment is authoritative for goal limits, completion review, settings,
+creation flags, and their acceptance criteria. The design and review record
+below dates from 2026-09-20 and remains historical wherever it differs from
+this contract.
+
+### Problem
+
+The original goal contract imposed default turn and active-time limits and let
+the working agent complete a goal after deterministic evidence checks alone.
+People need goals to continue without a default cap, optional per-goal and
+configured limits, and a separate review of completion reports.
+
+### Goal and non-goals
+
+New goals have no turn, active-time, or token limit by default. When the agent
+reports completion, a tool-free reviewer checks the objective, cited evidence,
+and recent transcript. This reviewer runs only for a completion report; it is
+not a second evaluation after every turn. Existing goals retain their stored
+limits. The rest of the goal ownership, persistence, and continuation contract
+in this document remains in force.
+
+### Value and priority
+
+N/A: issue #2234 is an accepted change to the existing goal contract; this
+amendment does not reprioritize it.
+
+### User experience
+
+Use `/goal --turns N --time N --budget N <objective>` to set limits for a new
+goal. Time accepts seconds or durations such as `90m` and `4h`; zero means no
+limit. Without flags, the goal has no turn or active-time limit. `/goal show`
+continues to report configured limits and progress.
+
+Change settings in TUI `/config` > Goals or web Settings > Goals. Custom reviewer
+instructions and a reviewer profile can be saved there. The user can disable
+the reviewer.
+
+### Surfaces
+
+- TUI `/config` and web Settings > Goals expose the goal settings.
+- `/goal` accepts the per-goal `--turns`, `--time`, and `--budget` flags.
+- The reviewer uses the configured provider profile and has no tools.
+- Other surfaces in the original goal contract are unchanged by this amendment.
+
+### What people see
+
+The Goals settings are `goals.auto_turn_limit`, `goals.auto_time_limit_s`,
+`goals.token_budget`, `goals.reviewer_enabled`, `goals.reviewer_prompt`, and
+`goals.reviewer_profile`. The first three default to `0` (unlimited or no
+budget); reviewer enablement defaults to `true`. Empty reviewer prompt uses the
+bundled prompt, and an empty reviewer profile uses the goal's profile.
+
+On a `complete` report, `MET` completes the goal, `NOT MET` keeps it active and
+puts the missing items in the next turn's prompt, and `IMPOSSIBLE` blocks it.
+Provider errors are retried twice. If review still fails, completion is
+accepted and a `review_skipped` event is recorded. The required verdict-format
+line follows the editable prompt so the response remains parseable.
+
+### Contract
+
+- New goals default to no turn, active-time, or token limit. A stored limit of
+  zero means none; existing goals keep their stored limits.
+- Positive configured limits apply to new goals. Per-goal flags set limits for
+  that goal, with zero meaning none.
+- The reviewer runs only after a completion report, reads the objective, cited
+  evidence, and recent transcript, and cannot use tools. It uses
+  `goals.reviewer_profile` when set and otherwise the goal's profile.
+- Reviewer verdicts map to goal state as described above. A disabled reviewer
+  skips review. Repeated review errors accept the original completion and
+  record `review_skipped`.
+
+### Configuration
+
+| Key | Default | Meaning |
+|---|---|---|
+| `goals.auto_turn_limit` | `0` | No turn limit; positive values limit turns. |
+| `goals.auto_time_limit_s` | `0` | No active-time limit; positive values limit active seconds. |
+| `goals.token_budget` | `0` | No token budget; positive values set a budget. |
+| `goals.reviewer_enabled` | `true` | Review completion reports when enabled. |
+| `goals.reviewer_prompt` | empty | Use the bundled reviewer prompt when empty. |
+| `goals.reviewer_profile` | empty | Use the goal's profile when empty. |
+
+Settings use the existing configuration flow and are available in both the TUI
+and web UI. The bundled reviewer prompt is included in the wheel.
+
+### Packaging
+
+Goal review and settings are part of Kollab core. The default reviewer prompt is
+bundled with the application; this feature does not require a hosted control
+plane or a new package.
+
+### Security and privacy
+
+The reviewer receives the goal objective, cited evidence, and recent transcript
+through the selected provider profile. It has no tools. Existing provider
+permissions and goal evidence provenance rules continue to apply.
+
+### Scenarios
+
+- If a goal is created without limit flags and no limit settings are configured,
+  it has no turn or active-time ceiling.
+- If an existing goal has stored limits, changing defaults does not change those
+  limits.
+- If the reviewer returns `NOT MET`, the goal stays active and the next turn is
+  told what is missing.
+- If the reviewer returns `IMPOSSIBLE`, the goal becomes blocked.
+- If the reviewer fails after two retries, the completion is accepted and the
+  review skip is recorded.
+
+### Failure modes
+
+- A configured turn or active-time limit is reached: stop under the existing
+  goal limit handling.
+- A configured token budget is reached: stop under the existing budget handling.
+- A reviewer returns an unrecognized or malformed verdict: retry as a provider
+  review error; after two retries accept completion and record `review_skipped`.
+- The selected reviewer profile is unavailable: apply the same bounded retry
+  and review-skip behavior.
+- The reviewer is disabled: accept completion without a review call.
+
+### Decisions
+
+- Default goal limits are unset (`0`), while stored limits remain unchanged.
+- Completion review is configurable and runs only after a completion report.
+- The goal's own profile is the default reviewer profile; the bundled prompt is
+  the default reviewer prompt.
+- If review cannot finish after two retries, accept completion and record the
+  skipped review rather than leaving the goal stuck.
+
+### Build plan
+
+Implemented in the goal service, goal command, configuration widgets and loader,
+web settings panel, and bundled prompt. This PR's issue-named tests cover the
+settings, limits, reviewer, web panel, and TUI settings section.
+
+### Test plan
+
+- `tests/unit/test_issue_2234_goal_limits.py`: default and configured limits,
+  goal flags, resume behavior, and stored limits.
+- `tests/unit/test_issue_2234_goal_reviewer.py` and
+  `tests/unit/test_issue_2234_goal_reviewer_robust.py`: prompt/profile routing,
+  verdicts, retry behavior, and completion outcomes.
+- `tests/unit/test_issue_2234_goal_config_section.py`:
+  TUI configuration and saving.
+- `packages/kollabor-webui/frontend/tests/goals-settings-2234.test.tsx` and
+  `tests/tmux/specs/goal-settings-2234.json`: web and TUI settings surfaces.
+
+### Measuring success
+
+The acceptance tests prove that new goals have no default turn or time cap,
+reviewer verdicts control completion as specified, prompt and profile settings
+reach the reviewer request, and existing stored limits remain effective.
+
+### Docs, site and changelog
+
+The current user-facing goal documentation is
+`docs/features/goal-command.md`. This spec amendment is the contract for issue
+#2234. The PR's changelog entry remains in `changes/2234.added.md`; no site
+change is part of this issue.
+
+### Open questions
+
+None.
+
 status: revised for phase-0 implementation; three adversarial review rounds are
 included below. Round 3's P0/P1 gates are acceptance criteria.
 
-## decision summary
+## Original decision summary (historical)
 
 Kollab should add a durable, provider-neutral goal layer with these boundaries:
 

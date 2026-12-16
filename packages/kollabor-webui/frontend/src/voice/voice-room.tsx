@@ -1,4 +1,4 @@
-import { Download, SquareIcon } from "lucide-react";
+import { ImportFilled, Microphone2Filled, MicrophoneSlashFilled, StopCircleFilled } from "@aliimam/icons";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { EngineApi } from "../api";
@@ -98,7 +98,7 @@ function InstallSpeechModelButton({ ctx }: { ctx: Ctx }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Button type="button" size="sm" disabled={busy} title="Parakeet v3" onClick={() => void install()}>
-        <Download aria-hidden="true" />
+        <ImportFilled aria-hidden="true" />
         {busy ? "Installing…" : "Install speech model (2.5 GB, one time)"}
       </Button>
       {failed ? <span className="text-destructive">{failed}</span> : null}
@@ -109,6 +109,37 @@ function InstallSpeechModelButton({ ctx }: { ctx: Ctx }) {
 const seconds = (ms: number | null) => (ms == null ? null : `${(ms / 1000).toFixed(1)}s`);
 
 export const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(0)} MB`;
+
+/** A visible and keyboard accessible local microphone control. */
+export function VoiceMicrophoneControl({
+  muted,
+  pending = false,
+  onToggle,
+}: {
+  muted: boolean;
+  pending?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-1">
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        aria-label="Microphone"
+        aria-pressed={muted}
+        disabled={pending}
+        onClick={onToggle}
+      >
+        {muted ? <MicrophoneSlashFilled aria-hidden="true" /> : <Microphone2Filled aria-hidden="true" />}
+        {muted ? "Unmute microphone" : "Mute microphone"}
+      </Button>
+      <span role="status" aria-live="polite" className="text-foreground">
+        {muted ? "Microphone muted" : "Microphone on"}
+      </span>
+    </div>
+  );
+}
 
 /** Latency readout: only the stages the engine measured. */
 export function latencyText(room: VoiceRoomState): string {
@@ -168,17 +199,24 @@ export function VoiceRoomBar() {
     <div data-slot="aui_voice-room" className="flex min-w-0 flex-col gap-1 px-1 text-xs text-muted-foreground">
       <div className="flex min-w-0 items-center gap-2">
         {active ? (
-          <button
-            type="button"
-            // Enabled while starting: a first start installs voice for minutes.
-            disabled={room.state === "stopping"}
-            aria-label="Stop voice room"
-            title="Stop Voice"
-            onClick={() => void ctx.controller.stop()}
-            className="flex size-7 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-muted disabled:opacity-50"
-          >
-            <SquareIcon className="size-3.5 fill-current" />
-          </button>
+          <>
+            <VoiceMicrophoneControl
+              muted={room.micMuted}
+              pending={!room.micAvailable || room.micPending || room.state === "stopping"}
+              onToggle={() => void ctx.controller.toggleMicrophone()}
+            />
+            <button
+              type="button"
+              // Enabled while starting: a first start installs voice for minutes.
+              disabled={room.state === "stopping"}
+              aria-label="Stop voice room"
+              title="Stop Voice"
+              onClick={() => void ctx.controller.stop()}
+              className="flex size-7 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-muted disabled:opacity-50"
+            >
+              <StopCircleFilled className="size-3.5 fill-current" />
+            </button>
+          </>
         ) : null}
         {active || (room.error && !setupStep) ? (
           <>
@@ -222,6 +260,7 @@ export function VoiceRoomBar() {
           </div>
         )
       ) : null}
+      {room.micError ? <div role="alert" className="text-destructive">{room.micError}</div> : null}
       {setupStep ? (
         inPhoneApp(window.location.pathname)
           ? <div role="note">Install the speech model in Voice settings on your computer, then try again.</div>

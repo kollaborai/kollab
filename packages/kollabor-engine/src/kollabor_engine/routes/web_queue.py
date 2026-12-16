@@ -23,6 +23,7 @@ from kollabor_rpc import (
 
 from .. import media_store
 from ..server import get_session_registry
+from .media import session_scopes
 
 router = APIRouter(prefix="/sessions", tags=["web-message-queue"])
 
@@ -268,16 +269,16 @@ async def get_queue_attachment(
     except HTTPException as exc:
         if exc.status_code != 409:
             raise
-        from kollabor_config.config_utils import get_project_data_dir
-
-        try:
-            data, mime = media_store.open_queue_handoff_media(
-                get_project_data_dir() / "conversations",
-                session_id,
-                request_id=request_id,
-                source_ref=ref,
-            )
-        except FileNotFoundError:
+        # The durable copy is in the daemon's workspace folder under its conversation id (#1919).
+        for directory, key in session_scopes(session_id, get_session_registry().get(session_id)):
+            try:
+                data, mime = media_store.open_queue_handoff_media(
+                    directory, key, request_id=request_id, source_ref=ref
+                )
+                break
+            except FileNotFoundError:
+                continue
+        else:
             raise exc
         return Response(
             content=data,

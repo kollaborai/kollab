@@ -8,6 +8,32 @@ status: active
 
 Kollab supports multiple LLM providers through a unified interface. Each provider has native or OpenAI-compatible implementations.
 
+## Credentials for development runtimes
+
+Source checkouts and nightly `.dev` binaries use a separate development
+namespace. Ordinary shell credentials such as `OPENAI_API_KEY` are ignored by
+dev provider resolution. Prefix a provider credential with `KOLLAB_DEV_` to
+make it available only to that development launch, for example:
+
+```bash
+KOLLAB_DEV_OPENAI_API_KEY="<your-dev-api-key>" python main.py
+```
+
+The launcher removes inherited provider credential variables before loading
+the app, then exposes only explicitly prefixed dev credentials to the app and
+its child processes. Persistent provider profiles and OAuth sessions belong to
+the dev config under `~/.kollab-dev/.kollab/`. Stable installs continue to use
+the existing provider setup described below.
+
+Provider command line tools that honor `HOME` get separate sessions under
+`~/.kollab-dev/`. Some tools use OS account-level authentication or ignore
+`HOME`; those credentials are outside Kollab's isolation boundary and must be
+configured separately.
+
+For adding provider connections and choosing model Profiles for app jobs, see
+[Providers and Profiles](features/providers.md). This page describes the
+provider-specific endpoints and configuration fields.
+
 ## Anthropic (Claude)
 
 Native support for all Claude models.
@@ -297,6 +323,10 @@ KOLLAB_OLLAMA_MODEL=llama3.3
 - OpenAI-compatible request/response format
 - Tool calling support (if endpoint supports it)
 - API key optional for local endpoints
+
+If an Ollama endpoint returns an empty stream, Kollab reports the issue and
+suggests increasing `OLLAMA_CONTEXT_LENGTH` or the model's `num_ctx` setting so
+the prompt fits the configured context.
 
 ## Provider Comparison
 

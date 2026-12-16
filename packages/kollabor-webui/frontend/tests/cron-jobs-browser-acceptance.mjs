@@ -244,8 +244,7 @@ async function openCronTab(page, pageErrors = []) {
     await settingsBtn.waitFor({ state: "visible", timeout: 5000 });
   }
   await settingsBtn.click();
-  await page.getByRole("tabpanel", { name: "Session" }).waitFor({ state: "visible" });
-  await page.getByRole("tab", { name: "Schedules" }).click();
+  await page.getByRole("button", { name: "Schedules" }).click();
   await page.getByRole("tabpanel", { name: "Schedules" }).waitFor({ state: "visible" });
 }
 

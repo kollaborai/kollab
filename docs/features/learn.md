@@ -182,6 +182,12 @@ supported `<trender>` include. Skills are separate and use their own `SKILL.md`
 directory contract. Reload the agent after changing its startup prompt and verify
 the rendered result.
 
+On a desktop, drag the dividers to adjust the role and section columns; use the
+arrow keys for precise changes, or double-click a divider to restore its default
+width. The widths are remembered in that browser. Choose **Expand** to give the
+editor the page width, then choose **Restore columns** or press Escape to return
+to the column layout. Narrow screens keep the stacked layout.
+
 Example: add a short “verify before reporting” section and include it with
 `<trender type="include" path="sections/verify.md" />`.
 
@@ -198,6 +204,13 @@ tools still run on the computer. The phone is a trusted app controller, with no
 credential setup or agent-network enrollment. Removing the phone withdraws its app access.
 The connection service must support PhoneLink; the UI checks this before offering
 an invitation.
+
+If the installed phone app keeps reconnecting, first check that Kollab is running
+on the computer. To link again after removal, create a fresh invitation on the
+computer and use **Scan QR Code** in the phone app's reconnect message. Compare
+the pairing code and fingerprint before approving on the computer. The reconnect
+button is supplied by the installed phone app and is not available in an ordinary
+browser.
 
 ## Maintaining lessons and media
 
@@ -264,5 +277,7 @@ What's New is a separate `/whats-new` page, opened with the newspaper icon in th
 sidebar footer. It reads `kollabor/updates/CHANGELOG.md` from the canonical source
 when the Web UI bundle is built. It shows the full Unreleased notes and newest
 release section; it does not keep a separate copy of release notes.
+On a fresh browser, closing the welcome guide marks the bundled release as seen;
+What's New opens on a later load only after a newer release is available.
 If notes are empty or cannot load, the page offers the full changelog and a
 retry. Unknown topic IDs show a recovery link to the lesson list.

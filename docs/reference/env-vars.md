@@ -20,6 +20,20 @@ See also:
 
 Variables you might actually want to set.
 
+### KOLLAB_RUNTIME_CHANNEL
+
+Select the isolated `dev` runtime namespace for one launch. Source checkouts
+and nightly `.dev` binaries select it automatically. Stable runtimes default
+to their existing state paths.
+
+```bash
+KOLLAB_RUNTIME_CHANNEL=dev kollab
+```
+
+In a dev runtime, provider credentials must use the `KOLLAB_DEV_` prefix, such
+as `KOLLAB_DEV_OPENAI_API_KEY`. Ordinary provider key variables are discarded
+before the app and its child processes start.
+
 ### KOLLAB_COLOR_MODE
 
 Terminal color mode override. Auto-detected by default.
@@ -294,6 +308,9 @@ KOLLAB_ENGINE_BYPASS_AUTH=1   # never in production
 
 Set only in tests or trusted single-user dev loops. Never expose an
 auth-bypassed engine to a network interface.
+
+The engine rejects empty and non-ASCII bearer tokens. Generated engine tokens
+are written atomically with owner-only file permissions.
 
 
 ## Hub bridge (Telegram)

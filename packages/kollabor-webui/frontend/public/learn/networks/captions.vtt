@@ -1,13 +1,13 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:02.300
-Open Settings, then Network → Access.
+00:00:00.000 --> 00:00:02.500
+From Settings, select Network in the side menu, then choose Access.
 
-00:00:02.300 --> 00:00:07.300
-Create a private one-time join code.
+00:00:02.500 --> 00:00:05.750
+On the existing computer, create a private, one-time join code.
 
-00:00:07.300 --> 00:00:09.500
-Enter it on the other computer.
+00:00:05.750 --> 00:00:08.000
+Enter the code on the other computer to join the network.
 
-00:00:09.500 --> 00:00:12.958
-Knocks lets you review callers from another network.
+00:00:08.000 --> 00:00:12.958
+In Network → Knocks, review requests from outside your network.

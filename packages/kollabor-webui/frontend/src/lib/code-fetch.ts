@@ -1,4 +1,4 @@
-import { EngineApi } from "@/api";
+import { engineApi } from "@/api";
 
 /**
  * fetch() for the engine's /sessions/{id}/code/* routes (files, git, terminal), ported from mentiko's
@@ -13,10 +13,10 @@ import { EngineApi } from "@/api";
  * `{ success: false, error: { code, message } }`. Unlike fetch(), a non-2xx response does
  * NOT throw here: callers read `res.ok` and `unwrapCodeData(await res.json())` like mentiko.
  */
-const api = new EngineApi();
+const api = engineApi;
 
 /** Shown in place of the error when a session's daemon predates Code, Git and Terminal. No version or code in it. */
-export const OUTDATED_NOTICE = "This agent runs older code. Restart it to use Code, Git and Terminal.";
+export const OUTDATED_NOTICE = "This agent uses older code. Code, Git and Terminal are unavailable in this session.";
 export const DAEMON_OUTDATED_EVENT = "kollab:daemon-outdated";
 export const CODE_REQUEST_SUCCEEDED_EVENT = "kollab:code-request-succeeded";
 

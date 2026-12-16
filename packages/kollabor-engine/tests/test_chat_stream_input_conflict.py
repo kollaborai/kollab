@@ -19,7 +19,7 @@ class _Rpc:
 def test_input_route_returns_conflict_when_client_id_has_different_content(monkeypatch):
     session = SimpleNamespace(daemon=SimpleNamespace(rpc=_Rpc()))
     registry = {"s1": session}
-    monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(server, "_sessions", registry)
     monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
     monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
     client = TestClient(server.create_app())

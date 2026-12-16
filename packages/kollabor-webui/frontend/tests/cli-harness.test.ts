@@ -4,7 +4,7 @@ import { cliHarness } from "../src/utils/cli-harness.ts";
 
 test("native profiles never acquire a CLI badge from a vendor-like name", () => {
   assert.equal(cliHarness({ provider: "anthropic", profile: "claude-code" }), null);
-  assert.equal(cliHarness({ provider: "google", profile: "gemini-cli" }), null);
+  assert.equal(cliHarness({ provider: "google", profile: "antigravity" }), null);
   assert.equal(cliHarness({ profile: "anthropic" }), null);
 });
 

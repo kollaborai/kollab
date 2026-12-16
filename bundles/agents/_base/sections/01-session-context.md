@@ -24,7 +24,7 @@ if [ -f "docker-compose.yml" ] || [ -f "docker-compose.yaml" ]; then
   echo "  [ok] docker compose detected"
   echo "       compose file: $(ls docker-compose.y*ml 2>/dev/null | head -1)"
   echo "       services: $(grep -E '^\s+\w+:' docker-compose.y*ml 2>/dev/null | wc -l | tr -d ' ')"
-  if command -v docker &> /dev/null; then
+  if command -v docker > /dev/null 2>&1; then
     echo "       running: $(docker ps --format '{{.Names}}' 2>/dev/null | wc -l | tr -d ' ') containers"
     if [ $(docker ps -q 2>/dev/null | wc -l) -gt 0 ]; then
       echo "       active containers:"
@@ -33,7 +33,7 @@ if [ -f "docker-compose.yml" ] || [ -f "docker-compose.yaml" ]; then
   fi
 elif [ -f "Dockerfile" ]; then
   echo "  [ok] dockerfile detected"
-  if command -v docker &> /dev/null; then
+  if command -v docker > /dev/null 2>&1; then
     echo "       running: $(docker ps -q 2>/dev/null | wc -l | tr -d ' ') containers"
   fi
 else
@@ -71,7 +71,7 @@ if [ -f "package.json" ]; then
 
   if [ "$has_deps" -gt 0 ] || [ -d "node_modules" ] || [ "$has_source" -gt 0 ]; then
     echo "  [ok] node.js project detected"
-    if command -v node &> /dev/null; then
+    if command -v node > /dev/null 2>&1; then
       echo "       node: $(node --version 2>/dev/null)"
       echo "       npm: $(npm --version 2>/dev/null)"
     fi
@@ -105,7 +105,7 @@ rust environment:
 <trender>
 if [ -f "Cargo.toml" ]; then
   echo "  [ok] rust project detected"
-  if command -v rustc &> /dev/null; then
+  if command -v rustc > /dev/null 2>&1; then
     echo "       rustc: $(rustc --version 2>/dev/null | cut -d' ' -f2)"
     echo "       cargo: $(cargo --version 2>/dev/null | cut -d' ' -f2)"
   fi
@@ -119,7 +119,7 @@ go environment:
 <trender>
 if [ -f "go.mod" ]; then
   echo "  [ok] go project detected"
-  if command -v go &> /dev/null; then
+  if command -v go > /dev/null 2>&1; then
     echo "       version: $(go version 2>/dev/null | awk '{print $3}')"
   fi
   echo "       module: $(grep '^module' go.mod | awk '{print $2}')"
@@ -131,9 +131,9 @@ fi
 
 kubernetes/k8s:
 <trender>
-if [ -d "k8s" ] || [ -d "kubernetes" ] || ls *-deployment.yaml &>/dev/null 2>&1; then
+if [ -d "k8s" ] || [ -d "kubernetes" ] || ls *-deployment.yaml >/dev/null 2>&1; then
   echo "  [ok] kubernetes configs detected"
-  if command -v kubectl &> /dev/null; then
+  if command -v kubectl > /dev/null 2>&1; then
     echo "       context: $(kubectl config current-context 2>/dev/null || echo 'none')"
     echo "       namespaces: $(kubectl get namespaces --no-headers 2>/dev/null | wc -l | tr -d ' ')"
   fi

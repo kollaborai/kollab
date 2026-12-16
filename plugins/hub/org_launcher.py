@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Set, Tuple
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from kollabor_config.config_utils import get_config_directory, get_project_data_dir
 
@@ -88,6 +88,7 @@ class OrgLauncher:
         members: Optional[List[str]] = None,
         exclude: Optional[List[str]] = None,
         lead: Optional[str] = None,
+        member_profiles: Optional[Dict[str, str]] = None,
     ) -> Launch:
         """Launch the selected members that are not already online, lead first.
 
@@ -103,6 +104,7 @@ class OrgLauncher:
             members: Optional allowlist of persona names.
             exclude: Optional denylist of persona names.
             lead: Optional selected lead; required if the authored lead is omitted.
+            member_profiles: Optional Profile override for each persona name.
 
         Raises:
             ValueError: If the requested member selection or lead is invalid.
@@ -113,6 +115,11 @@ class OrgLauncher:
         team, excluded = effective_team(
             team, members=members, exclude=exclude, lead=lead
         )
+        member_profiles = member_profiles or {}
+        members_by_name = {member.persona.name: member for member in team.members}
+        unknown_members = [name for name in member_profiles if name not in members_by_name]
+        if unknown_members:
+            raise ValueError(f"unknown team member '{unknown_members[0]}'")
         launch = Launch([], [], excluded=tuple(excluded))
 
         for member in team_launch_order(team):
@@ -126,7 +133,7 @@ class OrgLauncher:
                 team_member_prompt(team, member),
                 mission if persona.name == team.lead else "",
                 member.agent,
-                member.profile,
+                member_profiles.get(persona.name) or member.profile,
             )
             if not self._wait_online(persona.name):
                 return launch._replace(failed=persona.name)

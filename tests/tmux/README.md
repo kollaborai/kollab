@@ -117,17 +117,36 @@ agents (paid model calls) and write conversation logs and vault entries there.
 
 - The app command and every `shell` step run with `HOME` set to a fresh
   throwaway directory, seeded as a configured machine (`application.setup_completed`
-  and the connect-guide marker). The runner prints it as `home:`.
-- The hub's unix sockets live in `/tmp/kollabor-hub/<project hash>/`, outside
-  `HOME`, so a spec without its own `HOME` also gets `KOLLAB_PROJECT_ROOT`
-  inside the throwaway `HOME` (its agents no longer share a socket directory
-  with the agents of this checkout).
+  and the connect-guide marker). The runner seeds both `HOME/.kollab` for
+  installed/stable commands and `HOME/.kollab-dev/.kollab` for source-mode
+  `python main.py`, which selects the dev runtime. Runtime override/prepared-state
+  variables from the caller's shell are dropped so they cannot redirect the app
+  to a developer-owned config directory. The runner prints the original temp
+  directory as `home:`.
+- The hub's unix sockets live outside `HOME`: stable uses
+  `/tmp/kollabor-hub/<project hash>/`, source/dev uses
+  `/tmp/kollabor-hub-dev/<project hash>/`. A spec without its own `HOME` also
+  gets `KOLLAB_PROJECT_ROOT` inside the throwaway `HOME` (its agents no longer
+  share a socket directory with the agents of this checkout).
 - A spec that sets `HOME` inside its own command (the usual throwaway-`HOME`
   idiom) keeps it, and keeps its own project folders.
 - When the spec ends the runner runs `--hub stop all`, then stops every
-  process whose environment carries that `HOME` (daemons outlive the tmux pane),
-  removes leftover socket files and the project's empty socket directory, and
-  deletes the directory.
+  process whose environment carries that `HOME` (daemons outlive the tmux pane).
+  Graceful shutdown handles its own sockets. The subsequent filesystem check
+  is read-only: it never deletes shared Hub sockets, presence records, or runtime
+  directories, even if a record claims its PID is absent. Presence records cannot
+  prove socket ownership. Presence of `HOME/.kollab/projects`,
+  `HOME/.kollab/hub`, `HOME/.kollab-dev/.kollab/projects`, or
+  `HOME/.kollab-dev/.kollab/hub`, or the project's hashed socket directory
+  (including an empty one) under either stable or dev socket root, preserves
+  `HOME` for diagnosis. Symlinks in any path component,
+  non-directory components, or unreadable paths also preserve `HOME`. Only a
+  HOME without project-scoped or global-mode Hub state and without its shared
+  runtime directory is automatically deleted.
+  The warning prints the retained HOME. After inspecting its evidence and
+  independently establishing that no process owns its runtime resources, remove
+  that run's leftover state manually; automatic shared-state pruning is outside
+  this cleanup's scope.
   `KOLLAB_TMUX_KEEP=1` keeps the tmux session and the `HOME`.
 - `KOLLAB_WEBUI_HOSTS` (the developer's VPN address) is dropped from the app
   command and every `shell` step, so a web UI a spec starts listens on
@@ -143,7 +162,8 @@ A script that starts kollab without the runner (`phase_4_5_smoke.sh`,
 `lib/isolated_home.sh` for the same rules: `isolated_home_setup` makes the
 seeded throwaway `HOME` and project root, `$ISOLATED_ENV` prefixes the app
 command, `isolated_run` runs any other command that reads kollab state, and the
-cleanup stops every process carrying that `HOME`. A new script that starts
+cleanup stops every process carrying that `HOME` and applies the same read-only
+Hub state check before discarding it. A new script that starts
 kollab uses it too, never a bare `python main.py`.
 
 ### Free Ports and Own Processes
@@ -247,11 +267,14 @@ This types `/mcp show` which filters the menu to show only matching subcommands,
 
 ## Parallel Safety
 
-Each test run uses dynamic socket and session names based on the process ID:
+Each test run uses a short tmux socket name containing the process ID and a
+12-hex SHA-256 prefix of the spec name; this keeps socket paths below macOS's
+AF_UNIX limit even under a long `TMUX_TMPDIR`. The runner still prints the
+readable spec name, and session names remain readable plus the process ID:
 
-```bash
-SOCKET_NAME="kollabor-$$"      # e.g., "kollabor-12345"
-SESSION_NAME="test-name-$$"    # e.g., "test-mcp-12345"
+```text
+SOCKET_NAME="k-12345-9f86d081884c"
+SESSION_NAME="test-mcp-12345"
 ```
 
 This allows multiple tests to run simultaneously without conflicts:

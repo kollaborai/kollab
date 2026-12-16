@@ -114,7 +114,7 @@ async def _watcher_loop() -> None:
         try:
             await asyncio.sleep(POLL_INTERVAL)
 
-            agents = _bridge.get_agents(use_cache=False)
+            agents = await asyncio.to_thread(_bridge.get_agents, use_cache=False)
             current = _snapshot_agents(agents)
 
             for event in _diff_snapshots(_last_snapshot, current, time.time()):
@@ -163,7 +163,7 @@ async def hub_feed_ws(ws: WebSocket) -> None:
     logger.info(f"WebSocket client connected (total: {len(_connections)})")
 
     try:
-        agents = _bridge.get_agents(use_cache=False)
+        agents = await asyncio.to_thread(_bridge.get_agents, use_cache=False)
 
         # Start watcher if not running. Its baseline is what this client is
         # about to be told; an empty or stale one would replay every live
@@ -194,7 +194,7 @@ async def hub_feed_ws(ws: WebSocket) -> None:
             cmd = msg.get("command", "")
 
             if cmd == "refresh":
-                agents = _bridge.get_agents(use_cache=False)
+                agents = await asyncio.to_thread(_bridge.get_agents, use_cache=False)
                 await ws.send_text(
                     json.dumps(
                         {

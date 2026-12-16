@@ -21,6 +21,10 @@ checks = [
 spec_or_fix_brief_mode = "warn"
 # Fail base_current when the PR merge-base is older than this threshold.
 base_max_age_hours = 48
+# Dependency-update bots open PRs without a separate tracking issue.
+linked_issue_exempt_authors = ["dependabot[bot]", "renovate[bot]"]
+# Non-fork merge-flow/ batch PRs opened by the merger account may land dependency-only PRs.
+linked_issue_exempt_batch_authors = ["kollaborai"]
 
 # Maps a regex over changed paths to the docs that must also be updated in
 # the same PR. Un-comment to require e.g. CHANGELOG.md for package changes.

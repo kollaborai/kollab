@@ -16,9 +16,13 @@ from pathlib import Path
 
 
 class SmokeUI(http.server.BaseHTTPRequestHandler):
+    channel = "stable"
+
     def do_GET(self):
         if self.path.startswith("/openapi.json"):
-            body, mime = b'{"info":{"title":"Kollab WebUI"}}', "application/json"
+            # The app attaches only to a web UI that names its own release channel (#1448).
+            body = f'{{"info":{{"title":"Kollab WebUI","x-kollab-channel":"{self.channel}"}}}}'.encode()
+            mime = "application/json"
         else:
             body, mime = (
                 b'<!doctype html><title>Kollab package smoke</title><div id="root"><p>Ready</p></div>',
@@ -32,6 +36,20 @@ class SmokeUI(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *_args):
         pass
+
+
+def package_channel(asset: Path) -> str:
+    """Return the channel encoded in a Linux or Windows desktop package name."""
+    return "nightly" if ".dev" in asset.name or "-dev." in asset.name else "stable"
+
+
+def smoke_port(channel: str) -> int:
+    """Nightly desktop ignores the port override and connects to its fixed Web UI port."""
+    return 8081 if channel == "nightly" else 0
+
+
+def window_title_pattern(channel: str) -> str:
+    return rf"^Kollab {channel.title()} "
 
 
 def wait_log(process, log: Path, expected: str) -> None:
@@ -50,6 +68,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("appimage", type=Path)
     asset = parser.parse_args().appimage.resolve()
+    channel = package_channel(asset)
     with tempfile.TemporaryDirectory(prefix="kollab-desktop-smoke-") as scratch:
         root = Path(scratch)
         env = {**os.environ, "KOLLAB_DESKTOP_SELFTEST_CLOSE": "1", "APPIMAGE_EXTRACT_AND_RUN": "1"}
@@ -57,7 +76,8 @@ def main() -> None:
             folder = root / name.lower()
             folder.mkdir()
             env[name] = str(folder)
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), SmokeUI) as server:
+        SmokeUI.channel = channel
+        with http.server.ThreadingHTTPServer(("127.0.0.1", smoke_port(channel)), SmokeUI) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             port = server.server_address[1]
             env["KOLLAB_WEBUI_PORT"] = str(port)
@@ -75,7 +95,9 @@ def main() -> None:
                     # session also interrupts AppImage's extraction wrapper,
                     # whose -SIGINT status says nothing about the app's exit.
                     windows = subprocess.check_output(
-                        ["xdotool", "search", "--onlyvisible", "--name", "^Kollab$"], text=True, timeout=5
+                        ["xdotool", "search", "--onlyvisible", "--name", window_title_pattern(channel)],
+                        text=True,
+                        timeout=5,
                     ).split()
                     if len(windows) != 1:
                         raise RuntimeError(f"expected one visible Kollab window, found {windows}")

@@ -6,6 +6,7 @@ import pytest
 
 import kollabor.cli as cli
 from kollabor import daemon
+from kollabor.logging import setup as logging_setup
 
 
 def test_detached_parent_reports_child_startup_refusal(monkeypatch, capsys):
@@ -59,6 +60,15 @@ def test_detached_parent_rejects_zero_exit_before_ready(monkeypatch, platform):
 @pytest.mark.asyncio
 async def test_detached_parent_reports_deferred_startup_failure(monkeypatch):
     ready_event = __import__("asyncio").Event()
+    file_handlers = []
+    build_handler = logging_setup._build_rotating_handler
+
+    def capture_file_handler(*args, **kwargs):
+        handler = build_handler(*args, **kwargs)
+        file_handlers.append(handler)
+        return handler
+
+    monkeypatch.setattr(logging_setup, "_build_rotating_handler", capture_file_handler)
 
     class App:
         _startup_ready = ready_event
@@ -119,6 +129,7 @@ async def test_detached_parent_reports_deferred_startup_failure(monkeypatch):
     await cli.async_main()
 
     assert reports == [{"ready": False, "reason": "deferred startup failed"}]
+    assert all(handler.stream is None or handler.stream.closed for handler in file_handlers)
 
 
 def test_detached_parent_reports_nonzero_child_exit(monkeypatch, capsys):

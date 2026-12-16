@@ -1,7 +1,9 @@
+import { cn } from "@/lib/utils";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { EngineApi } from "@/api";
 import { FieldRenderer, serializeDraft, type Draft } from "@/components/panels/FieldRenderer";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { inPhoneApp } from "@/utils/page-route";
@@ -103,6 +105,74 @@ export function pluginInventoryOmissionSummary(entry: Pick<PluginEntry, "omitted
     .filter(([count]) => count > 0)
     .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`);
   return details.length ? `Inventory omitted: ${details.join(", ")}.` : null;
+}
+
+type SecretRow = { name: string; saved: boolean };
+
+/** Granted secrets for one plugin: Saved or Not Saved, and a hidden field to save one (#2590). The value never comes back. */
+export function PluginSecrets({ api, id, onSaved }: { api: Pick<EngineApi, "json">; id: string; onSaved: (name: string) => Promise<void> }) {
+  const [rows, setRows] = useState<SecretRow[] | null>(null);
+  const [editing, setEditing] = useState<Record<string, boolean>>({});
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const listed = await api.json<SecretRow[]>(`${pathFor(id)}/secrets`);
+      setRows(Array.isArray(listed) ? listed.filter((row) => typeof row?.name === "string") : []);
+    } catch (caught) {
+      logPluginFailure(id, "settings secrets list failed", caught);
+      setRows([]);
+    }
+  }, [api, id]);
+  useEffect(() => { void load(); }, [load]);
+  if (!rows?.length) return null;
+  const save = async (name: string) => {
+    setBusy(name);
+    setError(null);
+    try {
+      await api.json(`${pathFor(id)}/secrets/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: values[name] ?? "" }),
+      });
+      setValues((current) => ({ ...current, [name]: "" }));
+      setEditing((current) => ({ ...current, [name]: false }));
+      await load();
+      await onSaved(name);
+    } catch (caught) {
+      logPluginFailure(id, "settings secret save failed", caught);
+      setError(`Cannot save ${name}; check that the secret store is open and try again`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div>
+      <h3 className="text-sm font-semibold">Secrets</h3>
+      {rows.map((row) => {
+        const open = !row.saved || editing[row.name];
+        const fieldId = `plugin-secret-${id}-${row.name}`;
+        return (
+          <div key={row.name} className="flex min-w-0 flex-wrap items-center gap-2 py-1 text-sm">
+            <label htmlFor={open ? fieldId : undefined} className="font-mono">{row.name}</label>
+            <span className={cn("font-mono text-xs", row.saved ? "text-muted-foreground" : "text-amber-500")}>{row.saved ? "Saved" : "Not Saved"}</span>
+            {open ? (
+              <form className="flex min-w-0 flex-1 basis-56 gap-1" onSubmit={(event) => { event.preventDefault(); void save(row.name); }}>
+                <Input id={fieldId} type="password" autoComplete="new-password" spellCheck={false} className="h-8 min-w-0 flex-1" placeholder="Paste value"
+                  value={values[row.name] ?? ""} disabled={busy !== null} onChange={(event) => { const value = event.target.value; setValues((current) => ({ ...current, [row.name]: value })); }} />
+                <Button type="submit" size="xs" className="pointer-coarse:min-h-11" disabled={busy !== null || !(values[row.name] ?? "")}>Save</Button>
+              </form>
+            ) : (
+              <Button type="button" variant="outline" size="xs" className="ml-auto pointer-coarse:min-h-11" aria-label={`Replace ${row.name}`} onClick={() => setEditing((current) => ({ ...current, [row.name]: true }))}>Replace</Button>
+            )}
+          </div>
+        );
+      })}
+      <p className="text-muted-foreground text-xs">Kept in Kollab's secret store for this plugin only and never shown again. Saving starts or restarts the processes that receive it.</p>
+      {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
+    </div>
+  );
 }
 
 function ServiceRow({ service, api, id, now, canControl, enabled, disabled, operationBusy, onBusyChange, onError }: {
@@ -324,6 +394,16 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
             ))}
           </div>
         ) : null}
+        {entry.kind === "installed" && !remote ? (
+          <PluginSecrets api={api} id={entry.id} onSaved={async (name) => {
+            for (const service of entry.services) {
+              if (!entry.enabled || !Array.isArray(service.secrets) || !service.secrets.includes(name)) continue;
+              const base = `${pathFor(entry.id)}/services/${encodeURIComponent(service.name)}`;
+              await api.json(`${base}/${service.state === "running" ? "restart" : "start"}`, { method: "POST" }).catch((caught: unknown) => logPluginFailure(entry.id, "settings process start after secret failed", caught));
+            }
+            await refreshPlugins();
+          }} />
+        ) : null}
         {usesCount ? (
           <div>
             <h3 className="text-sm font-semibold">What It Uses</h3>
@@ -446,22 +526,22 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
       {remote ? <p className="text-muted-foreground mb-4 text-sm">Manage plugins on this computer</p> : null}
       {inventory.error ? <p role="alert" className="text-destructive mb-4 break-words text-sm">{inventory.error}</p> : null}
       {!snapshot.listed && !snapshot.off ? <p className="text-muted-foreground mb-4 text-sm">Loading plugins…</p> : null}
-      <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)] md:gap-6">
+      <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] md:gap-8">
         <nav ref={listRef} tabIndex={-1} aria-label="Plugin list" className="min-w-0">
           {groups.filter((group) => group.entries.length || group.title === "Installed").map((group) => (
             <section key={group.title} className="mb-5">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h2 className="text-muted-foreground text-xs font-semibold">{group.title}</h2>
+              <div className="mb-1.5 flex min-h-7 items-center justify-between gap-2">
+                <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">{group.title}</h2>
                 {group.title === "Installed" && !snapshot.off && !remote ? (
-                  <Button type="button" size="xs" variant="outline" className="pointer-coarse:min-h-11" disabled={busyPluginKey !== null} onClick={(event) => { operationOpener.current = event.currentTarget; setOperation({ action: "install" }); }}>
+                  <Button type="button" size="xs" variant="ghost" className="text-muted-foreground hover:text-foreground -mr-1.5 pointer-coarse:min-h-11" disabled={busyPluginKey !== null} onClick={(event) => { operationOpener.current = event.currentTarget; setOperation({ action: "install" }); }}>
                   Add Plugin
                   </Button>
                 ) : null}
               </div>
               {group.title === "Installed" && !group.entries.length && snapshot.listed && !inventory.error && !snapshot.off ? (
-                <p className="text-muted-foreground mb-2 text-sm">No plugins yet.</p>
+                <p className="text-muted-foreground rounded-xl bg-foreground/[0.035] px-3 py-2.5 text-[13px]">No plugins yet.</p>
               ) : null}
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col overflow-hidden rounded-xl bg-foreground/[0.035] p-1">
                 {group.entries.map((entry) => {
                   const key = entryKey(entry);
                   const isSelected = selected !== undefined && entryKey(selected) === key;
@@ -472,8 +552,11 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                     <Button
                       key={key}
                       type="button"
-                      variant={isSelected ? "secondary" : "ghost"}
-                      className="h-auto min-h-12 w-full min-w-0 justify-start gap-2 whitespace-normal px-2 py-2 text-left"
+                      variant="ghost"
+                      className={cn(
+                        "h-auto min-h-8 w-full min-w-0 justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left font-normal whitespace-normal hover:bg-foreground/[0.04]",
+                        isSelected && "bg-foreground/[0.1] hover:bg-foreground/[0.1]",
+                      )}
                       aria-label={entry.name}
                       aria-describedby={descriptionId}
                       aria-pressed={isSelected}
@@ -491,17 +574,15 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                         }
                       }}
                     >
-                      <span className="flex min-w-0 flex-col items-start">
-                        <span className="max-w-full truncate font-medium">{entry.name}</span>
-                        <span id={descriptionId} className="text-muted-foreground flex max-w-full flex-col items-start text-xs">
-                          <span>{status}</span>
-                          {entry.services.map((service) => (
-                            <span key={service.name} className="max-w-full break-words">
-                              {entry.services.length > 1 ? <span>{service.name}: </span> : null}
-                              <span>{serviceStatus(service, now)}</span>
-                            </span>
-                          ))}
-                        </span>
+                      <span className="min-w-0 truncate text-[13px] font-medium">{entry.name}</span>
+                      <span id={descriptionId} className={cn("flex shrink-0 flex-col items-end text-right text-xs", /^off/i.test(status) ? "text-muted-foreground/60" : "text-muted-foreground")}>
+                        <span>{status}</span>
+                        {entry.services.map((service) => (
+                          <span key={service.name} className="max-w-full break-words">
+                            {entry.services.length > 1 ? <span>{service.name}: </span> : null}
+                            <span>{serviceStatus(service, now)}</span>
+                          </span>
+                        ))}
                       </span>
                     </Button>
                   );

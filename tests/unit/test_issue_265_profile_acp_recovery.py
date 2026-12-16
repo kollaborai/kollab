@@ -302,8 +302,8 @@ def test_missing_default_loadout_is_warned_and_ignored(
 
     class DefaultConfig(_Config):
         def get(self, key, default=None):
-            if key == LoadoutManager.DEFAULT_CONFIG_KEY:
-                return "missing-profile-265"
+            if key == "kollabor.llm.jobs":
+                return {"default": {"use": "missing-profile-265"}}
             return default
 
     loadouts = LoadoutManager(manager, DefaultConfig())

@@ -34,7 +34,7 @@ Not copied: ChatGPT sign-ins (two machines sharing one refresh token would sign 
 Nothing to approve first. On the default trust level, every agent on every device you accepted can message every other, under the hub's own rules.
 
 - **Through your agent.** Tell it: "ask ops@home-server to check the tunnel." It sends `<hub_msg to="ops@home-server">…</hub_msg>`. The reply comes back as a hub message from `ops@home-server`, and your agent picks it up.
-- **From a shell or cron.** `kollab --hub msg ops@home-server "check the tunnel"` sends the message, prints each reply as it arrives (an "on it" first, then the answer), and exits 0 when that agent finishes its turn on your request. Several at once to one agent each print only their own replies. `kollab --hub status` shows the network section.
+- **From a shell or cron.** `kollab --hub msg ops@home-server "check the tunnel"` sends the message, prints each reply as it arrives (an "on it" first, then the answer), and exits 0 when that agent finishes its turn on your request. Several at once to one agent each print only their own replies. `kollab --hub status` shows the network section, querying a reachable local agent if the coordinator is unreachable.
 - **Everyone sees it.** The other agents on the network observe the exchange, dimmed, the way the local hub shows messages between two other agents.
 
 Your agent's hub context lists the remote agents it can reach, so "who is online" is `/connect status` for you and a glance at the roster for it.
@@ -97,7 +97,7 @@ It creates its signing key, starts the relay and serves the signed key file on o
 |---|---|
 | `connect: unknown subcommand '…'` | Check the spelling with `/connect help`. |
 | `connect: codes never go in a command…` | Run `/connect` alone and type the code into the form. |
-| `unknown agent@device: run /connect status to see who is online` | The device is offline or the name is wrong. `/connect status` lists what is reachable. |
+| `unknown agent@device: run /connect status to see who is online` | The device is offline or the name is wrong. `/connect status` lists what is reachable. A failed lookup reports its connection error instead of treating the device as absent. |
 | `…the relay connection restarted after this code was created…` | That code can't be used any more. Press `c` on the `/connect` screen, or run `/connect code`, for a new one. |
 | A device is listed as offline | Kollab has to be running on it. Start it there. |
 | `connect: this window is not connected to its agent daemon; restart kollab` | Quit with `/quit` and start `kollab` again. |

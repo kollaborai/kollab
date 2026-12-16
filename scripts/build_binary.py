@@ -339,13 +339,15 @@ def agent_smoke(binary: Path, timeout: float = 120.0) -> None:
                 from windows_halt_smoke import enable_child_diagnostics
             child_stderr = enable_child_diagnostics(home, env)
 
-        def kollab(*args: str, **kwargs) -> subprocess.CompletedProcess:
-            return subprocess.run([str(binary), *args], cwd=project, env=env, text=True, timeout=60, **kwargs)
+        def kollab(*args: str, timeout: float = 60, **kwargs) -> subprocess.CompletedProcess:
+            return subprocess.run([str(binary), *args], cwd=project, env=env, text=True, timeout=timeout, **kwargs)
 
         # A file, not a pipe: the detached agent may keep its inherited handles open for good.
         log = Path(scratch, "detached.log")
         with log.open("wb") as stream:
-            started = kollab("--detached", stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
+            # A fresh Windows profile has cold PEX and scie caches; let the first launch
+            # initialize them within the same bound as the standalone binary smoke.
+            started = kollab("--detached", stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, timeout=600)
         online = None
         status = None
         try:

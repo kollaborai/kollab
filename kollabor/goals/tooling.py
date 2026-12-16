@@ -137,7 +137,9 @@ def register_goal_tools(response_parser, tool_executor, service) -> None:
     response_parser.register_plugin_tag(
         "goal_report", GOAL_REPORT_PATTERN, "goal_report", _extract_goal_report
     )
+    # goal_report is the goal runtime's own control channel, not an agent capability:
+    # an agent with a restricted tool list must still be able to report (#2251).
     tool_executor.register_plugin_handler(
-        "goal_report", make_goal_report_handler(service)
+        "goal_report", make_goal_report_handler(service), bypass_scope=True
     )
     logger.info("goal_report tool registered through unified pipeline")

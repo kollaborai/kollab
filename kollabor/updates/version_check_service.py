@@ -17,6 +17,7 @@ import aiohttp
 from packaging.version import InvalidVersion, Version
 
 from ..binary import app_launcher, running_binary
+from .auto_update import prereleases_enabled_for_current_install
 from .version_comparator import is_newer_version, newest_release, release_version
 
 logger = logging.getLogger(__name__)
@@ -119,10 +120,10 @@ class VersionCheckService:
         self.timeout_seconds = config.get("kollabor.updates.timeout_seconds", 5)
         # The nightly channel (#1349). Nightlies are binaries only: pip, uv,
         # pipx and Kollab.app could never install one, so they stay on stable.
-        self.include_prereleases = (
-            config.get("kollabor.updates.include_prereleases", False) is True
-            and running_binary() is not None
-            and app_launcher() is None
+        self.include_prereleases = prereleases_enabled_for_current_install(
+            config.get("kollabor.updates.include_prereleases", False) is True,
+            is_binary_install=running_binary() is not None,
+            is_app_install=app_launcher() is not None,
         )
 
         # HTTP session (initialized in initialize())

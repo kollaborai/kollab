@@ -6,11 +6,13 @@ when it resolves section includes, so a PUT here changes what agents
 receive on their next prompt build. Bundled files are never modified.
 """
 
+import asyncio
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException  # type: ignore[import-not-found]
 
+from kollabor_agent.agent_manager import default_display_name
 from kollabor_ai.prompt_composition import (
     ALL_VARIANT,
     DEFAULTS_LIBRARY,
@@ -86,15 +88,21 @@ def _resolve_bundle(bundle: str, walker: PromptSectionWalker) -> Any:
 async def list_prompts() -> Dict[str, Any]:
     """All prompt bundles: every agent bundle plus the default file prompt."""
     bundles: list = []
+    default_agent = None
     try:
         for agent in get_walker().agent_manager.list_agents():
             name = str(getattr(agent, "name", "") or "")
-            if not name or name == DEFAULT_BUNDLE:  # the default row below is it
+            if name == DEFAULT_BUNDLE:
+                default_agent = agent  # the default row below is it
+                continue
+            if not name:
                 continue
             bundles.append(
                 {
                     "bundle": name,
                     "description": str(getattr(agent, "description", "") or ""),
+                    "display_name": str(getattr(agent, "display_name", "") or default_display_name(name)),
+                    "division": str(getattr(agent, "division", "") or ""),
                     "source": str(getattr(agent, "source", "") or "bundled"),
                     "default": False,
                 }
@@ -107,6 +115,8 @@ async def list_prompts() -> Dict[str, Any]:
         {
             "bundle": DEFAULT_BUNDLE,
             "description": "Default file-based system prompt (agents/default)",
+            "display_name": str(getattr(default_agent, "display_name", "") or default_display_name(DEFAULT_BUNDLE)),
+            "division": str(getattr(default_agent, "division", "") or ""),
             "source": "bundled",
             "default": True,
         }
@@ -118,7 +128,10 @@ async def list_prompts() -> Dict[str, Any]:
 @router.get("/{bundle}/sections")
 async def list_sections(bundle: str) -> Dict[str, Any]:
     """Sections of a bundle's prompt in true assembly order."""
-    walker = get_walker()
+    return describe_sections(bundle, get_walker())
+
+
+def describe_sections(bundle: str, walker: PromptSectionWalker) -> Dict[str, Any]:
     _resolve_bundle(bundle, walker)
     try:
         sections = walker.walk(bundle)
@@ -134,7 +147,10 @@ async def list_sections(bundle: str) -> Dict[str, Any]:
 @router.get("/{bundle}/sections/{key}")
 async def get_section(bundle: str, key: str) -> Dict[str, Any]:
     """Raw content of one section (override if present, else bundled)."""
-    walker = get_walker()
+    return read_section(bundle, key, get_walker())
+
+
+def read_section(bundle: str, key: str, walker: PromptSectionWalker) -> Dict[str, Any]:
     _resolve_bundle(bundle, walker)
     try:
         data = walker.section_content(bundle, key)
@@ -311,7 +327,7 @@ async def list_libraries() -> Dict[str, Any]:
             rows.append(
                 {
                     "key": item["section_key"],
-                    "title": _title(content) or item["section_key"],
+                    "title": _title(content, item["section_key"]),
                     "kind": "editable",
                     "source_path": item["path"],
                     "tokens": count_tokens(content),
@@ -323,10 +339,10 @@ async def list_libraries() -> Dict[str, Any]:
     return {"libraries": libraries, "roles": roles}
 
 
-def _title(content: str) -> str:
+def _title(content: str, key: str) -> str:
     from kollabor_ai.prompt_sections import _section_title
 
-    return _section_title(content)
+    return _section_title(content, key)
 
 
 @router.post("/libraries")
@@ -355,7 +371,9 @@ async def get_library_section(library: str, key: str) -> Dict[str, Any]:
     if library == DEFAULTS_LIBRARY and content is None:
         section = _defaults_section(get_walker(), key)
         try:
-            content = Path(section.source_path).read_text(encoding="utf-8")
+            content = await asyncio.to_thread(
+                Path(section.source_path).read_text, encoding="utf-8"
+            )
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"cannot read {key}: {exc}")
     if content is None:

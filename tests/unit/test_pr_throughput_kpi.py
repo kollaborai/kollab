@@ -277,12 +277,35 @@ def test_review_rounds_count_change_requests_and_zero_is_real():
 
 
 def test_first_push_ci_verdict_pass_fail_or_missing():
-    def run(conclusion, status="completed"):
-        return {"status": status, "conclusion": conclusion}
+    def run(name, conclusion, status="completed"):
+        return {
+            "name": name,
+            "status": status,
+            "conclusion": conclusion,
+            "completed_at": "2026-11-01T00:00:00Z",
+        }
 
-    assert kpi.first_push_ci([run("success"), run("skipped")]) == "pass"
-    assert kpi.first_push_ci([run("success"), run("failure")]) == "fail"
-    assert kpi.first_push_ci([run("success"), run(None, "in_progress")]) is None
+    assert kpi.first_push_ci(
+        [
+            run("ci/tests", "success"),
+            run("ci/standards-check", "skipped"),
+            run("ci/security-scan", "success"),
+        ]
+    ) == "pass"
+    assert kpi.first_push_ci(
+        [
+            run("ci/tests", "success"),
+            run("ci/standards-check", "failure"),
+            run("ci/security-scan", "success"),
+        ]
+    ) == "fail"
+    assert kpi.first_push_ci(
+        [
+            run("ci/tests", "success"),
+            run("ci/standards-check", None, "in_progress"),
+            run("ci/security-scan", "success"),
+        ]
+    ) is None
     assert kpi.first_push_ci([]) is None
 
 
@@ -371,22 +394,38 @@ def test_enrich_closed_paginates_reviews_and_check_runs():
         }
     ]
     check_page_1 = [
-        {"id": f"check-{index}", "status": "completed", "conclusion": "success"}
+        {
+            "id": f"check-{index}",
+            "name": "ci/standards-check",
+            "status": "completed",
+            "conclusion": "success",
+        }
         for index in range(kpi.PER_PAGE)
     ]
     check_page_2 = [
-        {"id": "check-last", "status": "completed", "conclusion": "failure"}
+        {
+            "id": "check-last",
+            "name": "ci/tests",
+            "status": "completed",
+            "conclusion": "failure",
+        },
+        {
+            "id": "check-security",
+            "name": "ci/security-scan",
+            "status": "completed",
+            "conclusion": "success",
+        },
     ]
     routes = {
         "pulls/5/reviews?per_page=100&page=1": review_page_1,
         "pulls/5/reviews?per_page=100&page=2": review_page_2,
         "pulls/5/commits": [{"sha": "abc", "commit": {}}],
         "commits/abc/check-runs?per_page=100&page=1": {
-            "total_count": kpi.PER_PAGE + 1,
+            "total_count": kpi.PER_PAGE + 2,
             "check_runs": check_page_1,
         },
         "commits/abc/check-runs?per_page=100&page=2": {
-            "total_count": kpi.PER_PAGE + 1,
+            "total_count": kpi.PER_PAGE + 2,
             "check_runs": check_page_2,
         },
     }
@@ -432,9 +471,26 @@ def test_enrich_closed_degrades_only_the_pr_with_pagination_error(target):
                 return json.dumps({"check_runs": []})
             return json.dumps(
                 {
-                    "total_count": 1,
+                    "total_count": 3,
                     "check_runs": [
-                        {"id": sha, "status": "completed", "conclusion": "success"}
+                        {
+                            "id": sha,
+                            "name": "ci/tests",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                        {
+                            "id": f"{sha}-standards",
+                            "name": "ci/standards-check",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                        {
+                            "id": f"{sha}-security",
+                            "name": "ci/security-scan",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
                     ],
                 }
             )
@@ -645,12 +701,34 @@ def test_enrich_closed_judges_the_earliest_commit_ci_ran_on():
             ],
             "commits/early/check-runs": {"total_count": 0, "check_runs": []},
             "commits/pushed/check-runs": {
-                "total_count": 1,
-                "check_runs": [{"status": "completed", "conclusion": "failure"}],
+                "total_count": 3,
+                "check_runs": [
+                    {
+                        "name": "ci/tests",
+                        "status": "completed",
+                        "conclusion": "failure",
+                    },
+                    {
+                        "name": "ci/standards-check",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                    {
+                        "name": "ci/security-scan",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                ],
             },
             "commits/later/check-runs": {
                 "total_count": 1,
-                "check_runs": [{"status": "completed", "conclusion": "success"}],
+                "check_runs": [
+                    {
+                        "name": "ci/tests",
+                        "status": "completed",
+                        "conclusion": "success",
+                    }
+                ],
             },
         }
     )
@@ -673,8 +751,24 @@ def test_enrich_closed_finds_the_first_pushed_head_past_page_one():
             "pulls/5/commits?per_page=100&page=1": page_1,
             "pulls/5/commits?per_page=100&page=2": [{"sha": "pushed", "commit": {}}],
             "commits/pushed/check-runs": {
-                "total_count": 1,
-                "check_runs": [{"status": "completed", "conclusion": "failure"}],
+                "total_count": 3,
+                "check_runs": [
+                    {
+                        "name": "ci/tests",
+                        "status": "completed",
+                        "conclusion": "failure",
+                    },
+                    {
+                        "name": "ci/standards-check",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                    {
+                        "name": "ci/security-scan",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                ],
             },
             "/check-runs": {"total_count": 0, "check_runs": []},
         }
@@ -791,8 +885,24 @@ def test_collect_builds_full_report_from_mocked_api():
             ],
             "pulls/5/commits": [{"sha": "abc", "commit": {}}],
             "commits/abc/check-runs": {
-                "total_count": 1,
-                "check_runs": [{"status": "completed", "conclusion": "success"}],
+                "total_count": 3,
+                "check_runs": [
+                    {
+                        "name": "ci/tests",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                    {
+                        "name": "ci/standards-check",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                    {
+                        "name": "ci/security-scan",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                ],
             },
             "pulls/6": {"mergeable_state": "dirty"},
         }

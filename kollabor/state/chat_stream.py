@@ -1453,10 +1453,14 @@ class ChatStreamService:
         outcome = outcome_for_stop_reason(event.get("stop_reason"))
         if key in self._turn_errors and outcome == "completed":
             outcome = "failed"
+        reply_text = self._reply_text.get(key, "")
+        turn_error = self._turn_errors.get(key)
+        if turn_error and turn_error not in reply_text:
+            reply_text = f"{reply_text}\n\n{turn_error}" if reply_text else turn_error
         self._upsert_reply(
             uid,
             turn_id,
-            self._reply_text.get(key, ""),
+            reply_text,
             status=outcome,
             history_key=self._turn_history_key(
                 uid, turn_id, event=event, input_ids=input_ids
@@ -1557,9 +1561,8 @@ class ChatStreamService:
             return
         if turn_id:
             self._turn_errors[(uid, turn_id)] = message
-            marker_key = f"{uid}:{turn_id}"
-        else:
-            marker_key = f"{uid}:{uuid.uuid4().hex}"
+            return
+        marker_key = f"{uid}:{uuid.uuid4().hex}"
         self._upsert(
             uid,
             {

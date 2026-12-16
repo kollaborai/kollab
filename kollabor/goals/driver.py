@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import os
 import time
 from typing import Any, Dict, List, Optional
 
+from kollabor.goals.reviewer import load_reviewer_prompt, resolve_reviewer_profile, review_goal
 from kollabor.goals.service import (
     BoundaryContext,
     GoalError,
@@ -389,7 +391,7 @@ class GoalTurnDriver:
 
             # commit completion only after the tool batch settled (8.5)
             try:
-                done = self.service.apply_pending_completion(goal_id)
+                done = await self._review_pending_completion(goal_id)
             except GoalStoreError:
                 done = None
             if done is not None:
@@ -411,6 +413,50 @@ class GoalTurnDriver:
             if final.status != "active":
                 return
             # loop: next iteration re-runs the full checklist
+
+    async def _review_pending_completion(self, goal_id: str):
+        record = self.service.store.get(goal_id)
+        if not record.pending_completion or record.status != "active":
+            return None
+        config = getattr(self.coord, "config", None) or {}
+        if not config.get("goals.reviewer_enabled", True):
+            return self.service.apply_pending_completion(goal_id)
+        try:
+            profile = resolve_reviewer_profile(
+                config,
+                getattr(self.coord, "profile_manager", None),
+                getattr(record, "goal_profile_name", None),
+            )
+            prompt = load_reviewer_prompt(config)
+            history = getattr(self.coord, "conversation_history", []) or []
+            transcript = json.dumps(history, default=str, ensure_ascii=False)
+            evidence = record.pending_completion.get("control", {}).get("evidence", [])
+            result = await review_goal(record.objective, transcript, evidence, prompt, profile)
+        except Exception as exc:
+            from kollabor.goals.reviewer import ReviewResult
+            result = ReviewResult("error", [str(exc) or type(exc).__name__], None)
+        # A pause, clear, new report or another owner invalidates this review.
+        current = self.service.store.get(goal_id)
+        if current.record_version != record.record_version or current.status != "active":
+            return None
+        reasons = "; ".join(result.reasons) or "no reasons provided"
+        details = {"verdict": result.verdict, "model": result.model, "reasons": result.reasons}
+        if result.verdict == "not_met":
+            self.service.reject_pending_completion(goal_id, result.reasons, result.model)
+            return None
+        if result.verdict == "impossible":
+            self.service._t(goal_id, current.record_version, "review_impossible", actor="system",
+                            daemon_id=self.service.daemon_id, reason=f"reviewer: impossible: {reasons}",
+                            event_evidence_refs=[details], status="blocked",
+                            blocked_reason=f"reviewer: impossible: {reasons}", pending_completion=None)
+            return None
+        kind = "review_met" if result.verdict == "met" else "review_skipped"
+        if result.verdict != "met":
+            logger.warning("goal reviewer skipped for %s: %s", goal_id, reasons)
+        self.service._t(goal_id, current.record_version, kind, actor="system",
+                        daemon_id=self.service.daemon_id, reason=f"reviewer: {result.verdict}: {reasons}",
+                        event_evidence_refs=[details])
+        return self.service.apply_pending_completion(goal_id)
 
     async def _run_one_turn(self, goal_id: str, attempt) -> tuple[str, Optional[str]]:
         """Inject steering (9.3), run the continuation loop, return outcome."""

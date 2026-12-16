@@ -20,10 +20,10 @@ describe("chat thread touch targets (#1418)", () => {
     expect(thread).toContain('tooltip="Scroll to Bottom"');
   });
 
-  it("keeps the sidebar toggle and New Session target at least 44px", () => {
+  it("keeps the sidebar toggle and Session Options target at least 44px", () => {
     expect(sidebar).toMatch(/className=\{cn\("size-7[^\"]*pointer-coarse:size-11/);
-    const newSession = /aria-label="New Session"[\s\S]{0,180}?className="([^"]+)"/.exec(appSidebar);
-    expect(newSession?.[1]).toContain("pointer-coarse:size-11");
+    const sessionOptions = /data-testid="new-session-options"[\s\S]{0,180}?className="([^"]+)"/.exec(appSidebar);
+    expect(sessionOptions?.[1]).toContain("pointer-coarse:size-11");
   });
 
   it("keeps permission decisions at least 44px high", () => {

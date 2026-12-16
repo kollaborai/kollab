@@ -7,6 +7,7 @@ import {
   classifyChatRuntime,
   chatRecorderStreamSuffix,
   captureRecorderFailure,
+  findPromptParkedUpdate,
   findPromptStatusUpdate,
   hasRunningTurnWithInputs,
   hasMatchingGoalTurn,
@@ -77,6 +78,18 @@ describe("chat recorder analysis", () => {
 
     expect(findPromptStatusUpdate(events, "prompt-1", "pending", 1)).toEqual(events[2]);
     expect(findPromptStatusUpdate(events, "prompt-1", "pending", 2)).toBeNull();
+  });
+
+  it("requires a later upsert for the same prompt row that marks it parked, even when its status is unchanged", () => {
+    const events = [
+      { kind: "stream", ev: "row.upsert", row: "prompt-1", status: "open" },
+      { kind: "stream", ev: "row.upsert", row: "prompt-2", status: "open", parked: true },
+      { kind: "stream", ev: "row.upsert", row: "prompt-1", status: "open" },
+      { kind: "stream", ev: "row.upsert", row: "prompt-1", status: "open", parked: true },
+    ];
+    expect(findPromptParkedUpdate(events, "prompt-1", 0)).toEqual(events[3]);
+    expect(findPromptParkedUpdate(events, "prompt-1", 3)).toBeNull();
+    expect(findPromptParkedUpdate(events, "prompt-2", 0)).toEqual(events[1]);
   });
 
   it("waits for the injected hub note after the injection offset", async () => {

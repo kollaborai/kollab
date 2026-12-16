@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { PanelAction, PanelField, PanelPicker, PanelRow } from "@/api";
+import { segmentedItem, segmentedTab, segmentedTrack } from "@/components/ui/segmented";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -9,7 +10,7 @@ import { PanelSummary } from "./PanelSummary";
 import { PickerList } from "./PickerList";
 import { networkSummaryRows, optionLabel, titleCase } from "./panel-model";
 
-export type NetworkSection = "overview" | "access" | "knocks";
+export type NetworkSection = "overview" | "access" | "knocks" | "devices";
 
 /** A native single-choice group, using the app's compact button treatment. */
 function TrustControl({
@@ -35,7 +36,7 @@ function TrustControl({
       data-field={field.path}
     >
       <legend className="mb-2 text-sm font-medium">{field.label}</legend>
-      <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg bg-muted/30 p-1">
+      <div className={segmentedTrack}>
         {shown.map((option, index) => (
           <div key={option} className="relative">
             <input
@@ -49,11 +50,7 @@ function TrustControl({
             />
             <label
               htmlFor={`${id}-${index}`}
-              className={cn(
-                buttonVariants({ variant: "ghost", size: "sm" }),
-                "cursor-pointer font-normal peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 peer-disabled:pointer-events-none peer-disabled:opacity-50",
-                current === option ? "bg-accent text-accent-foreground" : "text-muted-foreground",
-              )}
+              className={segmentedItem(current === option, "cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-disabled:pointer-events-none peer-disabled:opacity-50")}
             >
               {field.option_labels?.[option] ?? titleCase(optionLabel(field, option))}
             </label>
@@ -128,6 +125,8 @@ export function NetworkPanel({
   errors,
   busy,
   onSectionChange,
+  devices,
+  showRequests = true,
   onDraftChange,
   onRowAction,
   onToolbarAction,
@@ -136,6 +135,8 @@ export function NetworkPanel({
   panel: PanelPicker;
   rootPanel: PanelPicker;
   section: NetworkSection;
+  devices?: React.ReactNode;
+  showRequests?: boolean;
   draft: Draft;
   errors: Record<string, string>;
   busy: boolean;
@@ -161,13 +162,14 @@ export function NetworkPanel({
   };
   return (
     <Tabs value={activeSection} onValueChange={(next) => onSectionChange(next as NetworkSection)} className="min-w-0 gap-4">
-      <TabsList aria-label="Network sections" className="w-fit max-w-full justify-start">
-        <TabsTrigger value="overview" disabled={busy}>Overview</TabsTrigger>
-        <TabsTrigger value="access" disabled={busy || !canAccess}>Access</TabsTrigger>
-        <TabsTrigger value="knocks" disabled={busy || !canKnock}>Knocks</TabsTrigger>
+      <TabsList aria-label="Network sections" className={cn(segmentedTrack, "h-auto justify-start")}>
+        <TabsTrigger className={segmentedTab} value="overview" disabled={busy}>Overview</TabsTrigger>
+        <TabsTrigger className={segmentedTab} value="access" disabled={busy || !canAccess}>Access</TabsTrigger>
+        {devices ? <TabsTrigger className={segmentedTab} value="devices" disabled={busy}>Devices</TabsTrigger> : null}
+        <TabsTrigger className={segmentedTab} value="knocks" disabled={busy || !canKnock}>Knocks</TabsTrigger>
       </TabsList>
       <TabsContent value="overview" className="min-w-0 space-y-4">
-        {rootPanel.notice ? <p className="rounded-md bg-muted/40 px-3 py-2 text-sm break-words">{rootPanel.notice}</p> : null}
+        {rootPanel.notice ? <p className="rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}
         <PanelSummary summary={networkSummaryRows(rootPanel.summary)} />
         {toolbar.some((action) => action.id !== "new_code" && action.id !== "knocks") ? (
           <div className="flex flex-wrap gap-2">
@@ -180,10 +182,10 @@ export function NetworkPanel({
         ) : null}
       </TabsContent>
       <TabsContent value="access" className="min-w-0 space-y-5">
-        {rootPanel.notice ? <p className="rounded-md bg-muted/40 px-3 py-2 text-sm break-words">{rootPanel.notice}</p> : null}
+        {rootPanel.notice ? <p className="rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}
         {trust ? <TrustControl field={trust} busy={busy} error={errors[trust.path]} onChange={(value) => onControlChange(trust, value)} /> : null}
         {deviceName ? <DeviceNameControl field={deviceName} draft={draft} busy={busy} error={errors[deviceName.path]} onDraftChange={onDraftChange} onSave={(value) => onControlChange(deviceName, value, true)} /> : null}
-        <PickerList
+        {showRequests ? <PickerList
           panel={accessPanel}
           draft={draft}
           onDraftChange={onDraftChange}
@@ -194,8 +196,9 @@ export function NetworkPanel({
           onRowAction={onRowAction}
           onToolbarAction={onToolbarAction}
           onControlChange={onControlChange}
-        />
+        /> : null}
       </TabsContent>
+      {devices ? <TabsContent value="devices" className="min-w-0">{devices}</TabsContent> : null}
       <TabsContent value="knocks" className="min-w-0">
         {panel.panel === "connect-knocks" ? (
           <PickerList panel={panel} draft={draft} onDraftChange={onDraftChange} busy={busy} errors={errors} compactControls onRowAction={onRowAction} onToolbarAction={onToolbarAction} onControlChange={onControlChange} />

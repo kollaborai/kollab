@@ -7,7 +7,7 @@
  * rows kollab draws from the manifest and the code that fills them always agree. Plugin text is drawn as text,
  * never as HTML, and plugin controls are the app's own components (`k.ui`).
  */
-import { useCallback, useEffect, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import type { PanelField } from "@/api";
 import { declaredIds, declaredRendererIds, isPluginDeclarationId, isPluginRendererTagName } from "./plugin-declarations";
 import { Button } from "@/components/ui/button";
@@ -205,7 +205,7 @@ export type PluginApi = {
   notice(spec: NoticeSpec): () => void;
   /** Its own engine routes under `/plugins/{id}/api/`, with the page's auth, through `/engine` when remote. */
   api: {
-    get<T = unknown>(path: string): Promise<T>;
+    get<T = unknown>(path: string, signal?: AbortSignal): Promise<T>;
     post<T = unknown>(path: string, body?: unknown): Promise<T>;
     put<T = unknown>(path: string, body?: unknown): Promise<T>;
     delete<T = unknown>(path: string): Promise<T>;
@@ -321,12 +321,15 @@ export function useRemote<T>(k: PluginApi | null, path: string | null | undefine
   const key = k && path ? `${k.id}|${path}` : null;
   const [state, setState] = useState<RemoteState<T>>({ key: null, data: undefined, error: null, loading: false });
   const [tick, setTick] = useState(0);
+  const inFlight = useRef<AbortController | null>(null);
   const refresh = useCallback(() => setTick((value) => value + 1), []);
   useEffect(() => {
-    if (!k || !path || !key) return;
+    if (!k || !path || !key || document.hidden || inFlight.current) return;
     let live = true;
+    const controller = new AbortController();
+    inFlight.current = controller;
     setState((current) => (current.key === key ? { ...current, loading: true } : { key, data: undefined, error: null, loading: true }));
-    k.api.get<T>(path).then(
+    k.api.get<T>(path, controller.signal).then(
       (data) => {
         if (live) setState({ key, data, error: null, loading: false });
       },
@@ -339,17 +342,44 @@ export function useRemote<T>(k: PluginApi | null, path: string | null | undefine
             loading: false,
           }));
       },
-    );
+    ).finally(() => {
+      if (inFlight.current === controller) inFlight.current = null;
+    });
     return () => {
       live = false;
+      if (inFlight.current === controller) inFlight.current = null;
+      controller.abort();
     };
   }, [k, path, key, tick]);
   const { refreshOn, everyMs } = options;
   useEffect(() => (k && path && refreshOn ? k.events.on(refreshOn, refresh) : undefined), [k, path, refreshOn, refresh]);
   useEffect(() => {
     if (!k || !path || !everyMs || everyMs <= 0) return;
-    const timer = setInterval(refresh, Math.max(1_000, everyMs));
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const startPolling = () => {
+      if (timer || document.hidden) return;
+      timer = setInterval(() => {
+        if (!inFlight.current) refresh();
+      }, Math.max(1_000, everyMs));
+    };
+    const stopPolling = () => {
+      if (timer) clearInterval(timer);
+      timer = undefined;
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopPolling();
+        return;
+      }
+      startPolling();
+      if (!inFlight.current) refresh();
+    };
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [k, path, everyMs, refresh]);
   return { ...remoteView(state, key), refresh };
 }
@@ -384,9 +414,12 @@ export function createPluginApi(entry: PluginEntry, deps: PluginApiDeps): { k: P
   const live = () => {
     if (disposed) throw new Error(`${id} no longer runs on this page`);
   };
-  const call = async (method: string, path: string, body?: unknown) => {
+  const call = async (method: string, path: string, body?: unknown, signal?: AbortSignal) => {
     live();
-    return read(await deps.request(routePath(path), body === undefined ? { method } : { method, body: JSON.stringify(body) }));
+    return read(await deps.request(routePath(path), {
+      ...(body === undefined ? { method } : { method, body: JSON.stringify(body) }),
+      ...(signal ? { signal } : {}),
+    }));
   };
 
   const listeners = new Map<string, Set<(data: unknown) => void>>();
@@ -511,7 +544,7 @@ export function createPluginApi(entry: PluginEntry, deps: PluginApiDeps): { k: P
     },
     notice,
     api: {
-      get: (path) => call("GET", path),
+      get: (path, signal) => call("GET", path, undefined, signal),
       post: (path, body) => call("POST", path, body),
       put: (path, body) => call("PUT", path, body),
       delete: (path) => call("DELETE", path),

@@ -1,6 +1,6 @@
 {
   "id": "hub-messaging",
-  "title": "Hub messaging",
+  "title": "Hub Messaging",
   "summary": "Contact agents by their Hub identity. Hub messages are visible to all hub members, so they are not private direct messages.",
   "workflows": [
     {

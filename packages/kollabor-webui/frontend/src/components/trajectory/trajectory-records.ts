@@ -412,13 +412,8 @@ export function projectTrajectory(history: HistoryMessage[]): TrajectoryRecord[]
       const id = toolCallId(metadata);
       const output = toolOutput(message, metadata);
       const isError =
-        readBoolean(metadata, [
-          "is_error",
-          "isError",
-          "tool_output_is_error",
-          "success",
-        ]) === false ||
-        readBoolean(metadata, ["is_error", "isError", "tool_output_is_error"]);
+        readBoolean(metadata, ["is_error", "isError", "tool_output_is_error"]) === true ||
+        readBoolean(metadata, ["success"]) === false;
       // The daemon writes the call's assistant message after the tools ran,
       // so the timestamp delta is ~0; the measured run time is the truth.
       const ranFor = asNumber(metadata.tool_execution_time);

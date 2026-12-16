@@ -1,92 +1,115 @@
 import type { PanelActionResult, PanelField, SlashCommand } from "@/api";
 
 export type SettingsTab =
+  | "agent-types"
+  | "providers"
   | "session"
   | "configuration"
-  | "loadouts"
-  | "model"
-  | "setup"
   | "network"
   | "phonelink"
+  | "security"
   | "voice"
   | "plugins"
   | "prompts"
-  | "cron";
+  | "cron"
+  | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "phonelink" | "plugins" | "cron"
+  "session" | "agent-types" | "providers" | "phonelink" | "security" | "plugins" | "cron" | "goals"
 >;
+export type SettingsIconKey =
+  | "agent-types"
+  | "play-circle"
+  | "setting-2"
+  | "key"
+  | "global"
+  | "mobile"
+  | "microphone-2"
+  | "component"
+  | "document-text"
+  | "calendar"
+  | "flag";
 
 /** A step to run once the tab is ready: `/connect code`, `/connect knocks`. */
-export type PanelIntent = "new_code" | "knocks" | "halt";
-export type PanelOpenRequest = { tab: SettingsTab; intent?: PanelIntent };
+export type PanelIntent = "new_code" | "knocks" | "halt" | "add_provider";
+/** A screen outside Settings that a slash command opens: the Agents library, the Apps list, What's New. */
+export type AppScreen = "agents" | "apps" | "updates";
+export type PanelOpenRequest = { tab: SettingsTab; intent?: PanelIntent } | { screen: AppScreen };
 
 /** Tab order, labels and the scope line shown under the title. */
 export const SETTINGS_TABS: readonly {
   id: SettingsTab;
   label: string;
   scope: string;
+  icon: SettingsIconKey;
 }[] = [
-  { id: "session", label: "Session", scope: "This session only, not saved" },
+  { id: "agent-types", label: "Agent Types", scope: "Reusable defaults for agents in any project", icon: "agent-types" },
+  { id: "providers", label: "Providers", scope: "Connections Kollab runs models on and the Profiles assigned to each job", icon: "key" },
+  { id: "session", label: "Session", scope: "This session only, not saved", icon: "play-circle" },
   {
     id: "configuration",
     label: "Configuration",
     scope: "Saved to the Project or Global config file",
+    icon: "setting-2",
   },
-  {
-    id: "loadouts",
-    label: "Loadouts",
-    scope: "Saved to the provider profile; applies to every session using it",
-  },
-  {
-    id: "model",
-    label: "Model",
-    scope:
-      "Saved to the active provider profile; applies to every session using it",
-  },
-  {
-    id: "setup",
-    label: "Setup",
-    scope: "Adds a provider profile and makes it the active one",
-  },
-  { id: "network", label: "Network", scope: "This device's agent network" },
-  { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone" },
-  { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab" },
-  { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer" },
+  { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
+  { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
+  { id: "security", label: "Security", scope: "Protect the phone app and command approvals", icon: "key" },
+  { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: "microphone-2" },
+  { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: "component" },
   {
     id: "prompts",
     label: "Prompts",
     scope: "Shared libraries and each role's picks, saved in ~/.kollab",
+    icon: "document-text",
   },
   {
     id: "cron",
     label: "Schedules",
     scope: "Scheduled prompts on every live agent",
+    icon: "calendar",
+  },
+  {
+    id: "goals",
+    label: "Goals",
+    scope: "Limits and the reviewer for new goals",
+    icon: "flag",
   },
 ];
+
+/** Session controls are part of Agent Settings; phone-only tabs are registered separately. */
+export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session" && item.id !== "security");
 
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {
   configuration: "config",
-  loadouts: "llm",
-  model: "model",
-  setup: "setup",
   network: "connect",
   voice: "voice",
   prompts: "prompts",
 };
 
-const TAB_FOR_PANEL: Record<string, PanelTab> = {
+const TAB_FOR_PANEL: Record<string, SettingsTab> = {
   config: "configuration",
-  llm: "loadouts",
-  model: "model",
-  setup: "setup",
+  llm: "providers",
+  model: "providers",
+  setup: "providers",
+  profiles: "providers",
+  providers: "providers",
+  "add-provider": "providers",
   connect: "network",
   voice: "voice",
   prompts: "prompts",
 };
 
-export const PANEL_COMMAND_NAMES = Object.keys(TAB_FOR_PANEL);
+/** Slash commands that open a screen outside Settings (key == the daemon's `panel`, or the typed command). */
+const SCREEN_FOR_PANEL: Record<string, AppScreen> = {
+  agents: "agents",
+  agent: "agents",
+  apps: "apps",
+  updates: "updates",
+};
+
+export const PANEL_COMMAND_NAMES = [...Object.keys(TAB_FOR_PANEL), ...Object.keys(SCREEN_FOR_PANEL)];
 
 const BARE_COMMAND = /^\/([A-Za-z0-9][A-Za-z0-9_-]*)(?:[ \t]+([A-Za-z]+))?$/;
 
@@ -109,8 +132,11 @@ export function panelCommandRequest(
       command.aliases?.some((alias) => alias.toLowerCase() === word),
   );
   const panel = known?.panel || known?.name.toLowerCase() || word;
+  const screen = SCREEN_FOR_PANEL[panel];
+  if (screen) return arg ? null : { screen };
   const tab = TAB_FOR_PANEL[panel];
   if (!tab) return null;
+  if (panel === "add-provider") return arg ? null : { tab, intent: "add_provider" };
   // /voice alone toggles listening; only /voice config opens the settings.
   if (tab === "voice") return arg === "config" ? { tab } : null;
   if (!arg) return { tab };
@@ -126,9 +152,31 @@ export function titleCase(id: string): string {
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
+const MINOR_WORDS = /(?<=\s)(A|An|And|As|At|By|For|In|Of|On|Or|The|To|Via|With)(?=\s)/g;
+
+/** Keep short connector words lowercase in supplied human-readable labels. */
+export function displayTitle(text: string): string {
+  return text
+    .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+    .replace(MINOR_WORDS, (word) => word.toLowerCase());
+}
+
 /** An agent bundle's name for people ("creative-writer" reads "Creative Writer"); none is the default one. The API keeps the id. */
 export function bundleName(bundle?: string | null): string {
   return titleCase(bundle || "default");
+}
+
+/** A role's own title takes precedence over the label derived from its ID. */
+export function roleDisplayName(bundle?: string | null, displayName?: string | null): string {
+  return displayName || bundleName(bundle);
+}
+
+/** Look up the title in the effective bundles for the relevant folder. */
+export function roleNameFromBundles(
+  bundle: string | null | undefined,
+  bundles: readonly { name: string; display_name?: string | null }[],
+): string {
+  return roleDisplayName(bundle, bundles.find((item) => item.name === (bundle || "default"))?.display_name);
 }
 
 /** An online agent's state for people ("idle" reads "Idle"); one that reports none is Online. Every list of agents reads its status here. */
@@ -292,5 +340,7 @@ export function sessionlessPanelName(tab: PanelTab, haltFolder: string): string 
 
 /** The tabs a sessionless Settings mount offers. */
 export function sessionlessTabs(haltedFolder: boolean): readonly SettingsTab[] {
-  return haltedFolder ? ["network", "plugins"] : ["setup", "network", "plugins"];
+  return haltedFolder
+    ? ["providers", "agent-types", "network", "plugins"]
+    : ["providers", "agent-types", "network", "plugins"];
 }

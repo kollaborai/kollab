@@ -74,6 +74,74 @@ test("transcript chunks reassemble and a final is never replaced", () => {
   assert.equal(s.lines[0].text, "hello world");
 });
 
+test("assistant final replaces all partial revisions for its transcript", () => {
+  let s = initialRoomState;
+  for (const revision of [1, 2, 3]) {
+    s = reduceVoiceEvent(s, ev("voice.transcript", {
+      turn_id: "revision-turn", transcript_id: "reply-a", speaker: "assistant", revision,
+      final: false, chunk_index: 0, chunk_count: 1, display_text_chunk: `partial ${revision}`,
+    }));
+  }
+  s = reduceVoiceEvent(s, ev("voice.transcript", {
+    turn_id: "revision-turn", transcript_id: "reply-a", speaker: "assistant", revision: 4,
+    final: true, chunk_index: 0, chunk_count: 1, display_text_chunk: "final reply",
+  }));
+  assert.deepEqual(s.lines.map((line) => [line.text, line.revision, line.final]), [["final reply", 4, true]]);
+});
+
+test("multiple finalized assistant responses in one turn stay as separate lines", () => {
+  let s = initialRoomState;
+  for (const [transcriptId, text] of [["reply-a", "First response."], ["reply-b", "Second response."]] as const) {
+    s = reduceVoiceEvent(s, ev("voice.transcript", {
+      turn_id: "tool-turn", transcript_id: transcriptId, speaker: "assistant", revision: 1,
+      final: true, chunk_index: 0, chunk_count: 1, display_text_chunk: text,
+    }));
+  }
+  assert.deepEqual(s.lines.map((line) => [line.text, line.final]), [["First response.", true], ["Second response.", true]]);
+});
+
+test("cursor reset clears incomplete transcript chunks", () => {
+  let s = reduceVoiceEvent(initialRoomState, ev("voice.transcript", {
+    turn_id: "reset-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
+    final: true, chunk_index: 0, chunk_count: 2, display_text_chunk: "stale ",
+  }));
+  s = reduceVoiceEvent(s, ev("voice.cursor_reset", { reason: "resume", current_generation: 1, next_sequence: 1 }));
+  s = reduceVoiceEvent(s, ev("voice.transcript", {
+    turn_id: "reset-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
+    final: true, chunk_index: 1, chunk_count: 2, display_text_chunk: "fresh",
+  }));
+  assert.deepEqual(s.lines, []);
+});
+
+test("changing voice sessions discards incomplete transcript chunks", () => {
+  let s = reduceVoiceEvent(initialRoomState, ev("voice.transcript", {
+    turn_id: "shared-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
+    final: true, chunk_index: 0, chunk_count: 2, display_text_chunk: "stale ",
+  }));
+  s = reduceVoiceEvent(s, {
+    ...ev("voice.state", { state: "listening" }),
+    voice_session_id: "v2",
+  } as never);
+  assert.deepEqual(s.pendingTranscripts, {});
+  const nextSession = {
+    ...ev("voice.transcript", {
+      turn_id: "shared-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
+      final: true, chunk_index: 0, chunk_count: 2, display_text_chunk: "fresh ",
+    }),
+    voice_session_id: "v2",
+  } as never;
+  s = reduceVoiceEvent(s, nextSession);
+  const nextChunk = {
+    ...ev("voice.transcript", {
+      turn_id: "shared-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
+      final: true, chunk_index: 1, chunk_count: 2, display_text_chunk: "text",
+    }),
+    voice_session_id: "v2",
+  } as never;
+  s = reduceVoiceEvent(s, nextChunk);
+  assert.deepEqual(s.lines.map((line) => line.text), ["fresh text"]);
+});
+
 test("a speech error shows on the status and leaves the reply's text", () => {
   let s = reduceVoiceEvent(
     initialRoomState,

@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, until } from "./learn-browser-acceptance.mjs";
+import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel, until } from "./learn-browser-acceptance.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -39,7 +39,7 @@ async function main() {
     ]);
     assert.equal(defaultPayload.profile, "review");
     const switches = await until(() => onDefault.profileSwitches().length && onDefault.profileSwitches(), "The loadout's model never reached the session.");
-    assert.deepEqual(switches, [{ name: "review", model: "claude-haiku", effort: "low" }]);
+    assert.deepEqual(switches, [{ name: "review", model: "claude-haiku", effort: "low", remember: false }]);
     // The session adopted the pick: the engine's answer to the switch carries the loadout's model and level.
     // The app compares that answer with the pick and flags a session that kept something else.
     const answered = await (await switchAnswered).json();
@@ -86,7 +86,7 @@ async function main() {
     assert.equal(folderPayload.workspace, "/learn-other");
     assert.equal(folderPayload.profile, "review");
     const folderSwitches = await until(() => perFolder.profileSwitches().length && perFolder.profileSwitches(), "The other folder's model never reached the session.");
-    assert.deepEqual(folderSwitches, [{ name: "review", model: "claude-haiku", effort: "low" }]);
+    assert.deepEqual(folderSwitches, [{ name: "review", model: "claude-haiku", effort: "low", remember: false }]);
     await folderView.context.close();
 
     // A model picked by hand is not undone by a change of folder.
@@ -95,8 +95,7 @@ async function main() {
     await keptView.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await keptView.page.getByTestId("new-session-options").click();
     await keptView.page.locator("#new-session-model").click();
-    await keptView.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(keptView.page, "review", /claude-haiku/);
     await chooseOtherFolder(keptView.page);
     await keptView.page.waitForTimeout(500); // an answer that replaced the pick would be drawn by now
     assert.match(await keptView.page.locator("#new-session-model").innerText(), /claude-haiku/);
@@ -122,7 +121,7 @@ async function main() {
     assert.equal(racingPayload.workspace, "/learn-other");
     assert.equal(racingPayload.profile, "review");
     const racingSwitches = await until(() => racing.profileSwitches().length && racing.profileSwitches(), "The other folder's model never reached the session.");
-    assert.deepEqual(racingSwitches, [{ name: "review", model: "claude-haiku", effort: "low" }]);
+    assert.deepEqual(racingSwitches, [{ name: "review", model: "claude-haiku", effort: "low", remember: false }]);
     await racingView.context.close();
 
     console.log("Learn loadouts browser acceptance passed; all API calls were mocked and no live engine was used.");

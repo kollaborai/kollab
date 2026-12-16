@@ -53,11 +53,24 @@ pasted data URLs into bounded process-local media IDs, and provider adapters
 resolve those IDs only while building the provider-native request.
 
 The model catalog exposes an explicit `supports_vision` boolean per model.
-Image turns are rejected before provider I/O when the active provider/model is
-not explicitly marked capable. The API-key OpenAI default is
+Explicit `false` entries reject image turns before provider I/O. Missing or
+stale capability metadata is treated as unknown, so Kollab attempts the
+selected model's native image request and lets the provider confirm support.
+If that request is rejected specifically because images are unsupported,
+Kollab preserves managed uploads as private, session-scoped media artifacts,
+then reports that the model rejected the attachment and tells the user to
+choose a model with image support and resend it. If no compatible
+image-reading connector is available, Kollab does not claim the image was
+analyzed. Unrelated provider errors retain their original classification.
+The API-key OpenAI default is
 `gpt-5.6-luna`; the separate ChatGPT OAuth/Codex Responses profile remains on
 its existing transport-specific model path. The durable media upload/read
 authorization and generated-image output remain outside this slice.
+
+OpenAI's [API model catalog](https://developers.openai.com/api/docs/models)
+lists the model IDs `gpt-6-luna` and `gpt-6.1-terra` and states that its latest
+models support image input. Both IDs already have explicit vision-enabled
+entries in `bundles/data/models.json`.
 
 
 ## implemented CLI input slice
@@ -84,8 +97,8 @@ key to transmit control character `0x16` for this flow.
    behavior without migration or wire-format regression.
 3. Ship local-image and HTTPS-URL input through an explicit terminal command,
    with clear validation, consent, size limits, and display feedback.
-4. Translate normalized image input only at providers/models whose explicit
-   capabilities allow it.
+4. Translate normalized image input at providers/models that explicitly allow
+   it, and make a best-effort native request when catalog metadata is absent.
 5. Treat image generation separately from image understanding. It must remain
    unavailable unless its provider/model/transport contract is verified.
 6. Preserve generated images as managed artifacts with textual fallbacks rather

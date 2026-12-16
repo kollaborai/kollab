@@ -8,7 +8,7 @@ adapter/client runs, browser runs or deployment were performed during this pass,
 by explicit instruction. Earlier results below describe an earlier checkpoint
 and do not qualify these changes.
 
-## Current qualification pass (2026-10-14)
+## Qualification pass (2026-10-14)
 
 Executable qualification was subsequently authorized. Full section 9 remains
 open; the evidence below distinguishes source checks, controlled SDK runs, real
@@ -118,8 +118,9 @@ Verified fixes and boundaries:
   sentinel, deadline cancellation and admissions racing close. The processing
   predicate is unchanged. The runner/profile/orchestrator/application lifecycle
   run passed 85 tests; five controlled SDK Hub/application integrations passed;
-  root independently reran 11 overlapping lifecycle cases. Real Gemini CLI
-  0.63.0, on the exact bridge bytes now committed in `741e1a8d`, answered
+  root independently reran 11 overlapping lifecycle cases. Real Gemini CLI 0.63.0
+  (since replaced by Antigravity CLI, #2163), on the exact bridge bytes now
+  committed in `741e1a8d`, answered
   `initialize` id `0`, then rejected `session/new` id `1` with `-32000` and
   `Gemini API key is missing or not configured.` The runner preserved that code
   and reason, then closed with queue size zero, processing false, no worker,
@@ -140,7 +141,7 @@ Verified fixes and boundaries:
   anonymous Clearcut HTTPS initiations to `play.googleapis.com`; those nonzero
   observations remain in
   `/tmp/kacp-gemini-missing-login-corrected-osk2_bxu/qualification_summary.json`.
-  The successful Gemini model/tool/permission/cancel gates remain open.
+  The successful Antigravity CLI model/tool/permission/cancel gates remain open.
 - Inbound: `f2e293e1`, `362aea82`, `9715049c` and `14364d69` cover SDK variants,
   request-specific cancellation, attach ownership, saved replay, protocol-only
   stdout and complete handle cleanup. The full 17-case real CLI/daemon/stdio
@@ -256,7 +257,7 @@ Verified fixes and boundaries:
   Actual 390px and 820px renders have no horizontal document overflow. Private
   screenshots and DOM evidence are under `/tmp/kacp-web-4xxf6eaj`, including
   `stopped-and-completed-390.jpg` and `stopped-and-completed-820.jpg`. This is
-  controlled SDK UI evidence, not a Claude or Gemini model run.
+  controlled SDK UI evidence, not a Claude or Antigravity CLI model run.
 - User runtime: the source engine/Web UI was restarted and the six engine-owned
   sessions were recreated with their previous profiles/identities and saved
   conversation bases. Unrelated external agents were preserved. Backups and the
@@ -517,10 +518,12 @@ Verified fixes and boundaries:
 
 Required open gates:
 
-1. Gemini CLI 0.63.0: the empty-auth `-32000` and clean runner-close gate passes
-   against `741e1a8d`; successful model/tool/permission/cancel runs still need
-   supported authentication. Earlier session creation rejected the test
-   account's consumer Google authentication and reports an Antigravity migration.
+1. Antigravity CLI target: the recorded Gemini CLI 0.63.0 empty-auth `-32000`
+   and clean runner-close results against `741e1a8d` do not qualify Antigravity
+   CLI. Successful Antigravity model/tool/permission/cancel runs still need
+   supported authentication. The recorded Gemini CLI session creation rejected
+   the test account's consumer Google authentication and reported an Antigravity
+   migration.
    Google retired this consumer path on June 18, 2026. The pinned CLI advertises
    API-key, Vertex and gateway alternatives; none is configured in the checked
    CLI environment/store. The model/tool/permission/cancel matrix needs an
@@ -531,7 +534,7 @@ Required open gates:
    Today's read-only check at 13:34 UTC still found `oauth-personal` selected,
    existing consumer OAuth access/refresh fields, no API key in the checked
    Gemini stores/keychain, no supported API-key/Vertex environment or dotenv
-   configuration, and no Kollab Gemini profile override. It inspected metadata
+   configuration, and no Kollab Gemini CLI profile override. It inspected metadata
    only; no secret values were recorded and no account, login, billing or
    credential settings were changed. Evidence:
    `/var/folders/m2/9jqrk_yj05nc0tw10f9nv0t80000gn/T/kacp-prerequisite-recheck-sb4kib4a/auth-prerequisite.json`.
@@ -548,7 +551,7 @@ closed by the fresh private run recorded above, together with the earlier
 actual browser and Codex terminal cases. Controlled SDK and narrow-layout
 evidence remain separately identified. The earlier summary that only Gemini
 remained preceded these actual user-facing acceptance checks and was too broad
-at that time. The user's existing Web UI instance has now been refreshed onto
+at that time. The user's existing Web UI instance was refreshed onto
 the updated engine, as recorded below; earlier private permission/Stop runs
 remain separate from the fresh user-session reply checks.
 
@@ -589,7 +592,7 @@ Final getter proof:
 `/private/tmp/kacp-refresh-observer-8tv729vt/capture-1792011999843170000/final-restoration-proof.json`
 (`606d25760702e422a73f05eda0c33b6bc14f0a4838f6c4280bf05d0593bd97e5`).
 Root physical/original-byte proofs and both Web UI screenshots/HTTP observations
-are under `/private/tmp/kacp-user-runtime-refresh-bjegubpe/`. Gemini's
+are under `/private/tmp/kacp-user-runtime-refresh-bjegubpe/`. Antigravity's
 supported-auth positive rows remain open.
 
 Counts above overlap and are not a combined distinct-test total. Private
@@ -924,15 +927,15 @@ Full diff cards are captured for UTF-8 text files up to 256 KiB. Larger or binar
 files retain the tool result instead. Model selection/config options, multimedia
 prompts, notices and ACP v2 remain the separate future scope in section 10.
 
-Section 9 remains the acceptance gate: real Claude Code, Codex and Gemini
+Section 9 remains the acceptance gate: real Claude Code, Codex and Antigravity CLI
 adapters; native/harness questions and circular asks; remote trust and replies;
 an actual ACP client; cancellation/EOF; and real terminal/Web UI approvals.
 Earlier fake/unit results below must not be reused as proof of this source pass.
 
 ## Earlier checkpoint
 
-This document records the current implementation checkpoint; the canonical
-phase contract remains in `docs/specs/acp-bridge.md`.
+This section records an earlier implementation checkpoint; the canonical phase
+contract remains in `docs/specs/acp-bridge.md`.
 
 implemented in commits 22da746d, 854d3dbb, 557fdebe, fca1178f,
 30ddd1b0, 02a7b848, 0f112962, a51d658d, ebbf1e2f, and e6951da0:

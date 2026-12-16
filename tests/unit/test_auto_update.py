@@ -276,7 +276,7 @@ async def test_startup_auto_updates_when_release_available_and_enabled(monkeypat
     app.renderer = _DummyRenderer()
     calls = []
 
-    def fake_run_auto_update():
+    def fake_run_auto_update(*, latest_version):
         calls.append(True)
         return application_module.AutoUpdateResult(
             True,
@@ -417,7 +417,7 @@ def launch(monkeypatch):
     monkeypatch.setattr(cli, "_newer_release_version", newer)
     monkeypatch.setattr(kollabor.binary, "kollab_argv", lambda: ["/opt/kollab"])
     installed = updates.AutoUpdateResult(True, "Kollab upgraded: v0.1.0 -> v9.9.9 (via binary).", "binary")
-    monkeypatch.setattr(updates, "run_auto_update", lambda: installed)
+    monkeypatch.setattr(updates, "run_auto_update", lambda **kwargs: installed)
     execs = []
     monkeypatch.setattr(cli.os, "execv", lambda *args: execs.append(args))
 
@@ -454,7 +454,7 @@ def test_launch_stays_on_this_version_when_the_install_fails(launch, monkeypatch
     import kollabor.updates as updates
 
     failed = updates.AutoUpdateResult(False, "offline", "binary")
-    monkeypatch.setattr(updates, "run_auto_update", lambda: failed)
+    monkeypatch.setattr(updates, "run_auto_update", lambda **kwargs: failed)
 
     launch.run()
 

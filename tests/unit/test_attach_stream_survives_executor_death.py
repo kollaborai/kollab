@@ -142,6 +142,7 @@ async def test_attach_stream_survives_executor_death(socket_dir, monkeypatch):
         await server.stop()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 @pytest.mark.asyncio
 async def test_attach_stream_ends_cleanly_on_client_disconnect(socket_dir):
     """A dead client still terminates the stream (write error path)."""
@@ -149,25 +150,33 @@ async def test_attach_stream_ends_cleanly_on_client_disconnect(socket_dir):
     server = _server(tap)
     path = await server.start()
     reader, writer = await asyncio.open_unix_connection(path)
-    writer.write(
-        (
-            json.dumps({"action": "attach", "mode": "interactive", "client_id": "t2"})
-            + "\n"
-        ).encode()
-    )
-    await writer.drain()
-    ack = await _read_ack(reader)
-    assert ack["type"] == "attach_ack"
+    try:
+        writer.write(
+            (
+                json.dumps({"action": "attach", "mode": "interactive", "client_id": "t2"})
+                + "\n"
+            ).encode()
+        )
+        await writer.drain()
+        ack = await _read_ack(reader)
+        assert ack["type"] == "attach_ack"
 
-    # Close the client hard, then make sure the server drains the dead
-    # connection and stops the stream task without hanging.
-    writer.close()
-    tap.publish({"type": "message", "text": "after-close"})
-    # Wait for the write failure to be noticed and the stream to end.
-    async with asyncio.timeout(10):
-        while server._display_tap.subscriber_count:
-            await asyncio.sleep(0.1)
-    assert server._display_tap.subscriber_count == 0
+        # Close the client hard, then make sure the server drains the dead
+        # connection and stops the stream task without hanging.
+        writer.close()
+        tap.publish({"type": "message", "text": "after-close"})
+        # Wait for the write failure to be noticed and the stream to end.
+        async with asyncio.timeout(10):
+            while server._display_tap.subscriber_count:
+                await asyncio.sleep(0.1)
+        assert server._display_tap.subscriber_count == 0
+    finally:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+        await server.stop()
 
 
 @pytest.mark.asyncio

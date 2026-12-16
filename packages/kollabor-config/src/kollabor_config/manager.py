@@ -26,6 +26,12 @@ class ConfigurationVersionError(Exception):
     pass
 
 
+def _parse_config_version(version: Any) -> int:
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise ConfigurationVersionError("Configuration version must be an integer")
+    return version
+
+
 class ConfigManager:
     """Configuration management system.
 
@@ -50,7 +56,7 @@ class ConfigManager:
         Returns:
             Configuration version (defaults to 1 if not set)
         """
-        return int(self.config.get(VERSION_KEY, 1))
+        return _parse_config_version(self.config.get(VERSION_KEY, 1))
 
     def set_config_version(self, version: int) -> None:
         """
@@ -139,14 +145,19 @@ class ConfigManager:
             logger.warning("Configuration file has an invalid shape")
             return {}
 
-        if config:
-            # Store config in instance variable
-            self.config = config
-            logger.info("Loaded configuration from file")
+        # Store config in instance variable, including an intentionally empty object.
+        self.config = config
+        logger.info("Loaded configuration from file")
 
-            # Log configuration version
+        # Log configuration version
+        try:
             version = self.get_config_version()
-            logger.debug(f"Configuration version: {version}")
+        except ConfigurationVersionError:
+            self.config = {}
+            self._loaded_config_snapshot = _UNREADABLE_CONFIG
+            logger.warning("Configuration file has an invalid version")
+            return {}
+        logger.debug(f"Configuration version: {version}")
 
         return config  # type: ignore[no-any-return]
 

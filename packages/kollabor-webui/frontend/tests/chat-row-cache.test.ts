@@ -88,8 +88,8 @@ describe("the saved conversation", () => {
     await Promise.resolve();
     expect(ids(store)).toEqual([]);
     // An empty conversation (a cleared one) clears what was saved.
-    expect(cache.save).toHaveBeenLastCalledWith("s1", []);
     store.dispose();
+    expect(cache.save).toHaveBeenLastCalledWith("s1", []);
   });
 
   it("does not save an input still started or joined in a turn (#1451 review)", () => {

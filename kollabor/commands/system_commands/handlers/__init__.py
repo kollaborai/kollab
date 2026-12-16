@@ -8,6 +8,7 @@ from .goal import GoalCommandHandler
 from .loadout import LoadoutCommandHandler
 from .login import LoginCommandHandler
 from .model import ModelCommandHandler
+from .providers import ProvidersCommandHandler
 from .setup import SetupCommandHandler
 from .skills import SkillCommandHandler
 from .system import SystemCommandHandler
@@ -19,6 +20,7 @@ __all__ = [
     "ContextCommandHandler",
     "SkillCommandHandler",
     "ModelCommandHandler",
+    "ProvidersCommandHandler",
     "DirectoryCommandHandler",
     "SystemCommandHandler",
     "LoginCommandHandler",

@@ -326,6 +326,18 @@ class ConfigWidgetDefinitions:
                             "help": "Application version (read-only, from pyproject.toml)",
                         },
                         {
+                            "type": "dropdown",
+                            "label": "When Kollab Quits",
+                            "config_path": "application.quit_agents",
+                            "options": ["ask", "keep", "stop"],
+                            "option_labels": {
+                                "ask": "Ask",
+                                "keep": "Keep Agents Running",
+                                "stop": "Stop Agents",
+                            },
+                            "help": "Agents can keep working after the Kollab app is closed.",
+                        },
+                        {
                             "type": "checkbox",
                             "label": "Auto Update Kollab",
                             "config_path": "kollabor.updates.auto_update_enabled",
@@ -336,8 +348,8 @@ class ConfigWidgetDefinitions:
                             "label": "Restart Agent Button",
                             "config_path": "kollabor.updates.restart_agents",
                             "help": (
-                                "Offer a Restart Agent button in the web chat of an agent that runs an older "
-                                "version than the engine; with it off the chat points at /restart"
+                                "The outdated-agent notice offers Restart Agent even when this setting is off; "
+                                "the setting does not restrict a user-requested restart"
                             ),
                         },
                     ],
@@ -452,6 +464,65 @@ class ConfigWidgetDefinitions:
                             "label": "Git Read Only",
                             "config_path": "kollabor.code.git.read_only",
                             "help": "On: the Git view can look but not stage, commit, switch or push",
+                        },
+                    ],
+                },
+                {
+                    "title": "Goals",
+                    "widgets": [
+                        {
+                            "type": "spinbox",
+                            "label": "Turn limit",
+                            "config_path": "goals.auto_turn_limit",
+                            "min_value": 0,
+                            "max_value": 9007199254740991,
+                            "step": 1,
+                            "default": 0,
+                            "current_value": 0,
+                            "help": "0 = Unlimited",
+                        },
+                        {
+                            "type": "spinbox",
+                            "label": "Time limit (seconds)",
+                            "config_path": "goals.auto_time_limit_s",
+                            "min_value": 0,
+                            "max_value": 9007199254740991,
+                            "step": 1,
+                            "default": 0,
+                            "current_value": 0,
+                            "help": "0 = Unlimited",
+                        },
+                        {
+                            "type": "spinbox",
+                            "label": "Token budget",
+                            "config_path": "goals.token_budget",
+                            "min_value": 0,
+                            "max_value": 9007199254740991,
+                            "step": 1,
+                            "default": 0,
+                            "current_value": 0,
+                            "help": "0 = Unlimited",
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Reviewer enabled",
+                            "config_path": "goals.reviewer_enabled",
+                            "default": True,
+                            "help": "Review a reported completion",
+                        },
+                        {
+                            "type": "textarea",
+                            "label": "Reviewer prompt",
+                            "config_path": "goals.reviewer_prompt",
+                            "default": "",
+                            "help": "Empty uses the bundled default prompt",
+                        },
+                        {
+                            "type": "text_input",
+                            "label": "Reviewer profile",
+                            "config_path": "goals.reviewer_profile",
+                            "default": "",
+                            "help": "Empty uses the goal's profile",
                         },
                     ],
                 },

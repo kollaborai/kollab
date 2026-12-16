@@ -14,12 +14,15 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from sse_starlette.sse import EventSourceResponse
+from starlette.background import BackgroundTask
 
 from kollabor_events.chat_stream import ROLES, ROW_KINDS, event_problems
 from kollabor_rpc import RpcError, RpcHandlerError, RpcMethodNotFound
 
+from .. import media_store
 from ..server import get_session_registry
 from ..session_context import PHONE_STREAM_REVOKED, SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
+from .media import _conversations_dir
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["chat-stream"])
@@ -141,6 +144,7 @@ def _cursor_after(event: dict[str, Any]) -> int:
 
 async def _read_events(
     session_id: str,
+    session: Any,
     *,
     after: int | None,
     conversation_uid: str | None,
@@ -167,7 +171,102 @@ async def _read_events(
         )
     for event in events:
         _materialize_event_images(event, session_id)
+        await _materialize_event_media(event, session, session_id)
     return events
+
+
+async def _materialize_history_media(
+    rows: Any, session: Any, session_id: str
+) -> None:
+    """Add locally stored image slots to rows by their daemon input id."""
+    if not isinstance(rows, list):
+        return
+    user_rows = [
+        row for row in rows
+        if isinstance(row, dict) and row.get("role") == "user"
+    ]
+    if not user_rows:
+        return
+
+    get_history = getattr(session, "get_history_nonblocking", None)
+    if not callable(get_history):
+        return
+    snapshot = await get_history()
+    history = snapshot.get("history") if isinstance(snapshot, dict) else None
+    if not isinstance(history, list):
+        return
+
+    history_rows = [dict(row) for row in history if isinstance(row, dict)]
+    history_image_count = sum(
+        media_store.count_image_tokens(row.get("content"))
+        for row in history_rows
+        if row.get("role") == "user"
+    )
+    conversations_dir = _conversations_dir()
+    skip = max(
+        0,
+        media_store.slot_count(conversations_dir, session_id) - history_image_count,
+    )
+    media_store.attach_media_to_rows(
+        conversations_dir, session_id, history_rows, skip=skip
+    )
+
+    slots_by_request: dict[str, list[dict[str, Any]]] = {}
+    for row in history_rows:
+        if row.get("role") != "user" or not isinstance(row.get("media"), list):
+            continue
+        metadata = row.get("metadata")
+        stream_inputs = (
+            metadata.get("chat_stream_inputs") if isinstance(metadata, dict) else None
+        )
+        if isinstance(stream_inputs, list) and stream_inputs:
+            slots_by_input: dict[str, list[dict[str, Any]]] = {}
+            offset = 0
+            valid_inputs = True
+            for stream_input in stream_inputs:
+                if (
+                    not isinstance(stream_input, dict)
+                    or not isinstance(stream_input.get("request_id"), str)
+                    or not stream_input["request_id"]
+                    or "content" not in stream_input
+                ):
+                    valid_inputs = False
+                    break
+                count = media_store.count_image_tokens(stream_input["content"])
+                if count:
+                    slots_by_input.setdefault(stream_input["request_id"], []).extend(
+                        row["media"][offset : offset + count]
+                    )
+                offset += count
+            if valid_inputs and offset == len(row["media"]):
+                slots_by_request.update(slots_by_input)
+            # Input-local token counts are needed to split a batched history
+            # row safely. Do not assign its combined slots to only the first id
+            # when the persisted input metadata is incomplete or inconsistent.
+            continue
+        request_id = metadata.get("request_id") if isinstance(metadata, dict) else None
+        if not isinstance(request_id, str) or not request_id:
+            handoff = metadata.get("queue_handoff") if isinstance(metadata, dict) else None
+            request_id = handoff.get("request_id") if isinstance(handoff, dict) else None
+        if isinstance(request_id, str) and request_id:
+            slots_by_request[request_id] = row["media"]
+
+    for row in user_rows:
+        slots = slots_by_request.get(row.get("id"))
+        if slots is not None:
+            row["media"] = slots
+
+
+async def _materialize_event_media(
+    event: dict[str, Any], session: Any, session_id: str
+) -> None:
+    data = event.get("data")
+    if not isinstance(data, dict):
+        return
+    if event.get("type") in {"snapshot", "replace"}:
+        await _materialize_history_media(data.get("rows"), session, session_id)
+    elif event.get("type") == "row.upsert":
+        await _materialize_history_media([data], session, session_id)
 
 
 def _valid_row(value: Any) -> bool:
@@ -382,6 +481,7 @@ async def older_rows(
     limit: int = Query(default=50, ge=1, le=100),
 ):
     """Return an older page in the daemon's chat stream row shape."""
+    session = _get_session(session_id)
     result = await _call_daemon(
         session_id,
         "state.chat_stream.rows",
@@ -416,6 +516,7 @@ async def older_rows(
             status_code=502, detail="The local daemon returned invalid chat rows."
         )
     _materialize_row_images(rows, session_id)
+    await _materialize_history_media(rows, session, session_id)
     return {"rows": rows, "older": older}
 
 
@@ -703,14 +804,36 @@ async def chat_stream_parts(
     materialized_parts = {"parts": copy.deepcopy(parts)}
     _materialize_row_images([materialized_parts], session_id)
     payload["parts"] = materialized_parts["parts"]
+    part_sizes = [
+        len(json.dumps(part, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
+        for part in payload["parts"]
+    ]
+    part_bytes = sum(part_sizes) + max(0, len(part_sizes) - 1)
+
+    def page_size() -> int:
+        envelope = dict(payload)
+        envelope["parts"] = []
+        return (
+            len(
+                json.dumps(
+                    envelope, ensure_ascii=True, separators=(",", ":")
+                ).encode("utf-8")
+            )
+            + part_bytes
+        )
+
     while (
-        _chat_parts_page_size(payload) > _PART_PAGE_RPC_BYTES
+        page_size() > _PART_PAGE_RPC_BYTES
         and len(payload["parts"]) > 1
     ):
         payload["parts"].pop()
+        removed_size = part_sizes.pop()
+        part_bytes -= removed_size
+        if part_sizes:
+            part_bytes -= 1
         payload["next_offset"] = offset + len(payload["parts"])
         payload["done"] = payload["next_offset"] >= total_parts
-    if _chat_parts_page_size(payload) > _PART_PAGE_RPC_BYTES and payload["parts"]:
+    if page_size() > _PART_PAGE_RPC_BYTES and payload["parts"]:
         payload["parts"][0] = _oversized_chat_part_placeholder(
             payload["parts"][0],
             original_part=parts[0],
@@ -718,13 +841,29 @@ async def chat_stream_parts(
             part_index=offset,
             session_id=session_id,
         )
+        part_sizes[0] = len(
+            json.dumps(payload["parts"][0], ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+        )
+        part_bytes = part_sizes[0]
+        if len(part_sizes) > 1:
+            part_bytes += sum(part_sizes[1:]) + len(part_sizes) - 1
         payload["next_offset"] = offset + 1
         payload["done"] = payload["next_offset"] >= total_parts
-        if _chat_parts_page_size(payload) > _PART_PAGE_RPC_BYTES:
+        if page_size() > _PART_PAGE_RPC_BYTES:
             marker = payload["parts"][0].get("chat_stream_part_preview")
             if isinstance(marker, dict):
                 marker["preview"] = ""
-    if _chat_parts_page_size(payload) > _PART_PAGE_RPC_BYTES:
+                part_sizes[0] = len(
+                    json.dumps(
+                        payload["parts"][0],
+                        ensure_ascii=True,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                )
+                part_bytes = part_sizes[0] + sum(part_sizes[1:]) + max(
+                    0, len(part_sizes) - 1
+                )
+    if page_size() > _PART_PAGE_RPC_BYTES:
         raise HTTPException(
             status_code=502,
             detail="The local daemon returned an oversized chat parts item.",
@@ -764,11 +903,12 @@ async def chat_stream(
     try:
         initial = await _read_events(
             session_id,
+            session,
             after=requested_after,
             conversation_uid=conversation_uid,
             generation=generation,
         )
-    except Exception:
+    except BaseException:
         session.unsubscribe(queue)
         raise
 
@@ -814,7 +954,7 @@ async def chat_stream(
                 if getattr(queue, "dropped_count", 0) != drops_seen:
                     drops_seen = getattr(queue, "dropped_count", 0)
                     replay = await _read_events(
-                        session_id, after=last_seq if last_seq >= 0 else None,
+                        session_id, session, after=last_seq if last_seq >= 0 else None,
                         conversation_uid=last_uid, generation=last_generation,
                     )
                     for missed in replay:
@@ -854,14 +994,25 @@ async def chat_stream(
                 event = _event_payload(frame)
                 if event is None:
                     continue
-                event = copy.deepcopy(event)
-                _materialize_event_images(event, session_id)
+                if event.get("type") in {"snapshot", "replace", "row.upsert"}:
+                    event = copy.copy(event)
+                    event["data"] = copy.copy(event["data"])
+                    if event.get("type") in {"snapshot", "replace"}:
+                        rows = event["data"].get("rows")
+                        if isinstance(rows, list):
+                            event["data"]["rows"] = [
+                                copy.copy(row) if isinstance(row, dict) else row
+                                for row in rows
+                            ]
+                    _materialize_event_images(event, session_id)
+                    await _materialize_event_media(event, session, session_id)
                 seq = event["seq"]
                 event_uid = event["conversation_uid"]
                 event_generation = event["generation"]
                 if event_uid != last_uid or event_generation != last_generation:
                     snapshot = await _read_events(
                         session_id,
+                        session,
                         after=None,
                         conversation_uid=event_uid,
                         generation=event_generation,
@@ -901,6 +1052,7 @@ async def chat_stream(
                 if last_seq >= 0 and seq > last_seq + 1:
                     replay = await _read_events(
                         session_id,
+                        session,
                         after=last_seq,
                         conversation_uid=last_uid,
                         generation=last_generation,
@@ -952,10 +1104,14 @@ async def chat_stream(
                 if context and context.revoked:
                     return
                 yield _sse_event(event)
+        except HTTPException:
+            return
         finally:
             session.unsubscribe(queue)
 
-    return EventSourceResponse(event_generator())
+    return EventSourceResponse(
+        event_generator(), background=BackgroundTask(session.unsubscribe, queue)
+    )
 
 
 @router.post("/{session_id}/inputs", status_code=202)

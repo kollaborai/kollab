@@ -535,7 +535,7 @@ async def test_the_form_hints_wrap_instead_of_being_cut_off_on_a_narrow_terminal
     assert all(len(line) <= 40 for line in rows if not line.startswith("\u2584"))
     flat = " ".join(" ".join(rows).split())
     assert "an empty code plus enter starts a network on kollabor.ai" in flat
-    assert "run /connect code on a device already on the network" in flat
+    assert "run /connect code in a folder already on the network" in flat
 
 
 # --------------------------------------------- start-network failure reasons (#155)

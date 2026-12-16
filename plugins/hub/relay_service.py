@@ -51,14 +51,17 @@ from .relay_backend import (
     ENROLLMENT_MAX_RATE_SOURCES,
     ENROLLMENT_RATE_LIMIT,
     ENROLLMENT_RATE_WINDOW_MS,
+    LEASE_RENEW_SECONDS,
     LINK_TTL_SECONDS,
     MAX_ACTIVE_ENROLLMENT_OFFERS,
+    MAX_CIPHERTEXT_CHARS,
     MAX_LINK_PEERS,
     InMemoryBackend,
     PeerRecord,
     RedisRelayBackend,
     RelayBackendError,
     RelayLimits,
+    RelayRouteTooLargeError,
     validate_backend_url,
 )
 
@@ -99,7 +102,6 @@ PROTOCOLS_HEADER = "X-Kollab-Relay-Protocols"
 HEALTH_PATH = "/relay/v1/health"
 WEBSOCKET_PATH = "/relay/v1/ws"
 MAX_FRAME_BYTES = 512 * 1024
-MAX_CIPHERTEXT_CHARS = 448 * 1024
 # The client rejects a peers snapshot longer than this; linked devices only fill what
 # the room leaves.
 MAX_SNAPSHOT_PEERS = 256
@@ -112,6 +114,10 @@ HEARTBEAT_SECONDS = 20
 ENROLLMENT_POLL_RATE_LIMIT = 60
 TOKEN_BUCKET_RATE = 10.0
 TOKEN_BUCKET_BURST = 20.0
+BYTE_BUCKET_RATE = 1024 * 1024
+BYTE_BUCKET_BURST = 2 * 1024 * 1024
+RATE_LIMIT_STRIKE_WINDOW_SECONDS = 10.0
+RATE_LIMIT_STRIKES = 8
 _HEX_32 = re.compile(r"[0-9a-f]{32}\Z")
 _HEX_64 = re.compile(r"[0-9a-f]{64}\Z")
 _HEX_128 = re.compile(r"[0-9a-f]{128}\Z")
@@ -325,8 +331,17 @@ def derive_enrollment_lookup_tag(code: str, origin: str) -> str:
     secret = _normalize_enrollment_code(code)
     if not isinstance(origin, str) or not origin:
         raise ValueError("invalid origin")
-    key = ENROLLMENT_LOOKUP_DOMAIN + origin.encode("ascii")
-    tag = hmac.new(key, secret.encode("ascii"), hashlib.sha256).digest()
+    salt = hashlib.sha256(
+        ENROLLMENT_LOOKUP_DOMAIN + origin.encode("ascii")
+    ).digest()
+    tag = hashlib.scrypt(
+        secret.encode("ascii"),
+        salt=salt,
+        n=ENROLLMENT_CODE_SCRYPT_N,
+        r=ENROLLMENT_CODE_SCRYPT_R,
+        p=ENROLLMENT_CODE_SCRYPT_P,
+        dklen=32,
+    )
     return _base64url_encode(tag)
 
 
@@ -565,8 +580,12 @@ class PeerConnection:
     source_ip: str
     connection_id: str = field(default_factory=lambda: secrets.token_hex(16))
     reservation: str | None = None
-    tokens: float = TOKEN_BUCKET_BURST
+    tokens: float = field(default_factory=lambda: TOKEN_BUCKET_BURST)
     last_refill: float = field(default_factory=time.monotonic)
+    byte_tokens: float = field(default_factory=lambda: BYTE_BUCKET_BURST)
+    byte_last_refill: float = field(default_factory=time.monotonic)
+    rate_limit_strikes: int = 0
+    rate_limit_strike_started: float = 0.0
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     room_hash: str | None = None
     key: str | None = None
@@ -578,6 +597,13 @@ class PeerConnection:
     # client is rung: a 0.11 client drops its connection on a frame it does not
     # know, so ringing it would let any stranger knock it offline.
     speaks_knocks: bool = False
+
+
+@dataclass(slots=True)
+class AddressRateBucket:
+    tokens: float = field(default_factory=lambda: TOKEN_BUCKET_BURST)
+    last_refill: float = field(default_factory=time.monotonic)
+    connections: int = 0
 
 
 class RelayState:
@@ -599,9 +625,13 @@ class RelayState:
         self.connections_by_id: dict[str, PeerConnection] = {}
         self.rooms: dict[str, dict[str, PeerConnection]] = {}
         self.room_snapshots: dict[str, tuple] = {}
+        self.address_rate_buckets: dict[str, AddressRateBucket] = {}
         self.ready = False
         self.shutting_down = False
         self.maintenance_task: asyncio.Task[None] | None = None
+        self._room_sync_locks: dict[str, asyncio.Lock] = {}
+        self._room_sync_users: dict[str, int] = {}
+        self._peer_update_semaphore = asyncio.Semaphore(32)
         self.metrics = {
             "relay_forward_attempts_total": 0,
             "relay_forward_delivered_total": 0,
@@ -632,6 +662,14 @@ class RelayState:
             return "capacity"
         self.connections.add(client)
         self.connections_by_id[client.connection_id] = client
+        address_bucket = self.address_rate_buckets.setdefault(
+            client.source_ip, AddressRateBucket()
+        )
+        address_bucket.connections += 1
+        address_bucket.tokens = min(
+            TOKEN_BUCKET_BURST * address_bucket.connections,
+            address_bucket.tokens + TOKEN_BUCKET_BURST,
+        )
         return None
 
     async def register(
@@ -664,6 +702,16 @@ class RelayState:
         if client in self.connections:
             self.connections.remove(client)
             self.connections_by_id.pop(client.connection_id, None)
+            address_bucket = self.address_rate_buckets.get(client.source_ip)
+            if address_bucket is not None:
+                address_bucket.connections -= 1
+                if address_bucket.connections <= 0:
+                    self.address_rate_buckets.pop(client.source_ip, None)
+                else:
+                    address_bucket.tokens = min(
+                        address_bucket.tokens,
+                        TOKEN_BUCKET_BURST * address_bucket.connections,
+                    )
         room_hash, key = client.room_hash, client.key
         if room_hash is not None and key is not None:
             room = self.rooms.get(room_hash)
@@ -811,6 +859,30 @@ class RelayState:
         force: bool,
         exclude_connection_id: str | None = None,
     ) -> None:
+        lock = self._room_sync_locks.setdefault(room_hash, asyncio.Lock())
+        self._room_sync_users[room_hash] = self._room_sync_users.get(room_hash, 0) + 1
+        try:
+            async with lock:
+                await self._sync_room_locked(
+                    room_hash,
+                    force=force,
+                    exclude_connection_id=exclude_connection_id,
+                )
+        finally:
+            users = self._room_sync_users[room_hash] - 1
+            if users:
+                self._room_sync_users[room_hash] = users
+            else:
+                self._room_sync_users.pop(room_hash)
+                self._room_sync_locks.pop(room_hash)
+
+    async def _sync_room_locked(
+        self,
+        room_hash: str,
+        *,
+        force: bool,
+        exclude_connection_id: str | None = None,
+    ) -> None:
         local = list(self.rooms.get(room_hash, {}).values())
         if not local:
             self.room_snapshots.pop(room_hash, None)
@@ -851,24 +923,32 @@ class RelayState:
             nodes = {record.node_id for record in records} - {self.config.node_id}
             if nodes:
                 await self.backend.notify_room_change(room_hash, nodes)
-        for peer in local:
+        async def update_peer(peer: PeerConnection) -> None:
             if (
                 peer.key is None
                 or peer not in self.connections
                 or peer.connection_id == exclude_connection_id
             ):
-                continue
+                return
             snapshot = [
                 {"key": record.key, "session": record.session}
                 for record in sorted(records, key=lambda item: item.key)
                 if record.key != peer.key
             ]
-            snapshot += linked.get(peer.key, [])[: max(0, MAX_SNAPSHOT_PEERS - len(snapshot))]
-            if not await _send_json(peer, {"type": "peers", "peers": snapshot}):
+            snapshot += linked.get(peer.key, [])[
+                : max(0, MAX_SNAPSHOT_PEERS - len(snapshot))
+            ]
+            async with self._peer_update_semaphore:
+                delivered = await _send_json(
+                    peer, {"type": "peers", "peers": snapshot}
+                )
+            if not delivered:
                 _debug_member_event(
                     "disconnect", peer.key, peer.room_hash, "peers push failed"
                 )
                 await _disconnect_peer(self, peer)
+
+        await asyncio.gather(*(update_peer(peer) for peer in local))
 
     async def backend_failed(self) -> None:
         self.ready = False
@@ -883,63 +963,96 @@ class RelayState:
         )
 
     async def _maintain(self) -> None:
-        semaphore = asyncio.Semaphore(32)
+        tasks = {
+            asyncio.create_task(self._maintain_health()),
+            asyncio.create_task(self._maintain_connections()),
+            asyncio.create_task(self._maintain_rooms()),
+        }
         try:
-            while not self.shutting_down:
-                await asyncio.sleep(10)
-                if not await self.backend.health():
-                    await self.backend_failed()
-                    return
-                clients = list(self.connections)
-                invalid: list[PeerConnection] = []
-
-                async def renew_client(client: PeerConnection) -> None:
-                    async with semaphore:
-                        member = None
-                        if client.room_hash and client.key and client.session:
-                            member = PeerRecord(
-                                client.key,
-                                client.session,
-                                self.config.node_id,
-                                client.connection_id,
-                            )
-                        valid = await self.backend.renew(
-                            client.connection_id,
-                            client.source_ip,
-                            client.reservation,
-                            member,
-                            client.room_hash,
-                        )
-                    if not valid:
-                        invalid.append(client)
-
-                await asyncio.gather(*(renew_client(client) for client in clients))
-                if invalid:
-                    for client in invalid:
-                        _debug_member_event(
-                            "lease_renewal_invalid",
-                            client.key,
-                            client.room_hash,
-                            "lease renewal rejected",
-                        )
-                    await _close_websockets(
-                        invalid,
-                        code=WSCloseCode.GOING_AWAY,
-                        message=b"relay lease expired",
-                    )
-                if not self.ready:
-                    return
-                rooms = list(self.rooms)
-
-                async def reconcile(room_hash: str) -> None:
-                    async with semaphore:
-                        await self._sync_room(room_hash, force=False)
-
-                await asyncio.gather(*(reconcile(room) for room in rooms))
+            done, _pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                task.result()
         except asyncio.CancelledError:
             raise
         except Exception:
             await self.backend_failed()
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _maintain_health(self) -> None:
+        loop = asyncio.get_running_loop()
+        next_run = loop.time()
+        while not self.shutting_down:
+            next_run += LEASE_RENEW_SECONDS
+            if not await self.backend.health():
+                await self.backend_failed()
+                return
+            await asyncio.sleep(max(0, next_run - loop.time()))
+
+    async def _maintain_connections(self) -> None:
+        semaphore = asyncio.Semaphore(32)
+        loop = asyncio.get_running_loop()
+        next_run = loop.time()
+        while not self.shutting_down:
+            next_run += LEASE_RENEW_SECONDS
+            clients = list(self.connections)
+            invalid: list[PeerConnection] = []
+
+            async def renew_client(client: PeerConnection) -> None:
+                async with semaphore:
+                    member = None
+                    if client.room_hash and client.key and client.session:
+                        member = PeerRecord(
+                            client.key,
+                            client.session,
+                            self.config.node_id,
+                            client.connection_id,
+                        )
+                    valid = await self.backend.renew(
+                        client.connection_id,
+                        client.source_ip,
+                        client.reservation,
+                        member,
+                        client.room_hash,
+                    )
+                if not valid:
+                    invalid.append(client)
+
+            await asyncio.gather(*(renew_client(client) for client in clients))
+            if invalid:
+                for client in invalid:
+                    _debug_member_event(
+                        "lease_renewal_invalid",
+                        client.key,
+                        client.room_hash,
+                        "lease renewal rejected",
+                    )
+                await _close_websockets(
+                    invalid,
+                    code=WSCloseCode.GOING_AWAY,
+                    message=b"relay lease expired",
+                )
+            await asyncio.sleep(max(0, next_run - loop.time()))
+
+    async def _maintain_rooms(self) -> None:
+        semaphore = asyncio.Semaphore(32)
+        loop = asyncio.get_running_loop()
+        next_run = loop.time()
+        while not self.shutting_down:
+            next_run += LEASE_RENEW_SECONDS
+            rooms = list(self.rooms)
+
+            async def reconcile(room_hash: str) -> None:
+                async with semaphore:
+                    await self._sync_room(room_hash, force=False)
+
+            await asyncio.gather(*(reconcile(room) for room in rooms))
+            await asyncio.sleep(max(0, next_run - loop.time()))
 
 
 def create_app(config: RelayConfig) -> web.Application:
@@ -1055,7 +1168,11 @@ async def websocket_handler(request: web.Request, *, phone: bool = False) -> web
         raise web.HTTPBadRequest(
             text="credentials and parameters are not accepted in the URL"
         )
-    if phone and request.headers.get("Origin") != state.config.origin:
+    if phone and request.headers.get("Origin") not in {
+        state.config.origin,
+        "tauri://localhost",
+        "http://tauri.localhost",
+    }:
         raise web.HTTPForbidden(text="PhoneLink requires the directory's own browser origin")
     if not phone and "Origin" in request.headers:
         raise web.HTTPForbidden(text="browser Origin headers are not accepted")
@@ -1114,7 +1231,7 @@ async def websocket_handler(request: web.Request, *, phone: bool = False) -> web
             await ws.close(code=WSCloseCode.POLICY_VIOLATION)
             return ws
 
-        if not _consume_rate_token(client) or message.type != WSMsgType.TEXT:
+        if message.type != WSMsgType.TEXT:
             await _send_error(client, "invalid_registration")
             await ws.close(code=WSCloseCode.POLICY_VIOLATION)
             return ws
@@ -1186,14 +1303,39 @@ async def websocket_handler(request: web.Request, *, phone: bool = False) -> web
                 await _send_error(client, "invalid_frame")
                 await ws.close(code=WSCloseCode.POLICY_VIOLATION)
                 break
-            if not _consume_rate_token(client):
-                state.metrics["relay_rate_rejections_total"] += 1
-                await _send_error(client, "rate_limited")
-                await ws.close(code=WSCloseCode.POLICY_VIOLATION)
-                break
             try:
                 frame = _strict_json(message.data)
             except (ValueError, TypeError, KeyError):
+                frame = None
+            frame_bytes = len(message.data.encode("utf-8"))
+            try:
+                admitted = await _consume_rate_token(state, client, frame_bytes)
+            except RelayBackendError:
+                message_id = frame.get("id") if frame is not None else None
+                await _send_error(
+                    client,
+                    "backend_unavailable",
+                    message_id
+                    if isinstance(message_id, str) and _HEX_32.fullmatch(message_id)
+                    else None,
+                )
+                await state.backend_failed()
+                break
+            if not admitted:
+                state.metrics["relay_rate_rejections_total"] += 1
+                message_id = frame.get("id") if frame is not None else None
+                await _send_error(
+                    client,
+                    "rate_limited",
+                    message_id
+                    if isinstance(message_id, str) and _HEX_32.fullmatch(message_id)
+                    else None,
+                )
+                if _record_rate_limit_strike(client):
+                    await ws.close(code=WSCloseCode.POLICY_VIOLATION)
+                    break
+                continue
+            if frame is None:
                 await _send_error(client, "invalid_frame")
                 continue
             if client.room_hash is None or client.key is None or client.session is None:
@@ -1209,7 +1351,7 @@ async def websocket_handler(request: web.Request, *, phone: bool = False) -> web
             await handler(state, client, frame)
         return ws
     finally:
-        await state.release(client)
+        await asyncio.shield(state.release(client))
 
 
 async def _handle_send(
@@ -1248,6 +1390,10 @@ async def _handle_send(
     }
     try:
         delivered = await state.forward(recipient, route)
+    except RelayRouteTooLargeError:
+        state.metrics["relay_forward_errors_total"] += 1
+        await _send_error(client, "frame_too_large", message_id)
+        return
     except RelayBackendError:
         state.metrics["relay_forward_errors_total"] += 1
         await _send_error(client, "backend_unavailable", message_id)
@@ -1288,7 +1434,10 @@ async def _admit_knock(state: RelayState, client: PeerConnection, kind: str) -> 
         f"{kind}\0{_address_block(client.source_ip)}".encode("ascii")
     ).hexdigest()
     return await state.backend.consume_enrollment_rate(
-        bucket, limit=KNOCKS_PER_ADDRESS_BLOCK, window_ms=KNOCK_WINDOW_SECONDS * 1000
+        bucket,
+        limit=KNOCKS_PER_ADDRESS_BLOCK,
+        window_ms=KNOCK_WINDOW_SECONDS * 1000,
+        rate_scope="knock",
     )
 
 
@@ -1519,8 +1668,10 @@ async def cleanup_relay(app: web.Application) -> None:
 async def _disconnect_peer(state: RelayState, peer: PeerConnection) -> None:
     await state.release(peer)
     try:
-        await peer.websocket.close(code=WSCloseCode.GOING_AWAY)
-    except (ConnectionError, RuntimeError):
+        await asyncio.wait_for(
+            peer.websocket.close(code=WSCloseCode.GOING_AWAY), timeout=1
+        )
+    except (asyncio.TimeoutError, ConnectionError, RuntimeError, OSError):
         pass
 
 
@@ -1546,15 +1697,62 @@ async def _send_error(
     return await _send_json(client, payload)
 
 
-def _consume_rate_token(client: PeerConnection) -> bool:
+async def _consume_rate_token(
+    state: RelayState, client: PeerConnection, frame_bytes: int
+) -> bool:
     now = time.monotonic()
     elapsed = max(0.0, now - client.last_refill)
     client.tokens = min(TOKEN_BUCKET_BURST, client.tokens + elapsed * TOKEN_BUCKET_RATE)
     client.last_refill = now
-    if client.tokens < 1.0:
+    byte_elapsed = max(0.0, now - client.byte_last_refill)
+    client.byte_tokens = min(
+        BYTE_BUCKET_BURST,
+        client.byte_tokens + byte_elapsed * BYTE_BUCKET_RATE,
+    )
+    client.byte_last_refill = now
+
+    address_bucket = state.address_rate_buckets.get(client.source_ip)
+    if address_bucket is None:
         return False
+
+    address_elapsed = max(0.0, now - address_bucket.last_refill)
+    address_capacity = max(1, address_bucket.connections)
+    address_bucket.tokens = min(
+        TOKEN_BUCKET_BURST * address_capacity,
+        address_bucket.tokens
+        + address_elapsed * TOKEN_BUCKET_RATE * address_capacity,
+    )
+    address_bucket.last_refill = now
+
+    byte_cost = max(1, frame_bytes)
+    if (
+        client.tokens < 1.0
+        or client.byte_tokens < byte_cost
+        or address_bucket.tokens < 1.0
+    ):
+        return False
+
     client.tokens -= 1.0
-    return True
+    client.byte_tokens -= byte_cost
+    address_bucket.tokens -= 1.0
+    return await state.backend.consume_source_byte_budget(
+        client.source_ip,
+        byte_cost,
+        capacity=BYTE_BUCKET_BURST,
+        rate=BYTE_BUCKET_RATE,
+    )
+
+
+def _record_rate_limit_strike(client: PeerConnection) -> bool:
+    now = time.monotonic()
+    if (
+        client.rate_limit_strikes == 0
+        or now - client.rate_limit_strike_started > RATE_LIMIT_STRIKE_WINDOW_SECONDS
+    ):
+        client.rate_limit_strikes = 0
+        client.rate_limit_strike_started = now
+    client.rate_limit_strikes += 1
+    return client.rate_limit_strikes >= RATE_LIMIT_STRIKES
 
 
 def _strict_json(raw: str) -> dict[str, Any]:
@@ -1850,7 +2048,15 @@ async def _consume_enrollment_request_rate(
     source_ip = _source_ip(request, state.config.trusted_proxies)
     if source_ip is None:
         raise _EnrollmentHTTPError(403, "unauthorized")
-    source_hash = hashlib.sha256(f"{source_ip}\0{endpoint}".encode("ascii")).hexdigest()
+    address = ipaddress.ip_address(source_ip)
+    rate_source = (
+        str(ipaddress.ip_network(f"{address}/56", strict=False))
+        if address.version == 6
+        else str(address)
+    )
+    source_hash = hashlib.sha256(
+        f"{rate_source}\0{endpoint}".encode("ascii")
+    ).hexdigest()
     limit = (
         ENROLLMENT_POLL_RATE_LIMIT
         if endpoint

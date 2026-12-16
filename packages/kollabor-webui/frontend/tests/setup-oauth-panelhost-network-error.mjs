@@ -21,16 +21,19 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${address.port}/tests/setup-oauth-panelhost-network-error.html`);
+  await page.getByRole("button", { name: "ChatGPT", exact: false }).click();
   await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Sign In With ChatGPT" }).click();
   const signInStatus = page.locator("p[role=status]");
   await signInStatus.waitFor();
-  await page.waitForTimeout(1200);
+  await signInStatus.filter({ hasText: "Network error while signing in" }).waitFor({ timeout: 5000 });
   assert.match(
     await signInStatus.innerText(),
     /Network error while signing in/,
     "the sign-in step should show the network error returned by oauth_poll",
   );
-  console.log("PanelHost displays the polling network error in the sign-in step");
+  console.log("Add Provider displays the polling network error in the sign-in step");
 } finally {
   await browser.close();
   await server.close();

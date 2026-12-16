@@ -16,6 +16,7 @@ Field groups:
   vault        persistent memory reference (stream, working, crystallized)
 """
 
+import json
 import logging
 import os
 import sys
@@ -104,6 +105,18 @@ class LaunchStrategy(Enum):
 
 
 def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
+    """The bundle's tool scope, narrowed to a plugin run's own tool list."""
+    scope = _bundle_tool_scope(agent)
+    raw = os.environ.get("KOLLAB_PLUGIN_RUN_TOOLS")
+    if raw is None:
+        return scope
+    limit = json.loads(raw)
+    if "*" in limit:
+        return scope
+    return limit if scope is None else [name for name in scope if name in limit]
+
+
+def _bundle_tool_scope(agent: Any) -> Optional[List[str]]:
     """Return the active agent's bundle tool scope, if one is defined.
 
     Returns None (all tools allowed) when:
@@ -246,6 +259,12 @@ class AgentRuntime:
     """Human-readable description from agent.json.
     Displayed in agent lists, hub feed, mobile app."""
 
+    display_name: str = ""
+    """Human-readable role title from the bundle."""
+
+    division: str = ""
+    """Division declared by the bundle, if any."""
+
     profile: Optional[str] = None
     """Preferred LLM profile name (e.g. 'claude-sonnet').
     None means use the session default."""
@@ -280,6 +299,16 @@ class AgentRuntime:
 
     tools: Optional[List[str]] = None
     """Allowed registry names; None allows all, an empty list allows none."""
+
+    agent_type: Optional[str] = None
+    """Shared prompt type assigned in the agent definition, when present."""
+
+    type_sections: Optional[List[str]] = None
+    type_version: Optional[int] = None
+    type_section_bodies: List[str] = field(default_factory=list)
+
+    type_snapshot_loaded: bool = False
+    """Whether the most recent prompt build resolved its assigned type."""
 
     # ── runtime ─────────────────────────────────────────────────
     # Process-level state. Changes every session.
@@ -490,6 +519,8 @@ class AgentRuntime:
             "tools": self.tools,
             "profile": self.profile,
             "description": self.description,
+            "display_name": self.display_name,
+            "division": self.division,
             "default_skills": self.default_skills,
             "capabilities": self.capabilities,
             "vault_enabled": self.vault_enabled,
@@ -529,7 +560,14 @@ class AgentRuntime:
         Passes through agent_manager and event_bus kwargs for trender rendering.
         """
         if self._agent_ref and hasattr(self._agent_ref, "get_full_system_prompt"):
-            return cast(str, self._agent_ref.get_full_system_prompt(**kwargs))
+            prompt = cast(str, self._agent_ref.get_full_system_prompt(**kwargs))
+            self.type_snapshot_loaded = bool(
+                getattr(self._agent_ref, "type_snapshot_loaded", False)
+            )
+            self.type_section_bodies = list(
+                getattr(self._agent_ref, "type_section_bodies", [])
+            )
+            return prompt
         return self.system_prompt
 
     # ─────────────────────────────────────────────────────────────
@@ -546,6 +584,8 @@ class AgentRuntime:
             # definition
             "name": self.name,
             "description": self.description,
+            "display_name": self.display_name,
+            "division": self.division,
             "profile": self.profile,
             "source": self.source,
             "directory": str(self.directory) if self.directory else None,
@@ -677,6 +717,8 @@ class AgentRuntime:
             # definition
             name=agent.name,
             description=agent.description,
+            display_name=getattr(agent, "display_name", ""),
+            division=getattr(agent, "division", ""),
             profile=agent.profile,
             source=agent.source,
             directory=agent.directory,
@@ -685,6 +727,11 @@ class AgentRuntime:
             capabilities=list(agent.capabilities),
             vault_enabled=agent.vault_enabled,
             tools=None if getattr(agent, "tools", None) is None else list(agent.tools),
+            agent_type=getattr(agent, "agent_type", None),
+            type_sections=getattr(agent, "type_sections", None),
+            type_version=getattr(agent, "type_version", None),
+            type_section_bodies=list(getattr(agent, "type_section_bodies", [])),
+            type_snapshot_loaded=getattr(agent, "type_snapshot_loaded", False),
             # hub -- agent.identity carries over
             identity=agent.identity,
             # bridge -- keep original Agent for skill/prompt proxying
@@ -718,6 +765,8 @@ class AgentRuntime:
         if agent is not None:
             rt.name = agent.name
             rt.description = agent.description
+            rt.display_name = getattr(agent, "display_name", "")
+            rt.division = getattr(agent, "division", "")
             rt.profile = agent.profile
             rt.source = agent.source
             rt.directory = str(agent.directory) if agent.directory else None
@@ -725,6 +774,7 @@ class AgentRuntime:
             rt.active_skills = list(agent.active_skills)
             rt.vault_enabled = agent.vault_enabled
             rt.tools = None if getattr(agent, "tools", None) is None else list(agent.tools)
+            rt.agent_type = getattr(agent, "agent_type", None)
             # capabilities: prefer agent's if identity's is empty
             if not rt.capabilities and agent.capabilities:
                 rt.capabilities = list(agent.capabilities)
@@ -761,6 +811,8 @@ class AgentRuntime:
             "current_tool": self.current_tool,
             "capabilities": self.capabilities,
             # new fields (ignored by old readers)
+            "display_name": self.display_name,
+            "division": self.division,
             "org_name": self.org_name,
             "org_role": self.org_role,
             "org_level": self.org_level,
@@ -807,6 +859,8 @@ class AgentRuntime:
             "current_task",
             "current_tool",
             "capabilities",
+            "display_name",
+            "division",
             "org_name",
             "org_role",
             "org_level",

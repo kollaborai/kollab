@@ -10,6 +10,7 @@ from pathlib import Path
 def main() -> int:
     from kollabor.version import get_runtime_version
     from kollabor_plugins.packages import ManifestReviewLimitError, stage_git_source
+    from kollabor_plugins.plugin_styles import unscoped_css_selectors
 
     try:
         raw = sys.stdin.buffer.read(1024 * 1024 + 1)
@@ -19,6 +20,13 @@ def main() -> int:
         stage = Path(request["stage"])
         result = stage_git_source(request["source"], stage, get_runtime_version())
         preview = {}
+        unscoped = unscoped_css_selectors(stage, result["manifest"])
+        if unscoped:
+            plugin_id = result["manifest"]["id"]
+            preview["css_warning"] = (
+                f'Plugin CSS may affect elements outside [data-plugin="{plugin_id}"]: '
+                + ", ".join(unscoped)
+            )
         if request.get("update") is not None:
             from kollabor_engine.plugin_jobs import PluginJobs
 

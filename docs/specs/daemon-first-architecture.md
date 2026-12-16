@@ -162,8 +162,11 @@ second terminal forks its own daemon and gets the next agent.
   survives: terminal close, ssh disconnect, ctrl+z detach; a service also
     survives crashes and reboots (systemd: at boot; launchd: at login)
   cleaned up: presence file removed, socket unlinked on shutdown
-  crash recovery: presence file PID check + stale socket detection
-    (already implemented in presence.py and messenger.py; the engine's
+  crash recovery: presence file PID check + socket path identity checks on
+    heartbeat; a replaced or missing socket path is rebound. Startup probes an
+    existing path and never removes a listener that answers. `kollab --hub
+    status` labels a live process with a refusing socket as unreachable.
+    The engine's
     HubBridge.query_socket reads the agent's record fresh, so a successor on the same
     identity-named socket never answers for an exited agent id, #566)
 

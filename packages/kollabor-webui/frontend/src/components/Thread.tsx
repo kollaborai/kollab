@@ -1,5 +1,5 @@
 import { createContext, useContext, type FC, type ReactNode } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { ArrowDownFilled } from "@aliimam/icons";
 import {
   makeAssistantToolUI,
   MessagePrimitive,
@@ -21,8 +21,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import type { AgentPoolEntry, NetworkAgent, SlashCommand } from "@/api";
-import { Avatar } from "@/components/agents/Avatar";
+import type { AgentBundleEntry, AgentPoolEntry, NetworkAgent, SlashCommand } from "@/api";
+import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { Activity } from "@/components/gems/gem-face";
 import { resolveAgentSender, type HubNote } from "@/hub-notes";
 import { useChatStore } from "@/chat-store";
@@ -53,7 +53,8 @@ const Welcome: FC = () => {
     <div className="mb-6 flex flex-col items-center gap-3 px-4 text-center">
       {gem ? (
         <span className="contents" onDoubleClick={gem.onOpen}>
-          <Avatar
+          <MascotAvatar
+            spot="greeting"
             gem={gem.name}
             avatar={gem.pool?.avatar}
             displayName={gem.pool?.display_name}
@@ -62,6 +63,7 @@ const Welcome: FC = () => {
             color={gem.pool?.color}
             state={gem.pool?.active ? gem.pool.state : "idle"}
             live
+            animationPriority="active"
             season="auto"
             follow
             size={112}
@@ -95,7 +97,8 @@ const ComposerGem: FC = () => {
       onClick={gem.onOpen}
       disabled={!gem.onOpen}
     >
-      <Avatar
+      <MascotAvatar
+        spot="composer"
         gem={gem.name}
         avatar={gem.pool?.avatar}
         displayName={gem.pool?.display_name}
@@ -104,6 +107,7 @@ const ComposerGem: FC = () => {
         color={gem.pool?.color}
         state={gem.pool?.active ? gem.pool.state : "idle"}
         live
+        animationPriority="active"
         activity={gem.activity}
         season="auto"
         follow
@@ -181,7 +185,7 @@ export const HubNoteView: FC<{
         <div className="text-muted-foreground mb-1 flex flex-wrap items-center gap-1 text-xs font-medium">
           <span>{label}</span>
         </div>
-        <div className="text-foreground leading-relaxed whitespace-pre-wrap wrap-break-word pointer-fine:text-sm">{children}</div>
+        <div data-slot="kollab_hub-note-content" className="text-foreground leading-relaxed whitespace-pre-wrap wrap-anywhere pointer-fine:text-sm">{children}</div>
         {footer}
       </div>
     </div>
@@ -218,7 +222,7 @@ const PresenceChip: FC<{ note: HubNote }> = ({ note }) => {
         className="shrink-0"
       />
       <span className="min-w-0 truncate text-start">{agentName(name, sender?.display_name)} {note.presence === "offline" ? "went offline" : "came online"}</span>
-      {details ? <ChevronDownIcon className="size-3 shrink-0 transition-transform group-data-[state=open]/chip:rotate-180" /> : null}
+      {details ? <ArrowDownFilled className="size-3 shrink-0 transition-transform group-data-[state=open]/chip:rotate-180" /> : null}
     </>
   );
 
@@ -363,6 +367,7 @@ const HUB_SEND_TOOL_UIS = ["hub_msg", "hub_reply", "hub_broadcast"].map((toolNam
 // over ToolFallback — see components/assistant-ui/thread.tsx.
 export const Thread: FC<{
   agents?: readonly AgentPoolEntry[];
+  bundles?: readonly AgentBundleEntry[];
   commands?: readonly SlashCommand[];
   commandCatalogStatus?: "loading" | "ready" | "empty" | "unavailable" | "fallback";
   onRetryCommands?: () => void;
@@ -391,10 +396,10 @@ export const Thread: FC<{
   queuePanel?: ReactNode;
   /** A harness session takes no Send Now: it steers a message into its running turn. */
   harness?: boolean;
-}> = ({ agents = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, harness = false }) => (
+}> = ({ agents = [], bundles = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, harness = false }) => (
   <PoolContext.Provider value={agents}>
   <WhereContext.Provider value={device || workspace}>
-  <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents }}>
+  <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents, bundles }}>
     <WelcomeContext.Provider
       value={
         identity

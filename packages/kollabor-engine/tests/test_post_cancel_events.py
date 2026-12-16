@@ -132,7 +132,7 @@ async def test_a_voice_cancel_marks_only_a_stop_that_happened(result, expected):
     queue = handle.subscribe()
     handle._fan_out({"type": "tool_start", "tool_id": "a"})
     session.cancel_turn("voice-1")
-    await session._active_turn_task
+    await next(iter(session._cancel_tasks))
     handle._fan_out({"type": "tool_result", "tool_id": "a"})  # it ignored the stop
     handle.state.cancel_current_request.assert_awaited_once_with(voice_turn_id="voice-1")
     events = [queue.get_nowait() for _ in range(queue.qsize())]

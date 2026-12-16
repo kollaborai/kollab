@@ -26,6 +26,8 @@ export type PanelField = {
   /** Dropdown only: option -> the text to show; the option is still what is saved. */
   option_labels?: Record<string, string> | null;
   save_path?: string | null;
+  /** Named sub-area in long sections; omitted by older or simpler panels. */
+  group?: string | null;
   placeholder?: string | null;
   editable: boolean;
   managed_by?: string | null;
@@ -169,7 +171,7 @@ export type PluginApi = {
   notice(spec: NoticeSpec): () => void;
   /** Its own engine routes under `/plugins/{id}/api/`, with the page's auth, through `/engine` when remote. */
   api: {
-    get<T = unknown>(path: string): Promise<T>;
+    get<T = unknown>(path: string, signal?: AbortSignal): Promise<T>;
     post<T = unknown>(path: string, body?: unknown): Promise<T>;
     put<T = unknown>(path: string, body?: unknown): Promise<T>;
     delete<T = unknown>(path: string): Promise<T>;

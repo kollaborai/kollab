@@ -1,7 +1,7 @@
 /**
- * The agent's task list. Agents write for the terminal (bundles/agents/_base/
- * sections/meta/terminal-formatting.md): a lowercase "todo:" label, then plain
- * "[x]" / "[ ]" lines. The Session Controls panel shows the latest list.
+ * The agent's task list. Agents write it as a lowercase "todo:" label, then
+ * plain "[x]" / "[ ]" lines (bundles/agents/_base/sections/meta/
+ * output-formatting.md). The Session Controls panel shows the latest list.
  *
  * Relative imports and installed packages only, no "@/" alias: node:test runs this file with its types stripped.
  */

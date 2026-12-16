@@ -171,7 +171,13 @@ class ShellExecutor:
     per service/component to avoid state conflicts.
     """
 
-    def __init__(self, interactive: bool = False):
+    def __init__(
+        self,
+        interactive: bool = False,
+        *,
+        agent_sandbox: bool = False,
+        network_access: bool = False,
+    ):
         """Initialize shell executor.
 
         Args:
@@ -183,6 +189,19 @@ class ShellExecutor:
         self._cancelled = False
         self._is_windows = platform.system() == "Windows"
         self._interactive = interactive
+        self.agent_sandbox = agent_sandbox
+        self.network_access = network_access
+
+    def _sandbox_argv(
+        self, argv: Sequence[str], cwd: Path, env: Dict[str, str]
+    ) -> tuple[list[str], Dict[str, str]]:
+        if not self.agent_sandbox:
+            return list(argv), env
+        from .os_sandbox import sandbox_argv
+
+        argv, env = sandbox_argv(argv, cwd, env, network_access=self.network_access)
+        self._sandbox_env = env  # its temp folder is removed when the command ends
+        return argv, env
 
     async def run(
         self,
@@ -230,6 +249,9 @@ class ShellExecutor:
         # Accident guard (network-sync-and-control.md section 1): set on every
         # tool child, after the filter, whether the caller passed env or not.
         env = {**env, "KOLLAB_TOOL_SHELL": "1", "KOLLAB_AGENT_PID": str(os.getpid())}
+        # A plugin agent run's commands get a scratch HOME, not the user's.
+        if tool_home := os.environ.get("KOLLAB_PLUGIN_TOOL_HOME"):
+            env["HOME"] = tool_home
 
         try:
             # Voice-originated commands pass argv sequences and never enter a
@@ -261,6 +283,7 @@ class ShellExecutor:
                 )
             except asyncio.TimeoutError:
                 await self._kill_process_group()
+                await self._drain_killed()
                 return ShellResult(
                     success=False,
                     stdout="",
@@ -284,6 +307,7 @@ class ShellExecutor:
                         # The cleanup itself may observe cancellation; the
                         # original cancellation still takes precedence.
                         pass
+                    await self._drain_killed()
                     raise
 
                 await self._kill_process_group()
@@ -314,12 +338,19 @@ class ShellExecutor:
             stderr_text = self._decode_output(stderr, max_output_bytes)
 
             returncode = self._current_process.returncode
+            sandbox_error = None
+            if self.agent_sandbox and returncode != 0 and (
+                stderr_text.startswith("bwrap:")
+                or "sandbox-exec:" in stderr_text
+            ):
+                sandbox_error = f"OS sandbox could not start: {stderr_text.strip()}"
             return ShellResult(
                 success=(returncode == 0),
                 stdout=stdout_text,
                 stderr=stderr_text,
                 # `returncode or 1` reported every success as exit 1.
                 exit_code=1 if returncode is None else returncode,
+                error=sandbox_error,
                 execution_time=time.time() - start_time,
             )
 
@@ -351,7 +382,20 @@ class ShellExecutor:
                                 type(transport).__name__,
                                 exc,
                             )
+                # stdout and stderr are StreamReader objects; their pipe
+                # transports belong to the subprocess transport itself.
+                process_transport = getattr(self._current_process, "_transport", None)
+                if process_transport is not None:
+                    try:
+                        process_transport.close()
+                    except Exception as exc:
+                        logger.debug("Could not close subprocess transport: %s", exc)
                 self._current_process = None
+            sandbox_env, self._sandbox_env = getattr(self, "_sandbox_env", None), None
+            if sandbox_env is not None:
+                from .os_sandbox import release_scratch
+
+                release_scratch(sandbox_env)
 
     async def run_argv(
         self,
@@ -407,6 +451,8 @@ class ShellExecutor:
             # Non-interactive: faster but no aliases
             shell_args = [user_shell, "-c", command]
 
+        shell_args, env = self._sandbox_argv(shell_args, cwd, env)
+
         return await asyncio.create_subprocess_exec(
             *shell_args,
             stdout=asyncio.subprocess.PIPE,
@@ -427,9 +473,12 @@ class ShellExecutor:
             **env,
             "PATH": ";".join(windows_path_entries(path_value, str(cwd))),
         }
+        shell_args, env = self._sandbox_argv(
+            shell.argv(command, interactive=self._interactive), cwd, env
+        )
         try:
             return await asyncio.create_subprocess_exec(
-                *shell.argv(command, interactive=self._interactive),
+                *shell_args,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
@@ -452,8 +501,9 @@ class ShellExecutor:
         self, argv: Sequence[str], cwd: Path, env: Dict[str, str]
     ) -> asyncio.subprocess.Process:
         """Create a shell-free Unix process from a validated argv sequence."""
+        process_argv, env = self._sandbox_argv(argv, cwd, env)
         return await asyncio.create_subprocess_exec(
-            *argv,
+            *process_argv,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -468,8 +518,10 @@ class ShellExecutor:
         """Create a shell-free Windows process from a validated argv sequence."""
         import subprocess
 
+        process_argv, env = self._sandbox_argv(argv, cwd, env)
+
         return await asyncio.create_subprocess_exec(
-            *argv,
+            *process_argv,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -477,6 +529,19 @@ class ShellExecutor:
             env=env,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
+
+    async def _drain_killed(self) -> None:
+        """Let the interrupted communicate() finish after a kill, so the pipes and the transport close.
+
+        A process that left the group can still hold a pipe open; it is given one
+        second, never an unbounded wait: this runs on the timeout path.
+        """
+        if self._current_process is None:
+            return
+        try:
+            await asyncio.wait_for(self._current_process.communicate(), timeout=1.0)
+        except (asyncio.TimeoutError, OSError, ValueError) as exc:
+            logger.debug("Killed command's pipes did not close: %s", type(exc).__name__)
 
     async def _kill_process_group(self) -> None:
         """Kill process and all its children (platform-specific)."""
@@ -495,13 +560,14 @@ class ShellExecutor:
 
     async def _kill_unix_process_group(self) -> None:
         """Kill Unix process group using POSIX signals."""
-        if self._current_process is None:
+        process = self._current_process
+        if process is None:
             return
 
         try:
             # The process starts a new session, so its PID is its process-group
             # ID even after the shell exits and cannot be queried with getpgid.
-            pgid = self._current_process.pid
+            pgid = process.pid
             os.killpg(pgid, signal.SIGTERM)
 
             # The shell can exit before its children. Wait for the whole group,
@@ -522,7 +588,7 @@ class ShellExecutor:
 
             # Reap the session leader when it has not already exited.
             try:
-                await self._current_process.wait()
+                await process.wait()
             except ProcessLookupError:
                 pass
         except (ProcessLookupError, PermissionError) as exc:
@@ -532,16 +598,17 @@ class ShellExecutor:
 
     async def _kill_windows_process_tree(self) -> None:
         """Kill Windows process tree using taskkill."""
-        if self._current_process is None:
+        process = self._current_process
+        if process is None:
             return
 
         try:
             # Try gentle termination first
-            self._current_process.terminate()
+            process.terminate()
 
             # Wait briefly
             try:
-                await asyncio.wait_for(self._current_process.wait(), timeout=2.0)
+                await asyncio.wait_for(process.wait(), timeout=2.0)
             except asyncio.TimeoutError:
                 # Force kill with taskkill /F /T
                 import subprocess
@@ -553,15 +620,15 @@ class ShellExecutor:
                             "/F",
                             "/T",
                             "/PID",
-                            str(self._current_process.pid),
+                            str(process.pid),
                         ],
                         capture_output=True,
                         timeout=5,
                     )
                 except Exception:
                     # Last resort: kill()
-                    self._current_process.kill()
-                    await self._current_process.wait()
+                    process.kill()
+                    await process.wait()
         except (ProcessLookupError, PermissionError) as exc:
             # Process already dead or inaccessible; debug keeps kill-path
             # noise down while the failure stays traceable.

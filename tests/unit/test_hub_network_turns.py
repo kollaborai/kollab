@@ -683,6 +683,19 @@ async def _shell_request(net, text: str) -> asyncio.Task:
     return task
 
 
+async def _wait_for_queued_request_count(net, expected: int) -> list[dict]:
+    """Wait for relay delivery to reach the queue state a test is asserting."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 5
+    while True:
+        queued = net.right.store.queued(net.right.identity.agent_id)
+        if len(queued) == expected:
+            return queued
+        if loop.time() >= deadline:
+            raise AssertionError(f"expected {expected} queued requests, found {len(queued)}")
+        await asyncio.sleep(0.01)
+
+
 async def _far_turn(net, *texts, **tool_args):
     """The right agent's model runs its turn: sends each text to the left, ends."""
     await net.hub_right._set_working({"messages": []})
@@ -784,7 +797,7 @@ async def test_the_relay_hands_the_model_one_request_at_a_time_and_each_shell_ge
     for _ in range(3):
         await net.right._tick()
     assert len(net.right_model.conversation_history) == 1
-    assert len(net.right.store.queued(net.right.identity.agent_id)) == 1
+    await _wait_for_queued_request_count(net, 1)
 
     await _far_turn(net, "on it", "the host is infra-box")
     await net.right._tick()  # the turn ended: the second request goes in
@@ -808,8 +821,7 @@ async def test_requests_handled_in_reverse_order_still_answer_their_own_shell(br
     net = await _network(bridges)
     first = await _shell_request(net, "first: report the hostname")
     second = await _shell_request(net, "second: report the disk space")
-    queued = net.right.store.queued(net.right.identity.agent_id)
-    assert len(queued) == 2
+    queued = await _wait_for_queued_request_count(net, 2)
 
     # The agent gets to the second request first.
     await net.right._deliver_open_message(net.right.store.task(queued[1]["id"]))

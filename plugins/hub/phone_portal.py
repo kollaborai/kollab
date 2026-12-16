@@ -53,7 +53,7 @@ async def phone_capabilities(request: web.Request) -> web.Response:
     state = request.app["relay_state"]
     return web.json_response(
         {"protocol": PHONE_PROTOCOL, "ready": state.ready and static_directory() is not None},
-        headers={"Cache-Control": "no-store"},
+        headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"},
     )
 
 

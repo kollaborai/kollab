@@ -7,6 +7,7 @@ import logging
 import os
 import shlex
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -32,6 +33,7 @@ class AgentOrchestrator:
         ready_poll_interval: float = 0.5,
         ready_stable_threshold: int = 2,
         ready_initial_wait: float = 1.0,
+        stop_spawned_on_shutdown: bool = False,
     ):
         """Initialize orchestrator.
 
@@ -45,6 +47,7 @@ class AgentOrchestrator:
             ready_poll_interval: Seconds between ready detection polls.
             ready_stable_threshold: Consecutive stable polls required.
             ready_initial_wait: Seconds to wait before starting ready detection.
+            stop_spawned_on_shutdown: Stop child agents during clean shutdown.
         """
         self.project_name = (
             os.environ.get("KOLLAB_ROOT_SOCKET") or project_name or Path.cwd().name
@@ -64,6 +67,7 @@ class AgentOrchestrator:
         self.ready_poll_interval = ready_poll_interval
         self.ready_stable_threshold = ready_stable_threshold
         self.ready_initial_wait = ready_initial_wait
+        self.stop_spawned_on_shutdown = stop_spawned_on_shutdown
 
     # -------------------------------------------------------------------------
     # DRY Helpers
@@ -837,7 +841,7 @@ class AgentOrchestrator:
             del self.agents[name]
 
     async def shutdown(self) -> None:
-        """Cancel all pending background tasks and kill all agent processes."""
+        """Cancel local tasks and optionally stop spawned agent processes."""
         # Cancel async tasks
         if self._background_tasks:
             count = len(self._background_tasks)
@@ -849,10 +853,41 @@ class AgentOrchestrator:
             self._background_tasks.clear()
             logger.info("All background tasks cancelled")
 
-        # Kill all agent subprocesses
-        for name in list(self.agents.keys()):
-            agent = self.agents[name]
-            self._kill_session(agent.full_name)
+        # Spawned agents are independent processes by default. They keep
+        # running across a clean parent shutdown just as they do after a crash.
+        if self.stop_spawned_on_shutdown is True:
+            for agent in list(self.agents.values()):
+                self._kill_session(agent.full_name)
+        else:
+            for agent in self.agents.values():
+                self._keep_output_pipe_alive(agent)
 
         self.agents.clear()
-        logger.info("All agent processes terminated")
+        logger.info("Agent orchestrator shutdown complete")
+
+    @staticmethod
+    def _keep_output_pipe_alive(agent: AgentSession) -> None:
+        """Drain a surviving child's output after this process exits.
+
+        The detached agent writes to a pipe owned by its orchestrator. If the
+        orchestrator exits first, the next child write raises BrokenPipeError
+        and terminates the agent. A detached reader keeps the pipe writable
+        until the agent itself exits; output is discarded once the owner has
+        shut down.
+        """
+        proc = agent.proc
+        stdout = getattr(proc, "stdout", None)
+        if proc is None or stdout is None or proc.poll() is not None:
+            return
+        from kollabor_config import proc_ctl
+
+        try:
+            proc_ctl.start_child(
+                [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
+                detached=True,
+                stdin=stdout,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            logger.exception("Could not keep stdout open for surviving agent %s", agent.full_name)

@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/api", () => ({
+  engineApi: {
+    getChatStreamContent: mocks.getChatStreamContent,
+    getChatStreamParts: mocks.getChatStreamParts,
+    getChatStreamToolOutput: mocks.getChatStreamToolOutput,
+  },
   EngineApi: class {
     getChatStreamContent = mocks.getChatStreamContent;
     getChatStreamParts = mocks.getChatStreamParts;

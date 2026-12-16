@@ -343,12 +343,16 @@ describe("glass K recovery", () => {
         root.render(<KollabLogo glass />);
       });
       const svg = () => container.querySelector("svg")!;
+      const canvas = () => container.querySelector("canvas")!;
       // Started but no frame yet: the flat mark stays visible.
       expect(svg().getAttribute("class")).not.toContain("invisible");
+      expect(canvas().getAttribute("class")).toContain("invisible");
       await act(async () => hooks?.onFrame());
       expect(svg().getAttribute("class")).toContain("invisible");
+      expect(canvas().getAttribute("class")).not.toContain("invisible");
       await act(async () => hooks?.onLost());
       expect(svg().getAttribute("class")).not.toContain("invisible");
+      expect(canvas().getAttribute("class")).toContain("invisible");
     } finally {
       await act(async () => root.unmount());
       container.remove();

@@ -23,14 +23,18 @@ from kollabor_engine.voice_livekit import (
     room_name_for,
 )
 
+# The child finishes its capture file before it says ready: the runtime returns on
+# ready and a test reads the file right after, so a later write races it (#2381).
 FAKE_CHILD = (
     "import json, os, sys\n"
     "line = sys.stdin.readline()\n"
-    "sys.stdout.write('{\"type\": \"ready\"}\\n')\n"
-    "sys.stdout.flush()\n"
     "capture = os.environ.get('KOLLAB_TEST_CAPTURE')\n"
     "if capture:\n"
-    "    open(capture, 'w').write(line)\n"
+    "    with open(capture + '.tmp', 'w') as f:\n"
+    "        f.write(line)\n"
+    "    os.replace(capture + '.tmp', capture)\n"
+    "sys.stdout.write('{\"type\": \"ready\"}\\n')\n"
+    "sys.stdout.flush()\n"
     "sys.stdin.readline()\n"
 )
 

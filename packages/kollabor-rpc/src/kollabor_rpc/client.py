@@ -56,6 +56,7 @@ class RpcClient:
         self._writer: asyncio.StreamWriter = writer
         self._default_timeout: float = default_timeout
         self._pending: dict[str, asyncio.Future[Any]] = {}
+        self._pending_methods: dict[str, str] = {}
         self._lock: asyncio.Lock = asyncio.Lock()
         self._closed: bool = False
 
@@ -104,6 +105,7 @@ class RpcClient:
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[Any] = loop.create_future()
         self._pending[request_id] = fut
+        self._pending_methods[request_id] = method
 
         req = RpcRequest(
             request_id=request_id,
@@ -113,18 +115,33 @@ class RpcClient:
         )
         line = json.dumps(req.to_wire(), default=str) + "\n"
 
+        draining = False
         try:
-            async with self._lock:
-                self._writer.write(line.encode("utf-8"))
-                await self._writer.drain()
             try:
-                return await asyncio.wait_for(fut, effective_timeout)
-            except asyncio.TimeoutError:
+                async with asyncio.timeout(effective_timeout):
+                    async with self._lock:
+                        if self._closed or fut.done():
+                            raise RpcError("client closed")
+                        self._writer.write(line.encode("utf-8"))
+                        draining = True
+                        await self._writer.drain()
+                        draining = False
+                    return await fut
+            except TimeoutError as exc:
+                if draining:
+                    # A cancelled drain may leave a partial NDJSON frame in
+                    # the transport. Do not append another request to it.
+                    self.close()
                 raise RpcTimeoutError(
                     f"rpc call {method!r} timed out after {effective_timeout}s"
-                )
+                ) from exc
         finally:
             self._pending.pop(request_id, None)
+            self._pending_methods.pop(request_id, None)
+
+    def method_for_request(self, request_id: str) -> str | None:
+        """Return the method for an in-flight request, if it is still pending."""
+        return self._pending_methods.get(request_id)
 
     def on_reply(self, msg_data: dict[str, Any]) -> None:
         """Route an incoming ``rpc_reply`` dict to the waiting future.
@@ -203,3 +220,4 @@ class RpcClient:
                 # Future exception during loop shutdown.
                 fut.exception()
         self._pending.clear()
+        self._pending_methods.clear()

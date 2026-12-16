@@ -5,7 +5,7 @@ import { act, cloneElement, type ComponentType, type ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Puzzle } from "lucide-react";
+import { ComponentFilled } from "@aliimam/icons";
 import { PluginBoundary, PluginFailure, PluginMount, PluginTabs, pluginIcon } from "./mount";
 import { EMPTY_CONTRIBUTIONS, pluginRegistry, type PluginRecord } from "./registry";
 import type { PluginApi, PluginEntry, PluginRendererProps, RendererSpec } from "./sdk";
@@ -442,8 +442,8 @@ describe("PluginTabs", () => {
 
 describe("pluginIcon", () => {
   it("maps the manifest's icon names and falls back to a puzzle piece", () => {
-    expect(pluginIcon("git-pull-request")).not.toBe(Puzzle);
-    expect(pluginIcon("not-an-icon")).toBe(Puzzle);
-    expect(pluginIcon(undefined)).toBe(Puzzle);
+    expect(pluginIcon("git-pull-request")).not.toBe(ComponentFilled);
+    expect(pluginIcon("not-an-icon")).toBe(ComponentFilled);
+    expect(pluginIcon(undefined)).toBe(ComponentFilled);
   });
 });

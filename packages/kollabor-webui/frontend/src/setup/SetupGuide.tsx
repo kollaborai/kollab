@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, X } from "lucide-react";
+import { TickCircleFilled, CloseCircleFilled } from "@aliimam/icons";
 import type { EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,8 +32,8 @@ export type SetupGuideProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDismiss?: () => void;
-  /** Open the Settings dialog on a tab (setup adds a profile, network joins). */
-  onOpenSettings: (tab: "setup" | "network") => void;
+  /** Open Settings on Providers or Network. */
+  onOpenSettings: (tab: "providers" | "network") => void;
   /** Start a new session (the first-agent step). */
   onStartSession: () => void;
 };
@@ -133,7 +133,7 @@ export function SetupGuide({
   useEffect(() => {
     if (!open || !factsLoaded || !pendingProviderHandoffRef.current) return;
     pendingProviderHandoffRef.current = false;
-    if (getStartedOpensSetup(facts)) onOpenSettings("setup");
+    if (getStartedOpensSetup(facts)) onOpenSettings("providers");
   }, [facts, factsLoaded, onOpenSettings, open]);
 
   const { step, skipped } = useMemo(
@@ -151,7 +151,7 @@ export function SetupGuide({
   // there until a provider is chosen, then carry on to what is left (#1217).
   const getStarted = useCallback(() => {
     if (!factsLoaded) pendingProviderHandoffRef.current = true;
-    else if (getStartedOpensSetup(facts)) onOpenSettings("setup");
+    else if (getStartedOpensSetup(facts)) onOpenSettings("providers");
     advance();
   }, [factsLoaded, facts, onOpenSettings, advance]);
 
@@ -186,7 +186,7 @@ export function SetupGuide({
           DialogContent default close so the dialog shows one X, not two. */}
       <DialogContent
         showCloseButton={false}
-        className="data-[state=open]:[--tw-enter-opacity:1] flex max-h-[80dvh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
+        className="data-[state=open]:[--tw-enter-opacity:1] flex max-h-[min(80dvh,calc(100dvh-2*var(--safe-top)))] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
       >
         <div className="flex shrink-0 items-start justify-between gap-2 px-6 pt-5">
           <div className="min-w-0">
@@ -204,7 +204,7 @@ export function SetupGuide({
             aria-label="Skip setup"
             onClick={dismiss}
           >
-            <X />
+            <CloseCircleFilled />
           </Button>
         </div>
         <div className="min-h-0 overflow-y-auto px-6 py-4">
@@ -226,7 +226,7 @@ export function SetupGuide({
                   data-testid={`setup-step-${item.id}`}
                 >
                 {complete ? (
-                  <CheckCircle2 className="size-4 shrink-0 text-highlight" />
+                  <TickCircleFilled className="size-4 shrink-0 text-highlight" />
                 ) : (
                   <span
                     aria-hidden="true"
@@ -253,9 +253,9 @@ export function SetupGuide({
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => onOpenSettings("setup")}
+                onClick={() => onOpenSettings("providers")}
               >
-                Open provider setup
+                Open Providers
               </Button>
             ) : null}
             <Button

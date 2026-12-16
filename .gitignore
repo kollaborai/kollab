@@ -8,6 +8,13 @@ __pycache__/
 
 # Distribution / packaging
 .Python
+/desktop/mobile/dist/
+/desktop/mobile/loader.js
+/desktop/mobile/manifest.webmanifest
+/desktop/mobile/apple-touch-icon.png
+/desktop/mobile/icon-192.png
+/desktop/mobile/icon-512.png
+/desktop/mobile/icon-maskable-512.png
 build/
 develop-eggs/
 dist/

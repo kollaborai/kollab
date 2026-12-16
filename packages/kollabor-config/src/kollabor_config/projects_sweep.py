@@ -586,6 +586,31 @@ def apply_sweep_plan(
                     "or outside the projects root; entry left in place"
                 )
                 continue
+            record = _load_trash_meta(trash_dir).get(name)
+            if not isinstance(record, dict):
+                report.append(
+                    f"skipped purge trash/{name}: trusted metadata is unavailable; "
+                    "entry left in place"
+                )
+                continue
+            decoded = record.get("decoded")
+            slug = record.get("original_name")
+            if not isinstance(decoded, str) or not isinstance(slug, str) or not slug:
+                report.append(
+                    f"skipped purge trash/{name}: trusted provenance is unavailable; "
+                    "entry left in place"
+                )
+                continue
+            try:
+                live, evidence = _provenance_is_live(slug, Path(decoded), path)
+            except OSError:
+                live, evidence = False, "ambiguous encoding (unreadable provenance check)"
+            if live or evidence.startswith("ambiguous"):
+                report.append(
+                    f"skipped purge trash/{name}: workspace reappeared or provenance "
+                    "is ambiguous; entry left in place"
+                )
+                continue
             size = _path_size(path)
             try:
                 shutil.rmtree(path)

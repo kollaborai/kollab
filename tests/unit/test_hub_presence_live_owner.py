@@ -253,6 +253,8 @@ def test_a_peer_reads_the_token_another_process_stamped_for_itself():
     finally:
         child.kill()
         child.wait()
+        child.stdout.close()
+        assert child.stdout.closed
 
 
 # macOS and NetBSD: psutil's public ``Process.create_time()`` takes no ``monotonic``

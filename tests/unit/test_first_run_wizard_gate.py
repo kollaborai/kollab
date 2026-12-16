@@ -137,7 +137,7 @@ class FirstRunWizardRealCommandTests(unittest.TestCase):
 
         stack.push.assert_awaited_once()
         view, name = stack.push.await_args.args[:2]
-        self.assertEqual((type(view).__name__, name), ("SetupAltView", "setup"))
+        self.assertEqual((type(view).__name__, name), ("AddProviderAltView", "setup"))
         app.config.save_key.assert_called_with("application.setup_completed", True)
 
     def test_keyring_key_with_keyring_off_does_not_hijack_screen(self):

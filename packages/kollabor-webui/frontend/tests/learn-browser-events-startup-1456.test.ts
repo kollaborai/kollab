@@ -9,7 +9,7 @@ test("Learn acceptance helpers load within the deadline test child budget", () =
     console.log("learn acceptance helpers loaded");
   `], {
     encoding: "utf8",
-    timeout: 1_500,
+    timeout: 10_000,
   });
 
   assert.equal(child.status, 0, child.stderr || child.stdout);

@@ -118,6 +118,30 @@ def _private_network(network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> 
     )
 
 
+def _netmask_to_prefixlen(address: ipaddress.IPv6Address, netmask: str) -> int:
+    """Convert a contiguous IPv6 netmask or prefix form to its prefix length."""
+    value = netmask.strip()
+    mask_text, separator, prefix_text = value.partition("/")
+    if separator and not prefix_text.isdecimal():
+        raise ValueError(f"Invalid IPv6 netmask prefix {netmask!r}")
+
+    suffix_prefix = int(prefix_text) if separator else None
+    if mask_text:
+        mask = ipaddress.IPv6Address(mask_text)
+        bits = int(mask)
+        prefixlen = bits.bit_count()
+        expected = ((1 << prefixlen) - 1) << (128 - prefixlen) if prefixlen else 0
+        if bits != expected:
+            raise ValueError(f"Non-contiguous IPv6 netmask {netmask!r}")
+        if suffix_prefix is not None and suffix_prefix != prefixlen:
+            raise ValueError(f"Conflicting IPv6 netmask prefix {netmask!r}")
+        return prefixlen
+
+    if suffix_prefix is None or not 0 <= suffix_prefix <= 128:
+        raise ValueError(f"Invalid IPv6 netmask {netmask!r}")
+    return suffix_prefix
+
+
 def interface_networks_for_hosts(bind_hosts: Sequence[str]):
     """Resolve the exact assigned CIDRs for the configured bind interfaces."""
     assigned: set[ipaddress.IPv4Network | ipaddress.IPv6Network] = set()
@@ -137,9 +161,15 @@ def interface_networks_for_hosts(bind_hosts: Sequence[str]):
                 if interface_address != address or not entry.netmask:
                     continue
                 try:
-                    network = ipaddress.ip_network(
-                        f"{interface_address}/{entry.netmask}", strict=False
-                    )
+                    if isinstance(interface_address, ipaddress.IPv6Address):
+                        prefixlen = _netmask_to_prefixlen(interface_address, entry.netmask)
+                        network = ipaddress.IPv6Network(
+                            (interface_address, prefixlen), strict=False
+                        )
+                    else:
+                        network = ipaddress.ip_network(
+                            f"{interface_address}/{entry.netmask}", strict=False
+                        )
                 except ValueError:
                     continue
                 if not _private_network(network):

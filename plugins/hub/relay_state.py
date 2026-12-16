@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -13,6 +14,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from kollabor_paths import get_config_directory
 from nacl.exceptions import CryptoError
 from nacl.signing import SigningKey, VerifyKey
 
@@ -64,7 +66,9 @@ def failure_text(exc: BaseException) -> str:
     return f"{name}: {exc}" if name in _FIXED_MESSAGE_ERRORS else name
 
 
-def strict_json(raw: str | bytes, *, limit: int = 65536) -> dict:
+def strict_json(
+    raw: str | bytes, *, limit: int = 65536, allow_floats: bool = False
+) -> dict:
     if len(raw) > limit:
         raise RelayError("JSON size limit exceeded")
 
@@ -82,7 +86,9 @@ def strict_json(raw: str | bytes, *, limit: int = 65536) -> dict:
     def validate(value, depth=0):
         if depth > 12:
             raise RelayError("JSON nesting limit exceeded")
-        if isinstance(value, float):
+        if isinstance(value, float) and (
+            not allow_floats or not math.isfinite(value)
+        ):
             raise RelayError("floating-point JSON values are unsupported")
         if type(value) is int and not 0 <= value <= 2**53 - 1:
             raise RelayError("JSON integer outside supported range")
@@ -232,7 +238,7 @@ def is_machine_network_state_dir(state_dir: Path, root: Path | None = None) -> b
     a layout is an error, never permission to treat its state as isolated.
     """
     try:
-        base = _resolved_state_path(root if root is not None else Path.home() / ".kollab")
+        base = _resolved_state_path(root if root is not None else get_config_directory())
         state_dir = _resolved_state_path(Path(state_dir))
         if state_dir.parent == _resolved_state_path(base / "network"):
             return True
@@ -281,7 +287,7 @@ def default_workspace_state_dir(workspace: Path) -> Path:
         if (base / "networks" / "unjoined").is_dir():
             return base / "networks" / "unjoined"
     digest = hashlib.sha256(str(workspace.resolve()).encode()).hexdigest()
-    return Path.home() / ".kollab" / "network" / digest
+    return get_config_directory() / "network" / digest
 
 
 def _load_device_primary(networks: Path) -> str:

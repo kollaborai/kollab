@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorShortcutEnabled } from "@/components/code/editor-shortcuts";
 import { mutateFileTree } from "@/components/code/file-mutations";
 import {
@@ -13,7 +14,7 @@ import {
   type ReactElement,
   type SetStateAction,
 } from "react";
-import { ChevronsDownUp, FilePlus, Folder, FolderOpen, FolderPlus, Loader2, LocateFixed } from "lucide-react";
+import { MinusSquareFilled, NoteAddFilled, FolderFilled, FolderOpenFilled, FolderAddFilled, RefreshFilled, GpsFilled } from "@aliimam/icons";
 import { useEditorStore } from "@/components/code/editor-store";
 import { codeFetch, getCodeSessionGeneration, OUTDATED_NOTICE, unwrapCodeData } from "@/lib/code-fetch";
 import { DaemonNotice, type DaemonNoticeProps } from "@/components/code/DaemonNotice";
@@ -27,7 +28,6 @@ import {
 } from "@/components/ui/context-menu";
 import { FileTypeIcon } from "./quick-open";
 import { openWorkspaceFile } from "@/components/code/open-file";
-import { LazyFileList } from "@/components/code/lazy-file-list";
 
 interface FileNode {
   name: string;
@@ -35,6 +35,26 @@ interface FileNode {
   type: "file" | "dir";
   children?: FileNode[];
   ext?: string;
+}
+
+interface FilePage {
+  entries: { name: string; path: string; type: "file" | "dir" }[];
+  next: string | null;
+}
+
+function fileNodes(entries: FilePage["entries"]): FileNode[] {
+  return entries.map((entry) => ({
+    ...entry,
+    ...(entry.type === "file" ? { ext: entry.name.includes(".") ? entry.name.split(".").pop() : "" } : {}),
+  }));
+}
+
+function replaceChildren(nodes: FileNode[], path: string, children: FileNode[], append: boolean): FileNode[] {
+  return nodes.map((node) => {
+    if (node.path === path) return { ...node, children: append ? [...(node.children ?? []), ...children] : children };
+    if (node.children) return { ...node, children: replaceChildren(node.children, path, children, append) };
+    return node;
+  });
 }
 
 interface FileTreeProps {
@@ -174,7 +194,8 @@ export function FileTree({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [largeTree, setLargeTree] = useState(false);
-  const [lazyRevision, setLazyRevision] = useState(0);
+  const [nextByPath, setNextByPath] = useState<Map<string, string | null>>(new Map());
+  const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set());
   const [actionError, setActionError] = useState("");
   const [mutationBusy, setMutationBusy] = useState(false);
   const mutationInFlight = useRef(false);
@@ -186,10 +207,45 @@ export function FileTree({
   const [gitStatusError, setGitStatusError] = useState("");
   const gitStatusSeq = useRef(0);
   const treeRequestSeq = useRef(0);
+  const fullTreeLoaded = useRef(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const filterOpen = externalFilterOpen ?? false;
+
+  const loadFolder = useCallback(async (path: string, cursor: string | null = null) => {
+    setLoadingPaths((old) => new Set(old).add(path));
+    try {
+      const after = cursor ? `&after=${encodeURIComponent(cursor)}` : "";
+      const response = await codeFetch(`/api/fs/list?path=${encodeURIComponent(path)}${after}`);
+      const raw: unknown = await response.json();
+      if (!response.ok) throw new Error(envelopeError(raw, "Could not load this folder."));
+      const page = unwrapCodeData<FilePage>(raw);
+      if (!fullTreeLoaded.current) {
+        const children = fileNodes(page.entries);
+        setTree((old) => path === workspace
+          ? cursor ? [...old, ...children] : children
+          : replaceChildren(old, path, children, cursor !== null));
+        setNextByPath((old) => new Map(old).set(path, page.next));
+      }
+      return page;
+    } finally {
+      setLoadingPaths((old) => {
+        const next = new Set(old);
+        next.delete(path);
+        return next;
+      });
+    }
+  }, [workspace]);
+
+  const loadMoreFolder = useCallback((path: string) => {
+    const cursor = nextByPath.get(path);
+    if (cursor) {
+      void loadFolder(path, cursor).catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : "Could not load more files.");
+      });
+    }
+  }, [loadFolder, nextByPath]);
 
   const activePaneId = useEditorStore((s) => s.activePaneId);
   const panes = useEditorStore((s) => s.panes);
@@ -210,12 +266,26 @@ export function FileTree({
     if (initialized) saveExpanded(workspace, expanded);
   }, [expanded, workspace, initialized]);
 
-  const fetchTree = useCallback(async () => {
+  const fetchTree = useCallback(async (rootFirst = false) => {
     const requestSeq = ++treeRequestSeq.current;
     const requestGeneration = getCodeSessionGeneration(sessionId);
+    fullTreeLoaded.current = false;
     setLoading(true);
     setError("");
     setLargeTree(false);
+    // On open, show the top folder from one small listing; the full tree can be hundreds of KiB,
+    // many round trips over PhoneLink. Folders open one at a time until it arrives (#2141).
+    let firstPage: FilePage | null = null;
+    if (rootFirst) {
+      setLargeTree(true);
+      setNextByPath(new Map());
+      try {
+        firstPage = await loadFolder(workspace);
+        if (requestSeq === treeRequestSeq.current) setLoading(false);
+      } catch {
+        // The full tree below still loads, or reports its own error.
+      }
+    }
     try {
       const res = await codeFetch(`/api/fs/tree?workspace=${encodeURIComponent(workspace)}`);
       const raw: unknown = await res.json();
@@ -228,23 +298,78 @@ export function FileTree({
         if (typeof raw === "object" && raw !== null && "error" in raw &&
             typeof raw.error === "object" && raw.error !== null && "code" in raw.error && raw.error.code === "tree_too_large") {
           setLargeTree(true);
+          if (!firstPage) {
+            setTree([]);
+            setNextByPath(new Map());
+          }
+          const rootPage = firstPage ?? await loadFolder(workspace);
+          const entriesByPath = new Map<string, Set<string>>([
+            [workspace, new Set(rootPage.entries.map((entry) => entry.path))],
+          ]);
+          const cursorsByPath = new Map<string, string | null>([[workspace, rootPage.next]]);
+          const ensureEntry = async (parent: string, child: string) => {
+            if (!entriesByPath.has(parent)) {
+              const page = await loadFolder(parent);
+              entriesByPath.set(parent, new Set(page.entries.map((entry) => entry.path)));
+              cursorsByPath.set(parent, page.next);
+            }
+            const entries = entriesByPath.get(parent)!;
+            let cursor = cursorsByPath.get(parent) ?? null;
+            while (!entries.has(child) && cursor) {
+              const page = await loadFolder(parent, cursor);
+              for (const entry of page.entries) entries.add(entry.path);
+              cursor = page.next;
+              cursorsByPath.set(parent, cursor);
+            }
+            return entries.has(child);
+          };
+          const expandedPaths = [...loadExpanded(workspace)].sort((a, b) => a.length - b.length);
+          for (const path of expandedPaths) {
+            if (path === workspace) continue;
+            try {
+              if (!path.startsWith(workspace === "/" ? "/" : `${workspace}/`)) continue;
+              const parts = path.slice(workspace.length).split("/").filter(Boolean);
+              let parent = workspace;
+              let found = true;
+              for (const part of parts) {
+                const child = parent === "/" ? `/${part}` : `${parent}/${part}`;
+                if (!await ensureEntry(parent, child)) {
+                  found = false;
+                  break;
+                }
+                parent = child;
+              }
+              if (found && parts.length > 0) {
+                const page = await loadFolder(path);
+                entriesByPath.set(path, new Set(page.entries.map((entry) => entry.path)));
+                cursorsByPath.set(path, page.next);
+              }
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : `Could not load ${path}`);
+            }
+          }
+          setInitialized(true);
           return;
         }
         setError(envelopeError(raw, "Failed to load"));
         return;
       }
       const data = unwrapCodeData<{ tree?: FileNode[] }>(raw);
+      fullTreeLoaded.current = true;
       setTree(data.tree || []);
-      if (!initialized) setInitialized(true);
+      setLargeTree(false);
+      setNextByPath(new Map());
+      setInitialized(true);
     } catch {
       if (requestSeq === treeRequestSeq.current) setError("Failed to load file tree");
     } finally {
       if (requestSeq === treeRequestSeq.current) setLoading(false);
     }
-  }, [sessionId, workspace, initialized]);
+    // `initialized` stays out of these deps: its first flip used to rerun the mount fetch (#2101).
+  }, [sessionId, workspace, loadFolder]);
 
   useEffect(() => {
-    fetchTree();
+    void fetchTree(true);
   }, [fetchTree]);
 
   const toggleExpand = useCallback((path: string) => {
@@ -282,6 +407,13 @@ export function FileTree({
       setSelectedPath(node.path);
 
       if (node.type === "dir") {
+        if (largeTree && !expanded.has(node.path) && node.children === undefined) {
+          try {
+            await loadFolder(node.path);
+          } catch {
+            setError(`Could not load ${node.name}`);
+          }
+        }
         toggleExpand(node.path);
         return;
       }
@@ -298,7 +430,7 @@ export function FileTree({
       onFileSelect?.();
       await openWorkspaceFile(workspace, node.path);
     },
-    [activePaneId, activePane, onFileSelect, setActiveFile, toggleExpand, workspace]
+    [activePaneId, activePane, onFileSelect, setActiveFile, toggleExpand, workspace, largeTree, expanded, loadFolder]
   );
 
   const handleFileDoubleClick = useCallback(
@@ -453,7 +585,8 @@ export function FileTree({
     try {
       await mutateFileTree("create", { workspace, path, type: inlineCreate.type });
       setInlineCreate(null);
-      if (largeTree) setLazyRevision((value) => value + 1); else fetchTree();
+      if (largeTree) void loadFolder(inlineCreate.parentDir).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not reload this folder."));
+      else fetchTree();
       refreshGitStatus();
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "Could not create the path.");
@@ -461,7 +594,7 @@ export function FileTree({
       mutationInFlight.current = false;
       setMutationBusy(false);
     }
-  }, [inlineCreate, workspace, fetchTree, refreshGitStatus, largeTree]);
+  }, [inlineCreate, workspace, fetchTree, refreshGitStatus, largeTree, loadFolder]);
 
   const handleCreateFile = useCallback((parentDir: string) => {
     if (mutationInFlight.current) return;
@@ -509,7 +642,8 @@ export function FileTree({
     try {
       await mutateFileTree("rename", { workspace, oldPath: inlineRename.path, newPath });
       setInlineRename(null);
-      if (largeTree) setLazyRevision((value) => value + 1); else fetchTree();
+      if (largeTree) void loadFolder(dir === workspace ? workspace : dir.slice(0, -1)).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not reload this folder."));
+      else fetchTree();
       refreshGitStatus();
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "Could not rename the path.");
@@ -517,7 +651,7 @@ export function FileTree({
       mutationInFlight.current = false;
       setMutationBusy(false);
     }
-  }, [inlineRename, workspace, fetchTree, refreshGitStatus, largeTree]);
+  }, [inlineRename, workspace, fetchTree, refreshGitStatus, largeTree, loadFolder]);
 
   const handleRename = useCallback((oldPath: string, currentName: string) => {
     if (mutationInFlight.current) return;
@@ -542,7 +676,10 @@ export function FileTree({
     try {
       await mutateFileTree("delete", { workspace, path: deleteConfirm.path });
       setDeleteConfirm(null);
-      if (largeTree) setLazyRevision((value) => value + 1); else fetchTree();
+      if (largeTree) {
+        const parent = deleteConfirm.path.slice(0, deleteConfirm.path.lastIndexOf("/")) || workspace;
+        void loadFolder(parent).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not reload this folder."));
+      } else fetchTree();
       refreshGitStatus();
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "Could not delete the path.");
@@ -550,7 +687,7 @@ export function FileTree({
       mutationInFlight.current = false;
       setMutationBusy(false);
     }
-  }, [deleteConfirm, workspace, fetchTree, refreshGitStatus, largeTree]);
+  }, [deleteConfirm, workspace, fetchTree, refreshGitStatus, largeTree, loadFolder]);
 
   const treeActions = useMemo<TreeActions>(
     () => ({
@@ -570,7 +707,7 @@ export function FileTree({
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <Loader2 className="size-4 animate-spin text-muted-foreground" />
+        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
       </div>
     );
   }
@@ -610,17 +747,17 @@ export function FileTree({
         {/* tree toolbar */}
         <div className="flex shrink-0 items-center gap-0.5 px-2 py-0.5">
           <button type="button" onClick={() => handleCreateFile(workspace)} className={TOOLBAR_BUTTON} title="New file">
-            <FilePlus className="size-3.5" />
+            <NoteAddFilled className="size-3.5" />
           </button>
           <button type="button" onClick={() => handleCreateFolder(workspace)} className={TOOLBAR_BUTTON} title="New folder">
-            <FolderPlus className="size-3.5" />
+            <FolderAddFilled className="size-3.5" />
           </button>
           <button type="button" onClick={collapseAll} className={TOOLBAR_BUTTON} title="Collapse all">
-            <ChevronsDownUp className="size-3.5" />
+            <MinusSquareFilled className="size-3.5" />
           </button>
           {activeFilePath && (
             <button type="button" onClick={revealActiveFile} className={TOOLBAR_BUTTON} title="Reveal active file">
-              <LocateFixed className="size-3.5" />
+              <GpsFilled className="size-3.5" />
             </button>
           )}
         </div>
@@ -679,7 +816,7 @@ export function FileTree({
           {inlineCreate && (
             <div className="mb-0.5 flex items-center gap-1.5 px-2 py-0.5">
               {inlineCreate.type === "dir" ? (
-                <Folder className="size-3 shrink-0 fill-current text-muted-foreground" />
+                <FolderFilled className="size-3 shrink-0 fill-current text-muted-foreground" />
               ) : (
                 <span className="flex size-3 shrink-0 items-center justify-center text-[9px] text-muted-foreground">F</span>
               )}
@@ -709,10 +846,7 @@ export function FileTree({
             </div>
           )}
 
-          {largeTree && <LazyFileList key={workspace} workspace={workspace} onFileSelect={onFileSelect}
-            revision={lazyRevision} gitStatus={gitStatus} filter={searchQuery} onCreateFile={handleCreateFile}
-            onCreateFolder={handleCreateFolder} onRename={handleRename} onDelete={handleDelete} />}
-          {!largeTree && dirs.map((dir) => (
+          {dirs.map((dir) => (
             <AccordionFolder
               key={dir.path}
               node={dir}
@@ -727,11 +861,18 @@ export function FileTree({
               workspace={workspace}
               onClick={handleFileClick}
               onDoubleClick={handleFileDoubleClick}
+              largeTree={largeTree}
+              next={nextByPath.get(dir.path) ?? null}
+              loading={loadingPaths.has(dir.path)}
+              onLoadMore={() => loadMoreFolder(dir.path)}
+              nextForPath={(path) => nextByPath.get(path) ?? null}
+              loadingForPath={(path) => loadingPaths.has(path)}
+              loadMorePath={loadMoreFolder}
             />
           ))}
 
           {/* root-level files */}
-          {!largeTree && files.length > 0 && (
+          {files.length > 0 && (
             <div className="mt-1">
               {files
                 .filter((f) => matchesSearch(f, searchQuery))
@@ -747,6 +888,12 @@ export function FileTree({
                   />
                 ))}
             </div>
+          )}
+          {largeTree && nextByPath.get(workspace) && (
+            <button type="button" disabled={loadingPaths.has(workspace)} className="block w-full px-3 py-2 text-left text-xs text-muted-foreground hover:bg-accent/50"
+              onClick={() => loadMoreFolder(workspace)}>
+              {loadingPaths.has(workspace) ? "Loading…" : "Load more"}
+            </button>
           )}
         </div>
       </div>
@@ -868,6 +1015,13 @@ interface AccordionFolderProps {
   workspace: string;
   onClick: (node: FileNode) => void;
   onDoubleClick: (node: FileNode) => void;
+  largeTree: boolean;
+  next: string | null;
+  loading: boolean;
+  onLoadMore: () => void;
+  nextForPath: (path: string) => string | null;
+  loadingForPath: (path: string) => boolean;
+  loadMorePath: (path: string) => void;
 }
 
 function AccordionFolder({
@@ -883,6 +1037,13 @@ function AccordionFolder({
   workspace,
   onClick,
   onDoubleClick,
+  largeTree,
+  next,
+  loading,
+  onLoadMore,
+  nextForPath,
+  loadingForPath,
+  loadMorePath,
 }: AccordionFolderProps) {
   const isOpen = isDirExpanded(node, expanded, searchQuery);
   const isSelected = selectedPath === node.path;
@@ -947,14 +1108,18 @@ function AccordionFolder({
         >
           <span className="shrink-0" style={{ color }}>
             {isOpen
-              ? <FolderOpen className="size-3.5 fill-current" />
-              : <Folder className="size-3.5 fill-current" />
+              ? <FolderOpenFilled className="size-3.5 fill-current" />
+              : <FolderFilled className="size-3.5 fill-current" />
             }
           </span>
           <span className="truncate font-mono text-[11px] text-foreground/80 transition-colors group-hover:text-foreground">
             {node.name}
           </span>
-          <span className="ml-auto shrink-0 font-mono text-[9px] text-muted-foreground/60">{childCount}</span>
+          {node.children !== undefined && (
+            <span className="ml-auto shrink-0 font-mono text-[9px] text-muted-foreground/60">
+              {childCount}{largeTree && next ? "+" : ""}
+            </span>
+          )}
         </button>
       </NodeMenu>
 
@@ -980,6 +1145,13 @@ function AccordionFolder({
                 workspace={workspace}
                 onClick={onClick}
                 onDoubleClick={onDoubleClick}
+                largeTree={largeTree}
+                next={nextForPath(dir.path)}
+                loading={loadingForPath(dir.path)}
+                onLoadMore={() => loadMorePath(dir.path)}
+                nextForPath={nextForPath}
+                loadingForPath={loadingForPath}
+                loadMorePath={loadMorePath}
               />
             ))}
             {childFiles
@@ -996,6 +1168,8 @@ function AccordionFolder({
                 />
               ))}
           </div>
+          {loading && <p className="px-2 py-1 text-xs text-muted-foreground">Loading…</p>}
+          {largeTree && next && <button type="button" disabled={loading} className="block w-full px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent/50" onClick={onLoadMore}>Load more</button>}
           {/* resize handle - only for top-level folders */}
           {isTopLevel && (
             <div

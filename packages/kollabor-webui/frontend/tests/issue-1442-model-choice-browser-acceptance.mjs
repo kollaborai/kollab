@@ -10,6 +10,7 @@ import {
   makeFixtures,
   openPage,
   openVite,
+  pickModel,
 } from "./learn-browser-acceptance.mjs";
 
 const screenshotName = "issue-1442-profile-switch-diagnosis.png";
@@ -110,10 +111,7 @@ async function main() {
       (response) => response.request().method() === "POST" &&
         new URL(response.url()).pathname.endsWith("/sessions/issue-1442-existing-coordinator/profile"),
     );
-    await view.page
-      .getByRole("group", { name: "openai-oauth", exact: true })
-      .getByRole("option", { name: /requested-model/ })
-      .click();
+    await pickModel(view.page, "openai-oauth", /requested-model/);
     assert.equal((await profileResponse).status(), 200);
     assert.deepEqual(profileSwitches, [
       { name: "openai-oauth", model: "requested-model", effort: "high" },

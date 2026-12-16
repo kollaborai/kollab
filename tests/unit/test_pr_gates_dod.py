@@ -1105,7 +1105,7 @@ def test_workflow_runs_the_base_copy_and_no_pr_code() -> None:
     steps = workflow["jobs"]["dod"]["steps"]
     checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["ref"] == (
-        "${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}"
+        "${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || github.sha }}"
     )
     run = steps[-1]
     assert "PR_NUMBER" in run["env"]
@@ -2442,3 +2442,141 @@ def test_linked_issue_accepts_github_keywords_and_refs(tmp_path, body, linked) -
     )
     report = pr_gates_dod.evaluate(cfg, make_data(body=body))
     assert report.failed_names() == ([] if linked else ["linked_issue"])
+
+
+def test_linked_issue_exempt_authors_default_fail_closed(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(
+        make_config(tmp_path, '[pr_gates.dod]\nenabled = true\nchecks = ["linked_issue"]\n')
+    )
+    report = pr_gates_dod.evaluate(
+        cfg,
+        make_data(
+            body="Bumps redis from 6.4.0 to 8.1.0.",
+            pull_author_login="dependabot[bot]",
+            pull_number=1529,
+        ),
+    )
+    assert report.failed_names() == ["linked_issue"]
+
+
+def test_linked_issue_exempt_authors_normalized_and_case_insensitive(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(
+        make_config(
+            tmp_path,
+            '[pr_gates.dod]\n'
+            'enabled = true\n'
+            'checks = ["linked_issue"]\n'
+            'linked_issue_exempt_authors = ["app/dependabot", "renovate[bot]"]\n',
+        )
+    )
+    for bot_login in ("dependabot[bot]", "app/dependabot", "Dependabot[bot]", "Renovate[bot]", "app/renovate"):
+        report = pr_gates_dod.evaluate(
+            cfg,
+            make_data(body="Bumps redis from 6.4.0 to 8.1.0.", pull_author_login=bot_login, pull_number=1529),
+        )
+        assert report.failed == [], (bot_login, report.failed)
+
+    human_missing = pr_gates_dod.evaluate(
+        cfg,
+        make_data(body="No issue here.", pull_author_login="maarco", pull_number=1529),
+    )
+    assert human_missing.failed_names() == ["linked_issue"]
+
+    human_self_ref = pr_gates_dod.evaluate(
+        cfg,
+        make_data(body="Refs #1529", pull_author_login="maarco", pull_number=1529),
+    )
+    assert human_self_ref.failed_names() == ["linked_issue"]
+    assert "1529" in human_self_ref.detail_for("linked_issue")
+
+
+def test_linked_issue_exempt_batch_authors_allows_non_fork_merge_flow_batch_only(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(
+        make_config(
+            tmp_path,
+            '[pr_gates.dod]\n'
+            'enabled = true\n'
+            'checks = ["linked_issue"]\n'
+            'linked_issue_exempt_batch_authors = ["kollaborai"]\n',
+        )
+    )
+    valid_body = (
+        "Lands 1 approved PRs in one merge.\n\n"
+        "| PR | Head |\n| --- | --- |\n| #1529 | `abcdef012345` |\n\n"
+        '<!-- merge-flow {"base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", '
+        '"heads": {"1529": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}} -->\n'
+    )
+    ok_batch = pr_gates_dod.evaluate(
+        cfg,
+        make_data(
+            body=valid_body,
+            pull_author_login="kollaborai",
+            pull_number=1820,
+            head_ref="merge-flow/batch-20261202-120000",
+            is_cross_repository=False,
+        ),
+    )
+    assert ok_batch.failed == [], ok_batch.failed
+
+    # Fork PR, non-batch branch, malformed marker, empty heads, or wrong author must still fail.
+    bad_cases = [
+        {"body": valid_body, "pull_author_login": "kollaborai", "head_ref": "merge-flow/batch-1", "is_cross_repository": True},
+        {"body": valid_body, "pull_author_login": "kollaborai", "head_ref": "fix/normal-pr", "is_cross_repository": False},
+        {"body": "No marker", "pull_author_login": "kollaborai", "head_ref": "merge-flow/batch-1", "is_cross_repository": False},
+        {"body": '<!-- merge-flow {"base": "a", "heads": {}} -->', "pull_author_login": "kollaborai", "head_ref": "merge-flow/batch-1", "is_cross_repository": False},
+        {"body": valid_body, "pull_author_login": "maarco", "head_ref": "merge-flow/batch-1", "is_cross_repository": False},
+    ]
+    for case in bad_cases:
+        rep = pr_gates_dod.evaluate(cfg, make_data(pull_number=1820, **case))
+        assert rep.failed_names() == ["linked_issue"], (case, rep.failed)
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        'linked_issue_exempt_authors = ["app/dependabot", "dependabot[bot]"]\n',
+        'linked_issue_exempt_authors = [""]\n',
+        'linked_issue_exempt_authors = "dependabot[bot]"\n',
+        'linked_issue_exempt_batch_authors = ["Kollaborai", "kollaborai"]\n',
+        'linked_issue_exempt_batch_authors = ["  "]\n',
+    ],
+)
+def test_linked_issue_exempt_config_rejects_invalid_values(tmp_path: Path, snippet: str) -> None:
+    path = make_config(tmp_path, '[pr_gates.dod]\nenabled = true\n' + snippet)
+    with pytest.raises(pr_gates_dod.ConfigError):
+        pr_gates_dod.load_config(path)
+
+
+def test_repo_config_exempts_dependency_bots_and_merge_flow_batch() -> None:
+    cfg = pr_gates_dod.load_config(CONFIG_FILE)
+    assert "dependabot[bot]" in cfg.linked_issue_exempt_authors
+    assert "renovate[bot]" in cfg.linked_issue_exempt_authors
+    assert "kollaborai" in cfg.linked_issue_exempt_batch_authors
+
+
+def test_collect_pr_data_records_head_ref_and_cross_repo_fail_closed(monkeypatch) -> None:
+    def fake_gh(*args):
+        endpoint = args[1] if len(args) > 1 else ""
+        if endpoint == "repos/o/r/pulls/1529":
+            return {
+                "title": "chore(deps): bump redis from 6.4.0 to 8.1.0",
+                "body": "Bumps redis.",
+                "user": {"login": "dependabot[bot]"},
+                "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+                "head": {"sha": "b" * 40, "ref": "dependabot/pip/redis-8.1.0", "repo": None},
+                "mergeable": True,
+            }
+        if endpoint == "repos/o/r/branches/main":
+            return {"commit": {"sha": "a" * 40}}
+        if endpoint.startswith("repos/o/r/compare/"):
+            return {"merge_base_commit": {"sha": "a" * 40, "commit": {"committer": {"date": "2026-12-02T00:00:00Z"}}}, "behind_by": 0}
+        if endpoint.startswith("repos/o/r/git/trees/"):
+            return {"truncated": False, "tree": []}
+        if args[0] == "api" and args[1] == "graphql":
+            return {"data": {"repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
+        return []
+
+    monkeypatch.setattr(pr_gates_dod, "_gh", fake_gh)
+    data = pr_gates_dod.collect_pr_data("o/r", 1529)
+    assert data.head_ref == "dependabot/pip/redis-8.1.0"
+    assert data.is_cross_repository is True

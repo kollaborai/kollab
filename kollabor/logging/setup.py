@@ -114,6 +114,11 @@ class LoggingSetup:
             level=_logging.INFO,
             handlers=[handler, _logging.NullHandler()],  # Suppress console output
         )
+        if handler not in _logging.getLogger().handlers:
+            # basicConfig leaves existing root handlers alone and discards the
+            # supplied handlers. Close the unused file handler to avoid
+            # leaking its stream during repeated or embedded startup.
+            handler.close()
 
         self._configured = True
         self._current_config = {
