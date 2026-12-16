@@ -1,4 +1,4 @@
-"""Open one priority issue for a failed CI run on the main branch."""
+"""Open and resolve priority issues for CI runs on the main branch."""
 
 from __future__ import annotations
 
@@ -236,12 +236,49 @@ def _ensure_pr_comment(gh: Gh, repo: str, pull: dict[str, Any] | None, issue: di
     )
 
 
+def close_main_red_issues(repo: str, run_id: str, *, gh: Gh = _run_gh) -> None:
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, flags=re.ASCII):
+        raise ValueError("repo must be in owner/repo form")
+    if not re.fullmatch(r"[1-9][0-9]*", str(run_id)):
+        raise ValueError("run id must be a positive integer")
+    run = _api(gh, f"repos/{repo}/actions/runs/{run_id}")
+    sha, url = run.get("head_sha"), run.get("html_url")
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+        raise ValueError("workflow run did not include a valid head SHA")
+    if not isinstance(url, str) or not url:
+        raise ValueError("workflow run did not include a URL")
+    if (run.get("status") != "completed" or run.get("conclusion") != "success"
+            or run.get("head_branch") != "main" or run.get("event") not in ("push", "workflow_dispatch")):
+        raise ValueError("workflow run is not a successful main CI run")
+
+    issues = _api(gh, f"repos/{repo}/issues?state=open&per_page=100", paginate=True)
+    for issue in _rows(issues, "issues"):
+        if "pull_request" in issue:
+            continue
+        marker = re.search(r"<!-- main-red:([0-9a-fA-F]{40}) -->", str(issue.get("body") or ""))
+        if not marker:
+            continue
+        red_sha = marker.group(1)
+        if red_sha.lower() != sha.lower():
+            comparison = _api(gh, f"repos/{repo}/compare/{red_sha}...{sha}")
+            if comparison.get("status") != "ahead":
+                continue
+        number = issue["number"]
+        _api(gh, f"repos/{repo}/issues/{number}/comments", method="POST",
+             fields={"body": f"Main CI is green: {url}"})
+        _api(gh, f"repos/{repo}/issues/{number}", method="PATCH", fields={"state": "closed"})
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True)
+    parser.add_argument("--close", action="store_true")
     args = parser.parse_args(argv)
-    open_main_red_issue(args.repo, args.run_id)
+    if args.close:
+        close_main_red_issues(args.repo, args.run_id, gh=_run_gh)
+    else:
+        open_main_red_issue(args.repo, args.run_id)
     return 0
 
 
