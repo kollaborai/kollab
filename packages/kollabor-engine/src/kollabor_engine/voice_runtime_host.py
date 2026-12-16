@@ -309,7 +309,10 @@ class EngineRuntimeHost:
                         retryable=True,
                     )
                 signer = self._join_ticket_signer
-                livekit_url = self._livekit_url
+                # LiveKitRuntime chooses its ephemeral port when its owned
+                # server starts; read the URL then instead of retaining the
+                # engine-boot placeholder.
+                livekit_url = getattr(self._runtime, "livekit_url", None) or self._livekit_url
                 if signer is None or not livekit_url or not livekit_url.strip():
                     raise RuntimeHostError(
                         "runtime_unavailable",

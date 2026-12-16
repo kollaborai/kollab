@@ -18,7 +18,7 @@
     },
     {
       "action": "assert_not_contains",
-      "pattern": "is not a profile or loadout",
+      "pattern": "is not a Provider or Profile",
       "description": "--llm default resolves; 'default' always exists"
     },
 
@@ -30,7 +30,7 @@
     },
     {
       "action": "assert_contains",
-      "pattern": "--llm 'no-such-llm-xyz' is not a profile or loadout",
+      "pattern": "--llm 'no-such-llm-xyz' is not a Provider or Profile",
       "description": "fails with the name instead of running the default model"
     },
     {
@@ -74,7 +74,7 @@
     },
     {
       "action": "assert_contains",
-      "pattern": "low, medium, high, xhigh, max, ultra",
+      "pattern": "choose from 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'",
       "description": "R4: the valid list is shown"
     },
 

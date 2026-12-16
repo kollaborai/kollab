@@ -88,7 +88,8 @@ input; producing it does not update a running public service.
   terminal or as a daemon, each one click from a full chat (the web UI only
   attaches to an agent it did not start, so it offers no Delete). Agents that
   ran in this folder and are not running follow as offline; a click starts one
-  as itself, and its vault brings back what it knew. Then each network this
+  as itself and reopens its last saved conversation, while New Chat starts fresh.
+  Its vault also brings back what it knew. Then each network this
   computer is on (folders here can be on different ones), with its other
   computers. The engine keeps every agent each network has listed for a month
   (`~/.kollab/engine-network.json`): one that left shows offline with when it

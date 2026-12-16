@@ -1,10 +1,11 @@
 import type { EngineApi, ModelChoice, Profile, Session } from "@/api";
+import { providerProfileLabel } from "../panels/provider-profile-label.ts";
 
 /** Every typed word is part of the row's profile, model or effort: "codex luna max". */
 export function matchesChoice(choice: ModelChoice, query: string): boolean {
   // A native row with no level is the model's own default; an ACP one keeps the harness's level.
   const effort = choice.effort || (choice.provider === "acp" ? "" : "default");
-  const text = [choice.profile, choice.model, effort].join(" ").toLowerCase();
+  const text = [providerProfileLabel(choice.profile), choice.profile, choice.model, effort].join(" ").toLowerCase();
   return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 
@@ -66,6 +67,7 @@ export async function applyModelChoice(
   api: EngineApi,
   session: Pick<Session, "session_id" | "profile" | "model" | "effort">,
   choice: ModelChoice,
+  remember = true, // false for a default or a retry: only a user's own pick is kept for the agent (#2312)
 ): Promise<Session> {
   if (choice.provider !== "acp") {
     const next = await switchProfile(
@@ -74,6 +76,7 @@ export async function applyModelChoice(
       choice.profile,
       choice.model || undefined,
       choice.effort || "", // "" is the model's own default: it clears an earlier pick
+      ...(remember ? [] : [false]),
     );
     // The daemon reports the effective state; only attribute a mismatch to an
     // environment variable when the daemon names the variable that supplied it.
@@ -96,16 +99,21 @@ export async function applyModelChoice(
     }
     return next;
   }
+  let result_warning: string | undefined; // set by a harness pick that applied but could not be kept
   const switched = session.profile !== choice.profile;
-  if (switched) await switchProfile(api, session.session_id, choice.profile);
+  // The profile switch records the harness's model only through the pick below. With nothing to pick it is the
+  // whole choice, so it alone is kept, and only for a user's own pick: a default or a retry never writes (#2312).
+  const keepSwitch = remember && !(choice.model || choice.effort);
+  if (switched) await switchProfile(api, session.session_id, choice.profile, undefined, undefined, ...(keepSwitch ? [] : [false]));
   if (choice.model || choice.effort) {
     // One action: the agent takes the model and level as one change, one change at a time, and puts the
     // model back when it refuses the level, so a pick never half-applies or mixes with one made in
     // another window. It names its profile: the agent refuses it once a switch elsewhere moved the session.
-    const pick = { model: choice.model, level: choice.effort, profile: choice.profile };
-    const result: { ok: boolean; message?: string } = await api
+    const pick = { model: choice.model, level: choice.effort, profile: choice.profile, ...(remember ? {} : { _remember: false }) };
+    const result: { ok: boolean; message?: string; pick_save_warning?: string } = await api
       .panelAction(session.session_id, "model", "pick", pick)
       .catch((error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }));
+    result_warning = result.pick_save_warning;
     if (!result.ok) {
       // A request that fails (a 502, a dropped connection) may still have applied, and a switch did.
       const failed = (result.message || `${choice.profile} refused ${label(choice)}`).replace(/\.?$/, ".");
@@ -116,35 +124,24 @@ export async function applyModelChoice(
   }
   // The engine reads the harness's options back before an action answers, so the record is what runs,
   // a newer pick made elsewhere meanwhile included.
-  return api.getSession(session.session_id);
+  const shown = await api.getSession(session.session_id);
+  // A pick that applied but could not be kept for a restart travels with the session it describes (#2312).
+  return result_warning ? { ...shown, pick_save_warning: result_warning } : shown;
 }
 
 export const sameChoice = (a: Partial<ModelChoice>, b: Partial<ModelChoice>) =>
   a.profile === b.profile && (a.model || "") === (b.model || "") && (a.effort || "") === (b.effort || "");
 
-const commandOf = (profile: Profile) => profile.acp_command?.[0]?.split(/[\\/]/).pop()?.toLowerCase() || "";
-
-/** Two profiles run the same thing: the same command, else (no command to compare) the same native provider. */
-function sameRunner(a: Profile, b: Profile): boolean {
-  const [one, two] = [commandOf(a), commandOf(b)];
-  if (one && two) return one === two;
-  return !one && !two && Boolean(a.provider) && a.provider !== "acp" && a.provider === b.provider;
-}
-
 /**
- * Settings > Providers lists only the providers the user added, so the picker does too: a built-in profile's
- * rows are left out when an added profile runs the same command or provider. The row the session runs on
- * stays, so an existing session still shows its model.
+ * The picker lists added profiles rather than engine built-ins. Keep the active built-in profile visible so
+ * the session can still switch models on the profile it already runs.
  */
-export function withoutBuiltinDuplicates(
+export function withoutUnaddedBuiltins(
   rows: ModelChoice[],
   profiles: readonly Profile[],
   running: Pick<ModelChoice, "profile" | "model" | "effort">,
 ): ModelChoice[] {
-  const added = profiles.filter((profile) => !profile.is_builtin);
-  const hidden = new Set(
-    profiles.filter((profile) => profile.is_builtin && added.some((other) => sameRunner(profile, other))).map((profile) => profile.name),
-  );
+  const hidden = new Set(profiles.filter((profile) => profile.is_builtin).map((profile) => profile.name));
   if (!hidden.size) return rows;
-  return rows.filter((choice) => !hidden.has(choice.profile) || sameChoice(choice, running));
+  return rows.filter((choice) => !hidden.has(choice.profile) || choice.profile === running.profile);
 }

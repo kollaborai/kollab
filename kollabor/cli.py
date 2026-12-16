@@ -406,7 +406,8 @@ Examples:
   kollab --agent lint-editor               # Use specific agent
   kollab -a lint-editor                    # Short form for agent
   kollab --llm my-profile                  # Use a configured LLM profile
-  kollab --llm openai --model gpt-6-luna --effort max
+  # After signing in with kollab --login openai:
+  kollab --llm openai-oauth --model gpt-6-luna --effort max
   kollab -a myagent -s coding -s review    # Agent with multiple skills
   kollab --agent myagent --skill coding    # Agent with skill (long form)
   kollab --agent coder --as lapis          # Run coder bundle under hub identity 'lapis'
@@ -550,7 +551,7 @@ Telegram bridge setup (run inside interactive mode):
         type=str,
         default=None,
         metavar="LLM",
-        help="Use a configured LLM profile or loadout name (see /setup, /llm)",
+        help="Use a configured Provider or Profile name (see /setup, /llm)",
     )
 
     parser.add_argument(
@@ -996,7 +997,7 @@ Telegram bridge setup (run inside interactive mode):
         arg == "--profile" or arg.startswith("--profile=") for arg in (unknown or [])
     ):
         parser.error(
-            "--profile was replaced by --llm. Use: --llm <profile-or-loadout> "
+            "--profile was replaced by --llm. Use: --llm <profile> "
             "[--model <id>] [--effort <level>]"
         )
 

@@ -63,7 +63,12 @@ export class PhoneTransport {
   }
 }`,
   ],
-  [`${virtualPrefix}app-shell`, "export function appRelink() { return null; }"],
+  [
+    `${virtualPrefix}app-shell`,
+    `export function appRelink() { return null; }
+export function notifyPhoneAppLinkState() {}
+export function setPhoneAppLinkBridge() {}`,
+  ],
 ]);
 
 const contentTypes = new Map([
@@ -213,6 +218,10 @@ try {
 
     const origin = `http://127.0.0.1:${address.port}`;
     await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+    // The store build opens on the pair-or-demo choice (#2148); Pair a Computer leads to the link screen.
+    const bundledStartScreen = await page.locator("#app main").innerText();
+    assert.match(bundledStartScreen, /Try the Demo/i, "built mobile entry did not render its start screen");
+    await page.getByRole("button", { name: "Pair a Computer" }).click();
     const bundledLinkScreen = await page.locator("#app main").innerText();
     assert.match(bundledLinkScreen, /scan its QR code/i, "built mobile entry did not render its link screen");
     const entryViolations = await page.evaluate(() => window.__kollabPolicyViolations);

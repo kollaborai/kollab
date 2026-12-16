@@ -2,7 +2,7 @@
   "name": "loadout-list",
   "description": "Regression spec for /profiles: opens the Profiles picker and returns cleanly to the input prompt on Esc.",
   "config": {
-    "command": "bash -lc 'R=$(pwd); HOME=\"$HOME\" OPENAI_API_KEY=sk-test-dummy KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" /home/almazan/dev/kollab/.venv/bin/python \"$R/main.py\" --no-daemon'",
+    "command": "bash -lc 'R=$(pwd); HOME=\"$HOME\" OPENAI_API_KEY=sk-test-dummy KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
     "show_captures": false,
     "app_init_sleep": 8,
     "term_width": 120,

@@ -1,4 +1,6 @@
 {
+  "display_name": "Research",
+  "division": "Core",
   "description": "Deep investigation agent - explores codebases without making changes",
   "tools": [
     "terminal",

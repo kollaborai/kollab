@@ -314,8 +314,10 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "learn", script: "tests/learn-browser-acceptance.mjs" },
     { name: "learn-topics", script: "tests/learn-topics-browser-acceptance.mjs" },
     { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
+    { name: "agent-model-restore-2312", script: "tests/agent-model-restore-2312-browser-acceptance.mjs" },
     { name: "learn-notices", script: "tests/learn-notices-browser-acceptance.mjs" },
     { name: "learn-retries", script: "tests/learn-retries-browser-acceptance.mjs" },
+    { name: "prompts-overlay", script: "tests/acceptance/prompts-overlay-2360.browser.mjs" },
     { name: "trajectory-records", script: "tests/trajectory-view-2054-browser-acceptance.mjs" },
     { name: "profile-rows", script: "tests/acceptance/profile-rows.browser.mjs" },
     { name: "profile-copy", script: "tests/acceptance/profile-copy.browser.mjs" },
@@ -332,6 +334,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "setup-guide", script: "tests/setup-guide-browser-acceptance.mjs" },
     { name: "slash-command-catalog", script: "tests/slash-command-catalog-browser-acceptance.mjs" },
     { name: "whats-new", script: "tests/whats-new-browser-acceptance.mjs" },
+    { name: "first-run-whats-new-2750", script: "tests/issue-2750-first-run-whats-new-browser-acceptance.mjs" },
     { name: "live-pending-input", script: "tests/acceptance/live-pending-input.browser.mjs" },
     { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
     { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
@@ -419,6 +422,10 @@ test("every browser suite is assigned to a CI lane", async () => {
   assert.ok(
     suitesByLane.get("core")?.includes("whats-new"),
     "whats-new requires the frontend build and must run in the core lane",
+  );
+  assert.ok(
+    suitesByLane.get("core")?.includes("first-run-whats-new-2750"),
+    "the #2750 first-run proof requires the frontend build and must run in the core lane",
   );
 });
 

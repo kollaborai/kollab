@@ -46,7 +46,7 @@ import {
   useMediaViewer,
   useSessionMedia,
 } from "@/components/media/media-view";
-import { agentStatus, bundleName } from "@/components/panels/panel-model";
+import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -72,6 +72,7 @@ import {
 } from "@/voice-mode";
 import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-room";
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
+import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
 import { PermissionResponseContext, type PermissionArgs } from "@/components/PermissionTool";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
@@ -79,8 +80,8 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
-import { composerAction, isWaitingRow } from "@/queue-state";
-import type { AgentPoolEntry, MediaEntry, NetworkAgent, SlashCommand } from "@/api";
+import { composerAction } from "@/queue-state";
+import type { AgentBundleEntry, AgentPoolEntry, MediaEntry, NetworkAgent, SlashCommand } from "@/api";
 import {
   matchPluginCommand,
   pluginCommandCatalogReady,
@@ -248,16 +249,13 @@ export const ComposerPlaceholderContext = createContext("Send a message...");
 export const ComposerLockContext = createContext("");
 
 /** The chat's project folder and the agents on the network's other computers (agent@device), for @. */
-export const ComposerHubContext = createContext<{ workspace: string; remote: readonly NetworkAgent[] }>({
+export const ComposerHubContext = createContext<{ workspace: string; remote: readonly NetworkAgent[]; bundles?: readonly AgentBundleEntry[] }>({
   workspace: "",
   remote: [],
 });
 
 /** Whether the session takes Send Now. A harness session does not. */
 const SendNowAllowedContext = createContext(true);
-
-/** The ids of the input rows the chat store has queued and not yet started or joined. */
-const QueuedIdsContext = createContext<ReadonlySet<string>>(new Set());
 
 /**
  * The new-chat layout (a centered composer and the welcome) shows for an empty chat whose stream
@@ -281,31 +279,24 @@ export const Thread: FC<ThreadProps> = ({
   harness = false,
 }) => {
   const store = useChatStore();
-  // The queued input rows by id, so each user row finds its queued note in O(1).
-  const queuedIds = useMemo(
-    () => new Set(store.rows.filter((row) => isWaitingRow(row, store.inputs)).map((row) => row.id)),
-    [store.rows, store.inputs],
-  );
   const isEmpty = isNewChatView(store.rows, store.connection);
 
   return (
     <SendNowAllowedContext.Provider value={!harness}>
-      <QueuedIdsContext.Provider value={queuedIds}>
-        <ThreadComponentsContext.Provider value={components}>
-          <ThreadRoot
-            isEmpty={isEmpty}
-            agents={agents}
-            commands={commands}
-            commandCatalogStatus={commandCatalogStatus}
-            onRetryCommands={onRetryCommands}
-            onOpenPanel={onOpenPanel}
-            onOpenWelcome={onOpenWelcome}
-            attachmentsEnabled={attachmentsEnabled}
-            draftKey={draftKey}
-            queuePanel={queuePanel}
-          />
-        </ThreadComponentsContext.Provider>
-      </QueuedIdsContext.Provider>
+      <ThreadComponentsContext.Provider value={components}>
+        <ThreadRoot
+          isEmpty={isEmpty}
+          agents={agents}
+          commands={commands}
+          commandCatalogStatus={commandCatalogStatus}
+          onRetryCommands={onRetryCommands}
+          onOpenPanel={onOpenPanel}
+          onOpenWelcome={onOpenWelcome}
+          attachmentsEnabled={attachmentsEnabled}
+          draftKey={draftKey}
+          queuePanel={queuePanel}
+        />
+      </ThreadComponentsContext.Provider>
     </SendNowAllowedContext.Provider>
   );
 };
@@ -389,7 +380,7 @@ const ThreadRoot: FC<{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-bg" as string]:
           "color-mix(in oklab, var(--color-muted) 30%, var(--color-background))",
-        ["--composer-radius" as string]: "1.75rem",
+        ["--composer-radius" as string]: "var(--radius-md)",
         ["--composer-padding" as string]: "8px",
       }}
     >
@@ -582,7 +573,7 @@ const Composer: FC<{
   // A delayed submit can outlive the render that scheduled it.
   const lockRef = useRef(lock);
   lockRef.current = lock;
-  const { workspace, remote: remoteAgents } = useContext(ComposerHubContext);
+  const { workspace, remote: remoteAgents, bundles = [] } = useContext(ComposerHubContext);
   // The mic only exists where the session's live command list has /voice.
   const voiceAvailable = commands.some(
     (command) => command.name === "voice" && command.enabled !== false,
@@ -1118,8 +1109,10 @@ const Composer: FC<{
         ...(args.permission_id ? { permission_id: args.permission_id } : {}),
       });
       if (outcome !== "answered") setBusySubmitError("The approval changed before it could be answered. Try again.");
-    } catch {
-      setBusySubmitError("Could not answer the pending approval. Try again.");
+    } catch (reason) {
+      setBusySubmitError(isBiometricApprovalRequiredError(reason)
+        ? reason.message
+        : "Could not answer the pending approval. Try again.");
     }
   };
   const queuedMessageHasContent = aui.composer.getState().text.trim().length > 0 ||
@@ -1422,13 +1415,14 @@ const Composer: FC<{
         description:
           agent.personality ||
           agent.role_aliases?.filter(Boolean).join(" · ") ||
-          (agent.agent_type && bundleName(agent.agent_type)) ||
+          (agent.agent_type && roleNameFromBundles(agent.agent_type, bundles)) ||
           "Online Kollab agent",
         type: "agent" as const,
         searchText: [
           agent.name,
           agent.identity,
           agent.agent_type,
+          agent.agent_type && roleNameFromBundles(agent.agent_type, bundles),
           agent.personality,
           ...(agent.role_aliases ?? []),
         ]
@@ -1478,7 +1472,7 @@ const Composer: FC<{
       ...onlineAgents,
       ...networkAgents,
     ];
-  }, [agents, remoteAgents, workspace]);
+  }, [agents, remoteAgents, workspace, bundles]);
 
   return (
     <ComposerPrimitive.Unstable_TriggerPopoverRoot>
@@ -1848,6 +1842,13 @@ const AssistantMessage: FC = () => {
     return typeof value === "string" ? value : undefined;
   });
   const rowStatus = useAuiState((s) => s.message.metadata.custom.chatRowStatus);
+  const isEmptyReply = useAuiState((s) => {
+    if (s.message.metadata.custom.chatRowKind !== "reply") return false;
+    const parts = s.message.parts;
+    if (parts.length === 0) return true;
+    const part = parts[0];
+    return parts.length === 1 && part?.type === "text" && part.text.trim() === "";
+  });
   const partsPreview = chatStreamPartsPreviewFromCustom(
     useAuiState((s) => s.message.metadata.custom),
   );
@@ -1870,6 +1871,11 @@ const AssistantMessage: FC = () => {
         data-slot="aui_assistant-message-content"
         className="text-foreground px-2 leading-relaxed wrap-break-word pointer-fine:text-sm"
       >
+        {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
+          <p data-slot="aui_empty-reply-notice" role="status" className="text-muted-foreground">
+            The model sent an empty reply.
+          </p>
+        ) : null}
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType({
             reasoning: ["group-chainOfThought", "group-reasoning"],
@@ -2131,13 +2137,12 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
   return (
     <>
       {segments.map((segment, index) => {
-        // A live row shows its pictures as image parts, so its token
-        // segments render as nothing instead of duplicating the attached
-        // picture next to them (#1140 review). Typed [[imageN]] escapes
-        // keep their literal text. The check runs before resolving: a live
-        // row carries no media list, so resolving would misclassify.
-        if (imageParts > 0 && segment.kind === "token") return null;
         const resolved = resolveMediaSegment(segment, media);
+        // Image parts already display successful slots. Keep a failed or
+        // missing slot literal when the engine supplies its dense media list;
+        // older live rows without that metadata still suppress token text.
+        if (imageParts > 0 && segment.kind === "token" &&
+            (!media?.length || resolved.kind === "thumb")) return null;
         if (resolved.kind === "text") {
           return (
             <span key={index} className="whitespace-pre-wrap">
@@ -2178,71 +2183,13 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
   );
 };
 
-// The row under a message that waits for the running turn to end. The thread's
-// rows clip what hangs outside them, so the note has a row of its own, and the
-// row grows to hold a refused Send Now's reason when it wraps on a narrow screen.
-// On a touch screen the row is at least 30px: Send Now's 44px target reaches 14px
-// above the line and 14px under it.
-const QUEUED_NOTE_ROW = "col-start-2 min-h-4 any-pointer-coarse:min-h-[30px]";
-
-// What the message is waiting for, and the way to send it into the turn at
-// once (#1102). A session that cannot take a message that way (a harness
-// session) gets the word alone.
-const QueuedMessageNote: FC<{ inputId: string }> = ({ inputId }) => {
-  const store = useChatStore();
-  const sendNowAllowed = useContext(SendNowAllowedContext);
-  const [sendNowFailure, setSendNowFailure] = useState<string | null>(null);
-  return (
-    <TooltipProvider delayDuration={600}>
-      <div className={cn("aui-user-message-queued text-muted-foreground flex items-start justify-end gap-2 text-xs leading-4", QUEUED_NOTE_ROW)}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span>Queued</span>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Sent when the agent finishes this turn</TooltipContent>
-        </Tooltip>
-        {sendNowAllowed ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="link"
-                className="text-foreground h-4 p-0 text-xs leading-4 any-pointer-coarse:-mt-[14px] any-pointer-coarse:h-[44px] any-pointer-coarse:min-w-[44px]"
-                onClick={() => {
-                  setSendNowFailure(null);
-                  store.sendNow(inputId).catch((reason) => {
-                    setSendNowFailure(
-                      reason instanceof Error && reason.message
-                        ? reason.message
-                        : "Send Now failed. Try again.",
-                    );
-                  });
-                }}
-              >
-                Send Now
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">The agent reads it at its next step</TooltipContent>
-          </Tooltip>
-        ) : null}
-        {sendNowFailure ? <span role="alert">{sendNowFailure}</span> : null}
-      </div>
-    </TooltipProvider>
-  );
-};
-
 export const UserMessage: FC = () => {
   const id = useAuiState((s) => s.message.id);
   const failed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed");
   // A failed row the page added itself never reached the daemon; a failed row from the stream did, and its turn failed.
   const sendFailed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed" && s.message.metadata.custom.chatRowLocal === true);
-  const queued = useContext(QueuedIdsContext).has(id);
   const chat = useChatStore();
   const goalReply = chat.goalReplies[id];
-  // A message that was queued keeps the note's row, empty, once it is sent:
-  // the rows under it stay where they are.
-  const [wasQueued, setWasQueued] = useState(queued);
-  if (queued && !wasQueued) setWasQueued(true);
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -2253,7 +2200,7 @@ export const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 whitespace-pre-wrap wrap-break-word empty:hidden pointer-fine:text-sm">
+        <div className="aui-user-message-content peer bg-muted text-foreground rounded-md px-4 py-2 whitespace-pre-wrap wrap-break-word empty:hidden pointer-fine:text-sm">
           <MessagePrimitive.Parts
             components={{ Text: UserText, Image: AuthenticatedMessageImage }}
           />
@@ -2304,7 +2251,6 @@ export const UserMessage: FC = () => {
           <UserActionBar />
         </div>
       </div>
-      {queued ? <QueuedMessageNote inputId={id} /> : wasQueued ? <div aria-hidden className={QUEUED_NOTE_ROW} /> : null}
     </MessagePrimitive.Root>
   );
 };

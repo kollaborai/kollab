@@ -40,11 +40,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
+import { inPhoneApp } from "@/utils/page-route";
+import { phoneAppLinkBridge } from "@/phonelink/loader/app-shell";
 import { SESSIONLESS_PANELS } from "@/api";
 import { confirmedPayload } from "./confirm";
 import { serializeDraft, type Draft } from "./FieldRenderer";
 import { FormPanel } from "./FormPanel";
 import { NetworkPanel, type NetworkSection } from "./NetworkPanel";
+import { DeviceSettings } from "./DeviceSettings";
+import { RemotePluginSettings } from "./RemotePluginSettings";
 import { PickerList } from "./PickerList";
 import { PromptsPage } from "@/components/prompts/PromptsPage";
 import { PromptsApi } from "@/prompts-api";
@@ -66,11 +70,12 @@ import {
 } from "./panel-model";
 import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
+import { BiometricSettingsPanel } from "./BiometricSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
+import { isPhoneSecuritySettingsVisible } from "@/phonelink/biometric";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
-  APP_SETTINGS_TABS,
   SETTINGS_TABS,
   parseExpiry,
   pickerControlNeedsApply,
@@ -218,7 +223,7 @@ function RevealCard({
  * whatever `describe()` returns and re-renders from each action's response.
  */
 export function PanelHost({
-  api,
+  api: engineApi,
   session,
   displayName,
   profiles,
@@ -235,7 +240,10 @@ export function PanelHost({
   onModeChange,
   agentTab = "session",
   onAgentTabChange,
+  onOpenDeviceAgent,
+  onOpenDeviceApp,
   appearance,
+  onOpenStudio,
   hub,
 }: {
   api: EngineApi;
@@ -259,13 +267,47 @@ export function PanelHost({
   onModeChange?: (mode: "app" | "agent") => void;
   agentTab?: AgentSettingsTab;
   onAgentTabChange?: (tab: AgentSettingsTab) => void;
-  appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus };
+  onOpenDeviceAgent?: (session: Session) => void;
+  onOpenDeviceApp?: (session: Session | null) => void;
+  appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus; onOpenStudio?: () => void };
+  onOpenStudio?: () => void;
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const isMobile = useIsMobile();
   const sessionId = session.session_id;
+  const api = useMemo(() => mode === "app" && session.device
+    ? engineApi.remoteDeviceSettings(sessionId) : engineApi, [engineApi, mode, session.device, sessionId]);
+  const settingsApi = useMemo(() => session.device ? engineApi.remoteAgentSettings(sessionId) : engineApi, [engineApi, session.device, sessionId]);
+  const [deviceAccess, setDeviceAccess] = useState<{ sessionId: string; allowed: boolean | null }>();
+  const [deviceProfiles, setDeviceProfiles] = useState<{ sessionId: string; profiles: Profile[] }>();
+  const remoteReadOnly = Boolean(session.device) && (deviceAccess?.sessionId !== sessionId || !deviceAccess.allowed);
+  useEffect(() => {
+    if (!open || !session.device) return;
+    let current = true;
+    void engineApi.remoteAgentSettingsAccess(sessionId).then(({ remote_edits }) => {
+      if (current) setDeviceAccess({ sessionId, allowed: remote_edits });
+    }).catch(() => {
+      if (current) setDeviceAccess({ sessionId, allowed: null });
+    });
+    if ((agentTab === "session" && mode === "agent") || (tab === "goals" && mode === "app")) {
+      void settingsApi.listProfiles().then(({ profiles }) => {
+        if (current) setDeviceProfiles({ sessionId, profiles });
+      }).catch(() => {
+        if (current) setDeviceProfiles({ sessionId, profiles: [] });
+      });
+    }
+    return () => { current = false; };
+  }, [agentTab, engineApi, mode, open, session.device, sessionId, settingsApi, tab]);
+  const targetProfiles = session.device
+    ? (deviceProfiles?.sessionId === sessionId ? deviceProfiles.profiles : [])
+    : profiles;
+  const deviceAccessMessage = session.device && deviceAccess?.sessionId === sessionId
+    ? deviceAccess.allowed === null ? "Couldn't check remote edit access."
+      : deviceAccess.allowed ? null : "Read-only from this device"
+    : null;
+
   // the session-less halt panels (SESSIONLESS_PANELS) ask about this chat's folder
-  if (session.workspace) api.haltFolder = session.workspace;
+  if (session.workspace && !session.device) engineApi.haltFolder = session.workspace;
   // The Prompts tab renders fully client-side against the prompt-section API.
   const promptsApi = useMemo(() => new PromptsApi(api), [api]);
   const [tabs, setTabs] = useState<TabMap>(freshTabs);
@@ -273,16 +315,39 @@ export function PanelHost({
   const [pluginDraftCount, setPluginDraftCount] = useState(0);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [poll, setPoll] = useState<Poll | null>(null);
-  const [networkSection, setNetworkSection] = useState<"overview" | "access">("overview");
+  const [networkSection, setNetworkSection] = useState<Exclude<NetworkSection, "knocks">>("overview");
   // Bumped on close: answers that arrive for an older window are dropped.
   const epoch = useRef(0);
   const inflight = useRef<Partial<Record<PanelTab, Promise<void>>>>({});
   const openingKnocks = useRef<Promise<void> | null>(null);
+  const busyRef = useRef(false);
+  const networkAccessRefreshGeneration = useRef(0);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const previousSessionId = useRef(sessionId);
+  const networkAccessVisible = useRef({ open, tab, section: networkSection });
+  networkAccessVisible.current = { open, tab, section: networkSection };
   const consumed = useRef(0);
   const onChangedRef = useRef(onChanged);
   useEffect(() => {
     onChangedRef.current = onChanged;
   });
+
+  // A new issuer session owns a new set of panels, drafts and pending reads.
+  useEffect(() => {
+    if (previousSessionId.current === sessionId) return;
+    previousSessionId.current = sessionId;
+    epoch.current += 1;
+    inflight.current = {};
+    openingKnocks.current = null;
+    networkAccessRefreshGeneration.current += 1;
+    busyRef.current = false;
+    setTabs(freshTabs());
+    setReveal(null);
+    setPoll(null);
+    setBusy(false);
+    setNetworkSection("overview");
+  }, [sessionId]);
 
   const patchTab = useCallback(
     (target: PanelTab, change: (state: TabState) => TabState) =>
@@ -317,7 +382,7 @@ export function PanelHost({
         .getPanel(sessionId, sessionId ? PANEL_NAME[target] : sessionlessPanelName(target, session.workspace ?? ""))
         .then(
           (panel) => {
-            if (mine !== epoch.current) return;
+            if (mine !== epoch.current || sessionIdRef.current !== sessionId) return;
             patchTab(target, () => ({
               status: "ready",
               views: [newView(panel)],
@@ -325,7 +390,7 @@ export function PanelHost({
             }));
           },
           (error) => {
-            if (mine !== epoch.current) return;
+            if (mine !== epoch.current || sessionIdRef.current !== sessionId) return;
             patchTab(target, () => ({
               status: "error",
               views: [],
@@ -351,6 +416,7 @@ export function PanelHost({
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
+      tab !== "security" &&
       tab !== "cron" &&
       tab !== "goals" &&
       tab !== "plugins" &&
@@ -366,12 +432,77 @@ export function PanelHost({
     epoch.current += 1;
     inflight.current = {};
     openingKnocks.current = null;
+    busyRef.current = false;
+    networkAccessRefreshGeneration.current += 1;
     setTabs(freshTabs());
     setReveal(null);
     setPoll(null);
     setBusy(false);
     setNetworkSection("overview");
   }, [open]);
+
+  // Access uses the issuer's connect panel. Refresh sequentially only while
+  // that section is visible, retaining drafts and the one-time code reveal.
+  useEffect(() => {
+    const network = tabs.network;
+    const top = network.views[network.views.length - 1];
+    if (
+      !open || tab !== "network" || networkSection !== "access" ||
+      network.status !== "ready" || top?.panel.panel !== "connect" ||
+      top.panel.kind !== "picker"
+    ) return;
+
+    let cancelled = false;
+    let timer: number | undefined;
+    const refreshAccess = async () => {
+      if (cancelled) return;
+      if (busyRef.current) {
+        timer = window.setTimeout(() => void refreshAccess(), 2000);
+        return;
+      }
+      const requestSession = sessionId;
+      const requestEpoch = epoch.current;
+      const requestGeneration = networkAccessRefreshGeneration.current;
+      try {
+        const panel = await api.getPanel(requestSession, "connect");
+        const visible = networkAccessVisible.current;
+        if (
+          cancelled || requestEpoch !== epoch.current ||
+          requestSession !== sessionIdRef.current ||
+          requestGeneration !== networkAccessRefreshGeneration.current ||
+          !visible.open || visible.tab !== "network" || visible.section !== "access" ||
+          panel.panel !== "connect" || panel.kind !== "picker"
+        ) return;
+        patchTab("network", (state) => {
+          const index = state.views.findIndex((view) => view.panel.panel === "connect" && view.panel.kind === "picker");
+          if (index < 0) return state;
+          const views = state.views.slice();
+          views[index] = { ...views[index], panel };
+          return { ...state, views };
+        });
+      } catch (error) {
+        const visible = networkAccessVisible.current;
+        if (
+          !cancelled && requestEpoch === epoch.current &&
+          requestSession === sessionIdRef.current &&
+          requestGeneration === networkAccessRefreshGeneration.current &&
+          visible.open && visible.tab === "network" && visible.section === "access"
+        ) {
+          patchTop("network", (view) => ({
+            ...view,
+            message: { ok: false, text: errorText(error) },
+          }));
+        }
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => void refreshAccess(), 2000);
+      }
+    };
+    timer = window.setTimeout(() => void refreshAccess(), 2000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [api, open, tab, networkSection, sessionId, tabs.network, patchTab, patchTop]);
 
   // A join code disappears when it expires.
   useEffect(() => {
@@ -454,7 +585,13 @@ export function PanelHost({
       opts: { reset?: boolean; poll?: boolean; submitted?: PanelControlSubmission } = {},
     ) => {
       const mine = epoch.current;
-      if (!opts.poll) setBusy(true);
+      if (!opts.poll) {
+        if (target === "network" && name === "connect") {
+          networkAccessRefreshGeneration.current += 1;
+        }
+        busyRef.current = true;
+        setBusy(true);
+      }
       try {
         const result = await api.panelAction(sessionId, name, action, payload);
         if (mine !== epoch.current) return;
@@ -477,7 +614,10 @@ export function PanelHost({
         }));
         setPoll(null);
       } finally {
-        if (!opts.poll && mine === epoch.current) setBusy(false);
+        if (!opts.poll && mine === epoch.current) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     },
     [api, sessionId, applyResult, patchTop],
@@ -567,6 +707,7 @@ export function PanelHost({
     tab === "session" ||
     tab === "prompts" ||
     tab === "phonelink" ||
+    tab === "security" ||
     tab === "plugins" ||
     tab === "cron" ||
     tab === "goals"
@@ -582,6 +723,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -618,6 +760,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -657,6 +800,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -801,6 +945,10 @@ export function PanelHost({
                 draft={top.draft}
                 errors={top.errors}
                 busy={busy}
+                showRequests={!session.device}
+                devices={networkSection === "devices" && name !== "connect-knocks"
+                  ? <DeviceSettings api={engineApi} onOpenAgent={onOpenDeviceAgent} onOpenApp={onOpenDeviceApp} />
+                  : <span />}
                 onSectionChange={changeNetworkSection}
                 onDraftChange={(draft) => patchTop(tab, (view) => ({ ...view, draft }))}
                 onRowAction={onRowAction}
@@ -888,14 +1036,16 @@ export function PanelHost({
     <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}</DialogDescription>}>
+      caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}{session.device ? ` on ${session.device}` : ""}</DialogDescription>}>
+      {deviceAccessMessage
+        ? <p role="status" className="text-muted-foreground px-4 pb-2 text-sm sm:px-6">{deviceAccessMessage}</p> : null}
       {shownAgentTab === "tools" && hasToolTarget ? (
         <div role="tabpanel" aria-label="Tools" className="flex min-h-0 flex-1 flex-col">
-          <AgentTools api={api} agent={session.agent!} workspace={session.workspace!} displayName={displayName || session.identity || "Agent"} />
+          <AgentTools readOnly={remoteReadOnly} key={sessionId} api={settingsApi} agent={session.agent!} workspace={session.workspace!} displayName={displayName || session.identity || "Agent"} />
         </div>
       ) : shownAgentTab === "skills" && hasSkillTarget ? (
         <div role="tabpanel" aria-label="Skills" className="flex min-h-0 flex-1 flex-col">
-          <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
+          <AgentSkills readOnly={remoteReadOnly} key={sessionId} api={settingsApi} agent={session.agent!} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "mcp-servers" ? (
         <div role="tabpanel" aria-label="MCP Servers" className="flex min-h-0 flex-1 flex-col">
@@ -907,39 +1057,65 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "agent-type" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
-          <AgentTypeAssignment api={api} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
+          <AgentTypeAssignment readOnly={remoteReadOnly} key={sessionId} api={settingsApi} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">
-          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
+          <AgentSystemPrompt readOnly={remoteReadOnly} key={sessionId} api={settingsApi} bundleApi={engineApi} agent={session.agent!} workspace={session.workspace!} remote={Boolean(session.device)} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} onOpenStudio={appearance.onOpenStudio} /></Suspense></div>
       ) : (
         <div role="tabpanel" aria-label="Session" className="flex min-h-0 flex-1 flex-col">
-          {sessionId ? <SessionSettings api={api} session={session} displayName={displayName} profiles={profiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}
+          {onOpenStudio ? (
+            <div className="flex shrink-0 justify-end border-b px-4 py-3">
+              <Button type="button" variant="outline" onClick={onOpenStudio}>Open Gem Studio</Button>
+            </div>
+          ) : null}
+          {sessionId ? <SessionSettings readOnly={remoteReadOnly} api={api} session={session} displayName={displayName} profiles={targetProfiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}
         </div>
       )}
     </SettingsShell>
   );
 
-  const appAreas = APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id))
-    .map((item) => ({ ...item, icon: SETTINGS_ICONS[item.icon] }));
+  const showPhoneSecurity = isPhoneSecuritySettingsVisible(__KOLLAB_STORE_BUILD__, window.location.pathname);
+  const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
+  const appAreas = SETTINGS_TABS.filter((item) =>
+    item.id === "security"
+      ? showPhoneSecurity && !session.device
+      : item.id !== "session" && (
+        sessionId ||
+        sessionlessTabs(!!session.workspace).includes(item.id) ||
+        (storePhoneApp && !session.device && item.id === "phonelink")
+      ),
+  ).map((item) => ({
+    ...item,
+    ...(storePhoneApp && item.id === "phonelink"
+      ? { label: "Computers", scope: "Computers paired with this phone" }
+      : {}),
+    icon: SETTINGS_ICONS[item.icon],
+  }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
-  const appContent = selectedAppArea === "agent-types" ? (
-    <AgentTypes api={api} workspace={session.workspace ?? ""} />
+  const selectedAppAreaLabel = appAreas.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea;
+  const appContent = selectedAppArea === "security" ? (
+    <BiometricSettingsPanel />
+  ) : selectedAppArea === "agent-types" ? (
+    <AgentTypes readOnly={remoteReadOnly} api={settingsApi} workspace={session.workspace ?? ""} />
   ) : selectedAppArea === "providers" ? (
-    <Suspense fallback={null}><Providers api={api} onProfilesChanged={onProfilesChanged} addProviderRequest={intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
+    <Suspense fallback={null}><Providers api={api} remote={!!session.device} readOnly={remoteReadOnly} onProfilesChanged={onProfilesChanged} addProviderRequest={!session.device && intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
-    sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
+    sessionId ? <PromptsPage api={promptsApi} readOnly={remoteReadOnly} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
     <section role="region" aria-label="Plugins" className="min-h-0 flex-1">
-      <PluginsSettings api={api} onDirtyChange={setPluginDraftCount} />
+      {session.device ? <RemotePluginSettings key={sessionId} api={api} readOnly={remoteReadOnly} onDirtyChange={setPluginDraftCount} />
+        : <PluginsSettings api={api} onDirtyChange={setPluginDraftCount} />}
     </section>
   ) : selectedAppArea === "phonelink" ? (
-    open ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} /> : null
+    session.device
+      ? <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Open PhoneLink on {session.device} to manage phone access.</p>
+      : open ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} /> : null
   ) : selectedAppArea === "goals" ? (
-    open ? <GoalsSettings api={api} sessionId={sessionId} profiles={profiles} /> : null
+    open ? <GoalsSettings api={api} sessionId={sessionId} profiles={targetProfiles} /> : null
   ) : selectedAppArea === "cron" ? (
     open ? <CronJobsPanel api={api} /> : null
   ) : (
@@ -950,8 +1126,11 @@ export function PanelHost({
   const body = mode === "agent" ? agentContent : (
     <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
-      scope={scope}>
-      <div role="tabpanel" aria-label={SETTINGS_TABS.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      scope={scope}
+      caption={session.device ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>
+      <div role="tabpanel" aria-label={selectedAppAreaLabel} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {deviceAccessMessage
+          ? <p role="status" className="text-muted-foreground px-4 pb-2 text-sm sm:px-6">{deviceAccessMessage}</p> : null}
         {appContent}
       </div>
     </SettingsShell>

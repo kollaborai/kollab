@@ -152,11 +152,15 @@ export type PhoneIdentity = {
   room: string;
   host: string;
   expires: number;
+  /** Permanent operator-created App Store / Play review invitation. */
+  review?: boolean;
   /** The phone's Ed25519 public key; its private keys are sealed in IndexedDB. */
   key?: string;
   /** Only where the browser cannot keep sealed WebCrypto keys. */
   seed?: string;
   approved: boolean;
+  computerName?: string;
+  lastSeen?: number;
 };
 type PhoneKeys = { sign: CryptoKey; box: CryptoKey };
 type Pending = {
@@ -736,6 +740,7 @@ export async function phoneIdentity(): Promise<PhoneIdentity> {
       room: parameters.get("room") ?? "",
       host: parameters.get("host") ?? "",
       expires: Number(parameters.get("expires")),
+      review: parameters.get("review") === "1",
       seed: hex(sodium.randombytes_buf(32)),
       approved: false,
     };
@@ -746,7 +751,8 @@ export async function phoneIdentity(): Promise<PhoneIdentity> {
       !KEY.test(identity.host) ||
       !Number.isSafeInteger(identity.expires) ||
       identity.expires <= Date.now() / 1000 ||
-      identity.expires > Date.now() / 1000 + 330
+      (!identity.review && identity.expires > Date.now() / 1000 + 330) ||
+      (parameters.has("review") && !identity.review)
     ) {
       throw new Error(
         "This QR code has expired or is invalid. Create a new one on your computer.",
@@ -1035,6 +1041,7 @@ export class PhoneTransport {
   private waking: Promise<void> | null = null;
   private lastWakeProbeAt = Number.NEGATIVE_INFINITY;
   private reconnectCount = 0;
+  private lastSeenSavedAt = 0;
   private diagnosticQueue: PhoneDiagnostic[] = [];
   private flushingDiagnostics: Promise<void> | null = null;
   private onState: (state: string, code?: string, gate?: VersionGateResult) => void;
@@ -1066,6 +1073,24 @@ export class PhoneTransport {
 
   hostHas(feature: string): boolean {
     return hasHostFeature(this.hostFeatures, feature);
+  }
+
+  /** Ask the paired computer to remove the phone identified by this session. */
+  async unpair(): Promise<void> {
+    const result = await this.request("phone_unpair", {}, undefined, 10_000);
+    if (result.revoked !== true) throw lost();
+  }
+
+  private noteHostSeen(): void {
+    const now = Date.now();
+    this.identity.lastSeen = now;
+    if (now - this.lastSeenSavedAt < 60_000) return;
+    this.lastSeenSavedAt = now;
+    try {
+      localStorage.setItem(STORAGE, JSON.stringify(this.identity));
+    } catch {
+      // Keep the current timestamp in memory; a later response can persist it.
+    }
   }
 
   private syncPhoneWsFlag(enabled: boolean): void {
@@ -1539,7 +1564,13 @@ export class PhoneTransport {
           } else if (frame.type === "error") {
             const request = this.pending.get(frame.id);
             if (request) request.reject(lost());
-            else if (!settled) throw lost();
+            else {
+              // Mux relay sends have their own IDs, outside the request map.
+              // An error for one means a packet was dropped; reset the session
+              // so active mux operations fail instead of continuing across a gap.
+              this.reportDiagnostic("relay_error");
+              throw lost();
+            }
           }
         } catch {
           clearTimeout(timer);
@@ -1782,6 +1813,9 @@ export class PhoneTransport {
       this.syncPhoneWsFlag(false);
     }
     this.identity.approved = true;
+    if (typeof response.computer_name === "string" && response.computer_name.trim())
+      this.identity.computerName = response.computer_name.trim().slice(0, 80);
+    this.identity.lastSeen = Date.now();
     this.reconnectCount = 0;
     this.reportDiagnostic("relay_socket_opened");
     let saved = true;
@@ -1853,6 +1887,7 @@ export class PhoneTransport {
     if (body.kind !== "response" || !payload) throw lost();
     const pending = this.pending.get(payload.reply_to);
     if (!pending || payload.method !== pending.method) return;
+    this.noteHostSeen();
     if (payload.error) {
       pending.reject(
         new Error(

@@ -457,6 +457,30 @@ Homebrew packaging is prepared separately after a release wheel is published and
 the formula SHA is available. Maintainer notes live in
 [homebrew-tap/README.md](https://github.com/kollaborai/kollab/blob/main/homebrew-tap/README.md).
 
+## Uninstall
+
+macOS and Linux:
+
+```bash
+curl -sS https://raw.githubusercontent.com/kollaborai/kollab/main/uninstall.sh | bash
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/kollaborai/kollab/main/uninstall.ps1 | iex
+```
+
+It stops running Kollab processes, removes `kollab service` units, and removes every
+install it finds: the binary from the installer, `uv tool`, `pipx`, `pip`, Homebrew and
+the desktop app (Kollab.app, the Linux .deb or AppImage, the Windows installer). It lists
+everything first and asks before changing anything. A source checkout is left alone.
+
+Your settings, conversations and API keys stay. To delete those too, add `--purge`
+(`bash -s -- --purge`; on Windows,
+`& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kollaborai/kollab/main/uninstall.ps1))) -Purge`).
+`--dry-run` / `-DryRun` shows the list and changes nothing.
+
 ## Quick Start
 
 New here? Launch Kollab and run **`/setup`** — a guided wizard walks you through
