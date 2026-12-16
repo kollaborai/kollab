@@ -62,7 +62,9 @@ describe("brand marks for ChatGPT, OpenAI API, OpenRouter, Azure OpenAI and Open
     });
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click());
     expect(host.querySelector('button[aria-label="Model"] img')?.getAttribute("src")).toBe(markFor("openai"));
-    expect(document.body.querySelector('nav button[aria-label="openai-oauth"] img')?.getAttribute("src")).toBe(markFor("openai"));
+    expect(host.querySelector('button[aria-label="Model"]')?.textContent).toContain("ChatGPT");
+    expect(document.body.querySelector('nav button[aria-label="ChatGPT"] img')?.getAttribute("src")).toBe(markFor("openai"));
+    expect(document.body.querySelector('nav button[aria-label="ChatGPT"]')?.title).toBe("ChatGPT");
   });
 
   it("uses the same marks for provider choices in Setup, and none for a local server", async () => {

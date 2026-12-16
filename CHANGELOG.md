@@ -7,6 +7,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-15
+
+### Added
+- `kollabor-harness` now covers Kollab operations, plugin creation, scheduling,
+  and self-hosted networks. Contextual Hub nudges point to the relevant
+  available skill, including `mascot-creation` for agent mascots and hats. The
+  hook checks the active catalog and works in solo mode without Crystal. (#2836)
+- Open settings for a connected device from Network → Devices. Open networks allow remote settings edits by default. Each device can turn off incoming edits while keeping its settings readable to authorized peers.
+- Add an AST mutation-testing pilot for config, hook, hub-delivery, and permission paths, with
+  deterministic samples, changed-line filtering, isolated test execution, and a measured score /
+  cost report. Add behavioral regression assertions for surviving high-risk mutations. (#2814)
+- Add a history-ranked Kollab unit-test fast tier with conservative full-suite fallback and measured selection coverage (#2814).
+- `uninstall.sh` (macOS, Linux) and `uninstall.ps1` (Windows) remove every Kollab install they find, its
+  `kollab service` units and running processes; `--purge` also deletes settings, conversations and the API
+  keys in the OS keyring, and `--dry-run` only lists what would go (#2780).
+- Preview installed characters’ available animations in Appearance (#2779).
+- App reviewers can pair with a disposable hosted Kollab computer using a review token (#2642).
+- Add Restaurant Manager, Kitchen Manager, Real Estate Agent Assistant, Transaction Coordinator, Property Manager, Estimator, Scheduler & Dispatcher, Small Business Advisor, Reputation Manager, and Website & Local SEO Manager roles with playbooks and evaluations. (#2615)
+- Add the Dispute Resolution Specialist role, with a dispute playbook skill and behavior evals, for chargebacks, refunds, deposits, unpaid invoices and claim denials (#2607).
+- Route Personal Crew and Small Business Crew disputes to the Dispute Resolution Specialist (#2607).
+- Team members can start in their own folder and stay connected to their team's Hub (#2346).
+- Add Provider: OpenCode and Antigravity CLI are now harness choices. Each starts its own ACP server (`opencode acp`, `agy acp`) with the app's own tools and sign-in. On macOS and Linux, Check Connection suggests OpenCode's npm install when it is missing; Windows package managers are unsupported (#2345).
+- Add Provider: the search under the provider tiles finds 13 more OpenAI format API providers: Cerebras, DeepInfra, DeepSeek, Fireworks AI, Groq, Hugging Face, Mistral, Moonshot (Kimi), Nebius Token Factory, Perplexity, Together AI, xAI and Z.ai. Picking one fills in a Custom Endpoint with its name and the base URL from its own docs (#2344).
+- Settings > Providers shows Signed In or Not Signed In for ACP harnesses and the ChatGPT OAuth profile, on both rows and details. Harness state comes only from the last Check Connection and disappears when its launch inputs change or the engine restarts; OAuth state comes from the existing local login marker without refreshing tokens (#2342).
+- Store phone users can unpair their phone and erase its saved PhoneLink data from Settings > Computers (#2156).
+- Store phone builds can lock with Face ID or fingerprint and require device authentication before approving commands (#2152).
+- PhoneLink now identifies incompatible phone app and computer API versions and gives a direct update path (#2150).
+- Store phone builds include an offline, read-only demo with a sample chat, terminal, files, and records (#2148).
+
+### Changed
+- Show role titles from agent metadata throughout the web UI while keeping their existing IDs (#2608)
+- Share coding rules through an engineering pack included by bundled roles (#2605).
+- Use Provider and Profile wording in terminal, command, Hub, and context threshold messages (#2349).
+- The web UI sidebar footer shows four icons: Learn and What’s New open from one Help menu, and Gem Studio opens from Agent Settings > Appearance (#2301).
+
+### Fixed
+- Improve image viewer control contrast in light theme. (#2944)
+- Correct the CLI help model override example to use the OpenAI sign-in profile (#2938)
+- PR overlap alerts now ignore shared filenames alone and consolidate matches into one comment on the newer PR (#2934).
+- A `hub_spawn` written as a self-closing XML tag (`<hub_spawn name="coder" task="..."/>`) or with the task in the `task` attribute is now parsed, hidden from the reply text, and shown as a tool call card in the web UI instead of raw XML (#2931).
+- Avoid false failures when the engine handover test's fake owner registers slowly under load (#2870).
+- Signal handover lifecycle tests tolerate delayed owner registration and shutdown under load (#2868).
+- Tests and docs no longer carry a developer's absolute home-folder path: tmux specs use the repo's own venv, and browser proofs write screenshots under the frontend's `dist/` unless given a folder (#2850).
+- Network Access shows newly pending join requests automatically while its section is open (#2831).
+- tmux specs seed source-mode dev configuration and use short, spec-hashed sockets that fit macOS path limits (#2829, #2830).
+- The network roster now filters local agent mirrors by machine identity while preserving same-name peers on other computers (#2826).
+- The Agent Type tab explains an empty shared-type store and identifies the bundled agent role (#2818).
+- Hub spawn confirms the child joined the roster before reporting success (#2816).
+- Provider Profile edits now preserve saved state and report a failure when configuration writes fail (#2815).
+- Show actionable storage errors when saving model Profiles and keep renames with edits atomic. (#2813)
+- Developer ID builds sign the macOS `.dmg` before notarizing it and publish a `.dmg.sha256` that matches the stapled image (#2812).
+- Role evaluations now use the same project path as their child processes when the temporary directory is a symbolic link (#2794).
+- README screenshot demo agents now start with names the CLI resolves as loadouts (#2791).
+- Refine the web UI setup label, context status, composer and user message corners (#2759).
+- Starting an offline agent reopens its last saved Web UI conversation; New Chat remains fresh (#2755).
+- Fresh Web UI installs skip the What's New announcement until a later release (#2750).
+- Empty assistant replies show a notice in the turn (#2745).
+- The chat model picker hides unadded built-in profiles and their discovery warnings (#2744).
+- The Agents library uses a singular label for a roster or team with one agent (#2742).
+- Windows desktop releases smoke agent shell commands through the staged runtime without the unavailable OS sandbox (#2740).
+- Engines started directly from source checkouts and their session daemons now use the same isolated dev runtime state (#2733).
+- The single-agent launch sheet now fits its contents on larger screens and stays full-height on phones (#2724).
+- Add neutral glyphs to the Local ACP Command and Custom Endpoint provider cards (#2723).
+- Web UI workflow inventory keys stay stable when controls move within a file (#2703).
+- Windows desktop packaging checks staged agent shell echo and git status commands (#2693).
+- ChatGPT setup skips the unused name step and displays ChatGPT as its provider label (#2653).
+- Release builds of the macOS desktop app are Developer ID signed and notarized, so the `.dmg` opens without the Privacy & Security "Open Anyway" step (#2602).
+- A Developer ID release stops before the build if Apple rejects the notarization login (#2602).
+- Team roster rows show the lead role once beside the lead's name (#2597).
+- The Agents folder picker displays its icon and name without a shaded frame, with keyboard focus still visible (#2597).
+- The team launch reporting tree no longer repeats the lead's `Lead` role (#2576).
+- Markdown preview links to workspace Markdown files open in the Code Editor without navigating away from the app (#2562).
+- The prompt section editor now covers the underlying list on small screens, keeping its title and controls readable (#2360).
+- An agent started from the sidebar, or brought back after an app restart, runs on the model and effort last picked for it. If that pick cannot be restored, the chat shows a notice with Try Again instead of silently running the profile default (#2312).
+- Agent Settings > Session of an agent on another computer lists that computer's profiles, not this computer's (#2304).
+- Gem Studio remains reachable from Agent Settings when a selected local agent has stopped (#2301).
+- The model picker of an agent on another computer lists that computer's models instead of failing with "The full model list did not load." (#2296)
+- Terminal tabs and their live shells now persist when switching between agent sessions (#2255).
+- A queued message in the web UI shows only in the Queued messages box; it enters the chat when a turn takes it (#2254).
+- Unknown slash commands use the same concise reply in chat and command help (#2175).
+- Web and phone-created sessions now use the computer's approval mode and configured loadout (#2170).
+- The Android app switcher no longer shows the open chat, terminal or file: Android 13 and later turn off the recents screenshot, and older versions blank it while the app is paused (#2152).
+- The Web UI keeps model choices loaded during startup and pauses discovery polling while its page is hidden (#2105).
+- Voice calls recover after brief event-stream drops and keep PhoneLink bridges present during reconnects. (#2096)
+- Relay connections now throttle frame and byte bursts without dropping clients for a single overrun. Idle client pacing refills once, raw PhoneLink mux rejections reach their owning session, and the per-source byte budget is shared across workers through the relay backend (#2060).
+- Failed image attachments keep their original positions in live and restored chat bubbles, and `[[imageN]]` stays literal. (#1148)
+
+### Security
+- The phone app keeps page navigation within its bundled screen, opens approved external links in the phone browser, and applies a strict mobile Content Security Policy (#2097).
+
 ## [0.32.0] - 2026-12-12
 
 ### Added

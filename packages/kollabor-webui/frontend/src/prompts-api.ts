@@ -30,6 +30,8 @@ export type PromptEntry = {
   bundle: string;
   name: string;
   source: PromptSource;
+  display_name?: string;
+  division?: string;
 };
 
 export type PromptSection = {
@@ -53,6 +55,7 @@ export type PromptSectionContent = {
 export type PromptPreview = {
   rendered: string;
   tokens: number;
+  storedOnly?: boolean;
 };
 
 export type PromptsIndex = { prompts: PromptEntry[] };
@@ -114,12 +117,14 @@ export class PromptsApi {
 
   async listPrompts(): Promise<PromptsIndex> {
     const { bundles } = await this.json<{
-      bundles: { bundle: string; source: string }[];
+      bundles: { bundle: string; source: string; display_name?: string; division?: string }[];
     }>("/prompts");
     return {
       prompts: bundles.map((row) => ({
         bundle: row.bundle,
         name: row.bundle,
+        ...(row.display_name !== undefined ? { display_name: row.display_name } : {}),
+        ...(row.division !== undefined ? { division: row.division } : {}),
         source:
           row.source === "local" || row.source === "global"
             ? row.source
@@ -164,10 +169,10 @@ export class PromptsApi {
 
   async preview(bundle: string, variant?: string): Promise<PromptPreview> {
     const query = variant ? `?variant=${encodeURIComponent(variant)}` : "";
-    const { prompt, tokens } = await this.json<{ prompt: string; tokens: number }>(
+    const { prompt, tokens, stored_only } = await this.json<{ prompt: string; tokens: number; stored_only?: boolean }>(
       `/prompts/${encodeURIComponent(bundle)}/preview${query}`,
     );
-    return { rendered: prompt, tokens };
+    return { rendered: prompt, tokens, storedOnly: stored_only };
   }
 
   listLibraries(): Promise<PromptLibraries> {

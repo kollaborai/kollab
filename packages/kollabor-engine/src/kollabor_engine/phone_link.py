@@ -1535,6 +1535,15 @@ class PhoneLink:
                 mux_max_batch=mux_max_batch,
             )
             if mux_enabled:
+                def _on_mux_error(
+                    _exc: Exception,
+                    *,
+                    _identifier=identifier,
+                    _session_obj=session_obj,
+                ) -> None:
+                    if self.sessions.get(_identifier) is _session_obj:
+                        self._invalidate(_identifier, cause="mux_send_failed")
+
                 async def _send_mux_packet(
                     ciphertext: str,
                     *,
@@ -1548,16 +1557,10 @@ class PhoneLink:
                         ciphertext,
                         expected_local_session=_host_session,
                         expected_peer_session=_phone_session,
+                        on_error=lambda code: _on_mux_error(
+                            RelayError("relay rejected a PhoneLink mux frame: " + code)
+                        ),
                     )
-
-                def _on_mux_error(
-                    _exc: Exception,
-                    *,
-                    _identifier=identifier,
-                    _session_obj=session_obj,
-                ) -> None:
-                    if self.sessions.get(_identifier) is _session_obj:
-                        self._invalidate(_identifier, cause="mux_send_failed")
 
                 session_obj.mux_pump = MuxOutboundPump(
                     _send_mux_packet,

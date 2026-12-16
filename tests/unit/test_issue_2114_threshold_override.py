@@ -55,14 +55,14 @@ def test_loadout_clear_uses_config_source_and_snapshot_reports_winner() -> None:
 @pytest.mark.asyncio
 async def test_loadout_save_failure_keeps_500_classification_across_state_rpc() -> None:
     state = SimpleNamespace(
-        set_context_threshold=AsyncMock(side_effect=RuntimeError("Loadout threshold save failed"))
+        set_context_threshold=AsyncMock(side_effect=RuntimeError("Profile threshold save failed"))
     )
     handlers: dict[str, object] = {}
     register_state_handlers(SimpleNamespace(register=handlers.__setitem__), state)
     handler = handlers["state.set_context_threshold"]
     payload = await handler({"tokens": 150_000, "scope": "loadout"})  # type: ignore[operator]
     assert payload == {
-        "error": "Loadout threshold save failed",
+        "error": "Profile threshold save failed",
         "error_code": "context_threshold_save_failed",
     }
 
@@ -72,5 +72,5 @@ async def test_loadout_save_failure_keeps_500_classification_across_state_rpc() 
         return payload
 
     remote = RemoteStateService(SimpleNamespace(call=call))
-    with pytest.raises(RuntimeError, match="Loadout threshold save failed"):
+    with pytest.raises(RuntimeError, match="Profile threshold save failed"):
         await remote.set_context_threshold(150_000, "loadout")

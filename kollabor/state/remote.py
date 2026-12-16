@@ -294,7 +294,7 @@ class RemoteStateService(StateService):
         if not isinstance(result, dict):
             raise TypeError("state.set_context_threshold expected dict")
         if result.get("error_code") == "context_threshold_save_failed":
-            raise RuntimeError(str(result.get("error") or "Loadout threshold save failed"))
+            raise RuntimeError(str(result.get("error") or "Profile threshold save failed"))
         if result.get("error"):
             _raise_for_error(result)
         return ContextCompactionSnapshot.from_dict(result)
@@ -323,6 +323,13 @@ class RemoteStateService(StateService):
                 f"state.list_profiles expected dict, got {type(result).__name__}"
             )
         return ProfileListSnapshot.from_dict(result)
+
+    async def list_model_choices(self, refresh: bool = False) -> dict[str, Any]:
+        """The daemon's own model picker rows (#2296), as ``GET /profiles/choices`` sends them."""
+        result = await self._rpc.call("state.list_model_choices", {"refresh": bool(refresh)}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError(f"state.list_model_choices expected dict, got {type(result).__name__}")
+        return result
 
     # === Permissions ===
 
