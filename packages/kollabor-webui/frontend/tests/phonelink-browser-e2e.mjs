@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { until } from "./learn-browser-acceptance.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../../..");
@@ -36,6 +36,17 @@ await new Promise((resolve, reject) => {
 });
 console.error("harness ready");
 const control = (method, route) => fetch(`http://127.0.0.1:${controlPort}${route}`, { method }).then((r) => r.json());
+// The phone can show the fingerprint before its pair request reaches the computer, and the
+// harness answers 409 when nothing is pending yet (#2899). Wait for the request, then approve it.
+const approvePending = async () => {
+  await until(
+    async () => (await control("GET", "/status")).phones.some((phone) => phone.pending.length > 0),
+    "the phone's pair request must reach the computer",
+    30_000,
+  );
+  const response = await fetch(`http://127.0.0.1:${controlPort}/approve`, { method: "POST" });
+  assert.ok(response.ok, `approve answered ${response.status}`);
+};
 
 const waitForMetrics = async (predicate, timeout = 15_000) => {
   const deadline = Date.now() + timeout;
@@ -48,6 +59,7 @@ const waitForMetrics = async (predicate, timeout = 15_000) => {
 };
 
 console.error("launching");
+const { chromium } = await import("playwright-core");
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ["--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessChecks,BlockInsecurePrivateNetworkRequests", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--mute-audio"] });
 let failed = null;
 try {
@@ -173,21 +185,10 @@ try {
     };
   }));
   const waitForSignedPhoneAppChunk = async (fragment) => {
-    await page.waitForFunction((namePart) => new Promise((resolve, reject) => {
-      const open = indexedDB.open("kollab-phonelink-app", 1);
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const db = open.result;
-        const get = db.transaction("app").objectStore("app").get("current");
-        get.onerror = () => reject(get.error);
-        get.onsuccess = () => {
-          const found = Object.keys(get.result?.files ?? {}).some((file) => file.includes(namePart));
-          db.close();
-          resolve(found);
-        };
-      };
-    }), fragment, { timeout: 30000 });
-    const cache = await readPhoneAppCache();
+    const cache = await until(async () => {
+      const current = await readPhoneAppCache();
+      return current.cachedFiles.some((file) => file.includes(fragment)) && current;
+    }, `opening the ${fragment} view must cache its signed chunk`, 30_000);
     const name = cache.cachedFiles.find((file) => file.includes(fragment));
     assert.ok(name, `opening the ${fragment} view must cache its signed chunk`);
     assert.ok(cache.manifestFiles.includes(name), `${name} must be listed in the verified manifest`);
@@ -205,7 +206,7 @@ try {
   assert.equal(status.phones[0].fingerprint, offer.fingerprint, "computer and phone agree");
   await shot("phonelink-pairing-390");
 
-  await control("POST", "/approve");
+  await approvePending();
   const appTransfer = await waitForMetrics((metrics) =>
     metrics.phone_app_completed > 0 || metrics.phone_app_errors.length > 0,
   );
@@ -491,8 +492,20 @@ try {
   assert.equal(await damaged(), false, "online launch replaced the damaged copy with the computer's signed app");
 
   // Damaged and the computer unreachable: nothing runs.
-  await tamper();
-  await page.addInitScript(() => { window.WebSocket = class { constructor() { throw new Error("computer out of reach"); } }; });
+  // The page from the online launch above stays open and saves lazily loaded chunks, and each
+  // save writes its verified copy back (#2894). Damage the copy as the next launch starts instead.
+  await page.addInitScript(() => {
+    window.WebSocket = class { constructor() { throw new Error("computer out of reach"); } };
+    const open = indexedDB.open("kollab-phonelink-app", 1);
+    open.onsuccess = () => {
+      const store = open.result.transaction("app", "readwrite").objectStore("app");
+      const get = store.get("current");
+      get.onsuccess = () => {
+        get.result.files["phone-app.js.gz"][10] ^= 1;
+        store.put(get.result, "current");
+      };
+    };
+  });
   await page.goto(`${origin}/relay/v1/phone/`);
   await page.getByText("did not match its signature").waitFor({ timeout: 20000 });
   assert.equal(await page.locator("#root > *").count(), 0, "tampered copy did not run");
@@ -527,8 +540,12 @@ try {
   await phone.goto("about:blank");
   await phone.goto(`${origin}/relay/v1/phone/#${again.fragment}`);
   await phone.getByText("Your Computer's Fingerprint").waitFor();
-  await control("POST", "/approve");
-  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
+  await approvePending();
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout }).catch(async (error) => {
+    console.error("RELINK BODY:", (await phone.locator("body").innerText()).slice(0, 1500));
+    console.error("RELINK STATUS:", JSON.stringify(await control("GET", "/status")));
+    throw error;
+  });
   await scan.waitFor({ state: "detached", timeout: launchTimeout });
   const relinked = (await control("GET", "/status")).phones;
   assert.equal(relinked.length, 1, "the computer has one linked phone again");

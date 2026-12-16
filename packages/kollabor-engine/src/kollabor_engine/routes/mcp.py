@@ -8,6 +8,7 @@ Provides endpoints for:
 - Listing tools from connected servers
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -23,6 +24,8 @@ from kollabor_config.file_lock import lock, unlock
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/mcp", tags=["mcp"])
+_config_mutation_lock: asyncio.Lock | None = None
+_config_mutation_lock_loop: asyncio.AbstractEventLoop | None = None
 
 # Global MCP config paths
 GLOBAL_MCP_DIR = get_config_directory() / "mcp"
@@ -151,6 +154,38 @@ def _save_mcp_config(config: Dict[str, Any]) -> None:
             lock_fd.close()
 
 
+async def _save_mcp_config_off_thread(config: Dict[str, Any]) -> None:
+    save_task = asyncio.create_task(asyncio.to_thread(_save_mcp_config, config))
+    try:
+        await asyncio.shield(save_task)
+    except asyncio.CancelledError:
+        while not save_task.done():
+            try:
+                await asyncio.shield(save_task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        try:
+            save_task.result()
+        except Exception:
+            logger.exception("MCP config save failed while request was cancelled")
+        raise
+
+
+def _mutation_lock_for_current_loop() -> asyncio.Lock:
+    global _config_mutation_lock, _config_mutation_lock_loop
+
+    loop = asyncio.get_running_loop()
+    if _config_mutation_lock_loop is not loop:
+        if _config_mutation_lock is not None and _config_mutation_lock.locked():
+            raise RuntimeError("MCP config mutation is active on another event loop")
+        _config_mutation_lock = asyncio.Lock()
+        _config_mutation_lock_loop = loop
+    assert _config_mutation_lock is not None
+    return _config_mutation_lock
+
+
 @router.get("/servers")
 async def list_servers() -> Dict[str, Any]:
     """List all configured MCP servers from global config.
@@ -158,7 +193,7 @@ async def list_servers() -> Dict[str, Any]:
     Returns a read-only view of configured servers, NOT connection status.
     Connection status is per-session and available via GET /sessions/{id}/mcp
     """
-    config = _load_mcp_config()
+    config = await asyncio.to_thread(_load_mcp_config)
     servers = config.get("servers", {})
 
     enabled_count = sum(1 for s in servers.values() if s.get("enabled", True))
@@ -183,35 +218,36 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     # Validate command for safety
     _validate_command(body.command)
 
-    config = _load_mcp_config()
-    servers = config.get("servers", {})
+    async with _mutation_lock_for_current_loop():
+        config = await asyncio.to_thread(_load_mcp_config)
+        servers = config.get("servers", {})
 
-    if body.name in servers:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error": "ServerAlreadyExists",
-                "message": f"MCP server '{body.name}' already exists",
-                "suggestion": "Use PUT /mcp/servers/{name} to update",
-            },
-        )
+        if body.name in servers:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error": "ServerAlreadyExists",
+                    "message": f"MCP server '{body.name}' already exists",
+                    "suggestion": "Use PUT /mcp/servers/{name} to update",
+                },
+            )
 
-    # Validate type
-    if body.type != "stdio":
-        raise HTTPException(
-            status_code=400, detail="Only 'stdio' type is currently supported"
-        )
+        # Validate type
+        if body.type != "stdio":
+            raise HTTPException(
+                status_code=400, detail="Only 'stdio' type is currently supported"
+            )
 
-    servers[body.name] = {
-        "type": body.type,
-        "command": body.command,
-        "enabled": body.enabled,
-        "description": body.description,
-        "env": body.env,
-    }
+        servers[body.name] = {
+            "type": body.type,
+            "command": body.command,
+            "enabled": body.enabled,
+            "description": body.description,
+            "env": body.env,
+        }
 
-    config["servers"] = servers
-    _save_mcp_config(config)
+        config["servers"] = servers
+        await _save_mcp_config_off_thread(config)
 
     return {
         "ok": True,
@@ -237,21 +273,22 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
     Raises:
         HTTPException 404: If server not found.
     """
-    config = _load_mcp_config()
-    servers = config.get("servers", {})
+    async with _mutation_lock_for_current_loop():
+        config = await asyncio.to_thread(_load_mcp_config)
+        servers = config.get("servers", {})
 
-    if server_name not in servers:
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "error": "ServerNotFound",
-                "message": f"MCP server '{server_name}' not found",
-            },
-        )
+        if server_name not in servers:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "ServerNotFound",
+                    "message": f"MCP server '{server_name}' not found",
+                },
+            )
 
-    del servers[server_name]
-    config["servers"] = servers
-    _save_mcp_config(config)
+        del servers[server_name]
+        config["servers"] = servers
+        await _save_mcp_config_off_thread(config)
 
     return {
         "ok": True,
@@ -281,29 +318,30 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
     # Validate command for safety
     _validate_command(body.command)
 
-    config = _load_mcp_config()
-    servers = config.get("servers", {})
+    async with _mutation_lock_for_current_loop():
+        config = await asyncio.to_thread(_load_mcp_config)
+        servers = config.get("servers", {})
 
-    if server_name not in servers:
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "error": "ServerNotFound",
-                "message": f"MCP server '{server_name}' not found",
-            },
-        )
+        if server_name not in servers:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "ServerNotFound",
+                    "message": f"MCP server '{server_name}' not found",
+                },
+            )
 
-    # Merge with existing config, update provided fields
-    servers[server_name]
-    servers[server_name] = {
-        "type": body.type,
-        "command": body.command,
-        "enabled": body.enabled,
-        "description": body.description,
-        "env": body.env,
-    }
+        # Merge with existing config, update provided fields
+        servers[server_name]
+        servers[server_name] = {
+            "type": body.type,
+            "command": body.command,
+            "enabled": body.enabled,
+            "description": body.description,
+            "env": body.env,
+        }
 
-    config["servers"] = servers
-    _save_mcp_config(config)
+        config["servers"] = servers
+        await _save_mcp_config_off_thread(config)
 
     return {"ok": True, "name": server_name, "config": servers[server_name]}

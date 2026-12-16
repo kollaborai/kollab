@@ -12,6 +12,7 @@ import base64
 import contextlib
 import gzip
 import hashlib
+import hmac
 import importlib.metadata
 import io
 import json
@@ -19,6 +20,7 @@ import logging
 import os
 import re
 import secrets
+import socket
 import tempfile
 import threading
 import time
@@ -102,9 +104,14 @@ from .phonelink_events import (
     normalize_phone_diagnostic,
     safe_event_label,
 )
+from .runtime_version import get_engine_runtime_version
 from .session_context import SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
 
 PHONE_PROTOCOL = "kollab-phonelink/1"
+PHONE_APP_API_VERSION = 1
+PHONE_MIN_CLIENT_API = 1
+PHONE_APP_TOO_OLD = "app_too_old"
+PHONE_FEATURES: tuple[str, ...] = ()
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
@@ -137,6 +144,16 @@ APP_PROTOCOL = "kollab-phonelink-app/1"
 PHONE_REQUEST_LANES = {"normal": 4, "stream": 12}
 APP_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
 SEEN_SAVE_SECONDS = 60
+
+
+def _phone_version_hello() -> dict:
+    """Version fields shared by the successful and version-refusal replies."""
+    return {
+        "api_version": PHONE_APP_API_VERSION,
+        "min_client_api": PHONE_MIN_CLIENT_API,
+        "kollab_version": get_engine_runtime_version().split("+", 1)[0],
+        "features": list(PHONE_FEATURES),
+    }
 
 
 def encode_phone_frame(raw: bytes) -> bytes:
@@ -495,9 +512,15 @@ class PhoneLink:
         directory: Path | None = None,
         port: int | None = None,
         open_phone_bridge=None,
+        review_token: str | None = None,
     ):
         self.port = port
         self.app = app
+        self.review_token = (
+            review_token
+            if review_token is not None
+            else os.environ.get("KOLLAB_REVIEW_PAIRING_TOKEN", "")
+        ).strip()
         self.directory = directory or get_config_directory() / "phonelink"
         self.records: dict[str, dict] = {}
         self._read_contexts: dict[str, SessionReadContext] = {}
@@ -510,6 +533,7 @@ class PhoneLink:
         self.audio = PhoneAudioManager(open_phone_bridge or _no_phone_bridge)
         self._call_stops: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
+        self._review_lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._loaded = False
         self._owner_fd: int | None = None
@@ -736,6 +760,23 @@ class PhoneLink:
             self._write_owner()
             self._loaded = True
             self._closed = False
+            configured_review_hash = (
+                hashlib.sha256(self.review_token.encode()).hexdigest()
+                if self.review_token
+                else ""
+            )
+            stale_review_ids = [
+                identifier
+                for identifier, row in self.records.items()
+                if row.get("review")
+                and not hmac.compare_digest(
+                    str(row.get("review_token_hash", "")), configured_review_hash
+                )
+            ]
+            for identifier in stale_review_ids:
+                self.records.pop(identifier, None)
+            if stale_review_ids:
+                self._persist()
             for identifier, row in self.records.items():
                 record_state = (
                     "linked"
@@ -791,14 +832,28 @@ class PhoneLink:
                     identifier, peer, peer_session, host_session, raw
                 )
             )
-        client.add_peer_session_listener(
-            lambda event: self._invalidate(
+
+        def peer_session_changed(event) -> None:
+            self._invalidate(
                 identifier,
                 cause=event.kind,
                 device_name=row["name"],
                 network=row["network"],
             )
-        )
+            # A phone-initiated unpair must first return its authenticated
+            # response. The phone then closes its socket; once that peer
+            # session ends, the now-orphaned computer-side relay client can be
+            # closed without racing the response.
+            if identifier not in self.records:
+
+                async def close_orphan() -> None:
+                    if self.clients.get(identifier) is client:
+                        self.clients.pop(identifier, None)
+                        await client.close()
+
+                asyncio.create_task(close_orphan())
+
+        client.add_peer_session_listener(peer_session_changed)
 
         def relay_lifecycle(event) -> None:
             event_names = {
@@ -982,6 +1037,23 @@ class PhoneLink:
                         except Exception as exc:
                             # Keep the transport resilient without exposing raw URLs or errors.
                             self._report_error(f"maintenance:{identifier}", exc, identifier)
+                    client = self.clients.get(identifier)
+                    if (
+                        client
+                        and self.review_token
+                        and hmac.compare_digest(
+                            str(row.get("review_token_hash", "")),
+                            hashlib.sha256(self.review_token.encode()).hexdigest(),
+                        )
+                    ):
+                        for peer_item in client.peers():
+                            if not peer_item["approved"]:
+                                try:
+                                    await self.approve(
+                                        identifier, peer_item["key"], _return_status=False
+                                    )
+                                except Exception as exc:
+                                    self._report_error("review_approve", exc, identifier)
                 await asyncio.sleep(5)
         except asyncio.CancelledError:
             pass
@@ -1019,8 +1091,19 @@ class PhoneLink:
         for identifier, row in self.records.items():
             client = self.clients.get(identifier)
             peers = client.peers() if client else []
+            token_hash = hashlib.sha256(self.review_token.encode()).hexdigest()
+            if self.review_token and hmac.compare_digest(
+                str(row.get("review_token_hash", "")), token_hash
+            ):
+                for peer_item in peers:
+                    if not peer_item["approved"]:
+                        try:
+                            await self.approve(identifier, peer_item["key"], _return_status=False)
+                        except Exception as exc:
+                            self._report_error("review_approve", exc, identifier)
+                peers = client.peers() if client else []
             pending = []
-            if not row["key"] and row["expires"] >= time.time():
+            if not row["key"] and (row.get("review") or row["expires"] >= time.time()):
                 pending = [{"key": p["key"], "code": pairing_code(p["key"])} for p in peers if not p["approved"]]
                 for peer_item in pending:
                     marker = (identifier, peer_item["key"])
@@ -1069,7 +1152,7 @@ class PhoneLink:
             "phones": phones,
         }
 
-    async def offer(self, name: str, actor: dict | None = None) -> dict:
+    async def offer(self, name: str, actor: dict | None = None, *, review: bool = False) -> dict:
         await self.start()
         if not isinstance(name, str) or len(name.strip()) > 48 or (name.strip() and not name.strip().isprintable()):
             self._event(
@@ -1106,7 +1189,15 @@ class PhoneLink:
                 "host": "",
                 "seen": 0,
                 "created": int(time.time()),
-                "expires": int(time.time()) + 300,
+                "expires": 253402300799 if review else int(time.time()) + 300,
+                **(
+                    {
+                        "review": True,
+                        "review_token_hash": hashlib.sha256(self.review_token.encode()).hexdigest(),
+                    }
+                    if review
+                    else {}
+                ),
             }
         try:
             client = await self._client(identifier)
@@ -1134,6 +1225,7 @@ class PhoneLink:
                     "room": client.state.room,
                     "host": client.public_key,
                     "expires": self.records[identifier]["expires"],
+                    **({"review": "1"} if review else {}),
                 }
             )
             link = network["origin"] + "/relay/v1/phone/#" + fragment
@@ -1153,7 +1245,39 @@ class PhoneLink:
             )
             return result
 
-    async def approve(self, identifier: str, key: str, actor: dict | None = None) -> dict:
+    async def review_offer(self, token: str) -> dict:
+        """Return the single persistent review invite only to a token holder."""
+        async with self._review_lock:
+            return await self._review_offer(token)
+
+    async def _review_offer(self, token: str) -> dict:
+        await self.start()
+        candidate = token if isinstance(token, str) else ""
+        if not self.review_token or not hmac.compare_digest(
+            candidate.encode("utf-8"), self.review_token.encode("utf-8")
+        ):
+            self._event("denied", cause="review_token_rejected")
+            raise PhoneLinkError("Review pairing is unavailable.")
+        fingerprint = hashlib.sha256(self.review_token.encode()).hexdigest()
+        for identifier, row in self.records.items():
+            if (
+                row.get("review")
+                and hmac.compare_digest(
+                    str(row.get("review_token_hash", "")), fingerprint
+                )
+            ):
+                client = self.clients.get(identifier) or await self._client(identifier)
+                fragment = urlencode({"v": "1", "id": identifier, "room": client.state.room,
+                                      "host": client.public_key, "expires": row["expires"], "review": "1"})
+                link = row["origin"] + "/relay/v1/phone/#" + fragment
+                return {"id": identifier, "name": row["name"], "expires_at": row["expires"],
+                        "fingerprint": host_fingerprint(client.public_key), "link": link,
+                        "qr_svg": segno.make(link, error="m").svg_inline(scale=4, border=4, dark="#000", light="#fff")}
+        return await self.offer("App Review", review=True)
+
+    async def approve(
+        self, identifier: str, key: str, actor: dict | None = None, *, _return_status: bool = True
+    ) -> dict:
         await self.start()
         async with self._lock:
             row = self.records.get(identifier)
@@ -1198,9 +1322,16 @@ class PhoneLink:
             actor=actor,
             record_state="linked",
         )
-        return await self.status(actor=actor)
+        return await self.status(actor=actor) if _return_status else {"approved": True}
 
-    async def revoke(self, identifier: str, actor: dict | None = None) -> dict:
+    async def revoke(
+        self,
+        identifier: str,
+        actor: dict | None = None,
+        *,
+        close_client: bool = True,
+        return_status: bool = True,
+    ) -> dict:
         await self.start()
         async with self._lock:
             row = self.records.get(identifier)
@@ -1245,21 +1376,43 @@ class PhoneLink:
                 item for item in self._pending_announced if item[0] != identifier
             }
             self._expired_announced.discard(identifier)
-            client = self.clients.pop(identifier, None)
-            if client:
+            client = self.clients.pop(identifier, None) if close_client else None
+            if client is not None:
                 # Disconnect the whole phone-only room. It cannot route to
                 # any agent-network peer, and no identity files are deleted.
                 await client.close()
-        return await self.status(actor=actor)
+        if return_status:
+            return await self.status(actor=actor)
+        return {"revoked": True}
 
-    async def _receive(self, identifier: str, peer: str, method: str, payload: dict) -> dict:
+    async def _receive(
+        self, identifier: str, peer: str, method: str, payload: dict
+    ) -> dict:
         row = self.records.get(identifier)
         client = self.clients.get(identifier)
         if not row or row["key"] != peer or not client:
             raise RelayError("phone is not approved")
-        phone_session = next((p["session"] for p in client.peers() if p["key"] == peer), "")
+        phone_session = next(
+            (p["session"] for p in client.peers() if p["key"] == peer), ""
+        )
         host_session = client.status()["session"]
+        if method == "phone_unpair":
+            # The authenticated relay peer already identifies the phone. Never
+            # accept a phone id from this request; a phone can revoke only its
+            # own saved link.
+            if payload:
+                raise RelayError("phone unpair does not accept a phone id or arguments")
+            await self.revoke(identifier, close_client=False, return_status=False)
+            return {"revoked": True}
         if method == "phone_session":
+            client_api_version = payload.get("api_version", PHONE_APP_API_VERSION)
+            if type(client_api_version) is not int or client_api_version < 0:
+                raise RelayError("invalid phone API version")
+            if client_api_version < PHONE_MIN_CLIENT_API:
+                return {
+                    "error_code": PHONE_APP_TOO_OLD,
+                    **_phone_version_hello(),
+                }
             if not isinstance(payload.get("public_key"), str) or not KEY.fullmatch(payload["public_key"]):
                 raise RelayError("invalid phone session key")
             phone_x25519_bytes = bytes.fromhex(payload["public_key"])
@@ -1338,6 +1491,15 @@ class PhoneLink:
                 mux_max_batch=mux_max_batch,
             )
             if mux_enabled:
+                def _on_mux_error(
+                    _exc: Exception,
+                    *,
+                    _identifier=identifier,
+                    _session_obj=session_obj,
+                ) -> None:
+                    if self.sessions.get(_identifier) is _session_obj:
+                        self._invalidate(_identifier, cause="mux_send_failed")
+
                 async def _send_mux_packet(
                     ciphertext: str,
                     *,
@@ -1351,16 +1513,10 @@ class PhoneLink:
                         ciphertext,
                         expected_local_session=_host_session,
                         expected_peer_session=_phone_session,
+                        on_error=lambda code: _on_mux_error(
+                            RelayError("relay rejected a PhoneLink mux frame: " + code)
+                        ),
                     )
-
-                def _on_mux_error(
-                    _exc: Exception,
-                    *,
-                    _identifier=identifier,
-                    _session_obj=session_obj,
-                ) -> None:
-                    if self.sessions.get(_identifier) is _session_obj:
-                        self._invalidate(_identifier, cause="mux_send_failed")
 
                 session_obj.mux_pump = MuxOutboundPump(
                     _send_mux_packet,
@@ -1380,6 +1536,8 @@ class PhoneLink:
             reply = {
                 "public_key": host_x25519_bytes.hex(),
                 "name": row["name"],
+                "computer_name": socket.gethostname().split(".", 1)[0]
+                or "Kollab Computer",
                 "protocol": PHONE_PROTOCOL,
                 "frame_compression": frame_compression,
                 "chunk_size": chunk_size,
@@ -1387,6 +1545,7 @@ class PhoneLink:
                 "zero_body_autorun": zero_body_autorun,
                 "one_message": one_message,
                 "request_lanes": dict(PHONE_REQUEST_LANES),
+                **_phone_version_hello(),
             }
             if pq_kem is not None and pq_ciphertext_b64 is not None:
                 reply["pq_kem"] = pq_kem

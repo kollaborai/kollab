@@ -406,7 +406,8 @@ Examples:
   kollab --agent lint-editor               # Use specific agent
   kollab -a lint-editor                    # Short form for agent
   kollab --llm my-profile                  # Use a configured LLM profile
-  kollab --llm openai --model gpt-5.6-luna --effort max
+  # After signing in with kollab --login openai:
+  kollab --llm openai-oauth --model gpt-6-luna --effort max
   kollab -a myagent -s coding -s review    # Agent with multiple skills
   kollab --agent myagent --skill coding    # Agent with skill (long form)
   kollab --agent coder --as lapis          # Run coder bundle under hub identity 'lapis'
@@ -550,7 +551,7 @@ Telegram bridge setup (run inside interactive mode):
         type=str,
         default=None,
         metavar="LLM",
-        help="Use a configured LLM profile or loadout name (see /setup, /llm)",
+        help="Use a configured Provider or Profile name (see /setup, /llm)",
     )
 
     parser.add_argument(
@@ -560,7 +561,7 @@ Telegram bridge setup (run inside interactive mode):
         metavar="MODEL",
         help=(
             "Model id to use, applied over whatever --llm selected "
-            "(e.g. --model gpt-5.6-luna). Not validated against the "
+            "(e.g. --model gpt-6-luna). Not validated against the "
             "catalog -- an unlisted id still launches."
         ),
     )
@@ -846,6 +847,18 @@ Telegram bridge setup (run inside interactive mode):
     )
 
     parser.add_argument(
+        "--mascot",
+        nargs="+",
+        default=None,
+        metavar="ARG",
+        help=(
+            "Mascot packages: 'new <starter> <folder>' copies a starter (hamburger-hat, puddle or clay-walker) "
+            "to a new folder named for the mascot's ID; 'install <folder>' checks a package folder and adds it "
+            "to your mascot library, as Apps does"
+        ),
+    )
+
+    parser.add_argument(
         "--font-dir",
         action="store_true",
         help="Print path to bundled Nerd Fonts directory and exit (for use with agg)",
@@ -984,7 +997,7 @@ Telegram bridge setup (run inside interactive mode):
         arg == "--profile" or arg.startswith("--profile=") for arg in (unknown or [])
     ):
         parser.error(
-            "--profile was replaced by --llm. Use: --llm <profile-or-loadout> "
+            "--profile was replaced by --llm. Use: --llm <profile> "
             "[--model <id>] [--effort <level>]"
         )
 
@@ -1168,6 +1181,36 @@ def process_cli_command(
         "requires_interactive": cmd_def.requires_interactive,
         "command_def": cmd_def,
     }
+
+
+def _mascot_cli(argv: list[str]) -> int:
+    """kollab --mascot new <starter> <folder> | install <folder>. Returns the exit code."""
+    from pathlib import Path
+
+    from kollabor.apps.service import MASCOT_STARTERS, install_mascot_package, new_mascot_folder, read_mascot_package
+    from kollabor_config.config_utils import get_config_directory
+
+    try:
+        if argv[0] == "new" and len(argv) == 3:
+            folder = Path(argv[2]).expanduser().resolve()
+            new_id = new_mascot_folder(argv[1], folder)
+            print(f"Copied the {argv[1]} starter to {folder} as {new_id}.")
+            return 0
+        if argv[0] == "install" and len(argv) == 2:
+            package = read_mascot_package(Path(argv[1]).expanduser().resolve())
+            install_mascot_package(package, get_config_directory() / "mascots")
+            ids = ", ".join(manifest["id"] for _, _, manifest in package)
+            print(f"Installed {ids}. Pick it in Agent Settings, under Appearance.")
+            return 0
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"Usage: kollab --mascot new <{'|'.join(MASCOT_STARTERS)}> <folder>\n"
+        "       kollab --mascot install <folder>",
+        file=sys.stderr,
+    )
+    return 2
 
 
 def handle_early_plugin_args(args, plugin_classes: list) -> bool:
@@ -1355,6 +1398,9 @@ async def async_main() -> None:
         if not result.success:
             sys.exit(1)
         return
+
+    if getattr(args, "mascot", None) is not None:  # test doubles build args without it
+        sys.exit(_mascot_cli(args.mascot))
 
     # Handle --font-dir: print font directory and exit
     if args.font_dir:
@@ -1675,12 +1721,13 @@ def _hub_config_flag(key: str) -> bool:
     """plugins.hub.<key> from the global then the local config (local wins), for
     CLI paths that skip plugin boot."""
     import json as _json
-    from pathlib import Path as _Path
 
     from kollabor_config.config_utils import get_existing_global_config_path
 
     value = False
-    for path in (get_existing_global_config_path(), _Path.cwd() / ".kollab" / "config.json"):
+    from kollabor_config.config_utils import get_local_config_directory
+
+    for path in (get_existing_global_config_path(), get_local_config_directory() / "config.json"):
         try:
             hub = _json.loads(path.read_text()).get("plugins", {}).get("hub", {})
         except Exception:

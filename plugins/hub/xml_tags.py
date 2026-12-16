@@ -28,6 +28,7 @@ _SCAN_RE = re.compile(
 _TAG_ENDS = {
     "body": r"(?<!/)\s*>(.*?)</{name}>",
     "body?": r"(?<!/)\s*>(.*?)(?:</{name}>|$)",
+    "body/>": r"(?:(?<!/)\s*>(.*?)</{name}>|\s*/>)",
     "/>": r"\s*/>",
     "/?>": r"\s*/?>",
 }
@@ -61,7 +62,8 @@ def tag_pattern(
     valid: optional attributes that, when present, must match this regex.
         A tag with a bad value does not match at all.
     end: ``body`` for ``...>text</name>``, ``body?`` when the closing tag may be
-        missing, ``/>`` for ``.../>``, ``/?>`` when the slash may be missing.
+        missing, ``body/>`` for either ``...>text</name>`` or ``.../>``,
+        ``/>`` for ``.../>``, ``/?>`` when the slash may be missing.
 
     Group 1 is the attribute text, for ``tag_attrs``; group 2 is the body.
     """

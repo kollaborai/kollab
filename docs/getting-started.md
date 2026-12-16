@@ -140,8 +140,8 @@ Once saved, you can use `kollab --llm myprofile` without setting env vars each t
 Neither writes to config — they apply to this run only.
 
 ```bash
-# Profile plus an explicit model and reasoning effort
-kollab --llm openai --model gpt-5.6-luna --effort max
+# After signing in with kollab --login openai, use its profile with a model and effort
+kollab --llm openai-oauth --model gpt-6-luna --effort max
 
 # A saved loadout, with one field overridden
 kollab --llm fable-slim --effort ultra

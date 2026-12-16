@@ -144,7 +144,7 @@ async def test_acp_loadout_rejected_when_harness_ignores_model():
     )
     with patch("kollabor_ai.loadout_manager.LoadoutManager") as lm_cls:
         lm_cls.return_value.resolve.return_value = (loadout, [])
-        with pytest.raises(ValueError, match="did not apply the loadout model"):
+        with pytest.raises(ValueError, match="did not apply the Profile model"):
             await state.set_active_profile("review-acp")
     # A rejected switch rolls back and never persists the provider profile.
     assert pm.set_calls == []

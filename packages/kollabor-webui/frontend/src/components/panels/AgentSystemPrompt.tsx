@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Edit2Filled, MagicStarFilled } from "@aliimam/icons";
-import type { AgentDefinition, AgentType, AgentTypeSection, EngineApi } from "@/api";
+import type { AgentDefinition, AgentType, AgentTypeSection, AgentSettingsApi, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -8,6 +8,8 @@ import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn, onOffIcon } from "@/lib/utils";
 import { useTimedToast } from "@/hooks/use-timed-toast";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
+import { roleNameFromBundles } from "./panel-model";
 import type { AgentSettingsTab } from "./AgentSettings";
 import { agentTypeSectionRowClassName, agentTypeSectionToggleClassName, normalizeProvider, providerLabel } from "./AgentTypes";
 
@@ -26,12 +28,16 @@ function completeType(type: AgentType) {
   };
 }
 
-export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
-  api: EngineApi;
+export function AgentSystemPrompt({ api, bundleApi, agent, workspace, onAgentTypeTab, readOnly = false, remote = false }: {
+  api: AgentSettingsApi;
+  bundleApi?: EngineApi;
   agent: string;
   workspace: string;
+  readOnly?: boolean;
+  remote?: boolean;
   onAgentTypeTab: (tab: AgentSettingsTab) => void;
 }) {
+  const bundles = useRoleBundles(bundleApi ?? (api as EngineApi), workspace, !remote);
   const [definition, setDefinition] = useState<AgentDefinition | null>(null);
   const [type, setType] = useState<AgentType | null>(null);
   const [rolePrompt, setRolePrompt] = useState("");
@@ -164,9 +170,9 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
       <section>
         <div className="mb-3">
           <h2 className="text-sm font-semibold">Role Prompt</h2>
-          <p className="text-muted-foreground mt-1 text-sm">Instructions for {agent}{typed ? `, included in ${type.name} prompts.` : "."}</p>
+          <p className="text-muted-foreground mt-1 text-sm">Instructions for {roleNameFromBundles(agent, bundles)}{typed ? `, included in ${type.name} prompts.` : "."}</p>
         </div>
-        <textarea aria-label="Role Prompt" value={rolePrompt} onChange={(event) => setRolePrompt(event.target.value)} className="bg-muted/50 min-h-36 w-full resize-y rounded-lg p-3 text-sm leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+        <textarea aria-label="Role Prompt" readOnly={readOnly} value={rolePrompt} onChange={(event) => setRolePrompt(event.target.value)} className="bg-muted/50 min-h-36 w-full resize-y rounded-lg p-3 text-sm leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" />
       </section>
       {typed ? <section className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -182,17 +188,17 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
             const variant = provider === "all" ? undefined : section.provider_variants.find((item) => normalizeProvider(item.provider) === provider);
             const detail = variant?.text ?? section.text;
             return <div key={section.id} className={agentTypeSectionRowClassName}>
-              <HoverHelp className="mt-0.5" text={included ? "Remove this section from this agent." : "Add this section to this agent."}><button type="button" aria-pressed={included} aria-label={`${included ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className={agentTypeSectionToggleClassName}><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(included))} /></button></HoverHelp>
+              <HoverHelp className="mt-0.5" text={included ? "Remove this section from this agent." : "Add this section to this agent."}><button type="button" disabled={readOnly} aria-pressed={included} aria-label={`${included ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className={agentTypeSectionToggleClassName}><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(included))} /></button></HoverHelp>
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{section.title}</h3>{!editing ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${section.title}`} title="Edit" onClick={() => setEdit({ id: section.id, text: detail, provider: provider === "all" ? null : provider })} className="text-muted-foreground hover:text-foreground pointer-coarse:size-11"><Edit2Filled className="size-4" /></Button> : null}</div>
-                {editing ? <div className="mt-2 grid gap-2"><textarea aria-label={`Edit ${section.title}`} value={edit.text} onChange={(event) => setEdit((current) => current ? { ...current, text: event.target.value } : current)} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg p-2 text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /><div className="flex justify-end gap-2"><Button type="button" variant="ghost" size="xs" onClick={() => setEdit(null)}>Cancel</Button><Button type="button" size="xs" disabled={saving} onClick={() => void saveSection()}>Save Section</Button></div></div> : <p className="text-muted-foreground mt-1 text-xs leading-relaxed">{detail}</p>}
+                <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{section.title}</h3>{!editing && !readOnly ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${section.title}`} title="Edit" onClick={() => setEdit({ id: section.id, text: detail, provider: provider === "all" ? null : provider })} className="text-muted-foreground hover:text-foreground pointer-coarse:size-11"><Edit2Filled className="size-4" /></Button> : null}</div>
+                {editing ? <div className="mt-2 grid gap-2"><textarea aria-label={`Edit ${section.title}`} value={edit.text} onChange={(event) => setEdit((current) => current ? { ...current, text: event.target.value } : current)} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg p-2 text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /><div className="flex justify-end gap-2"><Button type="button" variant="ghost" size="xs" onClick={() => setEdit(null)}>Cancel</Button><Button type="button" size="xs" disabled={saving || readOnly} onClick={() => void saveSection()}>Save Section</Button></div></div> : <p className="text-muted-foreground mt-1 text-xs leading-relaxed">{detail}</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-1 text-xs"><span className="text-muted-foreground">Used By</span><button type="button" className="text-highlight hover:underline" onClick={() => onAgentTypeTab("agent-type")}>{type.name}</button></div>
               </div>
             </div>;
           })}
         </div>
       </section> : <p className="text-sm">No Agent Type. Choose one in <button type="button" className="text-highlight hover:underline" onClick={() => onAgentTypeTab("agent-type")}>Agent Type</button>.</p>}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1"><span className="text-muted-foreground text-xs">Changes apply to this agent.</span><Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save Changes"}</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1"><span className="text-muted-foreground text-xs">Changes apply to this agent.</span><Button type="button" size="sm" disabled={saving || readOnly} onClick={() => void save()}>{saving ? "Saving…" : "Save Changes"}</Button></div>
       {toast ? <div role="status" className="bg-popover fixed bottom-4 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-sm shadow-lg">{toast}</div> : null}
     </div></TooltipProvider>
   );

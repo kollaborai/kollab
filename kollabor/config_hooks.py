@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kollabor_config.config_utils import APP_CONFIG_DIR_NAME
+from kollabor_config.config_utils import get_config_directory, get_local_config_directory
 from kollabor_events import EventBus
 from kollabor_events.models import Event, EventType, Hook, HookPriority
 
@@ -330,8 +330,8 @@ class ConfigHookLoader:
 
         Priority: project > global (project values override global).
         """
-        project_path = Path.cwd() / APP_CONFIG_DIR_NAME / "hooks.json"
-        global_path = Path.home() / APP_CONFIG_DIR_NAME / "hooks.json"
+        project_path = get_local_config_directory() / "hooks.json"
+        global_path = get_config_directory() / "hooks.json"
 
         merged: Dict[str, Any] = {}
 

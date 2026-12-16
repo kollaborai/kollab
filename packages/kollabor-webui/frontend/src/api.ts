@@ -15,6 +15,10 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
 });
 
 export type Session = {
+  /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
+  /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
+  pick_save_warning?: string;
+  pick_restore?: { profile: string; model: string; effort: string; error?: string };
   /** Set while a plugin's agent run owns this session; the sidebar groups on it. */
   plugin?: string;
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
@@ -73,6 +77,8 @@ export type GemLook = {
   cut?: string;
   color?: number[];
   avatar?: AvatarSpec;
+  /** Per-character extension picks; null explicitly means no item in that slot. */
+  partsByCharacter?: Record<string, Record<string, string | null>>;
   /** Hair and fur styles (gem-face.ts HAIR_STYLES, FUR_STYLES) or "none", and their colors. */
   hair?: string;
   hairColor?: LookColor;
@@ -89,6 +95,8 @@ export type GemLook = {
 
 /** The Gem Studio's saved looks (engine: ~/.kollab/hub/appearance.json). */
 export type GemAppearance = {
+  /** Engine-issued optimistic concurrency token for editable appearance fields. */
+  revision?: string;
   /** "auto" follows the calendar (Halloween in October, Christmas in December). */
   season?: string;
   /** The random eyes and hat each pool gem got the first time it came alive in `home`; the engine rolls them. */
@@ -290,6 +298,7 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -302,6 +311,8 @@ export type Profile = {
   acp_adapter?: string;
   /** Names of configured ACP environment variables; values remain engine-side. */
   env_keys?: string[];
+  /** Current sign-in state when proven by a harness check or local OAuth state. */
+  sign_in_status?: "signed_in" | "not_signed_in";
   extra_header_names?: string[];
   temperature?: number;
   effort?: string | null;
@@ -316,6 +327,8 @@ export type Profile = {
     completed_at: string;
   } | null;
   unavailable_models?: string[];
+  /** Models switched off in Providers; the model pickers leave them out (#2343). */
+  hidden_models?: string[];
 };
 
 /** One provider profile x model x effort a session can run on (`GET /profiles/choices`). */
@@ -347,6 +360,7 @@ export type ProfileWrite = {
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */
   copy_from?: string;
   api_key?: string;
+  api_key_env?: string;
   /** ACP executable and arguments. */
   command?: string[];
   /** ACP environment values; the engine returns names only. */
@@ -362,6 +376,8 @@ export type ProfileWrite = {
   streaming?: boolean;
   supports_tools?: boolean;
   extra_headers?: Record<string, string>;
+  /** Models switched off; the model pickers leave them out (#2343). */
+  hidden_models?: string[];
 };
 
 export type ProfileUpdate = Partial<Omit<ProfileWrite, "name" | "copy_from">> & {
@@ -382,7 +398,7 @@ export type Loadout = {
   description?: string;
 };
 export type LoadoutWrite = Pick<Loadout, "name" | "provider_profile" | "model"> & Partial<Pick<Loadout, "effort" | "temperature" | "max_tokens" | "description" | "compaction_threshold_k">>;
-export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name">>;
+export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name"> & { new_name: string }>;
 export type JobName = "default" | "voice" | "utility";
 export type JobAssignment = { use: string; fallback: string };
 export type Jobs = Record<JobName, JobAssignment>;
@@ -391,6 +407,7 @@ export type Jobs = Record<JobName, JobAssignment>;
 export type AvatarSpec =
   | { kind: "gem" }
   | { kind: "initials" }
+  | { kind: "mascot"; id: string }
   | { kind: "emoji"; value: string }
   /** `url` is a path the engine serves (it needs the bearer token) or an https address. */
   | { kind: "image"; url: string };
@@ -533,6 +550,8 @@ export type AgentPoolResponse = {
 export type AgentBundleEntry = {
   name: string;
   description?: string;
+  display_name?: string;
+  division?: string;
   profile?: string | null;
   skills?: string[];
 };
@@ -595,6 +614,10 @@ export type NetworkAgent = {
   is_coordinator?: boolean;
   /** The agent bundle it runs, as its device reports it; absent from a device that does not say. */
   agent_type?: string;
+  /** The role title declared by the remote agent's bundle, when available. */
+  display_name?: string;
+  /** The role division declared by the remote agent's bundle, when available. */
+  division?: string;
   harness?: string;
   acp_waiting?: boolean;
   /** The tool it runs now (bare name and type, no arguments), from its device's directory; null between tools. */
@@ -656,6 +679,7 @@ export type OfflineAgent = Pick<AgentPoolEntry, "display_name" | "avatar" | "col
   identity: string;
   workspace: string;
   last_ran: number;
+  conversation_id?: string;
 };
 
 /** A sidebar row the user hid, for every client of this engine (engine: hidden_agents.py). `key` is hidden-agents.ts's; a running agent's entry names its `instance` and lasts as long as that process. */
@@ -686,6 +710,10 @@ export type SlashCommand = {
   mode?: string;
   /** Daemon panel this command opens (`config`, `llm`, ...), when it has one. */
   panel?: string;
+  /** Where the command works. Older engines send nothing; read that as `both`. */
+  surfaces?: "terminal" | "web" | "both";
+  /** The screen a `web` command opens, as the palette shows it (`Settings › Providers`). */
+  screen?: string;
   enabled?: boolean;
   parameters?: SlashParameter[];
   subcommands?: SlashSubcommand[];
@@ -995,7 +1023,7 @@ export type PanelPicker = PanelBase & {
 export type AppRowState = "available" | "added" | "off" | "unavailable";
 
 export type AppRow = PanelRow & {
-  kind: "mcp" | "cli" | "skill";
+  kind: "mcp" | "cli" | "skill" | "mascot";
   state: AppRowState;
   publisher?: string | null;
   homepage?: string | null;
@@ -1093,6 +1121,49 @@ export class ApiError extends Error {
   }
 }
 
+/** The appearance route's stable stale-revision response. */
+export function isAppearanceConflictError(error: unknown): error is ApiError {
+  if (!(error instanceof ApiError) || error.status !== 409 || !error.body || typeof error.body !== "object") return false;
+  const body = error.body as { code?: unknown; detail?: unknown };
+  const detail = typeof body.detail === "string"
+    ? body.detail
+    : body.detail && typeof body.detail === "object"
+      ? (body.detail as { code?: unknown }).code
+      : undefined;
+  return body.code === "appearance_conflict" || detail === "appearance_conflict";
+}
+
+/** A refused appearance save as a sentence for the Save row: what happened and what to do. */
+export function appearanceErrorText(error: unknown): string {
+  const detail = error instanceof ApiError && error.body && typeof error.body === "object"
+    ? (error.body as { detail?: unknown }).detail
+    : undefined;
+  if (detail && typeof detail === "object") {
+    const { code, field } = detail as { code?: unknown; field?: unknown };
+    if (code === "appearance_too_large") {
+      return "This look has too many picks to save. Remove some characters or hats, then Save again.";
+    }
+    if (code === "invalid_mascot_reference") {
+      return "A character or hat in this look is no longer installed. Pick another one, then Save again.";
+    }
+    if (code === "appearance_unreadable") {
+      const file = typeof field === "string" && field ? field : "appearance.json in Kollab's hub folder";
+      return `Kollab can't read the file that keeps saved looks, so it won't save over it. Fix or move ${file}, then Save again.`;
+    }
+    if (code === "invalid_appearance") {
+      // The engine's reason (a bad revision or data) means nothing here; a reload fetches the saved look again.
+      return "This look could not be saved. Reload this page, then redo your picks and Save.";
+    }
+  }
+  return errorText(error);
+}
+
+/** Build the only allowed mascot asset paths; manifests never supply a URL or filesystem path. */
+export function mascotAssetPath(id: string, revision: string, role: "model" | "poster"): string {
+  if (!id || !revision || (role !== "model" && role !== "poster")) throw new Error("Invalid mascot asset reference");
+  return `/agents/mascots/${encodeURIComponent(id)}/${encodeURIComponent(revision)}/${role}`;
+}
+
 /** The engine's 409 for an agent that cannot restart itself: it started before Restart Agent existed (#968). */
 export function isAgentTooOld(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.message.includes("too old to restart itself");
@@ -1112,6 +1183,12 @@ export const SESSIONLESS_PANELS = new Set(["connect-halt", "connect-halt-new"]);
 
 /** The panels the engine serves with no session at all: first-run setup (#1114/#1115). */
 export const SETUP_PANELS = new Set(["setup", "connect"]);
+
+export type AgentSettingsApi = Pick<EngineApi,
+  | "getAgentDefinition" | "updateAgentPrompt" | "updateAgentDefinition"
+  | "listSkills" | "listTools" | "listProfiles" | "listAgentTypes" | "createAgentType"
+  | "getAgentType" | "updateAgentType" | "listAgentTypeVersions" | "restoreAgentTypeVersion"
+>;
 
 export class EngineApi {
   /** The folder the session-less halt panels ask about (the open chat's, else the sidebar's). */
@@ -1269,6 +1346,68 @@ export class EngineApi {
       throw error;
     });
     return this.config;
+  }
+
+  remoteAgentSettingsAccess(sessionId: string) {
+    return this.remoteAgentSettingsCall<{ remote_edits: boolean }>(sessionId, "access");
+  }
+
+  localRemoteEdits(allowed?: boolean) {
+    return this.json<{ remote_edits: boolean }>("/device-settings/remote-edits", allowed === undefined ? {} : {
+      method: "PUT",
+      body: JSON.stringify({ remote_edits: allowed }),
+    });
+  }
+
+  private remoteAgentSettingsCall<T>(sessionId: string, operation: string, data: object = {}) {
+    return this.json<T>(`/sessions/${encodeURIComponent(sessionId)}/agent-settings/${operation}`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  remoteDeviceSettings(sessionId: string): EngineApi {
+    const engine = this;
+    const prefix = `/sessions/${encodeURIComponent(sessionId)}/agent-settings`;
+    const panelsPrefix = `/sessions/${encodeURIComponent(sessionId)}/panels/`;
+    return new class extends EngineApi {
+      override request(path: string, init: RequestInit = {}) {
+        const method = (init.method ?? "GET").toUpperCase();
+        const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+        if (path.startsWith(panelsPrefix)) {
+          const [panel, , action] = path.slice(panelsPrefix.length).split("?", 1)[0].split("/");
+          const operation = method === "GET" ? "read_panel" : "save_panel";
+          return engine.request(`${prefix}/${operation}`, {
+            method: "POST", body: JSON.stringify({ panel, action, body }), signal: init.signal,
+          });
+        }
+        return engine.request(`${prefix}/resource`, {
+          method: "POST",
+          body: JSON.stringify({ method, resource: path, body }),
+          signal: init.signal,
+        });
+      }
+    }();
+  }
+
+  remoteAgentSettings(sessionId: string): AgentSettingsApi {
+    const call = <K extends keyof AgentSettingsApi>(_method: K, operation: string, data?: object) =>
+      this.remoteAgentSettingsCall<Awaited<ReturnType<AgentSettingsApi[K]>>>(sessionId, operation, data);
+    return {
+      getAgentDefinition: () => call("getAgentDefinition", "definition"),
+      updateAgentPrompt: (_name, body) => call("updateAgentPrompt", "save_prompt", { body }),
+      updateAgentDefinition: (_name, body) => call("updateAgentDefinition", "save_definition", { body }),
+      listSkills: () => call("listSkills", "skills"),
+      listTools: () => call("listTools", "tools"),
+      listProfiles: () => call("listProfiles", "profiles"),
+      listAgentTypes: () => call("listAgentTypes", "types"),
+      createAgentType: (body) => call("createAgentType", "create_type", { body }),
+      getAgentType: (slug) => call("getAgentType", "type", { slug }),
+      listAgentTypeVersions: (slug) => call("listAgentTypeVersions", "type_versions", { slug }),
+      updateAgentType: (slug, body) => call("updateAgentType", "save_type", { slug, body }),
+      restoreAgentTypeVersion: (slug, version, body) =>
+        call("restoreAgentTypeVersion", "restore_type", { slug, version, body }),
+    };
   }
 
   listSessions(signal?: AbortSignal) {
@@ -1484,12 +1623,13 @@ export class EngineApi {
     name: string,
     model?: string,
     effort?: string,
+    remember = true, // false: a default or a retry, not a choice the agent should keep (#2312)
   ) {
     return this.json<Session>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       {
         method: "POST",
-        body: JSON.stringify({ name, model, effort }),
+        body: JSON.stringify({ name, model, effort, ...(remember ? {} : { remember: false }) }),
       },
     );
   }
@@ -1883,10 +2023,15 @@ export class EngineApi {
 
   /**
    * Choices for `workspace`'s own profiles and loadouts (empty: the engine's folder). `refresh` is the picker's
-   * Retry: the engine probes the harnesses whose list is incomplete again.
+   * Retry: the engine probes the harnesses whose list is incomplete again. `session` is an agent on another
+   * computer: its own daemon lists the choices (#2296).
    */
-  listModelChoices(workspace = "", refresh = false) {
-    const query = [workspace ? `workspace=${encodeURIComponent(workspace)}` : "", refresh ? "refresh=true" : ""]
+  listModelChoices(workspace = "", refresh = false, session = "") {
+    const query = [
+      workspace ? `workspace=${encodeURIComponent(workspace)}` : "",
+      refresh ? "refresh=true" : "",
+      session ? `session=${encodeURIComponent(session)}` : "",
+    ]
       .filter(Boolean)
       .join("&");
     return this.json<{
@@ -1895,8 +2040,12 @@ export class EngineApi {
     }>(query ? `/profiles/choices?${query}` : "/profiles/choices");
   }
 
-  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). */
-  listProfiles(workspace = "") {
+  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). `session` names an
+   * agent on another computer: its daemon lists its own profiles (#2304). */
+  listProfiles(workspace = "", session = "") {
+    const query = session
+      ? `?session=${encodeURIComponent(session)}`
+      : workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     return this.json<{
       profiles: Profile[];
       active?: string;
@@ -1906,7 +2055,7 @@ export class EngineApi {
       invalid_profiles?: Record<string, string>;
       /** What New Session starts on; null when no default loadout is set. */
       default_loadout?: DefaultLoadout | null;
-    }>(workspace ? `/profiles?workspace=${encodeURIComponent(workspace)}` : "/profiles");
+    }>(`/profiles${query}`);
   }
 
   listLoadouts() {
@@ -1966,13 +2115,22 @@ export class EngineApi {
       error?: string;
       latency_ms?: number;
       warning?: string;
+      installable?: string;
     }>(`/profiles/${encodeURIComponent(name)}/test`, { method: "POST" });
   }
 
   checkProvider(body: ProfileWrite) {
-    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string }>("/profiles/check", {
+    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string; installable?: string }>("/profiles/check", {
       method: "POST",
       body: JSON.stringify(body),
+    });
+  }
+
+  /** Install one of Kollab's own ACP adapters; the engine picks the package, never this call. */
+  installAcpAdapter(adapter: string) {
+    return this.json<{ success: boolean; message: string; path?: string; error?: string }>("/profiles/acp/install", {
+      method: "POST",
+      body: JSON.stringify({ adapter }),
     });
   }
 
@@ -2008,6 +2166,7 @@ export class EngineApi {
     selection?: {
       members?: string[];
       memberProfiles?: Record<string, string>;
+      memberFolders?: Record<string, string>;
       exclude?: string[];
       lead?: string;
       mission?: string;
@@ -2020,6 +2179,7 @@ export class EngineApi {
         ...(profile ? { profile } : {}),
         ...(selection?.members !== undefined ? { members: selection.members } : {}),
         ...(selection?.memberProfiles !== undefined ? { member_profiles: selection.memberProfiles } : {}),
+        ...(selection?.memberFolders !== undefined ? { member_folders: selection.memberFolders } : {}),
         ...(selection?.exclude !== undefined ? { exclude: selection.exclude } : {}),
         ...(selection?.lead ? { lead: selection.lead } : {}),
         ...(selection?.mission !== undefined ? { mission: selection.mission } : {}),
@@ -2029,6 +2189,14 @@ export class EngineApi {
 
   getGemAppearance() {
     return this.json<GemAppearance>("/agents/appearance");
+  }
+
+  getMascotCatalog<T>() {
+    return this.json<T>("/agents/mascots");
+  }
+
+  async getMascotAsset(id: string, revision: string, role: "model" | "poster") {
+    return (await this.request(mascotAssetPath(id, revision, role))).blob();
   }
 
   async getGemHeadshot(key: string) {
