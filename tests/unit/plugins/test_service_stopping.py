@@ -150,7 +150,7 @@ def test_disable_cannot_miss_a_starting_wrapper(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*map(str, paths), *(p for p in sys.path if p)]))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
     root.mkdir(parents=True)
@@ -226,7 +226,7 @@ def test_wrapper_cannot_overwrite_stopping_state_during_startup(tmp_path, monkey
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*map(str, paths), *(p for p in sys.path if p)]))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
     root.mkdir(parents=True)
@@ -299,7 +299,7 @@ def test_disable_exposes_live_stopping_service_and_rejects_restart(tmp_path, mon
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*map(str, paths), *(p for p in sys.path if p)]))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
     root.mkdir(parents=True)
@@ -479,7 +479,7 @@ def test_stop_wins_when_wrapper_waits_for_registry_lock(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*map(str, paths), *(p for p in sys.path if p)]))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
     root.mkdir(parents=True)

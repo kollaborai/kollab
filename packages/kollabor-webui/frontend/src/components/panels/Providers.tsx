@@ -160,8 +160,21 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
         await api.updateProfile(name, { hidden_models: hidden });
         setChoices(listOf((await api.listModelChoices())?.choices));
       } catch (reason) {
-        setError(messageOf(reason));
         await reload();
+        setError(messageOf(reason));
+      }
+    });
+  };
+  const saveDefaultModel = (name: string, model: string, hidden: string[]) => {
+    const remaining = hidden.filter((item) => item !== model);
+    setProfiles((current) => current.map((item) => item.name === name ? { ...item, model, hidden_models: remaining } : item));
+    hiddenModelsQueueRef.current = hiddenModelsQueueRef.current.then(async () => {
+      try {
+        await api.updateProfile(name, { model, ...(remaining.length !== hidden.length ? { hidden_models: remaining } : {}) });
+        setChoices(listOf((await api.listModelChoices())?.choices));
+      } catch (reason) {
+        await reload();
+        setError(messageOf(reason));
       }
     });
   };
@@ -394,7 +407,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
               const models = providerModels(selected, choices);
               return <div className="space-y-2" aria-label="Models">
                 <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={remote} onClick={() => void checkConnection()}>Refresh Catalog</Button></div>
-                <ModelVisibilityList readOnly={readOnly} models={models} hidden={selected.hidden_models ?? []} defaultModel={selected.model ?? ""} search={modelSearch} onSearch={setModelSearch} onHiddenChange={(hidden) => saveHiddenModels(selected.name, hidden)} className="bg-input/30" rowClassName="min-h-11" />
+                <ModelVisibilityList readOnly={readOnly} models={models} hidden={selected.hidden_models ?? []} defaultModel={selected.model ?? ""} search={modelSearch} onSearch={setModelSearch} onHiddenChange={(hidden) => saveHiddenModels(selected.name, hidden)} onDefaultChange={(model) => saveDefaultModel(selected.name, model, selected.hidden_models ?? [])} className="bg-input/30" rowClassName="min-h-11" />
                 {models.length ? null : <p className="text-muted-foreground text-sm">No known models yet.</p>}
               </div>;
             })() : null}
