@@ -89,6 +89,25 @@ const PHONE_DIAGNOSTIC_EVENTS = new Set([
   "relay_host_session_changed",
   "relay_error",
 ]);
+
+/** Current browser locale advertised during the authenticated phone hello. */
+export function phoneLocaleHello(): { timezone?: string; language?: string } {
+  const locale: { timezone?: string; language?: string } = {};
+  try {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (typeof timezone === "string" && timezone.length <= 128) locale.timezone = timezone;
+  } catch {
+    // Locale metadata is optional; unavailable browser APIs must not block pairing.
+  }
+  try {
+    const language = navigator.language;
+    if (typeof language === "string" && language.length <= 64) locale.language = language;
+  } catch {
+    // Locale metadata is optional; unavailable browser APIs must not block pairing.
+  }
+  return locale;
+}
+
 type PhoneCloseReason =
   | "normal"
   | "going_away"
@@ -1657,6 +1676,7 @@ export class PhoneTransport {
             "phone_session",
             {
               public_key: hex(ephemeral.publicKey),
+              ...phoneLocaleHello(),
               api_version: APP_API_VERSION,
               min_host_api: MIN_HOST_API,
               pq_kem: PQ_KEM,

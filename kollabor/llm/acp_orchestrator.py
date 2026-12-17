@@ -778,6 +778,7 @@ class ACPOrchestrator:
         operator_inputs: tuple[dict[str, str], ...] = (),
         queue_handoff: Any = None,
         queue_handoff_batch: object | None = None,
+        prompt_context: str | None = None,
     ) -> ACPAdmission:
         if self.closing_reason:
             raise ACPError(self.closing_reason)
@@ -821,8 +822,11 @@ class ACPOrchestrator:
         kwargs = {"images": images} if images else {}
         if queue_handoff_batch is not None:
             kwargs["queue_handoff_batch"] = queue_handoff_batch
+        # Model-only context (the phone's locale, #2171) goes to the agent, never into the
+        # recorded or displayed user message.
+        prompt = f"{prompt_context}\n\n---\n\n{text}" if prompt_context else text
         admission = self._runner.admit(
-            text, request_id=request_id, source=source, thread_id=thread_id, origin=origin,
+            prompt, request_id=request_id, source=source, thread_id=thread_id, origin=origin,
             **kwargs,
         )
         turn_key = (admission.generation, admission.turn_id)

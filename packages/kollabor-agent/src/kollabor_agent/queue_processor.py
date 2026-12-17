@@ -186,6 +186,8 @@ class QueuedInput:
     content: MessageContent
     voice: dict
     origin_context: dict[str, Any] | None = None
+    # Authenticated model-only context for this input, such as the phone locale.
+    prompt_context: str | None = None
     # Marks a system-initiated corrective nudge (first-turn stall revival,
     # #453): never resets the nudge budget, so it cannot loop.
     is_system_nudge: bool = False
@@ -2508,6 +2510,20 @@ class QueueProcessor:
             approvals = getattr(self.tool_executor, "yes_approvals", None)
             if isinstance(approvals, YesApprovals) and (note := approvals.take_note()):
                 metadata["injected_context"] = note  # what the user's yes approved, model-only
+
+            prompt_contexts = [
+                item.prompt_context
+                for item in messages
+                if isinstance(item, QueuedInput)
+                and isinstance(item.prompt_context, str)
+                and item.prompt_context
+            ]
+            if prompt_contexts:
+                prior = metadata.get("injected_context")
+                phone_context = "\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
+                metadata["injected_context"] = (
+                    f"{prior}\n\n---\n\n{phone_context}" if prior else phone_context
+                )
 
             # Operator provenance was authenticated at the coordinator's input
             # boundary. Copy it through the batch without interpreting content.

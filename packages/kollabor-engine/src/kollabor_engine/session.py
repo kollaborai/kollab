@@ -1349,6 +1349,7 @@ class EngineSession:
         thread_id: str | None = None,
         origin_context: Dict[str, Any] | None = None,
         input_source: str | None = None,
+        prompt_context: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -1383,6 +1384,8 @@ class EngineSession:
                 "thread_id": thread_id,
                 "origin_context": origin_context,
             }
+            if prompt_context is not None:
+                kwargs["prompt_context"] = prompt_context
             if input_source is not None:
                 kwargs["input_source"] = input_source
             if private_goal_reply:
