@@ -148,7 +148,7 @@ async function main() {
             const css = getComputedStyle(node);
             return { background: css.backgroundColor, shadow: css.getPropertyValue("--tw-shadow").trim(), border: css.borderTopWidth };
           });
-          assert.equal(style.background, "rgba(0, 0, 0, 0)");
+          assert.notEqual(style.background, "rgba(0, 0, 0, 0)", "folder picker retains its fill");
           assert.match(style.shadow, /^(0 0 #0000|0 0 rgb\(0 0 0 \/ 0\)|0 0 rgba\(0, 0, 0, 0\)|none)$/);
           assert.equal(style.border, "0px");
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -159,8 +159,16 @@ async function main() {
       await page.keyboard.press("Tab");
       await page.keyboard.press("Shift+Tab");
       assert.equal(await picker.evaluate((node) => node.matches(":focus-visible")), true);
-      assert.notEqual(await picker.evaluate((node) => getComputedStyle(node).boxShadow), "none");
+      assert.match(await picker.evaluate((node) => getComputedStyle(node).boxShadow), /inset/, "keyboard focus shades the picker");
+      await page.screenshot({ path: path.join(proofOutput, "folder-focus-390-light.png") });
       await page.keyboard.press("Enter");
+      const pathInput = page.getByRole("textbox", { name: "Folder path" });
+      await pathInput.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await pathInput.evaluate((node) => node.matches(":focus-visible")), true);
+      assert.match(await pathInput.evaluate((node) => getComputedStyle(node).boxShadow), /inset/);
+      assert.equal(await pathInput.evaluate((node) => getComputedStyle(node).outlineStyle), "none");
       await page.getByRole("button", { name: /Other demo/ }).click();
       assert.match(await picker.innerText(), /other-demo/);
       await picker.click();
