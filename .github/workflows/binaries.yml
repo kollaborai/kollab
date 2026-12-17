@@ -187,7 +187,7 @@ jobs:
           - platform: macos-aarch64
             binary_platform: macos-aarch64
             target: aarch64-apple-darwin
-            runner: macos-15
+            runner: synthyo-macos-arm64
           - platform: macos-x86_64
             binary_platform: macos-x86_64
             target: x86_64-apple-darwin

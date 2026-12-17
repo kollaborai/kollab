@@ -68,8 +68,11 @@ def _read_agent_type(slug: str) -> Optional[Dict[str, Any]]:
     store = AgentTypeStore()
     if not store.valid_identifier(slug):
         return None
-    folder = store.root / slug
-    with locked_file(folder / ".lock", "a+", private=True):
+    lock_path = store.lock_path(slug)
+    if lock_path is None:
+        # A bundled role type has no user snapshot to lock against (#2972).
+        return store.get(slug)
+    with locked_file(lock_path, "a+", private=True):
         return store.get(slug)
 
 # Cache settings

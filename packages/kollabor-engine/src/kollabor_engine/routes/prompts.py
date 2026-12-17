@@ -128,7 +128,10 @@ async def list_prompts() -> Dict[str, Any]:
 @router.get("/{bundle}/sections")
 async def list_sections(bundle: str) -> Dict[str, Any]:
     """Sections of a bundle's prompt in true assembly order."""
-    walker = get_walker()
+    return describe_sections(bundle, get_walker())
+
+
+def describe_sections(bundle: str, walker: PromptSectionWalker) -> Dict[str, Any]:
     _resolve_bundle(bundle, walker)
     try:
         sections = walker.walk(bundle)
@@ -144,7 +147,10 @@ async def list_sections(bundle: str) -> Dict[str, Any]:
 @router.get("/{bundle}/sections/{key}")
 async def get_section(bundle: str, key: str) -> Dict[str, Any]:
     """Raw content of one section (override if present, else bundled)."""
-    walker = get_walker()
+    return read_section(bundle, key, get_walker())
+
+
+def read_section(bundle: str, key: str, walker: PromptSectionWalker) -> Dict[str, Any]:
     _resolve_bundle(bundle, walker)
     try:
         data = walker.section_content(bundle, key)

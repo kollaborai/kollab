@@ -91,10 +91,10 @@ def _loadout_rows(config_service: Any, managed, global_settings) -> list[dict]:
     rows = [
         {
             "type": "label",
-            "label": "Loadout",
+            "label": "Profile",
             "config_path": "kollabor.llm.active_profile",
             "value": str(active),
-            "help": "The active LLM loadout; change it with /llm",
+            "help": "The active Profile; change it with /llm",
         }
     ]
     model_path = f"kollabor.llm.profiles.{active}.model"
@@ -111,7 +111,7 @@ def _loadout_rows(config_service: Any, managed, global_settings) -> list[dict]:
                 "label": "Model",
                 "config_path": model_path,
                 "value": str(model),
-                "help": "The model of the active loadout; change it with /llm",
+                "help": "The model of the active Profile; change it with /llm",
             }
         )
     return rows

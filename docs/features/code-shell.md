@@ -26,7 +26,8 @@ The Gallery sits under Terminal in the session panel and shows for every chat, w
 
 - **Sent images** lists every image sent to the agent, newest first, as a grid. Click one for a full-size
   view; the viewer steps through them oldest first (the order they were sent) with the arrow keys, and
-  Escape or a click outside closes it. If the list cannot be loaded, the Gallery shows the request error
+  Escape or a click outside closes it. The viewer controls stay light against the dark backdrop in either theme.
+  If the list cannot be loaded, the Gallery shows the request error
   and a Retry action; artifact loading remains independent.
 - **Artifacts** lists the tool outputs too long to keep in the conversation (each session's
   `tool_outputs/` folder under the project data directory). Click one to read its text; a Download button
@@ -36,6 +37,10 @@ In the chat itself, an image you sent shows as a thumbnail in your message inste
 clicking it opens that exact image, even while the session image list is loading or unavailable. The engine
 keeps a copy of each sent image (up to 10 MB, common web formats) under the session's `media/` folder, so
 thumbnails survive restarts and reloads.
+
+To show a literal image token in chat text, write `[[imageN]]`; it displays as `[imageN]` and consumes
+no image slot. Real tokens use positive ASCII digits (leading zeroes are accepted). If an extra bracket
+is unmatched, a valid token inside it still counts and the stray bracket stays text.
 
 ## Settings
 

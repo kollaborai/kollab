@@ -562,10 +562,12 @@
       ],
       "status": "automated",
       "suites": [
-        "whats-new"
+        "whats-new",
+        "first-run-whats-new-2750"
       ],
       "coverage": [
-        "tests/whats-new-browser-acceptance.mjs"
+        "tests/whats-new-browser-acceptance.mjs",
+        "tests/issue-2750-first-run-whats-new-browser-acceptance.mjs"
       ]
     },
     {
@@ -635,34 +637,6 @@
         "tests/trajectory-view-2054.test.tsx"
       ],
       "limitation": "The browser proof uses synthetic history and mocked APIs; live engine records are not covered."
-    },
-    {
-      "name": "Installed character avatars",
-      "controls": [
-        "character avatar canvas",
-        "character still",
-        "character poster fallback",
-        "installed gem hat"
-      ],
-      "states": [
-        "moving clip per activity",
-        "still that wears its parts",
-        "part added after the character drew",
-        "2D frame character",
-        "poster when the model cannot draw",
-        "drawn at the screen's pixel density",
-        "installed gem hat on bare, hairy, furry and pointed gems, idle and working"
-      ],
-      "status": "partial",
-      "suites": [
-        "mascot-host",
-        "gem-crown"
-      ],
-      "coverage": [
-        "tests/acceptance/mascot-host-2630.browser.mjs drives the renderer host with the example characters in a real browser.",
-        "tests/acceptance/gem-crown-2632.browser.mjs draws the Hamburger Hat example on gems beside built-in hats."
-      ],
-      "limitation": "The host is checked on a fixture page; picking a character in Appearance is not part of this suite."
     },
     {
       "name": "Settings and configuration panels",
@@ -784,6 +758,34 @@
         "No end-to-end browser workflow is registered in the required parallel suite."
       ],
       "limitation": "Persistence and error workflows still need isolated browser fixtures."
+    },
+    {
+      "name": "Installed character avatars",
+      "controls": [
+        "character avatar canvas",
+        "character still",
+        "character poster fallback",
+        "installed gem hat"
+      ],
+      "states": [
+        "moving clip per activity",
+        "still that wears its parts",
+        "part added after the character drew",
+        "2D frame character",
+        "poster when the model cannot draw",
+        "drawn at the screen's pixel density",
+        "installed gem hat on bare, hairy, furry and pointed gems, idle and working"
+      ],
+      "status": "partial",
+      "suites": [
+        "mascot-host",
+        "gem-crown"
+      ],
+      "coverage": [
+        "tests/acceptance/mascot-host-2630.browser.mjs drives the renderer host with the example characters in a real browser.",
+        "tests/acceptance/gem-crown-2632.browser.mjs draws the Hamburger Hat example on gems beside built-in hats."
+      ],
+      "limitation": "The host is checked on a fixture page; picking a character in Appearance is not part of this suite."
     },
     {
       "name": "Voice and PhoneLink",
@@ -1505,6 +1507,8 @@
       "src/components/assistant-ui/tooltip-icon-button.tsx:TooltipTrigger:1",
       "src/components/assistant-ui/user-text.test.tsx:UserText:1",
       "src/components/assistant-ui/user-text.test.tsx:UserText:10",
+      "src/components/assistant-ui/user-text.test.tsx:UserText:11",
+      "src/components/assistant-ui/user-text.test.tsx:UserText:12",
       "src/components/assistant-ui/user-text.test.tsx:UserText:2",
       "src/components/assistant-ui/user-text.test.tsx:UserText:3",
       "src/components/assistant-ui/user-text.test.tsx:UserText:4",
@@ -2134,6 +2138,14 @@
       "src/components/panels/CronJobsPanel.tsx:button:1",
       "src/components/panels/CronJobsPanel.tsx:p:1",
       "src/components/panels/CronJobsPanel.tsx:p:2",
+      "src/components/panels/DeviceSettings.tsx:Button:1",
+      "src/components/panels/DeviceSettings.tsx:Button:2",
+      "src/components/panels/DeviceSettings.tsx:Button:3",
+      "src/components/panels/DeviceSettings.tsx:Button:4",
+      "src/components/panels/DeviceSettings.tsx:p:1",
+      "src/components/panels/DeviceSettings.tsx:p:2",
+      "src/components/panels/DeviceSettings.tsx:p:3",
+      "src/components/panels/DeviceSettings.tsx:select:1",
       "src/components/panels/FieldRenderer.tsx:Badge:1",
       "src/components/panels/FieldRenderer.tsx:Badge:2",
       "src/components/panels/FieldRenderer.tsx:Button:1",
@@ -2202,6 +2214,7 @@
       "src/components/panels/GoalsSettings.tsx:textarea:1",
       "src/components/panels/ModelVisibilityList.tsx:Button:1",
       "src/components/panels/ModelVisibilityList.tsx:Button:2",
+      "src/components/panels/ModelVisibilityList.tsx:Button:3",
       "src/components/panels/ModelVisibilityList.tsx:Input:1",
       "src/components/panels/ModelVisibilityList.tsx:Switch:1",
       "src/components/panels/NetworkPanel.tsx:Button:1",
@@ -2216,10 +2229,12 @@
       "src/components/panels/NetworkPanel.tsx:TabsContent:1",
       "src/components/panels/NetworkPanel.tsx:TabsContent:2",
       "src/components/panels/NetworkPanel.tsx:TabsContent:3",
+      "src/components/panels/NetworkPanel.tsx:TabsContent:4",
       "src/components/panels/NetworkPanel.tsx:TabsList:1",
       "src/components/panels/NetworkPanel.tsx:TabsTrigger:1",
       "src/components/panels/NetworkPanel.tsx:TabsTrigger:2",
       "src/components/panels/NetworkPanel.tsx:TabsTrigger:3",
+      "src/components/panels/NetworkPanel.tsx:TabsTrigger:4",
       "src/components/panels/NetworkPanel.tsx:TrustControl:1",
       "src/components/panels/NetworkPanel.tsx:input:1",
       "src/components/panels/NetworkPanel.tsx:p:1",
@@ -2241,8 +2256,10 @@
       "src/components/panels/PanelHost.tsx:Button:4",
       "src/components/panels/PanelHost.tsx:Button:5",
       "src/components/panels/PanelHost.tsx:CronJobsPanel:1",
+      "src/components/panels/PanelHost.tsx:DeviceSettings:1",
       "src/components/panels/PanelHost.tsx:Dialog:1",
       "src/components/panels/PanelHost.tsx:DialogDescription:1",
+      "src/components/panels/PanelHost.tsx:DialogDescription:2",
       "src/components/panels/PanelHost.tsx:DialogTitle:1",
       "src/components/panels/PanelHost.tsx:DialogTitle:2",
       "src/components/panels/PanelHost.tsx:FormPanel:1",
@@ -2256,6 +2273,7 @@
       "src/components/panels/PanelHost.tsx:PromptsPage:1",
       "src/components/panels/PanelHost.tsx:Providers:1",
       "src/components/panels/PanelHost.tsx:RefreshFilled:1",
+      "src/components/panels/PanelHost.tsx:RemotePluginSettings:1",
       "src/components/panels/PanelHost.tsx:RevealCard:1",
       "src/components/panels/PanelHost.tsx:ScopeToggle:1",
       "src/components/panels/PanelHost.tsx:SessionSettings:1",
@@ -2279,6 +2297,8 @@
       "src/components/panels/PanelHost.tsx:div:8",
       "src/components/panels/PanelHost.tsx:div:9",
       "src/components/panels/PanelHost.tsx:p:1",
+      "src/components/panels/PanelHost.tsx:p:2",
+      "src/components/panels/PanelHost.tsx:p:3",
       "src/components/panels/PanelHost.tsx:section:1",
       "src/components/panels/PanelHost.tsx:span:1",
       "src/components/panels/PanelSummary.tsx:Button:1",
@@ -2400,6 +2420,11 @@
       "src/components/panels/Providers.tsx:p:2",
       "src/components/panels/Providers.tsx:p:3",
       "src/components/panels/Providers.tsx:p:4",
+      "src/components/panels/RemotePluginSettings.tsx:Button:1",
+      "src/components/panels/RemotePluginSettings.tsx:Button:2",
+      "src/components/panels/RemotePluginSettings.tsx:FieldRenderer:1",
+      "src/components/panels/RemotePluginSettings.tsx:p:1",
+      "src/components/panels/RemotePluginSettings.tsx:select:1",
       "src/components/panels/SchedulesPanel.tsx:Button:1",
       "src/components/panels/SchedulesPanel.tsx:Button:2",
       "src/components/panels/SchedulesPanel.tsx:Button:3",
