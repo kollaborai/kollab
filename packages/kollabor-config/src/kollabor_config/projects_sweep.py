@@ -452,6 +452,8 @@ def build_sweep_plan(
     now: float | None = None,
 ) -> SweepPlan:
     """Classify every top-level entry and assemble the intended mutations."""
+    if retention_days < 0:
+        raise ValueError("retention_days must be non-negative")
     now = time.time() if now is None else now
     plan = SweepPlan()
     if not projects_root.is_dir():
