@@ -545,6 +545,10 @@ deferred or client-local:
 
 type / in the input box to open the command menu.
 
+The parsed command retains all arguments in order. In its extracted parameter
+map, bare long and short flags are boolean; use `--key=value` for an explicit
+long-option value. Individual command handlers interpret their arguments.
+
 ### system
 
   /help [command]                 show available commands
