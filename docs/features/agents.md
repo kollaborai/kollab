@@ -334,7 +334,8 @@ an encoded form of the project path. Kollab keeps these directories safe:
   project with that path has reappeared since the plan was built.
 - **Manual sweep**: `kollab --cleanup-projects` prints the plan and changes
   nothing. Add `--execute` to apply it; `--retention-days N` overrides
-  retention for that run.
+  retention for that run and must be non-negative. Zero allows immediate
+  purging of eligible archives.
 
 ## Built-in Agents
 
