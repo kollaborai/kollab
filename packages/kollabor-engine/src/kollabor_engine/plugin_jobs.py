@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from kollabor_config import proc_ctl
+from kollabor_config import get_config_directory, proc_ctl
 
 logger = logging.getLogger(__name__)
 _MAX_JOBS = 32
@@ -172,7 +172,7 @@ class PluginJobs:
                 self.jobs.pop(job_id, None)
         if len(self.jobs) + len(self.expired_jobs) >= _MAX_JOBS:
             raise HTTPException(status_code=429, detail="Too many plugin jobs; try again later")
-        home = Path.home() / ".kollab"
+        home = get_config_directory()
         plugins = home / "plugins"
         if plugins.is_symlink():
             raise HTTPException(status_code=409, detail="Plugin directory cannot be a symlink")
