@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefcaseFilled, LampChargeFilled } from "@aliimam/icons";
-import type { AgentDefinition, AgentType, AgentTypeEntry, EngineApi } from "@/api";
+import type { AgentDefinition, AgentType, AgentTypeEntry, AgentSettingsApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -32,7 +32,7 @@ function lastUpdated(iso: string | undefined) {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }: { api: EngineApi; agent: string; agentName?: string; workspace: string }) {
+export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, readOnly = false }: { api: AgentSettingsApi; agent: string; agentName?: string; workspace: string; readOnly?: boolean }) {
   const [types, setTypes] = useState<AgentTypeEntry[]>([]);
   const [definition, setDefinition] = useState<AgentDefinition | null>(null);
   const [assignedType, setAssignedType] = useState<AgentType | null>(null);
@@ -375,20 +375,22 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
           {types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => void chooseType(item.slug)} className={cn("rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]")}>
             <span className="block text-sm font-medium">{item.name}</span><span className="text-muted-foreground mt-0.5 block text-xs">{item.agents} {item.agents === 1 ? "Agent" : "Agents"}{assignedType?.slug === item.slug ? ` · Assigned To ${agentName}` : ""}</span>
           </button>)}
-          <Button type="button" variant="secondary" size="sm" className="mt-2 w-fit px-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving} onClick={startCreateDraft}>New Agent Type</Button>
+          <Button type="button" variant="secondary" size="sm" className="mt-2 w-fit px-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving || readOnly} onClick={startCreateDraft}>New Agent Type</Button>
         </section>
         {draft && (viewedType || creating) ? <section className="flex min-w-0 flex-col gap-3">
           <div><h2 className="text-sm font-semibold">{creating ? "New Agent Type" : "Edit Agent Type"}</h2><p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p>{!creating ? <p className="text-muted-foreground mt-1 text-xs">Used By {count} {count === 1 ? "Agent" : "Agents"}</p> : null}</div>
+          <fieldset disabled={readOnly} className="min-w-0">
           <AgentTypeFields key={`${creating ? "new" : viewedSlug ?? "existing"}#${sectionReset}`} draft={draft} onChange={updateDraft} onEdit={() => { draftRevision.current += 1; }} providers={providers} tools={tools} skills={skills} resetSectionEdit={sectionReset} beforeSections={<>
             {!creating && !viewedIsAssigned && viewedType ? <Button type="button" size="sm" variant="secondary" className="w-fit pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving} onClick={() => void assign(viewedSlug ?? viewedType.slug, `Using {type} For ${agentName}`)}>Use For {agentName}</Button> : null}
             <div className="mt-1 flex flex-wrap items-center justify-between gap-3">{!creating && viewedType ? <span className="text-muted-foreground text-xs">Version {viewedType.version}{lastUpdated(viewedType.updated_at) ? ` · Last Updated ${lastUpdated(viewedType.updated_at)}` : ""}</span> : null}<Button type="button" size="sm" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving} onClick={() => creating ? void saveNewDraft() : setSaveOpen(true)}>Save Agent Type</Button></div>
           </>} />
+          </fieldset>
         </section> : null}
       </div>
-      {toast ? <div role="status" className="bg-popover sticky bottom-1 flex items-center justify-center gap-3 rounded-xl px-4 py-2.5 text-sm shadow-lg"><span>{toast.message}</span><Button type="button" size="xs" variant="ghost" disabled={undoing} onClick={() => void runUndo()}>Undo</Button></div> : null}
+      {toast ? <div role="status" className="bg-popover sticky bottom-1 flex items-center justify-center gap-3 rounded-xl px-4 py-2.5 text-sm shadow-lg"><span>{toast.message}</span><Button type="button" size="xs" variant="ghost" disabled={undoing || readOnly} onClick={() => void runUndo()}>Undo</Button></div> : null}
       <Dialog open={saveOpen} onOpenChange={setSaveOpen}><DialogContent className="rounded-xl sm:max-w-[min(34rem,calc(100vw-2rem))]"><DialogHeader><DialogTitle>Save Agent Type Changes</DialogTitle><DialogDescription>Choose how these changes should be applied.</DialogDescription></DialogHeader><div className="grid gap-2">
-        <button type="button" onClick={applyDraftToCopy} disabled={saving} className="rounded-xl bg-foreground/[0.035] p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"><span className="block text-sm font-medium">Create a New Agent Type</span><span className="text-muted-foreground mt-1 block text-xs">Only {agentName} changes. {viewedType?.name} stays as it is.</span></button>
-        <button type="button" onClick={applyDraftToAll} disabled={saving} className="rounded-xl bg-foreground/[0.035] p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"><span className="block text-sm font-medium">Apply To All {count} {count === 1 ? "Agent" : "Agents"}</span><span className="text-muted-foreground mt-1 block text-xs">Updates the {viewedType?.name} type and all assigned agents.</span></button>
+        <button type="button" onClick={applyDraftToCopy} disabled={saving || readOnly} className="rounded-xl bg-foreground/[0.035] p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"><span className="block text-sm font-medium">Create a New Agent Type</span><span className="text-muted-foreground mt-1 block text-xs">Only {agentName} changes. {viewedType?.name} stays as it is.</span></button>
+        <button type="button" onClick={applyDraftToAll} disabled={saving || readOnly} className="rounded-xl bg-foreground/[0.035] p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"><span className="block text-sm font-medium">Apply To All {count} {count === 1 ? "Agent" : "Agents"}</span><span className="text-muted-foreground mt-1 block text-xs">Updates the {viewedType?.name} type and all assigned agents.</span></button>
       </div><DialogFooter><Button type="button" variant="secondary" onClick={() => setSaveOpen(false)}>Cancel</Button></DialogFooter></DialogContent></Dialog>
     </div>
   );

@@ -32,10 +32,10 @@ describe("new session defaults (#2170)", () => {
       effort: "high",
     });
     expect(startChoiceFor).toContain("result.default_loadout");
-    expect(createSession).toContain("const start = await startChoiceFor(folder)");
+    expect(createSession).toContain("const start: ModelChoice = await startChoiceFor(folder, Boolean(pick.restore))");
     expect(createSession).toContain("profile: start.profile || \"default\"");
     expect(createSession).not.toMatch(/approval_mode\s*:/);
-    expect(createSession).toContain("await applyModelChoice(api, session, pick)");
+    expect(createSession).toContain("await applyModelChoice(api, session, pick, keptByHand)");
   });
 
   it("restores a session with its own approval mode", () => {

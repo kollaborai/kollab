@@ -36,7 +36,7 @@ def test_detach_stops_dev_service(tmp_path, monkeypatch):
     )
     assert cli.main(["dev", str(source)]) == 0
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*map(str, paths), *(p for p in sys.path if p)]))
     wrapper = subprocess.Popen(
         [
             sys.executable,

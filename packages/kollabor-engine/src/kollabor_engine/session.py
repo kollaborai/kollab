@@ -195,6 +195,11 @@ class EngineSession:
         self._profile_revision = 0
         self.agent = agent
         self.requested_identity = identity
+        # The model and effort the daemon starts on, from a saved or live pick (#2312): {"model", "effort"}.
+        self.launch_pick: Dict[str, str] = {}
+        # The profile that pick was made for: after a switch to another profile (an automatic one is not a pick) a
+        # respawn must not hand it a model that belongs to the old one.
+        self.launch_pick_profile = ""
         self.approval_mode = approval_mode
         # Actionable warnings for facts that could not be read or saved.
         # They never carry private transport or filesystem details, and None
@@ -219,6 +224,7 @@ class EngineSession:
         # The network name of the computer an agent runs on, when it is not this
         # one (server.open_named_session of an agent@device). Empty here.
         self.device = ""
+        self.remote_settings_binding: tuple[str, str, str] | None = None
 
         self.daemon: Optional[DaemonHandle] = None
         self._borrowed_daemon = False
@@ -354,6 +360,7 @@ class EngineSession:
                 "env": getattr(self.profile, "env", None) or {},
                 "pass_env": getattr(self.profile, "pass_env", None) or (),
             }).resolve()
+        pick = self.launch_pick if self.launch_pick_profile in ("", profile_name) else {}
         self.daemon = await get_daemon_pool().spawn(
             self.session_id,
             profile=profile_name or None,
@@ -373,6 +380,10 @@ class EngineSession:
                 if self.hub_project_root
                 else None
             ),
+            model=pick.get("model") or None,
+            effort=pick.get("effort") or None,
+            clear_effort=bool(pick) and not pick.get("effort"),  # a pick with no level: the model's own default
+            harness_pick=is_acp,  # a harness refuses --model/--effort and takes its pick from the environment
         )
         if on_spawned is not None:
             await on_spawned(self)
@@ -650,6 +661,9 @@ class EngineSession:
         session.webui_owned = bool(webui_owned)
         session.display_name = str(found.get("name") or "")
         session.device = str(found.get("device") or "")
+        source, peer, agent_id = (found.get(key) for key in ("settings_source", "settings_peer", "settings_agent"))
+        if session.device and all(isinstance(value, str) and value for value in (source, peer, agent_id)):
+            session.remote_settings_binding = (source, peer, agent_id)
         discovered_workspace = str(found.get("workspace") or "") or None
         # Keep the discovered path for remote agents (it is meaningful on their
         # host even when it is not mounted locally); session_log validation
@@ -1335,6 +1349,7 @@ class EngineSession:
         thread_id: str | None = None,
         origin_context: Dict[str, Any] | None = None,
         input_source: str | None = None,
+        prompt_context: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -1369,6 +1384,8 @@ class EngineSession:
                 "thread_id": thread_id,
                 "origin_context": origin_context,
             }
+            if prompt_context is not None:
+                kwargs["prompt_context"] = prompt_context
             if input_source is not None:
                 kwargs["input_source"] = input_source
             if private_goal_reply:

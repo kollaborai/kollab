@@ -306,7 +306,7 @@ function CreateStashDialog({
               aria-describedby={`${charCountId}${error ? ` ${errorId}` : ""}${!isValid ? ` ${charCountId}` : ""}`}
               aria-invalid={!isValid}
               className={cn(
-                "mt-2 w-full resize-none rounded bg-foreground/5 px-3 py-2 text-[11px] text-foreground placeholder:text-foreground/30 transition-colors focus:outline-none focus:ring-1 focus:ring-foreground/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/40",
+                "mt-2 w-full resize-none rounded bg-foreground/5 px-3 py-2 text-[11px] text-foreground placeholder:text-foreground/30 transition-colors focus:outline-none",
                 loading && "opacity-50"
               )}
               rows={3}

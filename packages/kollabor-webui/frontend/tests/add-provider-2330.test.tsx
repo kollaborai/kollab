@@ -391,20 +391,17 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[data-slot="dialog-content"]')?.className).toContain("h-[640px]");
   });
 
-  it("shows the approved disabled harness and API-provider placeholders", async () => {
+  // #2345 made the OpenCode and Antigravity CLI tiles real; the provider search came in #2344.
+  it("shows the real harness tiles and the API-provider search", async () => {
     await renderDialog();
-    for (const label of ["OpenCode", "Antigravity CLI", "More API providers: Groq, DeepSeek, Mistral, xAI, Together..."]) {
+    for (const label of ["OpenCode", "Antigravity CLI"]) {
       expect(host.textContent).toContain(label);
     }
-    for (const title of ["OpenCode", "Antigravity CLI"]) {
-      const tile = [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.includes(title));
-      expect(tile?.disabled).toBe(true);
-    }
-    expect(host.textContent).toContain("Not built yet");
-    const more = host.querySelector('[aria-disabled="true"]');
-    expect(more?.className).toContain("w-full");
-    expect(more?.textContent).toContain("More API providers:");
-    expect(more?.textContent).toContain("Not built yet");
+    expect(host.textContent).not.toContain("Not built yet");
+    // #2344 built the API-provider row: it is now a search with the design's placeholder.
+    const more = host.querySelector<HTMLInputElement>('[aria-label="More API providers"]');
+    expect(more?.placeholder).toBe("More API providers: Groq, DeepSeek, Mistral, xAI, Together...");
+    expect(more?.disabled).toBe(false);
   });
 
   it("shows connection discovery guidance only after a successful empty result", async () => {

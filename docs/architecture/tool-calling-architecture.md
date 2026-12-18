@@ -1700,6 +1700,12 @@ from the stored assistant content.
 
 ### XML mode documentation files
 
+> Update (#2605): built-in tool docs are now generated from the tool registry
+> (`SystemPromptBuilder._get_registry_tool_reference`), and the static
+> `tool-reference/` pages for built-in tools (terminal, file-read, file-edit,
+> file-append, directory) were removed. Only `context.md`, `web.md` and
+> `on-demand.md` remain in that folder.
+
 The markdown docs that train agents on xml syntax live at:
 
 ```
@@ -1960,6 +1966,12 @@ protocol differs but the backend doesn't.
 
 
 ## The drift problem
+
+> Update (#2605): built-in tool docs are now generated from the tool registry
+> (`SystemPromptBuilder._get_registry_tool_reference`), and the static
+> `tool-reference/` pages for built-in tools (terminal, file-read, file-edit,
+> file-append, directory) were removed. Only `context.md`, `web.md` and
+> `on-demand.md` remain in that folder.
 
 The XML mode documentation (`bundles/agents/_base/sections/tool-reference/*.md`)
 and the native mode definitions (`mcp_integration._get_file_operation_tools()`)

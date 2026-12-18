@@ -445,3 +445,11 @@ before changing this spec. changes from v1:
   (phase 5), plus the history redaction fix for typed join codes.
 - **factual fixes:** search covers section titles; `PROVIDERS`/`_STEPS`
   lines; `persist=True`; how config is reached; the test port labeled.
+
+## Settings on a connected device
+
+Network → Devices lists the current device and reachable agents grouped by their device. Select an agent to see its workspace and effective edit access and to open App Settings or Agent Settings on that host. The Settings caption identifies the destination. Existing Project, Global, agent and session scopes apply on the destination.
+
+The engine retains the authenticated device key and agent ID that opened the session. Settings requests use that binding and resolve the workspace on the target. They do not use a client-supplied filesystem path. The destination rechecks membership, halt and agent access and requires Open effective trust to edit. The destination's **Allow Remote Edits** preference defaults to on and applies across its workspaces. Turning it off keeps authorized reads available. This preference is changed on the destination itself.
+
+The remote settings channel exposes explicit settings operations. Remote configuration, voice and goals use the existing daemon settings panels. Agent definitions, Agent Types, model choices, loadouts, prompt libraries, plugin preferences and session profile overrides use their existing writers. Managed settings keep their existing constraints. Remote prompt previews show stored text. Live prompt rendering and includes that point outside the agent libraries are available on the destination. Credential entry, provider connection setup, PhoneLink enrollment, biometric security, plugin lifecycle and network authorization use their owning device's flows. An unsupported or disconnected target yields an error instead of falling back to the requester.

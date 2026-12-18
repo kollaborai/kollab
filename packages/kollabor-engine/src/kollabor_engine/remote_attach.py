@@ -94,4 +94,9 @@ async def open_remote_agent(handle: str, registry: Dict[str, Any]) -> Optional[D
         "socket_path": reply["socket_path"],
         "daemon_pid": 0,
         "device": device,
+        **({
+            "settings_source": socket_path,
+            "settings_peer": reply["peer"],
+            "settings_agent": reply["agent_id"],
+        } if reply.get("peer") and reply.get("agent_id") else {}),
     }

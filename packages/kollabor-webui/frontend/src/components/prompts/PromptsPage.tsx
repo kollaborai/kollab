@@ -94,7 +94,7 @@ const tok = (n: number) => `${formatTokens(n)} tok`;
  * and keeps its own. The server owns every fact (tokens, used-by counts,
  * paths); this page orchestrates the calls in `PromptsApi`.
  */
-export function PromptsPage({ api }: { api: PromptsApi }) {
+export function PromptsPage({ api, readOnly = false }: { api: PromptsApi; readOnly?: boolean }) {
   const [libraries, setLibraries] = useState<PromptLibrary[] | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
   const [roleNames, setRoleNames] = useState<Record<string, string>>({});
@@ -318,6 +318,7 @@ export function PromptsPage({ api }: { api: PromptsApi }) {
       roleNames={roleNames}
       loadError={loadError}
       retryingLibraries={retryingLibraries}
+      readOnly={readOnly}
       target={target}
       groups={groups}
       composition={composition}
@@ -464,6 +465,7 @@ export function PromptsView(props: {
   roleNames?: Record<string, string>;
   loadError: string | null;
   retryingLibraries?: boolean;
+  readOnly?: boolean;
   target: PromptTarget;
   groups: SectionGroup[];
   composition: Composition | null;
@@ -472,7 +474,7 @@ export function PromptsView(props: {
   stored: { content: string; changed: boolean } | null;
   draft: string;
   tab: EditorTab;
-  preview: { rendered: string; tokens: number } | null;
+  preview: { rendered: string; tokens: number; storedOnly?: boolean } | null;
   busy: boolean;
   message: Message | null;
   editorOpen: boolean;
@@ -627,7 +629,7 @@ export function PromptsView(props: {
           <>
             <div className="flex items-center justify-between px-3 pt-1 pb-1">
               <span className="text-muted-foreground text-xs font-medium">Libraries</span>
-              <InlineCreate label="New library" placeholder="local-lite" busy={busy} onCreate={props.onAddLibrary} />
+              <InlineCreate label="New library" placeholder="local-lite" busy={busy || !!props.readOnly} onCreate={props.onAddLibrary} />
             </div>
             {libraries.map((l) => {
               const current = !isRole && target.name === l.name;
@@ -731,11 +733,11 @@ export function PromptsView(props: {
                   {variantLabel(name)}
                 </UnderlineTab>
               ))}
-              <InlineCreate label="New variant" placeholder="local" busy={busy} withProviders onCreate={props.onAddVariant} />
+              <InlineCreate label="New variant" placeholder="local" busy={busy || !!props.readOnly} withProviders onCreate={props.onAddVariant} />
             </div>
           )}
           {!isRole && target.name !== DEFAULTS_LIBRARY && (
-            <InlineCreate label="New section" placeholder="tool-workflow" busy={busy} onCreate={(key) => props.onAddSection(key)} />
+            <InlineCreate label="New section" placeholder="tool-workflow" busy={busy || !!props.readOnly} onCreate={(key) => props.onAddSection(key)} />
           )}
           <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5">
             <SearchNormal1Filled className="size-4" />
@@ -798,7 +800,7 @@ export function PromptsView(props: {
                                 type="checkbox"
                                 data-testid="section-include"
                                 checked={row.included}
-                                disabled={!row.checkable || busy}
+                                disabled={!row.checkable || busy || props.readOnly}
                                 onChange={(event) => props.onToggleRow(row, event.target.checked)}
                                 aria-label={`Include ${row.title}`}
                                 className="peer sr-only"
@@ -994,7 +996,7 @@ function SectionEditor(
       ) : tab === "full" ? (
         <pre data-testid="preview-rendered" className="bg-background min-h-0 flex-1 overflow-auto rounded-lg p-4 font-mono text-xs leading-5 whitespace-pre-wrap">
           {props.preview
-            ? `${props.preview.rendered}\n\n— ${formatTokens(props.preview.tokens)} tokens · ${variantLabel(props.variant)} —`
+            ? `${props.preview.storedOnly ? "Stored prompt. Live includes and commands are evaluated only on the target device.\n\n" : ""}${props.preview.rendered}\n\n— ${formatTokens(props.preview.tokens)} tokens · ${variantLabel(props.variant)} —`
             : "Loading the full prompt…"}
         </pre>
       ) : (
@@ -1002,7 +1004,7 @@ function SectionEditor(
           aria-labelledby="prompt-editor-title"
           data-testid="section-content"
           value={draft}
-          readOnly={!selected || perTurn || !stored || busy}
+          readOnly={!selected || perTurn || !stored || busy || props.readOnly}
           placeholder={selected ? "" : "Pick a section to read or edit it."}
           onChange={(event) => props.onDraftChange(event.target.value)}
           spellCheck={false}
@@ -1025,7 +1027,7 @@ function SectionEditor(
         {selected && !perTurn && (
           <div className="flex shrink-0 flex-wrap gap-2">
             {resetLabel && (
-              <Button type="button" variant="secondary" size="sm" data-testid="reset-section" disabled={busy} onClick={() => setConfirmReset(true)}>
+              <Button type="button" variant="secondary" size="sm" data-testid="reset-section" disabled={busy || props.readOnly} onClick={() => setConfirmReset(true)}>
                 <RotateLeftFilled />
                 {resetLabel}
               </Button>
@@ -1039,7 +1041,7 @@ function SectionEditor(
               type="button"
               size="sm"
               data-testid="save-section"
-              disabled={!dirty || !stored || busy}
+              disabled={!dirty || !stored || busy || props.readOnly}
               onClick={props.onSave}
               className="bg-highlight text-highlight-foreground hover:bg-highlight/90"
             >

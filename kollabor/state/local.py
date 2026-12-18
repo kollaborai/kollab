@@ -1043,16 +1043,16 @@ class LocalStateService(StateService):
         name = getattr(self._profile_manager, "active_loadout_name", None)
         active_profile = getattr(self._profile_manager, "active_profile_name", None)
         if not isinstance(name, str) or not name:
-            raise ValueError("No active loadout")
+            raise ValueError("No active Profile")
         from kollabor_ai.loadout_manager import LoadoutManager
 
         manager = LoadoutManager(self._profile_manager, config=plugin.config)
         loadout = manager._explicit_loadouts().get(name)
         if loadout is None or loadout.provider_profile != active_profile:
-            raise ValueError("No active loadout")
+            raise ValueError("No active Profile")
         value_k = 0 if tokens is None else round(tokens / 1000)
         if not manager.update(name, compaction_threshold_k=value_k):
-            raise RuntimeError("Loadout threshold save failed")
+            raise RuntimeError("Profile threshold save failed")
         plugin._context_threshold_override_tokens = None
         return await self.get_context_compaction_snapshot()
 
@@ -2272,14 +2272,14 @@ class LocalStateService(StateService):
                             or model_opt.get("currentValue") != loadout_model
                         ):
                             raise ValueError(
-                                "ACP harness did not apply the loadout model"
+                                "ACP harness did not apply the Profile model"
                             )
                         if loadout_effort and (
                             not effort_opt
                             or effort_opt.get("currentValue") != loadout_effort
                         ):
                             raise ValueError(
-                                "ACP harness did not apply the loadout effort"
+                                "ACP harness did not apply the Profile effort"
                             )
                     except BaseException as exc:
                         # A rejected loadout restores the previous harness.
@@ -3934,6 +3934,7 @@ class LocalStateService(StateService):
         thread_id: str | None = None,
         origin_context: dict[str, Any] | None = None,
         input_source: str | None = None,
+        prompt_context: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -4086,6 +4087,8 @@ class LocalStateService(StateService):
                 submit_kwargs["thread_id"] = thread_id or metadata["thread_id"]
             if input_context is not None:
                 submit_kwargs["origin_context"] = dict(input_context)
+            if isinstance(prompt_context, str) and len(prompt_context) <= 256:
+                submit_kwargs["prompt_context"] = prompt_context
             if force_next_turn:
                 submit_kwargs["force_next_turn"] = True
                 if _force_gate_held:
@@ -4152,6 +4155,7 @@ class LocalStateService(StateService):
                 request_id=item.get("request_id"),
                 thread_id=item.get("thread_id"),
                 input_source=input_source,
+                prompt_context=item.get("prompt_context"),
                 force_next_turn=True,
                 _force_gate_held=True,
                 _force_reservation=reservation,

@@ -403,9 +403,9 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
+            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,first-run-whats-new-2750
           - lane: learn
-            suites: learn,learn-loadouts
+            suites: learn,learn-loadouts,agent-model-restore-2312
           - lane: topics
             suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,chat-follow,trajectory-records,failed-turn-label,failed-turn-error
           - lane: notices
@@ -457,6 +457,7 @@ jobs:
           mkdir -p "$KOLLAB_BROWSER_RESULTS_DIR"
           if [ "${{ matrix.lane }}" = "core" ]; then
             npm run build
+            node scripts/no-loadout-bundle-2349.mjs dist
             npm run test:e2e:runner
             npm run inventory:controls -- "$KOLLAB_BROWSER_RESULTS_DIR/control-candidates.json"
           fi
