@@ -9,7 +9,13 @@
 # know, and a breaking change is a new version served beside the old one
 # (docs/specs/agent-public-beacon.md#versioning).
 #
-# usage: autoupdate.sh [--check]   (--check prints the decision and changes nothing)
+# usage: autoupdate.sh [--check|--prune]
+#   --check  prints the decision and changes nothing
+#   --prune  only removes old release directories (see prune_releases), no network
+#
+# Release directories: each update adds one (about 250 MB, a venv per kollab version).
+# prune_releases keeps the newest KEEP_RELEASES (default 3) plus any directory a unit,
+# drop-in or running process still points at, and removes the rest.
 #
 # Environment, defaults matching scripts/relay/deploy_relay.sh:
 #   RELAY_HOME    ~/.local/share/kollab-relay: releases/, version, failed, update.lock
@@ -17,6 +23,8 @@
 #   DROPIN        /etc/systemd/system/kollab-relay.service.d/source-v2.conf
 #   SERVICE       kollab-relay.service
 #   PYTHON        python3 (the interpreter each release's venv is built from)
+#   KEEP_RELEASES 3 (newest release directories kept; in-use ones are kept on top)
+#   UNIT_GLOBS    systemd files scanned for in-use release paths (default: kollab* units and drop-ins)
 #
 # Install (as the user the relay runs as; it needs passwordless `sudo -n` for cp, tee
 # and systemctl, like deploy_relay.sh):
@@ -33,9 +41,31 @@ RELAY_CONFIG=${RELAY_CONFIG:-$HOME/.config/kollab-relay/runtime.json}
 DROPIN=${DROPIN:-/etc/systemd/system/kollab-relay.service.d/source-v2.conf}
 SERVICE=${SERVICE:-kollab-relay.service}
 PYTHON=${PYTHON:-python3}
+KEEP_RELEASES=${KEEP_RELEASES:-3}
+UNIT_GLOBS=${UNIT_GLOBS:-"/etc/systemd/system/kollab*.service /etc/systemd/system/kollab*.service.d/*.conf"}
+
+prune_releases() {
+  local in_use d
+  # Names of release directories that a unit file or a running process still uses.
+  # shellcheck disable=SC2086
+  in_use=$( { cat $UNIT_GLOBS 2>/dev/null; ps -eo args 2>/dev/null; } \
+    | grep -o 'kollab-relay/releases/[^/ ]*' | sed 's#.*/##' | sort -u || true)
+  # Names start with a timestamp or a date, so a reverse sort puts the newest first.
+  { ls -1 "$RELAY_HOME/releases" | sort -r | tail -n +$((KEEP_RELEASES + 1)) || true; } | while read -r d; do
+    [ -n "$d" ] && [ -d "$RELAY_HOME/releases/$d" ] && [ ! -L "$RELAY_HOME/releases/$d" ] || continue
+    if printf '%s\n' "$in_use" | grep -qxF -- "$d"; then continue; fi
+    echo "pruning old release $d"
+    rm -r -- "${RELAY_HOME:?}/releases/${d:?}"
+  done
+}
 
 exec 9>"$RELAY_HOME/update.lock"
 flock -n 9 || exit 0  # a run is already in progress
+
+if [ "${1:-}" = --prune ]; then
+  prune_releases
+  exit 0
+fi
 
 current=$(cat "$RELAY_HOME/version" 2>/dev/null || true)
 latest=$(curl -fsS -m 20 https://pypi.org/pypi/kollab/json \
@@ -58,7 +88,7 @@ if grep -qx "$latest" "$RELAY_HOME/failed" 2>/dev/null; then
 fi
 echo "relay runs ${current:-unknown}; PyPI has $latest: $decision"
 [ "${1:-}" = --check ] && exit 0
-[ "$decision" = update ] || exit 0
+[ "$decision" = update ] || { prune_releases; exit 0; }
 
 REL="$RELAY_HOME/releases/$(date +%Y%m%d-%H%M%S)-pypi-$latest"
 mkdir -p "$REL"
@@ -93,6 +123,7 @@ for i in $(seq 1 20); do
   if healthy; then
     echo "$latest" > "$RELAY_HOME/version"
     echo "relay updated to $latest, healthy after ${i}s (rollback: sudo cp $BACKUP $DROPIN)"
+    prune_releases
     exit 0
   fi
 done
