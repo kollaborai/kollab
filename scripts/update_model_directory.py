@@ -177,8 +177,13 @@ def map_models_dev_model(name: str, entry: dict, provider_slug: str) -> dict:
         limit = {}
     if isinstance(limit.get("context"), int) and limit["context"] > 0:
         mapped["context_window"] = limit["context"]
-    if isinstance(limit.get("output"), int) and limit["output"] > 0:
-        mapped["max_output"] = limit["output"]
+    output_limit = limit.get("output")
+    if (
+        isinstance(output_limit, int)
+        and not isinstance(output_limit, bool)
+        and output_limit > 0
+    ):
+        mapped["max_output"] = output_limit
     modalities = entry.get("modalities")
     if not isinstance(modalities, dict):
         modalities = {}
@@ -215,7 +220,11 @@ def map_openrouter_model(entry: dict) -> dict:
     if not isinstance(top_provider, dict):
         top_provider = {}
     max_completion = top_provider.get("max_completion_tokens")
-    if isinstance(max_completion, int) and max_completion > 0:
+    if (
+        isinstance(max_completion, int)
+        and not isinstance(max_completion, bool)
+        and max_completion > 0
+    ):
         mapped["max_output"] = max_completion
     output_override = _openrouter_max_output_override(entry)
     if output_override is not None:

@@ -107,6 +107,43 @@ def test_colliding_alias_tags_keep_the_smallest_cap_in_any_source_order():
         assert additions["~moonshotai/kimi-latest"]["max_output"] == 65535
 
 
+def test_boolean_output_caps_are_rejected_by_both_catalog_mappers():
+    openrouter = upd.map_openrouter_model(
+        {
+            "id": "example/model",
+            "top_provider": {"max_completion_tokens": True},
+        }
+    )
+    models_dev = upd.map_models_dev_model(
+        "example/model", {"limit": {"output": True}}, "openai"
+    )
+
+    assert "max_output" not in openrouter
+    assert "max_output" not in models_dev
+
+
+def test_boolean_alias_caps_do_not_depend_on_source_order():
+    aliases = [
+        {
+            "id": "~example/model-latest",
+            "alias_target": {"slug": "example/model"},
+            "context_length": 1048576,
+            "top_provider": {"max_completion_tokens": True},
+        },
+        {
+            "id": "~example/model-latest:free",
+            "alias_target": {"slug": "example/model"},
+            "context_length": 1048576,
+            "top_provider": {},
+        },
+    ]
+
+    for rows in (aliases, list(reversed(aliases))):
+        additions, _ = upd.merge_sources({"models": {}}, {}, {"data": rows})
+
+        assert "max_output" not in additions["~example/model-latest"]
+
+
 def test_unknown_alias_keeps_its_source_output_cap():
     mapped = upd.map_openrouter_model(
         {
