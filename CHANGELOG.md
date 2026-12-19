@@ -5,6 +5,8 @@ All notable changes to Kollab will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
 ## [0.34.0] - 2026-12-19
 
 ### Added
@@ -14,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restore the Agents folder picker fill and use surface shading to make keyboard focus clearer across the Web UI (#2947)
 
 ### Fixed
-- Corrected DeepSeek and GLM OpenRouter output caps; coalesce tagged variants without order-dependent limits or metadata (#3017).
+- Corrected maximum output limits for OpenRouter models, including DeepSeek, GLM, and Kimi aliases (#3017).
 - Keep positional arguments after boolean slash-command flags available (#2993)
 - Reject negative project archive retention values before cleanup can delete recent archives (#2987)
 - Clear loaded configuration values when the configuration file is deleted and reloaded (#2983)
