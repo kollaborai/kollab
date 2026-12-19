@@ -1636,7 +1636,7 @@
     "deepseek/deepseek-v4.1-flash": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -1649,7 +1649,7 @@
     "deepseek/deepseek-v4.1-flash-1017": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 393216,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -2110,7 +2110,8 @@
       "pricing_in": 0.25,
       "pricing_out": 1.5,
       "released": "2026-06-30",
-      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
+      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them.",
+      "pricing_cached_in": 0.0125
     },
     "google/gemini-3.1-flash-lite-preview": {
       "provider": "openrouter",
@@ -2219,7 +2220,7 @@
     "google/gemini-4-argon": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 32768,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -2265,7 +2266,8 @@
       "pricing_in": 1.5,
       "pricing_out": 7.5,
       "released": "2026-10-06",
-      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
+      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them.",
+      "pricing_cached_in": 0.075
     },
     "google/gemini-omni-1.1-flash": {
       "provider": "openrouter",
@@ -2344,7 +2346,7 @@
     "google/gemma-4-26b-a4b-it": {
       "provider": "openrouter",
       "context_window": 262144,
-      "max_output": 235929,
+      "max_output": 32768,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -2365,7 +2367,7 @@
       "pricing_out": 0.4,
       "released": "2026-04-02",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them.",
-      "pricing_cached_in": 0.1
+      "pricing_cached_in": 0.0566
     },
     "google/lyria-3-clip-preview": {
       "provider": "openrouter",
@@ -2643,7 +2645,7 @@
     "gryphe/mythomax-l2-13b": {
       "provider": "openrouter",
       "context_window": 4096,
-      "max_output": 4096,
+      "max_output": 3686,
       "supports_vision": false,
       "supports_tools": false,
       "supports_thinking": false,
@@ -3098,7 +3100,7 @@
     },
     "minimax/minimax-m3": {
       "provider": "openrouter",
-      "context_window": 1048576,
+      "context_window": 524288,
       "max_output": 512000,
       "supports_vision": true,
       "supports_tools": true,
@@ -3481,7 +3483,7 @@
     "moonshotai/kimi-k3": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 16384,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -3633,7 +3635,7 @@
     "nvidia/nemotron-3-ultra-550b-a55b": {
       "provider": "openrouter",
       "context_window": 262144,
-      "max_output": 235929,
+      "max_output": 65536,
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
@@ -3670,8 +3672,8 @@
     },
     "nvidia/nemotron-3.5-super-vl": {
       "provider": "openrouter",
-      "context_window": 1048576,
-      "max_output": 943718,
+      "context_window": 1000000,
+      "max_output": 131072,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -5002,7 +5004,8 @@
       "pricing_in": 0.26,
       "pricing_out": 2.6,
       "released": "2026-02-25",
-      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
+      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them.",
+      "pricing_cached_in": 0.0562
     },
     "qwen/qwen3.5-35b-a3b": {
       "provider": "openrouter",
@@ -5037,9 +5040,9 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.085,
-      "pricing_out": 0.125,
-      "pricing_cached_in": 0.0765,
+      "pricing_in": 0.06,
+      "pricing_out": 0.088,
+      "pricing_cached_in": 0.054,
       "released": "2026-03-10",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -5157,7 +5160,7 @@
     },
     "qwen/qwen3.7-plus": {
       "provider": "openrouter",
-      "context_window": 1000000,
+      "context_window": 262144,
       "max_output": 131072,
       "supports_vision": true,
       "supports_tools": true,
@@ -5183,8 +5186,8 @@
     },
     "qwen/qwen3.8-27b": {
       "provider": "openrouter",
-      "context_window": 1024000,
-      "max_output": 235929,
+      "context_window": 262144,
+      "max_output": 65536,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -5209,7 +5212,7 @@
     },
     "qwen/qwen3.8-max-0902": {
       "provider": "openrouter",
-      "context_window": 1000000,
+      "context_window": 262144,
       "max_output": 131072,
       "supports_vision": true,
       "supports_tools": true,
@@ -6056,7 +6059,7 @@
     },
     "z-ai/glm-5.1": {
       "provider": "openrouter",
-      "context_window": 204800,
+      "context_window": 202752,
       "max_output": 65535,
       "supports_vision": false,
       "supports_tools": true,
@@ -6070,7 +6073,7 @@
     "z-ai/glm-5.2": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6083,7 +6086,7 @@
     "z-ai/glm-5.3": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6213,13 +6216,13 @@
     "~deepseek/deepseek-flash-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.019,
-      "pricing_out": 0.095,
-      "pricing_cached_in": 0.0006,
+      "pricing_in": 0.034,
+      "pricing_out": 0.6,
+      "pricing_cached_in": 0.0165,
       "released": "2026-09-14",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -6278,7 +6281,7 @@
     "~moonshotai/kimi-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 65535,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6382,7 +6385,7 @@
     "~z-ai/glm-flash-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6395,7 +6398,7 @@
     "~z-ai/glm-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6556,7 +6559,7 @@
     },
     "thinkingmachines/inkling-2-mini": {
       "provider": "openrouter",
-      "context_window": 1048576,
+      "context_window": 262144,
       "max_output": 65536,
       "supports_vision": true,
       "supports_tools": true,
@@ -6794,7 +6797,7 @@
     "z-ai/glm-5.4": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6838,7 +6841,7 @@
       "supports_thinking": true,
       "pricing_in": 0.02,
       "pricing_out": 0.15,
-      "pricing_cached_in": 0.0012,
+      "pricing_cached_in": 0.002,
       "released": "2026-12-04",
       "notes": "Auto-generated from OpenRouter on 2026-12-04; review capability and pricing before relying on them."
     },
@@ -6991,13 +6994,13 @@
     "deepseek/deepseek-v4.1-flash-1214": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.019,
-      "pricing_out": 0.095,
-      "pricing_cached_in": 0.0006,
+      "pricing_in": 0.034,
+      "pricing_out": 0.6,
+      "pricing_cached_in": 0.0165,
       "released": "2026-12-14",
       "notes": "Auto-generated from OpenRouter on 2026-12-15; review capability and pricing before relying on them."
     },
