@@ -77,13 +77,27 @@ class _InvalidRetainedContextWindow(ValueError):
 
 
 # OpenRouter's top-provider cap can be larger than the model-level completion
-# limit. Keep these sourced values aligned with the public model FAQs so a
-# catalog refresh does not overwrite them with a provider-specific cap.
+# limit. Keep these sourced values aligned with the provider's model specs so
+# a catalog refresh does not replace them with a provider-specific cap.
+# DeepSeek documents a 384K cap for V4.1 Flash; OpenRouter reports that as
+# 393216 tokens for its DeepSeek endpoint:
+# https://api-docs.deepseek.com/quick_start/pricing/
+# GLM 5.2 and 5.3 list a 128K cap in Model Studio; GLM 5.4 lists it in
+# Zhipu's API release notes.
+# https://help.aliyun.com/en/model-studio/glm-5-2
+# https://help.aliyun.com/en/model-studio/glm-5-3
+# https://docs.bigmodel.cn/cn/update/new-releases
 OPENROUTER_MAX_OUTPUT_OVERRIDES = {
     "deepseek/deepseek-v4-flash-vision-exp": 262144,  # openrouter.ai/deepseek/deepseek-v4-flash-vision-exp
+    "deepseek/deepseek-v4.1-flash": 393216,
+    "deepseek/deepseek-v4.1-flash-1017": 393216,
+    "deepseek/deepseek-v4.1-flash-1214": 393216,
     "gryphe/mythomax-l2-13b": 4096,  # openrouter.ai/gryphe/mythomax-l2-13b/providers
     "meta-llama/llama-3.1-8b-instruct": 16384,  # openrouter.ai/meta-llama/llama-3.1-8b-instruct/providers
-    "z-ai/glm-5.3-flash": 131072,  # openrouter.ai/z-ai/glm-5.3-flash
+    "z-ai/glm-5.2": 131072,
+    "z-ai/glm-5.3": 131072,
+    "z-ai/glm-5.3-flash": 131072,  # https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash
+    "z-ai/glm-5.4": 131072,  # GLM model specs: max 128K
 }
 
 
@@ -203,13 +217,9 @@ def map_openrouter_model(entry: dict) -> dict:
     max_completion = top_provider.get("max_completion_tokens")
     if isinstance(max_completion, int) and max_completion > 0:
         mapped["max_output"] = max_completion
-    model_id = entry.get("id")
-    if isinstance(model_id, str):
-        output_override = OPENROUTER_MAX_OUTPUT_OVERRIDES.get(
-            openrouter_catalog_id(model_id)
-        )
-        if output_override is not None:
-            mapped["max_output"] = output_override
+    output_override = _openrouter_max_output_override(entry)
+    if output_override is not None:
+        mapped["max_output"] = output_override
     architecture = entry.get("architecture")
     if not isinstance(architecture, dict):
         architecture = {}
@@ -238,6 +248,22 @@ def map_openrouter_model(entry: dict) -> dict:
     if isinstance(entry.get("created"), int) and not isinstance(entry["created"], bool):
         mapped["released"] = unix_to_date(entry["created"])
     return mapped
+
+
+def _openrouter_max_output_override(entry: dict) -> int | None:
+    """Return a curated cap for a model or an alias of that model."""
+    model_id = entry.get("id")
+    if isinstance(model_id, str):
+        override = OPENROUTER_MAX_OUTPUT_OVERRIDES.get(openrouter_catalog_id(model_id))
+        if override is not None:
+            return override
+
+    alias_target = entry.get("alias_target")
+    if isinstance(alias_target, dict):
+        target_id = alias_target.get("slug")
+        if isinstance(target_id, str):
+            return OPENROUTER_MAX_OUTPUT_OVERRIDES.get(openrouter_catalog_id(target_id))
+    return None
 
 
 def merge_sources(data: dict, models_dev: dict, openrouter: dict):

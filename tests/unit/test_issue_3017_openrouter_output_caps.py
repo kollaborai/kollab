@@ -1,0 +1,92 @@
+"""Keep OpenRouter provider caps aligned with documented model limits."""
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "update_model_directory.py"
+
+_spec = importlib.util.spec_from_file_location("kollab_update_model_directory", SCRIPT)
+assert _spec and _spec.loader
+upd = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = upd
+_spec.loader.exec_module(upd)
+
+
+def test_openrouter_provider_caps_do_not_replace_documented_model_limits():
+    expected = {
+        "deepseek/deepseek-v4.1-flash": 393216,
+        "deepseek/deepseek-v4.1-flash-1017": 393216,
+        "deepseek/deepseek-v4.1-flash-1214": 393216,
+        "z-ai/glm-5.2": 131072,
+        "z-ai/glm-5.3": 131072,
+        "z-ai/glm-5.3-flash": 131072,
+        "z-ai/glm-5.4": 131072,
+    }
+
+    registry = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
+        "models"
+    ]
+    for model_id, limit in expected.items():
+        mapped = upd.map_openrouter_model(
+            {
+                "id": model_id,
+                "context_length": 1048576,
+                "top_provider": {"max_completion_tokens": 943718},
+            }
+        )
+        assert mapped["max_output"] == limit
+        assert registry[model_id]["max_output"] == limit
+
+
+def test_openrouter_aliases_inherit_documented_model_limits():
+    aliases = {
+        "~deepseek/deepseek-flash-latest": (
+            "deepseek/deepseek-v4.1-flash-1214",
+            393216,
+        ),
+        "~z-ai/glm-latest": ("z-ai/glm-5.4", 131072),
+        "~z-ai/glm-latest:free": ("z-ai/glm-5.3", 131072),
+        "~z-ai/glm-flash-latest": ("z-ai/glm-5.3-flash", 131072),
+        "~z-ai/glm-flash-latest:tee": ("z-ai/glm-5.3-flash", 131072),
+    }
+
+    registry = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
+        "models"
+    ]
+    for alias, (target, limit) in aliases.items():
+        mapped = upd.map_openrouter_model(
+            {
+                "id": alias,
+                "alias_target": {"slug": target},
+                "context_length": 1048576,
+                "top_provider": {"max_completion_tokens": 943718},
+            }
+        )
+        assert mapped["max_output"] == limit
+        assert registry[alias.split(":", 1)[0]]["max_output"] == limit
+
+
+def test_tagged_openrouter_models_use_the_canonical_output_override():
+    mapped = upd.map_openrouter_model(
+        {
+            "id": "deepseek/deepseek-v4.1-flash-1214:batch",
+            "top_provider": {"max_completion_tokens": 384000},
+        }
+    )
+
+    assert mapped["max_output"] == 393216
+
+
+def test_unknown_alias_keeps_its_source_output_cap():
+    mapped = upd.map_openrouter_model(
+        {
+            "id": "~example/model-latest",
+            "alias_target": {"slug": "example/model"},
+            "top_provider": {"max_completion_tokens": 16384},
+        }
+    )
+
+    assert mapped["max_output"] == 16384
