@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Phone conversations now include the phone's time zone and preferred language in turn context (#2171)
+- Add 11 models to the built-in catalog and refresh context limits, output limits, capabilities, and pricing (#3015)
 
 ### Changed
 - Restore the Agents folder picker fill and use surface shading to make keyboard focus clearer across the Web UI (#2947)
