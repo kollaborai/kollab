@@ -147,7 +147,57 @@ def test_boolean_alias_caps_do_not_depend_on_source_order():
         assert "max_output" not in additions["~example/model-latest"]
 
 
-def test_canonical_variant_fills_missing_context_deterministically():
+def test_capability_mappers_preserve_unknown_and_explicit_false():
+    openrouter_unknown = upd.map_openrouter_model({"id": "example/model"})
+    models_dev_unknown = upd.map_models_dev_model("example/model", {}, "openai")
+    openrouter_false = upd.map_openrouter_model(
+        {
+            "id": "example/model",
+            "architecture": {"input_modalities": []},
+            "supported_parameters": [],
+        }
+    )
+    models_dev_false = upd.map_models_dev_model(
+        "example/model",
+        {
+            "modalities": {"input": []},
+            "tool_call": False,
+            "reasoning": False,
+        },
+        "openai",
+    )
+
+    for field in upd.CAPABILITY_FIELDS:
+        assert field not in openrouter_unknown
+        assert field not in models_dev_unknown
+        assert openrouter_false[field] is False
+        assert models_dev_false[field] is False
+
+
+def test_unknown_capabilities_default_only_for_new_models():
+    data = {
+        "models": {
+            "vendor/existing": {
+                "provider": "openrouter",
+                "context_window": 10,
+                "supports_vision": True,
+                "supports_tools": True,
+                "supports_thinking": True,
+            }
+        }
+    }
+    models_dev = {"openai": {"models": {"openai/new": {"limit": {"context": 10}}}}}
+    openrouter = {"data": [{"id": "vendor/new", "context_length": 10}]}
+
+    upd.apply_merge(data, models_dev, openrouter, today="2026-12-19")
+
+    for name in ("vendor/existing", "openai/new", "vendor/new"):
+        expected = name == "vendor/existing"
+        for field in upd.CAPABILITY_FIELDS:
+            assert data["models"][name][field] is expected
+
+
+def test_canonical_variant_fills_missing_context_and_capabilities():
     variants = [
         {
             "id": "example/model:free",
@@ -160,8 +210,6 @@ def test_canonical_variant_fills_missing_context_deterministically():
         {
             "id": "example/model",
             "top_provider": {"max_completion_tokens": 5},
-            "architecture": {"input_modalities": []},
-            "supported_parameters": [],
             "pricing": {"prompt": "unknown"},
         },
     ]
@@ -172,9 +220,38 @@ def test_canonical_variant_fills_missing_context_deterministically():
 
         assert mapped["context_window"] == 1048576
         assert mapped["max_output"] == 5
+        assert mapped["supports_vision"] is True
+        assert mapped["supports_tools"] is True
+        assert mapped["supports_thinking"] is True
+        assert mapped["pricing_in"] == 1000
+
+
+def test_explicitly_empty_canonical_capabilities_remain_false():
+    variants = [
+        {
+            "id": "example/model:free",
+            "context_length": 1048576,
+            "top_provider": {"max_completion_tokens": 10},
+            "architecture": {"input_modalities": ["image"]},
+            "supported_parameters": ["tools", "reasoning"],
+        },
+        {
+            "id": "example/model",
+            "context_length": 1000000,
+            "top_provider": {"max_completion_tokens": 5},
+            "architecture": {"input_modalities": []},
+            "supported_parameters": [],
+        },
+    ]
+
+    for rows in (variants, list(reversed(variants))):
+        additions, _ = upd.merge_sources({"models": {}}, {}, {"data": rows})
+        mapped = additions["example/model"]
+
+        assert mapped["context_window"] == 1000000
         assert mapped["supports_vision"] is False
         assert mapped["supports_tools"] is False
-        assert mapped["pricing_in"] == 1000
+        assert mapped["supports_thinking"] is False
 
 
 def test_unknown_alias_keeps_its_source_output_cap():

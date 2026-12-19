@@ -57,6 +57,7 @@ MODELS_DEV_PROVIDERS = {
 # entry is curated-only and survives every run.
 PRICE_FIELDS = ("pricing_in", "pricing_out", "pricing_cached_in")
 OUTPUT_LIMIT_FIELDS = ("max_output",)
+CAPABILITY_FIELDS = ("supports_vision", "supports_tools", "supports_thinking")
 
 SOURCED_FIELDS = (
     "context_window",
@@ -186,14 +187,16 @@ def map_models_dev_model(name: str, entry: dict, provider_slug: str) -> dict:
     if _is_positive_int(output_limit):
         mapped["max_output"] = output_limit
     modalities = entry.get("modalities")
-    if not isinstance(modalities, dict):
-        modalities = {}
-    input_modalities = modalities.get("input")
-    if not isinstance(input_modalities, list):
-        input_modalities = []
-    mapped["supports_vision"] = "image" in input_modalities
-    mapped["supports_tools"] = bool(entry.get("tool_call"))
-    mapped["supports_thinking"] = bool(entry.get("reasoning"))
+    if isinstance(modalities, dict):
+        input_modalities = modalities.get("input")
+        if isinstance(input_modalities, list):
+            mapped["supports_vision"] = "image" in input_modalities
+    tool_call = entry.get("tool_call")
+    if isinstance(tool_call, bool):
+        mapped["supports_tools"] = tool_call
+    reasoning = entry.get("reasoning")
+    if isinstance(reasoning, bool):
+        mapped["supports_thinking"] = reasoning
     temperature = entry.get("temperature")
     if isinstance(temperature, bool):
         mapped["supports_sampling"] = temperature
@@ -228,17 +231,16 @@ def map_openrouter_model(entry: dict) -> dict:
     if output_override is not None:
         mapped["max_output"] = output_override
     architecture = entry.get("architecture")
-    if not isinstance(architecture, dict):
-        architecture = {}
-    input_modalities = architecture.get("input_modalities")
-    if not isinstance(input_modalities, list):
-        input_modalities = []
-    mapped["supports_vision"] = "image" in input_modalities
-    parameters = entry.get("supported_parameters") or []
-    if not isinstance(parameters, list):
-        parameters = []
-    mapped["supports_tools"] = "tools" in parameters
-    mapped["supports_thinking"] = "reasoning" in parameters or "include_reasoning" in parameters
+    if isinstance(architecture, dict):
+        input_modalities = architecture.get("input_modalities")
+        if isinstance(input_modalities, list):
+            mapped["supports_vision"] = "image" in input_modalities
+    parameters = entry.get("supported_parameters")
+    if isinstance(parameters, list):
+        mapped["supports_tools"] = "tools" in parameters
+        mapped["supports_thinking"] = (
+            "reasoning" in parameters or "include_reasoning" in parameters
+        )
     pricing = entry.get("pricing")
     if not isinstance(pricing, dict):
         pricing = {}
@@ -298,7 +300,7 @@ def _merge_openrouter_variants(registry_key: str, entries: list[dict]) -> dict:
         else:
             merged.pop(field, None)
 
-    # The untagged row is primary; tagged rows fill fields it omits or leaves unknown.
+    # Prefer the untagged row; stable variants fill omitted or unknown fields.
     for mapped in mapped_entries[1:]:
         for field, value in mapped.items():
             if field not in merged or (merged[field] is None and value is not None):
@@ -354,7 +356,10 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
             continue
         existing = models.get(key)
         if existing is None:
-            additions[key] = mapped
+            entry = dict(mapped)
+            for field in CAPABILITY_FIELDS:
+                entry.setdefault(field, False)
+            additions[key] = entry
         else:
             for field in SOURCED_FIELDS:
                 if field not in mapped:
