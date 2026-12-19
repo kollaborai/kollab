@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Frontier model registry for kollab",
-    "updated": "2026-12-15",
+    "updated": "2026-12-19",
     "notes": "User overrides: ~/.kollab/models.json (merged on top). Lookup is longest-prefix match on the model string, so keep an explicit entry for every point release whose window differs from its family (e.g. grok-4.5 vs grok-4). supports_sampling=false means the model rejects temperature/top_p/top_k with a 400 -- providers omit them; absent means allowed. supports_vision=true/false declares whether the model accepts image input; unknown models are treated as unsupported."
   },
   "models": {
@@ -1636,7 +1636,7 @@
     "deepseek/deepseek-v4.1-flash": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -1649,7 +1649,7 @@
     "deepseek/deepseek-v4.1-flash-1017": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 393216,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6070,7 +6070,7 @@
     "z-ai/glm-5.2": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6083,7 +6083,7 @@
     "z-ai/glm-5.3": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6213,7 +6213,7 @@
     "~deepseek/deepseek-flash-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 393216,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6278,7 +6278,7 @@
     "~moonshotai/kimi-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 65535,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6395,7 +6395,7 @@
     "~z-ai/glm-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6794,7 +6794,7 @@
     "z-ai/glm-5.4": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 131072,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6990,7 +6990,7 @@
     "deepseek/deepseek-v4.1-flash-1214": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 393216,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
