@@ -80,6 +80,33 @@ def test_tagged_openrouter_models_use_the_canonical_output_override():
     assert mapped["max_output"] == 393216
 
 
+def test_colliding_alias_tags_keep_the_smallest_cap_in_any_source_order():
+    # These catalog variants share one registry key but report different caps.
+    aliases = [
+        {
+            "id": "~moonshotai/kimi-latest",
+            "alias_target": {"slug": "moonshotai/kimi-k3"},
+            "context_length": 1048576,
+            "top_provider": {"max_completion_tokens": 943718},
+        },
+        {
+            "id": "~moonshotai/kimi-latest:tee",
+            "alias_target": {"slug": "moonshotai/kimi-k3"},
+            "context_length": 1048576,
+            "top_provider": {"max_completion_tokens": 65535},
+        },
+    ]
+    registry = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
+        "models"
+    ]
+    assert registry["~moonshotai/kimi-latest"]["max_output"] == 65535
+
+    for rows in (aliases, list(reversed(aliases))):
+        additions, _ = upd.merge_sources({"models": {}}, {}, {"data": rows})
+
+        assert additions["~moonshotai/kimi-latest"]["max_output"] == 65535
+
+
 def test_unknown_alias_keeps_its_source_output_cap():
     mapped = upd.map_openrouter_model(
         {

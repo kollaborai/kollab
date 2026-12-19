@@ -275,6 +275,7 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
     changed: list = []
 
     mapped_by_key: dict = {}
+    models_dev_keys: set[str] = set()
     if not isinstance(models_dev, dict):
         models_dev = {}
     for provider_slug, provider_data in models_dev.items():
@@ -287,6 +288,7 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
         for name, entry in provider_models.items():
             if isinstance(entry, dict) and not entry.get("deprecated"):
                 mapped_by_key[name] = map_models_dev_model(name, entry, provider_slug)
+                models_dev_keys.add(name)
     if not isinstance(openrouter, dict):
         openrouter = {}
     openrouter_entries = openrouter.get("data")
@@ -297,7 +299,21 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
             continue
         key = openrouter_catalog_id(entry["id"])
         if key in mapped_by_key:
-            continue  # a curated/native entry owns this model name
+            if key in models_dev_keys:
+                continue  # a curated/native entry owns this model name
+            # OpenRouter tags that normalize to one key can have different
+            # output limits; keep the strictest positive cap so source order
+            # cannot raise it.
+            existing = mapped_by_key[key]
+            mapped = map_openrouter_model(entry)
+            caps = [
+                cap
+                for cap in (existing.get("max_output"), mapped.get("max_output"))
+                if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0
+            ]
+            if caps:
+                existing["max_output"] = min(caps)
+            continue
         mapped_by_key[key] = map_openrouter_model(entry)
 
     for key, mapped in sorted(mapped_by_key.items()):

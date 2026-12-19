@@ -6278,7 +6278,7 @@
     "~moonshotai/kimi-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 943718,
+      "max_output": 65535,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
