@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-19
+
+### Added
+- Phone conversations now include the phone's time zone and preferred language in turn context (#2171)
+
+### Changed
+- Restore the Agents folder picker fill and use surface shading to make keyboard focus clearer across the Web UI (#2947)
+
+### Fixed
+- Keep positional arguments after boolean slash-command flags available (#2993)
+- Reject negative project archive retention values before cleanup can delete recent archives (#2987)
+- Clear loaded configuration values when the configuration file is deleted and reloaded (#2983)
+- Resolve bundled agent role slugs as built-in Agent Types on a fresh install (#2972)
+- Let users change a provider's default model and hide the previous default in the Web UI (#2927)
+
 ## [0.33.0] - 2026-12-15
 
 ### Added
