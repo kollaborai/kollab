@@ -80,8 +80,8 @@ class _InvalidRetainedContextWindow(ValueError):
 # OpenRouter's top-provider cap can be larger than the model-level completion
 # limit. Keep these sourced values aligned with the provider's model specs so
 # a catalog refresh does not replace them with a provider-specific cap.
-# DeepSeek documents a 384K cap for V4.1 Flash; OpenRouter reports that as
-# 393216 tokens for its DeepSeek endpoint:
+# DeepSeek documents a 384K cap for V4.1 Flash. Keep stricter OpenRouter
+# provider caps when present; the 1214 alias target reports 384000 tokens.
 # https://api-docs.deepseek.com/quick_start/pricing/
 # GLM 5.2 and 5.3 list a 128K cap in Model Studio; GLM 5.4 lists it in
 # Zhipu's API release notes.
@@ -92,7 +92,7 @@ OPENROUTER_MAX_OUTPUT_OVERRIDES = {
     "deepseek/deepseek-v4-flash-vision-exp": 262144,  # openrouter.ai/deepseek/deepseek-v4-flash-vision-exp
     "deepseek/deepseek-v4.1-flash": 393216,
     "deepseek/deepseek-v4.1-flash-1017": 393216,
-    "deepseek/deepseek-v4.1-flash-1214": 393216,
+    "deepseek/deepseek-v4.1-flash-1214": 384000,
     "gryphe/mythomax-l2-13b": 4096,  # openrouter.ai/gryphe/mythomax-l2-13b/providers
     "meta-llama/llama-3.1-8b-instruct": 16384,  # openrouter.ai/meta-llama/llama-3.1-8b-instruct/providers
     "z-ai/glm-5.2": 131072,
@@ -189,7 +189,9 @@ def map_models_dev_model(name: str, entry: dict, provider_slug: str) -> dict:
     modalities = entry.get("modalities")
     if isinstance(modalities, dict):
         input_modalities = modalities.get("input")
-        if isinstance(input_modalities, list):
+        if isinstance(input_modalities, list) and all(
+            isinstance(modality, str) for modality in input_modalities
+        ):
             mapped["supports_vision"] = "image" in input_modalities
     tool_call = entry.get("tool_call")
     if isinstance(tool_call, bool):
@@ -225,18 +227,25 @@ def map_openrouter_model(entry: dict) -> dict:
     if not isinstance(top_provider, dict):
         top_provider = {}
     max_completion = top_provider.get("max_completion_tokens")
+    output_limits = []
     if _is_positive_int(max_completion):
-        mapped["max_output"] = max_completion
+        output_limits.append(max_completion)
     output_override = _openrouter_max_output_override(entry)
-    if output_override is not None:
-        mapped["max_output"] = output_override
+    if _is_positive_int(output_override):
+        output_limits.append(output_override)
+    if output_limits:
+        mapped["max_output"] = min(output_limits)
     architecture = entry.get("architecture")
     if isinstance(architecture, dict):
         input_modalities = architecture.get("input_modalities")
-        if isinstance(input_modalities, list):
+        if isinstance(input_modalities, list) and all(
+            isinstance(modality, str) for modality in input_modalities
+        ):
             mapped["supports_vision"] = "image" in input_modalities
     parameters = entry.get("supported_parameters")
-    if isinstance(parameters, list):
+    if isinstance(parameters, list) and all(
+        isinstance(parameter, str) for parameter in parameters
+    ):
         mapped["supports_tools"] = "tools" in parameters
         mapped["supports_thinking"] = (
             "reasoning" in parameters or "include_reasoning" in parameters
@@ -288,7 +297,7 @@ def _merge_openrouter_variants(registry_key: str, entries: list[dict]) -> dict:
     mapped_entries = [map_openrouter_model(entry) for entry in ordered_entries]
     merged = dict(mapped_entries[0])
 
-    # Limits must be valid for every variant represented by the shared key.
+    # Use the lowest positive limit reported by any variant sharing this key.
     for field in ("context_window", "max_output"):
         limits = [
             mapped[field]
@@ -349,17 +358,23 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
         mapped_by_key[key] = _merge_openrouter_variants(key, entries)
 
     for key, mapped in sorted(mapped_by_key.items()):
-        if not _is_positive_int(mapped.get("context_window")):
-            # No context window means it is not a chat model (image generators
-            # and friends). The registry's required field is context_window,
-            # so such entries cannot be represented here; skip them.
-            continue
         existing = models.get(key)
         if existing is None:
+            if not _is_positive_int(mapped.get("context_window")):
+                # New registry entries require a valid context window.
+                continue
             entry = dict(mapped)
             for field in CAPABILITY_FIELDS:
                 entry.setdefault(field, False)
             additions[key] = entry
+        elif not isinstance(existing, dict):
+            continue
+        elif not _is_positive_int(mapped.get("context_window")) and not _is_positive_int(
+            existing.get("context_window")
+        ):
+            # Without a valid source or retained context, this entry cannot
+            # safely survive a refresh.
+            continue
         else:
             for field in SOURCED_FIELDS:
                 if field not in mapped:

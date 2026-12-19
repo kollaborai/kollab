@@ -15,15 +15,24 @@ sys.modules[_spec.name] = upd
 _spec.loader.exec_module(upd)
 
 
-def test_openrouter_provider_caps_do_not_replace_documented_model_limits():
+def test_openrouter_caps_respect_model_and_provider_limits():
     expected = {
-        "deepseek/deepseek-v4.1-flash": 393216,
+        "deepseek/deepseek-v4.1-flash": 384000,
         "deepseek/deepseek-v4.1-flash-1017": 393216,
-        "deepseek/deepseek-v4.1-flash-1214": 393216,
+        "deepseek/deepseek-v4.1-flash-1214": 384000,
         "z-ai/glm-5.2": 131072,
         "z-ai/glm-5.3": 131072,
         "z-ai/glm-5.3-flash": 131072,
         "z-ai/glm-5.4": 131072,
+    }
+    provider_caps = {
+        "deepseek/deepseek-v4.1-flash": 384000,
+        "deepseek/deepseek-v4.1-flash-1017": 943718,
+        "deepseek/deepseek-v4.1-flash-1214": 384000,
+        "z-ai/glm-5.2": 943718,
+        "z-ai/glm-5.3": 943718,
+        "z-ai/glm-5.3-flash": 943718,
+        "z-ai/glm-5.4": 943718,
     }
 
     registry = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
@@ -34,7 +43,7 @@ def test_openrouter_provider_caps_do_not_replace_documented_model_limits():
             {
                 "id": model_id,
                 "context_length": 1048576,
-                "top_provider": {"max_completion_tokens": 943718},
+                "top_provider": {"max_completion_tokens": provider_caps[model_id]},
             }
         )
         assert mapped["max_output"] == limit
@@ -45,7 +54,7 @@ def test_openrouter_aliases_inherit_documented_model_limits():
     aliases = {
         "~deepseek/deepseek-flash-latest": (
             "deepseek/deepseek-v4.1-flash-1214",
-            393216,
+            384000,
         ),
         "~z-ai/glm-latest": ("z-ai/glm-5.4", 131072),
         "~z-ai/glm-latest:free": ("z-ai/glm-5.3", 131072),
@@ -69,7 +78,7 @@ def test_openrouter_aliases_inherit_documented_model_limits():
         assert registry[alias.split(":", 1)[0]]["max_output"] == limit
 
 
-def test_tagged_openrouter_models_use_the_canonical_output_override():
+def test_provider_output_cap_below_the_canonical_override_is_preserved():
     mapped = upd.map_openrouter_model(
         {
             "id": "deepseek/deepseek-v4.1-flash-1214:batch",
@@ -77,7 +86,7 @@ def test_tagged_openrouter_models_use_the_canonical_output_override():
         }
     )
 
-    assert mapped["max_output"] == 393216
+    assert mapped["max_output"] == 384000
 
 
 def test_colliding_alias_tags_keep_the_smallest_cap_in_any_source_order():
@@ -166,10 +175,24 @@ def test_capability_mappers_preserve_unknown_and_explicit_false():
         },
         "openai",
     )
+    openrouter_malformed = upd.map_openrouter_model(
+        {
+            "id": "example/model",
+            "architecture": {"input_modalities": [True]},
+            "supported_parameters": [None],
+        }
+    )
+    models_dev_malformed = upd.map_models_dev_model(
+        "example/model",
+        {"modalities": {"input": ["image", True]}, "tool_call": "yes"},
+        "openai",
+    )
 
     for field in upd.CAPABILITY_FIELDS:
         assert field not in openrouter_unknown
         assert field not in models_dev_unknown
+        assert field not in openrouter_malformed
+        assert field not in models_dev_malformed
         assert openrouter_false[field] is False
         assert models_dev_false[field] is False
 
@@ -195,6 +218,63 @@ def test_unknown_capabilities_default_only_for_new_models():
         expected = name == "vendor/existing"
         for field in upd.CAPABILITY_FIELDS:
             assert data["models"][name][field] is expected
+
+
+def test_explicit_capability_updates_apply_when_source_context_is_missing():
+    cases = [
+        (
+            "vendor/openrouter",
+            "openrouter",
+            {},
+            {
+                "data": [
+                    {
+                        "id": "vendor/openrouter",
+                        "architecture": {"input_modalities": []},
+                        "supported_parameters": [],
+                    }
+                ]
+            },
+        ),
+        (
+            "openai/model",
+            "openai",
+            {
+                "openai": {
+                    "models": {
+                        "openai/model": {
+                            "modalities": {"input": []},
+                            "tool_call": False,
+                            "reasoning": False,
+                        }
+                    }
+                }
+            },
+            {"data": []},
+        ),
+    ]
+
+    for name, provider, models_dev, openrouter in cases:
+        data = {
+            "models": {
+                name: {
+                    "provider": provider,
+                    "context_window": 100,
+                    "max_output": 4096,
+                    "supports_vision": True,
+                    "supports_tools": True,
+                    "supports_thinking": True,
+                }
+            }
+        }
+
+        upd.apply_merge(data, models_dev, openrouter, today="2026-12-19")
+
+        current = data["models"][name]
+        assert current["context_window"] == 100
+        assert current["max_output"] == 4096
+        for field in upd.CAPABILITY_FIELDS:
+            assert current[field] is False
 
 
 def test_canonical_variant_fills_missing_context_and_capabilities():

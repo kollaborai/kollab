@@ -1636,7 +1636,7 @@
     "deepseek/deepseek-v4.1-flash": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 393216,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6213,7 +6213,7 @@
     "~deepseek/deepseek-flash-latest": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 393216,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
@@ -6990,7 +6990,7 @@
     "deepseek/deepseek-v4.1-flash-1214": {
       "provider": "openrouter",
       "context_window": 1048576,
-      "max_output": 393216,
+      "max_output": 384000,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
