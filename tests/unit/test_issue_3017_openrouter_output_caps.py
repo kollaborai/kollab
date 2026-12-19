@@ -107,18 +107,21 @@ def test_colliding_alias_tags_keep_the_smallest_cap_in_any_source_order():
         assert additions["~moonshotai/kimi-latest"]["max_output"] == 65535
 
 
-def test_boolean_output_caps_are_rejected_by_both_catalog_mappers():
+def test_boolean_limits_are_rejected_by_both_catalog_mappers():
     openrouter = upd.map_openrouter_model(
         {
             "id": "example/model",
+            "context_length": True,
             "top_provider": {"max_completion_tokens": True},
         }
     )
     models_dev = upd.map_models_dev_model(
-        "example/model", {"limit": {"output": True}}, "openai"
+        "example/model", {"limit": {"context": True, "output": True}}, "openai"
     )
 
+    assert "context_window" not in openrouter
     assert "max_output" not in openrouter
+    assert "context_window" not in models_dev
     assert "max_output" not in models_dev
 
 
@@ -142,6 +145,36 @@ def test_boolean_alias_caps_do_not_depend_on_source_order():
         additions, _ = upd.merge_sources({"models": {}}, {}, {"data": rows})
 
         assert "max_output" not in additions["~example/model-latest"]
+
+
+def test_canonical_variant_fills_missing_context_deterministically():
+    variants = [
+        {
+            "id": "example/model:free",
+            "context_length": 1048576,
+            "top_provider": {"max_completion_tokens": 10},
+            "architecture": {"input_modalities": ["image"]},
+            "supported_parameters": ["tools", "reasoning"],
+            "pricing": {"prompt": "0.001"},
+        },
+        {
+            "id": "example/model",
+            "top_provider": {"max_completion_tokens": 5},
+            "architecture": {"input_modalities": []},
+            "supported_parameters": [],
+            "pricing": {"prompt": "unknown"},
+        },
+    ]
+
+    for rows in (variants, list(reversed(variants))):
+        additions, _ = upd.merge_sources({"models": {}}, {}, {"data": rows})
+        mapped = additions["example/model"]
+
+        assert mapped["context_window"] == 1048576
+        assert mapped["max_output"] == 5
+        assert mapped["supports_vision"] is False
+        assert mapped["supports_tools"] is False
+        assert mapped["pricing_in"] == 1000
 
 
 def test_unknown_alias_keeps_its_source_output_cap():
