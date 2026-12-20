@@ -308,7 +308,8 @@ Kollab only loads skills that match the [Agent Skills](https://agentskills.io/sp
 1. Use one directory per skill: `<skill-name>/SKILL.md`.
 2. `SKILL.md` must begin with YAML frontmatter; `name` must equal the parent folder (`a-z`, digits, hyphen; max 64 characters).
 3. `description` is required (non-empty, at most 1024 characters).
-4. `allowed-tools`, if present, must be one space-separated string, not a YAML list.
+4. `allowed-tools`, if present, may be a space-separated string or a YAML list of
+   strings. Malformed values are ignored with a warning, and the skill still loads.
 5. `metadata` values must all be strings.
 6. After upgrading Kollab, clear stale agent caches if prompts look wrong: remove `~/.kollab/agent_metadata.cache`.
 

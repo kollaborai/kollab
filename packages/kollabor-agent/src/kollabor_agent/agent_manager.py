@@ -262,15 +262,18 @@ class Skill:
             metadata = dict(md_raw)
 
         at_raw = frontmatter.get("allowed-tools")
-        if at_raw is None:
+        if "allowed-tools" not in frontmatter:
             allowed_tools: List[str] = []
         elif isinstance(at_raw, str):
             allowed_tools = at_raw.split() if at_raw.strip() else []
+        elif isinstance(at_raw, list) and all(isinstance(tool, str) for tool in at_raw):
+            allowed_tools = at_raw
         else:
-            logger.error(
-                f"Skill 'allowed-tools' must be a space-separated string in {file_path}"
+            logger.warning(
+                f"Ignoring malformed 'allowed-tools' in {file_path}; "
+                "expected a space-separated string or a list of strings"
             )
-            return None
+            allowed_tools = []
 
         return cls(
             name=name,
