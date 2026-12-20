@@ -43,8 +43,8 @@ _UNTRACKED = object()
 def _project_config_dirs(project_path: Optional[Path] = None) -> list[Path]:
     """Read POSIX project paths without creating state, except for an explicit claim."""
     if config_utils.IS_WINDOWS:
-        # Windows startup already owns creation and coordination of its state.
-        return get_project_data_dir_candidates(project_path)
+        # Windows startup claims its own state; explicit folder probes remain read-only.
+        return get_project_data_dir_candidates(project_path, create_new=project_path is None)
     selected = os.environ.get("KOLLAB_PROJECT_DATA_PROJECT", "").strip()
     directory = os.environ.get("KOLLAB_PROJECT_DATA_DIR", "").strip()
     # Explicit recovery is an operator-requested write, only for the working
