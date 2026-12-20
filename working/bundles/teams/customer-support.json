@@ -1,0 +1,28 @@
+{
+  "name": "customer-support",
+  "description": "Customer support desk: support lead, tier-1 and tier-2 agents, knowledge-base writer and QA/insights. Triage, draft answers, escalate bugs, and keep the help center current; replies and refunds need approval.",
+  "roster": "support-crew",
+  "lead": "support-lead",
+  "members": [
+    {
+      "persona": "support-lead",
+      "reports_to": null
+    },
+    {
+      "persona": "tier-1-support-specialist",
+      "reports_to": "support-lead"
+    },
+    {
+      "persona": "tier-2-technical-specialist",
+      "reports_to": "support-lead"
+    },
+    {
+      "persona": "knowledge-base-writer",
+      "reports_to": "support-lead"
+    },
+    {
+      "persona": "support-qa-insights-analyst",
+      "reports_to": "support-lead"
+    }
+  ]
+}
