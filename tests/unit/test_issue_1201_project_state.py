@@ -52,6 +52,41 @@ def test_read_only_probe_does_not_create_state(tmp_path):
     assert not root.exists()
 
 
+def test_config_lookup_does_not_create_project_state(tmp_path, monkeypatch):
+    from kollabor_config.loader import _project_config_dirs
+
+    root = tmp_path / "config"
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(paths, "get_config_directory_candidates", lambda: [root])
+    assert _project_config_dirs() == [root / "projects" / paths._posix_project_state_name(project)]
+    assert not root.exists()
+
+
+def test_config_explicit_selection_claims_only_current_project(tmp_path, monkeypatch):
+    from kollabor_config.loader import _project_config_dirs
+
+    root = tmp_path / "config"
+    project = tmp_path / "project"
+    project.mkdir()
+    legacy = root / "projects" / paths._legacy_encode_project_path(project)
+    legacy.mkdir(parents=True, mode=0o700)
+    monkeypatch.setattr(paths, "get_config_directory_candidates", lambda: [root])
+    monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(project))
+    monkeypatch.setenv("KOLLAB_PROJECT_DATA_DIR", str(legacy))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(paths.ProjectStateLocationError, match="no ownership claim"):
+        _project_config_dirs(project)
+    assert paths._read_project_owner(legacy) is None
+    monkeypatch.chdir(project)
+    assert _project_config_dirs() == [legacy.resolve()]
+    assert paths._read_project_owner(legacy) == paths._project_owner(project, None)
+    monkeypatch.delenv("KOLLAB_PROJECT_DATA_PROJECT")
+    monkeypatch.delenv("KOLLAB_PROJECT_DATA_DIR")
+    assert _project_config_dirs() == [legacy.resolve()]
+
+
 def test_unmarked_and_claimed_locations_both_stop_without_selection(tmp_path):
     root = tmp_path / "config"
     project = tmp_path / "work"

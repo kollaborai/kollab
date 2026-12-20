@@ -8,7 +8,6 @@ web UI waiting, and the reconciliation result arrives as history_updated.
 
 import asyncio
 import json
-import pathlib
 import time
 from types import SimpleNamespace
 
@@ -70,8 +69,6 @@ def conversations(tmp_path, monkeypatch):
     """
     workspace = tmp_path / "proj"
     workspace.mkdir()
-    conversations_dir = workspace / "conversations"
-    conversations_dir.mkdir()
     import kollabor_config.config_utils as config_utils
 
     monkeypatch.setattr(
@@ -79,17 +76,7 @@ def conversations(tmp_path, monkeypatch):
         "get_config_directory",
         lambda: workspace.parent,  # <parent>/.kollab-style root -> projects/
     )
-    # get_project_data_dir builds <config_root>/projects/<encoded>/conversations;
-    # point "encoded" at our prepared conversations dir instead: patch one
-    # level up is enough -- encode the workspace to a name we create.
-    encoded = config_utils.encode_project_path(pathlib.Path(workspace))
-    projects_dir = workspace.parent / "projects" / encoded
-    projects_dir.mkdir(parents=True, exist_ok=True)
-    if conversations_dir.exists():  # move the prepared dir under the real root
-        for child in conversations_dir.iterdir():
-            (projects_dir / "conversations" / child.name).parent.mkdir(exist_ok=True)
-            child.rename(projects_dir / "conversations" / child.name)
-        conversations_dir.rmdir()
+    projects_dir = config_utils.get_project_data_dir(workspace)
     (projects_dir / "conversations").mkdir(exist_ok=True)
     return projects_dir / "conversations", str(workspace)
 

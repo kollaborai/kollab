@@ -39,6 +39,22 @@ ConfigFileSnapshot = tuple[int, int, int, int, int, int, Optional[str]]
 _UNTRACKED = object()
 
 
+def _project_config_dirs(project_path: Optional[Path] = None) -> list[Path]:
+    """Read project paths without creating state, except for an explicit claim."""
+    selected = os.environ.get("KOLLAB_PROJECT_DATA_PROJECT", "").strip()
+    directory = os.environ.get("KOLLAB_PROJECT_DATA_DIR", "").strip()
+    # Explicit recovery is an operator-requested write, only for the working
+    # project. A lookup of another project must never claim its state.
+    if (
+        project_path is None
+        and selected
+        and directory
+        and os.path.normcase(str(Path(selected).resolve())) == os.path.normcase(str(Path.cwd().resolve()))
+    ):
+        get_project_data_dir_candidates(create_new=True)
+    return get_project_data_dir_candidates(project_path, create_new=False)
+
+
 class ConfigurationValidationError(Exception):
     """Raised when configuration validation fails."""
 
@@ -381,9 +397,8 @@ def load_layered_user_config(
     # Layer 1: Global config (base)
     merge_layer("global", get_existing_global_config_path())
 
-    # Layer 2: Project config (defaults for this project). The working directory's state is claimed as it
-    # always was; another folder is only read, so asking about it leaves nothing behind.
-    project_dirs = get_project_data_dir_candidates(project_path, create_new=project_path is None)
+    # Layer 2: Reading config must not create project state.
+    project_dirs = _project_config_dirs(project_path)
     project_config_path = next(
         (
             path / "config.json"
@@ -958,7 +973,7 @@ class ConfigLoader:
             return None
         standard_paths = [
             *get_global_config_path_candidates(),
-            *(path / "config.json" for path in get_project_data_dir_candidates()),
+            *(path / "config.json" for path in _project_config_dirs()),
             *get_local_config_path_candidates(),
         ]
         return None if given in standard_paths else given
@@ -1234,7 +1249,7 @@ class ConfigLoader:
         project_path = next(
             (
                 path / "config.json"
-                for path in get_project_data_dir_candidates()
+                for path in _project_config_dirs()
                 if _config_path_is_present(path / "config.json")
             ),
             None,
