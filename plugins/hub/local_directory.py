@@ -31,6 +31,7 @@ from typing import Iterator
 
 from kollabor_config.config_utils import (
     ProjectStateLocationError,
+    _posix_project_state_dir,
     _windows_project_state_dir,
     encode_project_path,
     get_config_directory,
@@ -298,11 +299,10 @@ class LocalAgentDirectory:
             current_workspace = resolve_project_root()
         else:
             current_workspace = workspace
-        selected = (
-            _windows_project_state_dir(current_workspace, self.config_dir, create_new=False)
-            if current_workspace is not None and os.name == "nt"
-            else None
-        )
+        selected = None
+        if current_workspace is not None:
+            resolver = _windows_project_state_dir if os.name == "nt" else _posix_project_state_dir
+            selected = resolver(current_workspace, self.config_dir, create_new=False)
         external = selected is not None and selected.parent.resolve() != (self.config_dir / "projects").resolve()
 
         # POSIX presence shares the HOME-independent socket root. Validate it
@@ -514,16 +514,13 @@ class LocalAgentDirectory:
             except (OSError, ValueError):
                 return None
         if project_name is not None:
-            if os.name == "nt":
-                try:
-                    state = _windows_project_state_dir(actual_workspace, self.config_dir, create_new=False)
-                except ProjectStateLocationError:
-                    # A machine-wide scan must not publish an unclaimed or
-                    # ambiguously owned presence record from another project.
-                    return None
-                if state.parent.resolve() != (self.config_dir / "projects").resolve() or state.name != project_name:
-                    return None
-            elif encode_project_path(actual_workspace) != project_name:
+            try:
+                resolver = _windows_project_state_dir if os.name == "nt" else _posix_project_state_dir
+                state = resolver(actual_workspace, self.config_dir, create_new=False)
+            except ProjectStateLocationError:
+                # Do not publish presence from unclaimed or ambiguous state.
+                return None
+            if state.parent.resolve() != (self.config_dir / "projects").resolve() or state.name != project_name:
                 return None
         if os.name == "nt":  # os.kill(pid, 0) sends Ctrl+C there (#268)
             from kollabor_config import proc_ctl

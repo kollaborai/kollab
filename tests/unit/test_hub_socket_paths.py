@@ -270,7 +270,7 @@ def test_presence_files_include_current_home_legacy_directory(monkeypatch, tmp_p
         assert legacy_dir is not None
         legacy_dir.mkdir(parents=True)
         legacy_record = legacy_dir / "legacy-agent.json"
-        legacy_record.write_text(json.dumps({"identity": "legacy-agent"}))
+        legacy_record.write_text(json.dumps({"identity": "legacy-agent", "project": str(project)}))
 
         shared_dir = presence.get_presence_dir()
         assert shared_dir != legacy_dir

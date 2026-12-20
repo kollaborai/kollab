@@ -260,6 +260,19 @@ def _presence_files(primary: Path):
             for path in directory.glob("*.json"):
                 if path.name in seen:
                     continue
+                if directory != primary:
+                    from .project_scope import is_project_scoped, resolve_project_root
+
+                    if is_project_scoped():
+                        try:
+                            data = json.loads(path.read_text())
+                            project = data.get("project")
+                            if not isinstance(project, str) or not Path(project).is_absolute():
+                                continue
+                            if Path(project).resolve() != resolve_project_root():
+                                continue
+                        except (OSError, ValueError, TypeError, AttributeError):
+                            continue
                 seen.add(path.name)
                 yield path
         except OSError:
@@ -427,14 +440,14 @@ def _logical_shared_hub_dir(
         return presence_dir
 
     try:
-        from kollabor_config.config_utils import get_project_data_dir
+        from kollabor_config.config_utils import get_project_data_dir_candidates
         from kollabor_config.hub_paths import hub_project_socket_key
 
         project_path = Path(project)
         if hub_project_socket_key(project_path) != presence_dir.name:
             return presence_dir
-        return get_project_data_dir(project_path) / "hub"
-    except (OSError, TypeError, ValueError):
+        return get_project_data_dir_candidates(project_path, create_new=False)[0] / "hub"
+    except (OSError, RuntimeError, TypeError, ValueError):
         return presence_dir
 
 

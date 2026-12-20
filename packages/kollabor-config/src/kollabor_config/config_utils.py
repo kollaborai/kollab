@@ -247,10 +247,12 @@ def _windows_project_state_dir(
     selection_prefix: str = "KOLLAB_PROJECT_DATA",
     identity: str | None = None,
     create_new: bool = True,
+    current_name: str | None = None,
+    claim_selection: bool = False,
 ) -> Path:
-    """Reuse an existing Windows project directory without moving or merging it."""
+    """Select project state without moving or silently claiming existing data."""
     project = project_path.resolve()
-    current = root / "projects" / encode_project_path(project)
+    current = root / "projects" / (current_name or encode_project_path(project))
     legacy_raw = root / "projects" / _legacy_encode_project_path(project)
     selection = os.environ.get(f"{selection_prefix}_DIR", "").strip()
     selected_project = os.environ.get(f"{selection_prefix}_PROJECT", "").strip()
@@ -267,7 +269,26 @@ def _windows_project_state_dir(
         selected = Path(selection).expanduser()
         if not selected.is_absolute() or not selected.is_dir():
             raise ProjectStateLocationError(f"{selection_prefix}_DIR must name an existing absolute directory")
+        if claim_selection:
+            from .private_fs import check_private_dir
+
+            try:
+                check_private_dir(selected)
+            except OSError as exc:
+                raise ProjectStateLocationError(
+                    f"Selected project state is not a private directory: {selected}"
+                ) from exc
         recorded = _read_project_owner(selected)
+        if claim_selection and recorded is None and not create_new:
+            raise ProjectStateLocationError(f"Selected project state has no ownership claim: {selected}")
+        if claim_selection and recorded is None and create_new:
+            try:
+                _write_project_owner(selected, _project_owner(project, identity))
+            except FileExistsError:
+                pass  # Another process published a claim first.
+            except OSError as exc:
+                raise ProjectStateLocationError(f"Could not claim selected project state: {selected}") from exc
+            recorded = _read_project_owner(selected)
         if recorded is not None and recorded != _project_owner(project, identity):
             raise ProjectStateLocationError(f"Selected project state belongs to another project: {selected}")
         return selected.resolve()
@@ -292,6 +313,11 @@ def _windows_project_state_dir(
         if not stat.S_ISDIR(info.st_mode) or reparse:
             raise ProjectStateLocationError(f"Project state location is not a regular directory: {candidate}")
         resolved = candidate.resolve()
+        if current_name is not None and candidate == legacy_raw and candidate != current:
+            recorded = _read_project_owner(candidate)
+            if recorded is not None and recorded != _project_owner(project, identity):
+                # A trusted claim proves the old collision belongs elsewhere.
+                continue
         if all(os.path.normcase(str(resolved)) != os.path.normcase(str(p)) for p in existing):
             existing.append(resolved)
     if len(existing) > 1:
@@ -324,6 +350,10 @@ def _windows_project_state_dir(
                     continue
                 except OSError as exc:
                     raise ProjectStateLocationError(f"Cannot inspect project state location: {candidate}") from exc
+                if current_name is not None:
+                    recorded = _read_project_owner(candidate)
+                    if recorded is not None and recorded != _project_owner(project, identity):
+                        continue
                 raise ProjectStateLocationError(f"Multiple project state locations exist: {existing[0]}, {candidate}")
             return existing[0]
         if recorded is not None:
@@ -346,7 +376,8 @@ def _windows_project_state_dir(
         # A competing startup created it after our scan. Read its claim; an
         # incomplete or absent claim is never adopted as this project.
         return _windows_project_state_dir(
-            project, root, selection_prefix=selection_prefix, identity=identity, create_new=create_new
+            project, root, selection_prefix=selection_prefix, identity=identity, create_new=create_new,
+            current_name=current_name, claim_selection=claim_selection,
         )
     except OSError as exc:
         raise ProjectStateLocationError(f"Could not create project state: {current}") from exc
@@ -363,8 +394,24 @@ def _windows_project_state_dir(
                 continue
             except OSError as exc:
                 raise ProjectStateLocationError(f"Cannot inspect project state location: {candidate}") from exc
+            if current_name is not None:
+                recorded = _read_project_owner(candidate)
+                if recorded is not None and recorded != _project_owner(project, identity):
+                    continue
             raise ProjectStateLocationError(f"A legacy project state appeared during startup: {candidate}")
     return current.resolve()
+
+
+def _posix_project_state_name(project_path: Path) -> str:
+    """Bounded name based on the resolved POSIX path, not its lossy slug."""
+    return "project-" + hashlib.sha256(os.fsencode(str(project_path.resolve()))).hexdigest()
+
+
+def _posix_project_state_dir(project_path: Path, root: Path, *, create_new: bool = True) -> Path:
+    return _windows_project_state_dir(
+        project_path, root, create_new=create_new,
+        current_name=_posix_project_state_name(project_path), claim_selection=True,
+    )
 
 
 def get_project_data_dir_candidates(
@@ -372,8 +419,8 @@ def get_project_data_dir_candidates(
 ) -> list[Path]:
     """Return project data directories in read precedence order.
 
-    Windows creates and claims a project's state directory the first time it is looked up;
-    ``create_new=False`` only reads, for a folder nobody has started in.
+    A project's state is claimed on first use; ``create_new=False`` only reads.
+    Existing unclaimed state requires explicit selection.
     """
     if project_path is None:
         project_path = Path.cwd()
@@ -383,9 +430,8 @@ def get_project_data_dir_candidates(
             _windows_project_state_dir(project_path, directory, create_new=create_new)
             for directory in get_config_directory_candidates()
         ]
-    encoded = encode_project_path(project_path)
     return [
-        directory / "projects" / encoded
+        _posix_project_state_dir(project_path, directory, create_new=create_new)
         for directory in get_config_directory_candidates()
     ]
 

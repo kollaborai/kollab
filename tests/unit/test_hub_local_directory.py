@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from kollabor_config.config_utils import encode_project_path
+from kollabor_config.config_utils import _posix_project_state_dir, _windows_project_state_dir
 from kollabor_config.hub_paths import hub_project_socket_key
 from plugins.hub.device_names import default_device_name
 from plugins.hub.local_directory import LocalAgentDirectory, LocalDirectoryError
@@ -40,11 +40,8 @@ def directory(tmp_path):
             sock.bind(str(route))
             route.chmod(0o600)
             sockets.append(sock)
-            presence = (
-                config / "hub" / "presence"
-                if global_hub
-                else (config / "projects" / encode_project_path(workspace) / "hub" / "presence")
-            )
+            resolver = _windows_project_state_dir if os.name == "nt" else _posix_project_state_dir
+            presence = config / "hub" / "presence" if global_hub else resolver(workspace, config) / "hub" / "presence"
             data = {
                 "agent_id": agent_id,
                 "identity": "sapphire",
