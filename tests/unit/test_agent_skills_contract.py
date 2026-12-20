@@ -95,14 +95,16 @@ class TestSkillFromFile(unittest.TestCase):
             )
             self.assertIsNone(Skill.from_file(fp))
 
-    def test_allowed_tools_must_be_string(self) -> None:
+    def test_allowed_tools_accepts_list(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fp = self._write_skill(
                 Path(tmp),
                 "x",
                 "---\nname: x\ndescription: d\nallowed-tools: [Read]\n---\n\n",
             )
-            self.assertIsNone(Skill.from_file(fp))
+            skill = Skill.from_file(fp)
+            assert skill is not None
+            self.assertEqual(skill.allowed_tools, ["Read"])
 
     def test_allowed_tools_space_separated(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
