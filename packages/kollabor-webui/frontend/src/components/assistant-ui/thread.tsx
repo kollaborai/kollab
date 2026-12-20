@@ -296,29 +296,22 @@ export function resolveSessionSkills(
   const activeSet = new Set(activeList ?? []);
 
   const rawAvailable = agent && Array.isArray(agent.available_skills) ? agent.available_skills : null;
-  if (rawAvailable) {
-    const availableList = Array.from(
-      new Set(rawAvailable.filter((item): item is string => typeof item === "string" && item.trim().length > 0)),
-    );
-    const loadable = availableList
-      .filter((name) => !activeSet.has(name))
-      .sort((a, b) => a.localeCompare(b))
-      .map(enrich);
-    const unloadable = (activeList ?? [])
-      .slice()
-      .sort((a, b) => a.localeCompare(b))
-      .map(enrich);
-    return { loadable, unloadable };
-  }
-
-  const sortedLibrary = [...byName.values()]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((skill) => ({ name: skill.name, description: skill.description, layer: skill.layer }));
+  const availableList = rawAvailable
+    ? Array.from(
+        new Set(rawAvailable.filter((item): item is string => typeof item === "string" && item.trim().length > 0)),
+      )
+    : [];
+  const loadable = availableList
+    .filter((name) => !activeSet.has(name))
+    .sort((a, b) => a.localeCompare(b))
+    .map(enrich);
+  const unloadable = (activeList ?? [])
+    .slice()
+    .sort((a, b) => a.localeCompare(b))
+    .map(enrich);
   return {
-    loadable: activeList ? sortedLibrary.filter((skill) => !activeSet.has(skill.name)) : sortedLibrary,
-    unloadable: activeList
-      ? activeList.slice().sort((a, b) => a.localeCompare(b)).map(enrich)
-      : sortedLibrary,
+    loadable,
+    unloadable,
   };
 }
 
