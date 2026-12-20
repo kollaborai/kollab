@@ -15,6 +15,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from ..goal_image_scope import goal_image_diagnostics_active, safe_goal_error_cause
 from ..message_content import redact_error_media, safe_provider_error_code
+from .security import LoggingRedactor
 
 
 class ProviderError(Exception):
@@ -59,8 +60,11 @@ class ProviderError(Exception):
             )
         ):
             error_code = "context_window_exceeded"
-        message = redact_error_media(raw_message)
-        safe_message = redact_error_media(str(safe_message)) if safe_message else safe_message
+        message = LoggingRedactor.redact(redact_error_media(raw_message))
+        safe_message = (
+            LoggingRedactor.redact(redact_error_media(str(safe_message)))
+            if safe_message else safe_message
+        )
         super().__init__(message)
         self.message = message
         self.provider = provider
