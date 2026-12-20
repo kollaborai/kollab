@@ -14,6 +14,7 @@ from kollabor_ai.prompt_renderer import render_system_prompt
 from kollabor_events.dict_utils import deep_merge
 from kollabor_events.error_utils import log_and_continue, safe_execute
 
+from . import config_utils
 from .atomic_write import write_text_atomic
 from .config_utils import (
     get_existing_global_config_path,
@@ -40,7 +41,10 @@ _UNTRACKED = object()
 
 
 def _project_config_dirs(project_path: Optional[Path] = None) -> list[Path]:
-    """Read project paths without creating state, except for an explicit claim."""
+    """Read POSIX project paths without creating state, except for an explicit claim."""
+    if config_utils.IS_WINDOWS:
+        # Windows startup already owns creation and coordination of its state.
+        return get_project_data_dir_candidates(project_path)
     selected = os.environ.get("KOLLAB_PROJECT_DATA_PROJECT", "").strip()
     directory = os.environ.get("KOLLAB_PROJECT_DATA_DIR", "").strip()
     # Explicit recovery is an operator-requested write, only for the working
