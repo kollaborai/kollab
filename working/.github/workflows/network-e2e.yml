@@ -1,0 +1,48 @@
+name: network-e2e
+
+# Pre-release check (#2142): three machines join a network by code, message
+# each other on a real OpenRouter model and knock across networks. Manual only:
+# every run spends model credit, and the e2e-model environment needs a
+# reviewer's approval before the job sees OPENROUTER_API_KEY.
+on:
+  workflow_dispatch:
+    inputs:
+      relay:
+        description: "relay.e2e.test (local relay from this checkout) or kollabor.ai (live relay)"
+        default: relay.e2e.test
+        type: choice
+        options: [relay.e2e.test, kollabor.ai]
+      model:
+        description: "OpenRouter model"
+        default: deepseek/deepseek-v4.1-flash-1017
+
+permissions:
+  contents: read
+
+concurrency:
+  group: network-e2e
+  cancel-in-progress: false
+
+jobs:
+  network-e2e:
+    runs-on: ubuntu-latest
+    environment: e2e-model
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the network end to end
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ inputs.model }}
+          E2E_RELAY: ${{ inputs.relay }}
+          TMPDIR: ${{ runner.temp }}
+        run: tests/docker/network_e2e/run.sh
+      - name: Keep the redacted evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: network-e2e-evidence
+          path: ${{ runner.temp }}/kollab-e2e.*/evidence
+          retention-days: 14
