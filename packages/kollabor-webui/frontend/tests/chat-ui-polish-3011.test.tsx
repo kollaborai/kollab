@@ -230,12 +230,13 @@ describe("chat UI polish", () => {
     expect(none.loadable).toEqual([]);
     expect(none.unloadable).toEqual([]);
 
-    // Without live session state, falls back to the workspace library.
-    const fallback = resolveSessionSkills(null, library);
-    expect(fallback.loadable.map((s) => s.name)).toEqual([
-      "code-review",
-      "explore-agent-system",
-      "repository-coordinator",
-    ]);
+    // Unavailable or incomplete session state must not expose workspace skills.
+    const unavailable = resolveSessionSkills(null, library);
+    expect(unavailable.loadable).toEqual([]);
+    expect(unavailable.unloadable).toEqual([]);
+
+    const missingAllowlist = resolveSessionSkills({ agent: { name: "minimal" } }, library);
+    expect(missingAllowlist.loadable).toEqual([]);
+    expect(missingAllowlist.unloadable).toEqual([]);
   });
 });
