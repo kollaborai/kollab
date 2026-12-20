@@ -13,6 +13,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, List, Optional
 
+from kollabor_tui.cell_wrap import wrap_cells
 from kollabor_tui.design_system import (
     C,
     T,
@@ -890,6 +891,13 @@ class TerminalRenderer:
 
         prev_content = self._last_render_content
         current_line_count = len(lines)
+        width, _ = self.terminal_state.get_size()
+        if not isinstance(width, int) or width < 1:
+            width = 80
+        painted_rows = sum(len(wrap_cells(line, width)) for line in lines)
+        previous_wraps = bool(prev_content) and any(
+            len(wrap_cells(line, width)) > 1 for line in prev_content
+        )
 
         # --- Decide: per-line diff vs full rewrite ---
         # Full rewrite when: resize, line count mismatch, or no previous render.
@@ -899,12 +907,14 @@ class TerminalRenderer:
             or not self.input_line_written
             or not prev_content
             or len(prev_content) != current_line_count
+            or previous_wraps
+            or painted_rows != current_line_count
         )
 
         self._start_buffered_write()
 
         if needs_full_rewrite:
-            self._render_lines_full(lines, current_line_count, size_changed)
+            self._render_lines_full(lines, painted_rows, size_changed)
         else:
             self._render_lines_diff(lines, prev_content, current_line_count)
 
@@ -917,7 +927,7 @@ class TerminalRenderer:
             return
 
         self._last_render_content = lines.copy()
-        self.last_line_count = current_line_count
+        self.last_line_count = painted_rows
         self.input_line_written = True
         self._resize_redraw_pending = False
 
@@ -999,10 +1009,10 @@ class TerminalRenderer:
 
         if size_changed:
             self._clear_for_resize()
-        elif current_line_count < self.last_line_count:
-            self._clear_for_shrinking_content()
         else:
-            self._reposition_cursor_for_overwrite()
+            # A full rewrite must clear every previous physical row, even if
+            # the logical line count stayed the same or the cache was invalidated.
+            self._clear_for_shrinking_content()
 
     def _clear_for_resize(self) -> None:
         """Clear active area aggressively on resize (catches artifacts above)."""
