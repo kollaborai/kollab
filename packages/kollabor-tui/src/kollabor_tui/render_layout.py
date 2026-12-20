@@ -711,6 +711,10 @@ class LayoutManager:
                 padding = 0
             start = region.x + padding
             result += " " * max(0, start - cursor) + content
+            # Each region is an independent style boundary, including the final
+            # row of a line whose author omitted an SGR reset.
+            if "\x1b[" in content:
+                result += "\x1b[0m"
             cursor = start + content_width
         return result.rstrip()
 

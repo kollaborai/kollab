@@ -881,6 +881,15 @@ class TerminalRenderer:
         render_generation = self._render_generation + 1
         self._render_generation = render_generation
 
+        width, _ = self.terminal_state.get_size()
+        if not isinstance(width, int) or width < 1:
+            width = 80
+        # Render the same tab expansion that painted-row measurement uses.
+        lines = [
+            "".join(wrap_cells(line, width)) if "\t" in line else line
+            for line in lines
+        ]
+
         # --- Fast-path: nothing changed at all ---
         if (
             not size_changed
@@ -891,9 +900,6 @@ class TerminalRenderer:
 
         prev_content = self._last_render_content
         current_line_count = len(lines)
-        width, _ = self.terminal_state.get_size()
-        if not isinstance(width, int) or width < 1:
-            width = 80
         painted_rows = sum(len(wrap_cells(line, width)) for line in lines)
         previous_wraps = bool(prev_content) and any(
             len(wrap_cells(line, width)) > 1 for line in prev_content
