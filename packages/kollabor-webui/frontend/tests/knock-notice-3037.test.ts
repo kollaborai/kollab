@@ -62,4 +62,11 @@ describe("knock notice (#3037)", () => {
     const odd = { ringing: [7, ""], missed: "2", notices: [{ at: "x", text: 3 }] } as unknown as { ringing: string[]; missed: number; notices: { at: number; text: string }[] };
     expect(knockNotice(network(odd))).toBeNull();
   });
+
+  it("says which folder's device the knock is on, so Answer opens that one", () => {
+    const quiet = { id: "a", name: "a", devices: [], folder: "/home/me/quiet", knocks: { ringing: [], missed: 1, notices: [] } };
+    const live = { id: "b", name: "b", devices: [], folder: "/home/me/live", knocks: { ringing: ["ana-laptop"], missed: 0, notices: [] } };
+    expect(knockNotice({ device: "mac-box", remote: [], networks: [quiet, live] })?.folder).toBe("/home/me/live");
+    expect(knockNotice({ device: "mac-box", remote: [], networks: [quiet] })?.folder).toBe("/home/me/quiet");
+  });
 });
