@@ -1,0 +1,168 @@
+name: Nightly
+
+# A build of main every night (#1349): CLI binaries and desktop packages,
+# published as a GitHub prerelease tagged nightly-<version>. /releases/latest
+# skips prereleases, so stable installs never see one. An install follows
+# CLI nightlies with kollabor.updates.include_prereleases on; desktop nightlies
+# follow the channel of their installed app version.
+#
+# Tags start with nightly-, not v: the release-tag ruleset protects v*.
+# The reusable binaries workflow builds and smoke-tests the same desktop
+# packages as stable releases. No PyPI upload.
+on:
+  schedule:
+    - cron: "0 9 * * *" # 09:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  # Every job checks out github.sha: for a schedule or a dispatch on main it is
+  # main's head when the run started, so all jobs build the same commit even if
+  # main moves meanwhile. A dispatch from any other branch builds nothing.
+  version:
+    name: nightly/version
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Installs on the nightly channel take it at launch, so only a commit whose
+      # ci/tests passed is built; a red or unfinished main waits for tomorrow.
+      - name: Pick the version, or skip when main has a nightly or CI is not green
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Done only when all release assets and the provenance pair are published.
+          tags=$(git ls-remote --tags origin 'refs/tags/nightly-*')
+          for tag in $(printf '%s\n' "$tags" | awk -v sha="$GITHUB_SHA" '$1 == sha {sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2}' | sort -u); do
+            assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+              --jq 'if .isDraft then 0 else (.assets | length) end' || echo 0)
+            if [ "$assets" -ge 24 ]; then
+              echo "main ($GITHUB_SHA) already has $tag; nothing to build."
+              exit 0
+            fi
+            echo "$tag has $assets of 24 assets; building again."
+          done
+          ci=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci/tests" \
+            --jq '[.check_runs[] | .conclusion // .status] | if length == 0 then "missing" else (unique | join(",")) end')
+          if [ "$ci" != success ]; then
+            echo "ci/tests on main ($GITHUB_SHA) is '$ci', not success; no nightly tonight."
+            exit 0
+          fi
+          version=$(python3 scripts/nightly_version.py)
+          echo "Nightly $version from $GITHUB_SHA"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: nightly/package
+    needs: version
+    if: needs.version.outputs.version != ''
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/binaries.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      source_ref: ${{ github.sha }}
+
+  publish:
+    name: nightly/publish
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Stamp the version used by the package workflow
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: kollab-*
+          path: dist/bin
+          merge-multiple: true
+
+      - name: Verify the complete nightly desktop and CLI manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 scripts/desktop_release.py --version "$VERSION" verify dist/bin --windows required
+          test "$(find dist/bin -maxdepth 1 -type f | wc -l)" -eq 22
+
+      - name: Record tested source provenance
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          Path("dist/bin/nightly-provenance.json").write_text(json.dumps({
+              "version": os.environ["VERSION"],
+              "source_commit": os.environ["GITHUB_SHA"],
+              "workflow": os.environ["GITHUB_WORKFLOW"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "tested_check": "ci/tests",
+          }, sort_keys=True, indent=2) + "\n")
+          PY
+          sha256sum dist/bin/nightly-provenance.json > dist/bin/nightly-provenance.json.sha256
+
+      # gh uploads the assets to a draft and publishes it only when all are up,
+      # and the updater skips drafts, so no install sees a half-uploaded nightly.
+      - name: Publish the nightly prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          {
+            echo "Nightly CLI and desktop build of \`main\` at $SHA. Stable installs never see it."
+            echo
+            echo "CLI users can follow nightlies by setting \`kollabor.updates.include_prereleases\` to \`true\`."
+            echo "macOS desktop apps follow the channel they were installed from."
+            echo "Install this one: \`KOLLAB_VERSION=$VERSION bash install.sh\`"
+          } > notes.md
+          tag="nightly-$VERSION"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+              --draft --prerelease --latest=false --title "Nightly $VERSION" --notes-file notes.md
+          fi
+          gh release upload "$tag" dist/bin/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --notes-file notes.md
+
+      # Ranked by version, as the updater ranks them (a release's createdAt is
+      # its commit's date, not when it was published).
+      - name: Keep the newest 14 nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName \
+            --jq '.[].tagName | select(startswith("nightly-"))' |
+          sort -t- -k2 -V -r | tail -n +15 |
+          while read -r tag; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag ||
+              echo "::warning::could not delete $tag"
+          done
