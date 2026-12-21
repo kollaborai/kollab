@@ -394,6 +394,13 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
   box-shadow: inset 0 0 0 100vmax color-mix(in oklab, currentColor var(--focus-shade-strength), transparent) !important;
 }
 
+/* #3046: the composer's text field is borderless and transparent inside a rounded
+   shell, so the shade would show as a square grey patch. The shell shades on
+   focus-within instead (thread.tsx), which is the focus indicator for the field. */
+.aui-composer-root .aui-composer-input:focus-visible {
+  box-shadow: none !important;
+}
+
 @media (forced-colors: active) {
   :focus-visible:not(html, body, dialog, [role="dialog"], [role="alertdialog"]) {
     background: Highlight !important;
