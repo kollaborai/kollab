@@ -125,6 +125,7 @@ class ConfigManager:
         try:
             contents = self.config_path.read_bytes()
         except FileNotFoundError:
+            self.config = {}
             self._loaded_config_snapshot = None
             logger.debug(f"Config file does not exist: {self.config_path}")
             return {}

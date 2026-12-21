@@ -124,9 +124,8 @@ class SlashCommandParser:
         """Extract parameters from command arguments.
 
         Supports patterns like:
-        - /config set theme dark
-        - /save --format json filename.json
-        - /load -f "my file.txt"
+        - /save --format=json filename.json
+        - /config --verbose notes
 
         Args:
             args: List of command arguments.
@@ -144,20 +143,6 @@ class SlashCommandParser:
             if "=" in arg and arg.startswith("--"):
                 key, value = arg[2:].split("=", 1)
                 parameters[key] = value
-
-            # Handle --key value format
-            elif arg.startswith("--") and i + 1 < len(args):
-                key = arg[2:]
-                value = args[i + 1]
-                parameters[key] = value
-                i += 1  # Skip next arg since we consumed it
-
-            # Handle -k value format (short flags)
-            elif arg.startswith("-") and len(arg) == 2 and i + 1 < len(args):
-                key = arg[1:]
-                value = args[i + 1]
-                parameters[key] = value
-                i += 1  # Skip next arg since we consumed it
 
             # Handle boolean flags
             elif arg.startswith("--"):

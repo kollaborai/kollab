@@ -21,7 +21,7 @@ def test_disable_publishes_real_service_stopping_until_exit(tmp_path, monkeypatc
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*map(str, paths), *(p for p in sys.path if p)]))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
     root.mkdir(parents=True)

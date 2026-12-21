@@ -103,6 +103,10 @@ Kollab uses a layered configuration system. Settings are loaded and merged in th
 ```
 
 Default location for user-wide settings. Created automatically on first run.
+Set `KOLLAB_CONFIG_DIR` to select another global state directory, including for
+the engine token. A nonempty value takes precedence in both stable and dev
+channels; surrounding whitespace is removed and `~` is expanded. An unset or
+blank value uses the channel's default directory.
 Creating a missing config file writes to that requested path, even when the current project already has a local config.
 
 Config files are written whole (a temporary file renamed over the old one, mode
@@ -116,7 +120,8 @@ repair it as a JSON object or restore a valid backup, then reload before saving.
 If another process changes a config file after it was loaded, saving is refused;
 reload before retrying so the other writer's changes are preserved. Backups keep
 the original bytes and file mode, and a new backup does not overwrite an older
-one. Reloading a valid empty object (`{}`) clears that layer's in-memory settings.
+one. Reloading a valid empty object (`{}`) or a missing config file clears that
+layer's in-memory settings.
 
 ### Project Config
 

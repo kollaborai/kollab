@@ -951,6 +951,9 @@ Telegram bridge setup (run inside interactive mode):
     # Parse known args, capture unknown as potential CLI commands
     args, unknown = parser.parse_known_args(argv)
 
+    if args.retention_days is not None and args.retention_days < 0:
+        parser.error("--retention-days must be non-negative")
+
     if args.hub_stop_everywhere:
         # --hub is nargs='*', so the flag arrives here, not in args.hub (#1408).
         if not args.hub or args.hub[0].lower() not in ("stop", "kill") or args.hub[1:2] != ["all"]:

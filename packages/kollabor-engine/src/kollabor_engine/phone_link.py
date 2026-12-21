@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
+from zoneinfo import available_timezones
 
 import aiohttp
 import dns.asyncresolver
@@ -112,6 +113,9 @@ PHONE_APP_API_VERSION = 1
 PHONE_MIN_CLIENT_API = 1
 PHONE_APP_TOO_OLD = "app_too_old"
 PHONE_FEATURES: tuple[str, ...] = ()
+_TIMEZONE_SHAPE = re.compile(r"^[A-Za-z][A-Za-z0-9._+-]*(?:/[A-Za-z0-9._+-]+)*$")
+_LANGUAGE_SHAPE = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
+_IANA_TIMEZONES = available_timezones()
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
@@ -154,6 +158,26 @@ def _phone_version_hello() -> dict:
         "kollab_version": get_engine_runtime_version().split("+", 1)[0],
         "features": list(PHONE_FEATURES),
     }
+
+
+def normalize_phone_locale(payload: dict) -> tuple[str | None, str | None]:
+    """Keep only bounded, well-shaped locale values from an optional hello."""
+    timezone = payload.get("timezone")
+    if (
+        not isinstance(timezone, str)
+        or len(timezone) > 128
+        or not _TIMEZONE_SHAPE.fullmatch(timezone)
+        or timezone not in _IANA_TIMEZONES
+    ):
+        timezone = None
+    language = payload.get("language")
+    if (
+        not isinstance(language, str)
+        or len(language) > 64
+        or not _LANGUAGE_SHAPE.fullmatch(language)
+    ):
+        language = None
+    return timezone, language
 
 
 def encode_phone_frame(raw: bytes) -> bytes:
@@ -569,6 +593,19 @@ class PhoneLink:
             event, identifier=identifier, peer=peer, actor=actor, **fields
         )
 
+    def _update_phone_locale(self, identifier: str, payload: dict) -> None:
+        """Refresh the approved phone's optional locale on every session hello."""
+        row = self.records.get(identifier)
+        context = self._read_contexts.get(identifier)
+        if row is None or context is None:
+            return
+        timezone, language = normalize_phone_locale(payload)
+        row["timezone"] = timezone
+        row["language"] = language
+        context.timezone = timezone
+        context.language = language
+        self._persist()
+
     async def event_history(self) -> dict:
         return {"events": self.event_log.snapshot()}
 
@@ -742,9 +779,15 @@ class PhoneLink:
                         raise ValueError()
                     if type(row.setdefault("seen", 0)) is not int:
                         raise ValueError()
+                    row["timezone"], row["language"] = normalize_phone_locale(row)
                 self.records = records
                 self._read_contexts = {
-                    identifier: SessionReadContext(owner_id="local", phone_id=identifier)
+                    identifier: SessionReadContext(
+                        owner_id="local",
+                        phone_id=identifier,
+                        timezone=row.get("timezone"),
+                        language=row.get("language"),
+                    )
                     for identifier, row in records.items()
                     if row["key"]
                 }
@@ -1415,6 +1458,7 @@ class PhoneLink:
                 }
             if not isinstance(payload.get("public_key"), str) or not KEY.fullmatch(payload["public_key"]):
                 raise RelayError("invalid phone session key")
+            self._update_phone_locale(identifier, payload)
             phone_x25519_bytes = bytes.fromhex(payload["public_key"])
             private = PrivateKey.generate()
             host_x25519_bytes = private.public_key.encode()

@@ -57,6 +57,7 @@ MODELS_DEV_PROVIDERS = {
 # entry is curated-only and survives every run.
 PRICE_FIELDS = ("pricing_in", "pricing_out", "pricing_cached_in")
 OUTPUT_LIMIT_FIELDS = ("max_output",)
+CAPABILITY_FIELDS = ("supports_vision", "supports_tools", "supports_thinking")
 
 SOURCED_FIELDS = (
     "context_window",
@@ -77,13 +78,27 @@ class _InvalidRetainedContextWindow(ValueError):
 
 
 # OpenRouter's top-provider cap can be larger than the model-level completion
-# limit. Keep these sourced values aligned with the public model FAQs so a
-# catalog refresh does not overwrite them with a provider-specific cap.
+# limit. Keep these sourced values aligned with the provider's model specs so
+# a catalog refresh does not replace them with a provider-specific cap.
+# DeepSeek documents a 384K cap for V4.1 Flash. Keep stricter OpenRouter
+# provider caps when present; the 1214 alias target reports 384000 tokens.
+# https://api-docs.deepseek.com/quick_start/pricing/
+# GLM 5.2 and 5.3 list a 128K cap in Model Studio; GLM 5.4 lists it in
+# Zhipu's API release notes.
+# https://help.aliyun.com/en/model-studio/glm-5-2
+# https://help.aliyun.com/en/model-studio/glm-5-3
+# https://docs.bigmodel.cn/cn/update/new-releases
 OPENROUTER_MAX_OUTPUT_OVERRIDES = {
     "deepseek/deepseek-v4-flash-vision-exp": 262144,  # openrouter.ai/deepseek/deepseek-v4-flash-vision-exp
+    "deepseek/deepseek-v4.1-flash": 393216,
+    "deepseek/deepseek-v4.1-flash-1017": 393216,
+    "deepseek/deepseek-v4.1-flash-1214": 384000,
     "gryphe/mythomax-l2-13b": 4096,  # openrouter.ai/gryphe/mythomax-l2-13b/providers
     "meta-llama/llama-3.1-8b-instruct": 16384,  # openrouter.ai/meta-llama/llama-3.1-8b-instruct/providers
-    "z-ai/glm-5.3-flash": 131072,  # openrouter.ai/z-ai/glm-5.3-flash
+    "z-ai/glm-5.2": 131072,
+    "z-ai/glm-5.3": 131072,
+    "z-ai/glm-5.3-flash": 131072,  # https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash
+    "z-ai/glm-5.4": 131072,  # GLM model specs: max 128K
 }
 
 
@@ -151,8 +166,12 @@ def _is_valid_existing_price(value) -> bool:
     return math.isfinite(price) and price >= 0
 
 
+def _is_positive_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
 def _is_valid_existing_output_limit(value) -> bool:
-    return not isinstance(value, bool) and isinstance(value, int) and value > 0
+    return _is_positive_int(value)
 
 
 def map_models_dev_model(name: str, entry: dict, provider_slug: str) -> dict:
@@ -161,19 +180,25 @@ def map_models_dev_model(name: str, entry: dict, provider_slug: str) -> dict:
     limit = entry.get("limit")
     if not isinstance(limit, dict):
         limit = {}
-    if isinstance(limit.get("context"), int) and limit["context"] > 0:
-        mapped["context_window"] = limit["context"]
-    if isinstance(limit.get("output"), int) and limit["output"] > 0:
-        mapped["max_output"] = limit["output"]
+    context_window = limit.get("context")
+    if _is_positive_int(context_window):
+        mapped["context_window"] = context_window
+    output_limit = limit.get("output")
+    if _is_positive_int(output_limit):
+        mapped["max_output"] = output_limit
     modalities = entry.get("modalities")
-    if not isinstance(modalities, dict):
-        modalities = {}
-    input_modalities = modalities.get("input")
-    if not isinstance(input_modalities, list):
-        input_modalities = []
-    mapped["supports_vision"] = "image" in input_modalities
-    mapped["supports_tools"] = bool(entry.get("tool_call"))
-    mapped["supports_thinking"] = bool(entry.get("reasoning"))
+    if isinstance(modalities, dict):
+        input_modalities = modalities.get("input")
+        if isinstance(input_modalities, list) and all(
+            isinstance(modality, str) for modality in input_modalities
+        ):
+            mapped["supports_vision"] = "image" in input_modalities
+    tool_call = entry.get("tool_call")
+    if isinstance(tool_call, bool):
+        mapped["supports_tools"] = tool_call
+    reasoning = entry.get("reasoning")
+    if isinstance(reasoning, bool):
+        mapped["supports_thinking"] = reasoning
     temperature = entry.get("temperature")
     if isinstance(temperature, bool):
         mapped["supports_sampling"] = temperature
@@ -195,33 +220,36 @@ def map_models_dev_model(name: str, entry: dict, provider_slug: str) -> dict:
 def map_openrouter_model(entry: dict) -> dict:
     """Map one OpenRouter catalog entry onto the kollab schema."""
     mapped: dict = {"provider": "openrouter"}
-    if isinstance(entry.get("context_length"), int) and entry["context_length"] > 0:
-        mapped["context_window"] = entry["context_length"]
+    context_window = entry.get("context_length")
+    if _is_positive_int(context_window):
+        mapped["context_window"] = context_window
     top_provider = entry.get("top_provider")
     if not isinstance(top_provider, dict):
         top_provider = {}
     max_completion = top_provider.get("max_completion_tokens")
-    if isinstance(max_completion, int) and max_completion > 0:
-        mapped["max_output"] = max_completion
-    model_id = entry.get("id")
-    if isinstance(model_id, str):
-        output_override = OPENROUTER_MAX_OUTPUT_OVERRIDES.get(
-            openrouter_catalog_id(model_id)
-        )
-        if output_override is not None:
-            mapped["max_output"] = output_override
+    output_limits = []
+    if _is_positive_int(max_completion):
+        output_limits.append(max_completion)
+    output_override = _openrouter_max_output_override(entry)
+    if _is_positive_int(output_override):
+        output_limits.append(output_override)
+    if output_limits:
+        mapped["max_output"] = min(output_limits)
     architecture = entry.get("architecture")
-    if not isinstance(architecture, dict):
-        architecture = {}
-    input_modalities = architecture.get("input_modalities")
-    if not isinstance(input_modalities, list):
-        input_modalities = []
-    mapped["supports_vision"] = "image" in input_modalities
-    parameters = entry.get("supported_parameters") or []
-    if not isinstance(parameters, list):
-        parameters = []
-    mapped["supports_tools"] = "tools" in parameters
-    mapped["supports_thinking"] = "reasoning" in parameters or "include_reasoning" in parameters
+    if isinstance(architecture, dict):
+        input_modalities = architecture.get("input_modalities")
+        if isinstance(input_modalities, list) and all(
+            isinstance(modality, str) for modality in input_modalities
+        ):
+            mapped["supports_vision"] = "image" in input_modalities
+    parameters = entry.get("supported_parameters")
+    if isinstance(parameters, list) and all(
+        isinstance(parameter, str) for parameter in parameters
+    ):
+        mapped["supports_tools"] = "tools" in parameters
+        mapped["supports_thinking"] = (
+            "reasoning" in parameters or "include_reasoning" in parameters
+        )
     pricing = entry.get("pricing")
     if not isinstance(pricing, dict):
         pricing = {}
@@ -240,6 +268,55 @@ def map_openrouter_model(entry: dict) -> dict:
     return mapped
 
 
+def _openrouter_max_output_override(entry: dict) -> int | None:
+    """Return a curated cap for a model or an alias of that model."""
+    model_id = entry.get("id")
+    if isinstance(model_id, str):
+        override = OPENROUTER_MAX_OUTPUT_OVERRIDES.get(openrouter_catalog_id(model_id))
+        if override is not None:
+            return override
+
+    alias_target = entry.get("alias_target")
+    if isinstance(alias_target, dict):
+        target_id = alias_target.get("slug")
+        if isinstance(target_id, str):
+            return OPENROUTER_MAX_OUTPUT_OVERRIDES.get(openrouter_catalog_id(target_id))
+    return None
+
+
+def _merge_openrouter_variants(registry_key: str, entries: list[dict]) -> dict:
+    """Coalesce tagged IDs deterministically under their shared registry key."""
+    ordered_entries = sorted(
+        entries,
+        key=lambda entry: (
+            entry["id"] != registry_key,
+            entry["id"],
+            json.dumps(entry, sort_keys=True, separators=(",", ":")),
+        ),
+    )
+    mapped_entries = [map_openrouter_model(entry) for entry in ordered_entries]
+    merged = dict(mapped_entries[0])
+
+    # Use the lowest positive limit reported by any variant sharing this key.
+    for field in ("context_window", "max_output"):
+        limits = [
+            mapped[field]
+            for mapped in mapped_entries
+            if _is_positive_int(mapped.get(field))
+        ]
+        if limits:
+            merged[field] = min(limits)
+        else:
+            merged.pop(field, None)
+
+    # Prefer the untagged row; stable variants fill omitted or unknown fields.
+    for mapped in mapped_entries[1:]:
+        for field, value in mapped.items():
+            if field not in merged or (merged[field] is None and value is not None):
+                merged[field] = value
+    return merged
+
+
 def merge_sources(data: dict, models_dev: dict, openrouter: dict):
     """Plan the merge. Returns (additions, planned) where additions maps new
     catalog keys to mapped entries (curated-safe: unsupported provider slugs
@@ -249,6 +326,7 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
     changed: list = []
 
     mapped_by_key: dict = {}
+    models_dev_keys: set[str] = set()
     if not isinstance(models_dev, dict):
         models_dev = {}
     for provider_slug, provider_data in models_dev.items():
@@ -261,28 +339,42 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
         for name, entry in provider_models.items():
             if isinstance(entry, dict) and not entry.get("deprecated"):
                 mapped_by_key[name] = map_models_dev_model(name, entry, provider_slug)
+                models_dev_keys.add(name)
     if not isinstance(openrouter, dict):
         openrouter = {}
     openrouter_entries = openrouter.get("data")
     if not isinstance(openrouter_entries, list):
         openrouter_entries = []
+    openrouter_by_key: dict[str, list[dict]] = {}
     for entry in openrouter_entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"]:
             continue
         key = openrouter_catalog_id(entry["id"])
-        if key in mapped_by_key:
+        if key in models_dev_keys:
             continue  # a curated/native entry owns this model name
-        mapped_by_key[key] = map_openrouter_model(entry)
+        openrouter_by_key.setdefault(key, []).append(entry)
+
+    for key, entries in openrouter_by_key.items():
+        mapped_by_key[key] = _merge_openrouter_variants(key, entries)
 
     for key, mapped in sorted(mapped_by_key.items()):
-        if not isinstance(mapped.get("context_window"), int) or mapped["context_window"] <= 0:
-            # No context window means it is not a chat model (image generators
-            # and friends). The registry's required field is context_window,
-            # so such entries cannot be represented here; skip them.
-            continue
         existing = models.get(key)
         if existing is None:
-            additions[key] = mapped
+            if not _is_positive_int(mapped.get("context_window")):
+                # New registry entries require a valid context window.
+                continue
+            entry = dict(mapped)
+            for field in CAPABILITY_FIELDS:
+                entry.setdefault(field, False)
+            additions[key] = entry
+        elif not isinstance(existing, dict):
+            continue
+        elif not _is_positive_int(mapped.get("context_window")) and not _is_positive_int(
+            existing.get("context_window")
+        ):
+            # Without a valid source or retained context, this entry cannot
+            # safely survive a refresh.
+            continue
         else:
             for field in SOURCED_FIELDS:
                 if field not in mapped:
