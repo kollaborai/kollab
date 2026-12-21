@@ -71,7 +71,9 @@ function characterStageActivities(character: Record<string, unknown>) {
     });
 }
 
-const HAT_GROUPS = [...new Set(HAT_STYLES.map((hat) => hat.group))];
+const HAT_GROUPS = [...new Set(HAT_STYLES.map((hat) => hat.group))].sort(
+  (a, b) => SEASONS.findIndex((season) => season.label === a) - SEASONS.findIndex((season) => season.label === b),
+);
 const SCROLL_TAB = "any-pointer-coarse:min-h-[44px] any-pointer-coarse:min-w-[44px] h-auto flex-none self-stretch px-1.5 focus-visible:ring-inset";
 
 const toHex = (rgb: readonly number[]) =>
