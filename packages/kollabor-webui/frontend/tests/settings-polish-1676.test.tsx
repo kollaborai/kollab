@@ -8,7 +8,6 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src"
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
 
 const picker = read("components/panels/PickerList.tsx");
-const session = read("components/panels/SessionSettings.tsx");
 const versions = read("components/panels/VersionsSection.tsx");
 const shell = read("components/shell/SettingsShell.tsx");
 const fields = read("components/panels/FieldRenderer.tsx");
@@ -20,11 +19,9 @@ describe("settings polish (#1676)", () => {
     expect(picker).toMatch(/displayTitle\(rawLabel\)/);
   });
 
-  it("uses the designed Versions label and effort placeholder style", () => {
+  it("uses the designed Versions label", () => {
     expect(versions).toMatch(/text-muted-foreground text-\[11px\] font-medium tracking-wider uppercase/);
     expect(versions).toMatch(/>VERSIONS<|>Versions<\/h4>/);
-    expect(session).toContain('placeholder={session.effort || "Profile Default"}');
-    expect(session).toMatch(/placeholder=\{session\.effort \|\| "Profile Default"\}[\s\S]{0,140}className="text-\[13px\]"/);
   });
 
   it("keeps ACP agent install commands on one ellipsized line with full text available", () => {

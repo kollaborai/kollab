@@ -34,9 +34,7 @@ describe("Settings shell (#1676)", () => {
     expect(providerChoices).not.toMatch(/<SelectTrigger/);
   });
 
-  it("offers session profiles as one-tap choices rather than a dropdown", () => {
-    expect(session).toMatch(/aria-label="Session profile"/);
-    expect(session).toMatch(/aria-pressed=\{editProfile === profile\.name\}/);
-    expect(session).not.toMatch(/<SelectTrigger/);
+  it("offers the shared model picker in Session", () => {
+    expect(session).toMatch(/<ModelPicker/);
   });
 });

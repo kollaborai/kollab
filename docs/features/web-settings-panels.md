@@ -22,12 +22,12 @@ A change that is not saved yet is marked "changed" on its field; closing the dia
 
 ## Agent Settings
 
-The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
+The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings opens on Session from an agent row or a live agent's gem. Session is the first area. Edits go to the agent it was opened for, even while another chat is active.
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
-| Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+| Session | That agent's model and profile override, and its Hub switch. The model picker offers profiles, model search, favorites and effort choices, including harness models. Picks apply immediately. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
 
 ## Version and build identity
 
