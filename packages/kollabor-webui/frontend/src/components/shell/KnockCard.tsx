@@ -17,7 +17,7 @@ export function KnockCard({ notice, onOpen, onDismiss }: { notice: KnockNotice; 
       role={ringing ? "alert" : "status"}
       aria-live={ringing ? "assertive" : "polite"}
       className={cn(
-        "bg-muted flex min-w-0 items-center gap-3 rounded-(--composer-radius) px-4 py-2 text-sm",
+        "bg-muted flex min-w-0 items-center gap-3 rounded-md px-4 py-2 text-sm",
         ringing ? "text-foreground" : "text-muted-foreground",
       )}
     >
