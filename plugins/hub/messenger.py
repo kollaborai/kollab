@@ -1929,19 +1929,16 @@ class AgentSocketServer:
                                 payload = result
                         except Exception as exc:
                             logger.debug(f"network_status callback error: {exc}")
-                    resp = (
-                        json.dumps(
-                            {
-                                "type": "network_status",
-                                "network": payload.get("network", ""),
-                                "device": payload.get("device", ""),
-                                "trust": payload.get("trust", ""),
-                                "agents": payload.get("agents", []),
-                            },
-                            default=str,
-                        )
-                        + "\n"
-                    )
+                    frame: Dict[str, Any] = {
+                        "type": "network_status",
+                        "network": payload.get("network", ""),
+                        "device": payload.get("device", ""),
+                        "trust": payload.get("trust", ""),
+                        "agents": payload.get("agents", []),
+                    }
+                    if isinstance(payload.get("knocks"), dict):
+                        frame["knocks"] = payload["knocks"]  # who is knocking here (#3037)
+                    resp = json.dumps(frame, default=str) + "\n"
                     writer.write(resp.encode())
                     await writer.drain()
 
