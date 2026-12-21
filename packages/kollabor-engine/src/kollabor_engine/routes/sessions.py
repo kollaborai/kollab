@@ -935,10 +935,22 @@ async def _network_snapshot(
                 # kollabor.ai"); the memberships on disk know it as "home-net".
                 name = str(status.get("network") or "").split("  via ", 1)[0]
                 device = status.get("device") or fallback
-                if any(
-                    (answer["network"] or answer["device"]) == (name or device)
-                    for answer in answers
-                ):
+                key = name or device
+                answer = next(
+                    (
+                        answer
+                        for answer in answers
+                        if (answer["network"] or answer["device"]) == key
+                    ),
+                    None,
+                )
+                knocks = _knock_summary(status.get("knocks"))
+                if answer is not None:
+                    # The first local agent may not own this network's relay.
+                    # Still inspect every same-network response so its owner can
+                    # provide the live knock summary.
+                    if knocks is not None:
+                        answer["knocks"] = knocks
                     continue  # another agent here answered for this network
                 answer = {
                     "network": name,
@@ -947,7 +959,6 @@ async def _network_snapshot(
                     "remote": status.get("agents") or [],
                     "folder": row.get("workspace") or here,
                 }
-                knocks = _knock_summary(status.get("knocks"))
                 if knocks is not None:
                     answer["knocks"] = knocks  # who is knocking on this device (#3037)
                 answers.append(answer)
