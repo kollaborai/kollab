@@ -143,13 +143,15 @@ rely on (#3002):
 - `LayoutArea.get_content_height(width)` returns the painted rows at that
   width; with no width it returns the logical line count.
 - Each region is a style boundary: a wrapped row closes open SGR styles and
-  the next row reopens them, and the final row of a region ends with a reset.
+  the next row reopens them. A region whose text contains an escape sequence
+  ends with a reset, so its styling cannot spill into the next region.
 - A double-cell character in a one-cell region is drawn as a replacement
   character rather than dropped. Tabs expand to 8-cell stops.
-- `TerminalRenderer` compares painted rows, not logical lines. A full rewrite
-  clears every previous physical row whenever a line wrapped, the painted row
-  count differs from the line count, or the line count changed, and
-  `last_line_count` stores painted rows.
+- `TerminalRenderer` still diffs by logical line when nothing wrapped and the
+  line count is unchanged. It rewrites the whole area instead when the previous
+  frame had a wrapped line, the painted row count differs from the line count,
+  or the line count changed. A full rewrite clears every previous physical row,
+  and `last_line_count` stores painted rows.
 
 ### DesignSystem (Visual Consistency)
 
