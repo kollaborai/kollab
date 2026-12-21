@@ -276,6 +276,20 @@ export function makeFixtures(options = {}) {
       });
     }
     if (endpoint === "/config" && options.engineVersion) return json(route, { engine_version: options.engineVersion });
+    if (endpoint === "/update/check" && !options.update) {
+      return json(route, {
+        current_version: "0.0.1",
+        status: "current",
+        available: false,
+        release: null,
+        checked_at: Date.now() / 1000,
+        last_successful_check: Date.now() / 1000,
+        retry_after_seconds: null,
+        retry_at: null,
+        retry_reason: null,
+        notes: [],
+      });
+    }
     if (endpoint === "/update/check" && options.update) {
       return json(route, {
         current_version: "0.0.1",
