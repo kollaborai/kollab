@@ -57,13 +57,17 @@ cross-origin reads and is never cached.
   key. An invitation admits at most one phone and expires after five minutes.
 - A phone runs the app and reaches the engine roots that app calls:
   `sessions`, `agents`, `profiles`, `workspaces`, `mcp`, `hub`, `sidebar`,
-  `rosters`, `teams`, `prompts`, selected voice routes and `phone-app` (`API_ROOTS` in
-  `kollabor_engine/phone_link.py`). A plugin route allow-list also permits plugin API
-  calls, change events, settings, usage and redacted service logs; plugin
-  management routes remain local-only. Everything else is the computer's only:
-  the network and connect panels, updates, and PhoneLink management in browser
-  sessions. The store phone app exposes a local Computers screen so its owner
-  can revoke that phone from the paired computer.
+  `rosters`, `teams`, `prompts`, `update`, `phone-app`, selected voice routes, and
+  the network root limited to the two Halt panels, where a phone may halt the
+  network and nothing else (`API_ROOTS` and `network_route_allowed` in
+  `kollabor_engine/phone_link.py`). A phone checks for updates, closes or puts off
+  the update notice, and runs Update Now on the computer. A plugin route allow-list
+  also permits plugin API calls, change events, settings, usage and redacted service
+  logs; plugin management routes remain local-only. Everything else is the computer's
+  only: resuming or joining a network, the setup and connect panels, and PhoneLink
+  management (inviting, approving and revoking phones) in browser sessions. The
+  store phone app exposes a local Computers screen so its owner can revoke that
+  phone from the paired computer.
 - A phone is a trusted app viewer/controller, not an agent-network member.
   It is not enrolled for network configuration sync or given an agent identity.
   Provider calls and tools still run on the computer; no credential setup is

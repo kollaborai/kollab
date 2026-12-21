@@ -137,7 +137,7 @@ MAX_BODY = 8 * 1024 * 1024
 API_ROOTS = frozenset(
     {
         "sessions", "agents", "profiles", "workspaces", "mcp", "hub", "sidebar", "rosters", "teams",
-        "prompts", "voice", "phone-app", "update",
+        "prompts", "voice", "phone-app", "update", "network",
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"
@@ -522,6 +522,25 @@ def voice_route_allowed(method: str, path: str) -> bool:
     return any(
         method == route_method and pattern.fullmatch(path)
         for route_method, pattern in _PHONE_VOICE_ROUTES
+    )
+
+
+# The only network routes a phone may reach: the two Halt panels and their halt actions. Resume,
+# withdraw, revoke, bootstrap and join change which network this computer is in, so they stay here.
+_PHONE_NETWORK_ROUTES = (
+    ("GET", re.compile(r"/network/halt/(connect-halt|connect-halt-new)")),
+    ("POST", re.compile(r"/network/halt/connect-halt/actions/halt_new")),
+    ("POST", re.compile(r"/network/halt/connect-halt-new/actions/halt")),
+)
+
+
+def network_route_allowed(method: str, path: str) -> bool:
+    """True unless the path is a network route a phone may not reach."""
+    if path.split("/")[1:2] != ["network"]:
+        return True
+    return any(
+        method == route_method and pattern.fullmatch(path)
+        for route_method, pattern in _PHONE_NETWORK_ROUTES
     )
 
 
@@ -1967,6 +1986,7 @@ class PhoneLink:
             # Plugin routes use an additional, narrower remote policy below.
             or (decoded.split("/")[1] not in API_ROOTS and decoded.split("/")[1] != "plugins")
             or not voice_route_allowed(str(method), decoded)
+            or not network_route_allowed(str(method), decoded)
             or not remote_plugin_route_allowed(str(method), decoded)
         ):
             raise PhoneLinkError("This action is available only on the computer.")

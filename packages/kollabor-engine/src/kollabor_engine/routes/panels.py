@@ -21,6 +21,7 @@ from kollabor.user_input_source import UserInputSource
 
 from ..server import get_session_registry
 from ..session import EngineSession
+from ..workspace_folder import FolderError, checked_folder
 from .sessions import _live_model, apply_profile_mirror, remember_pick
 
 logger = logging.getLogger(__name__)
@@ -418,10 +419,14 @@ def _halt_target(name: str, request: Request) -> Tuple[Any, Any]:
 
     if name not in HALT_PANELS:
         raise PanelError(f"unknown panel '{name}'", status=404)
-    folder = request.query_params.get("folder", "")
-    if not folder or len(folder) > 4096 or not os.path.isabs(folder) or not os.path.isdir(folder):
+    raw = request.query_params.get("folder", "")
+    if not raw:
         raise PanelError("folder must be an existing absolute path")
-    return require_panel(name), HaltContext(os.path.realpath(folder))
+    try:
+        folder = checked_folder(raw)
+    except FolderError as exc:
+        raise PanelError(str(exc)) from None
+    return require_panel(name), HaltContext(folder)
 
 
 @network_router.get("/{name}")
