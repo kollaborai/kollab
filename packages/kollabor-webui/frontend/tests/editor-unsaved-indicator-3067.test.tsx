@@ -18,3 +18,12 @@ it("calls a dirty file unsaved in the status bar too", () => {
   expect(source).not.toMatch(/>\s*modified\s*</);
   expect(source).toMatch(/>\s*unsaved\s*</);
 });
+
+it("keeps the status bar on one row in a narrow editor, unsaved and language stay", () => {
+  const bar = readFileSync("src/components/code/status-bar.tsx", "utf8");
+  expect(bar).toContain("@container");
+  expect(bar).toContain("whitespace-nowrap");
+  expect(bar.match(/@max-sm:hidden/g)?.length).toBe(4);
+  expect(bar).toContain("motion-safe:animate-pulse");
+  expect(bar).not.toMatch(/[" ]animate-pulse/);
+});

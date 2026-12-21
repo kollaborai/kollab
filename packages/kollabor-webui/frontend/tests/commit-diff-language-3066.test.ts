@@ -34,3 +34,8 @@ it("labels patch tabs as Diff in the status bar", () => {
   const bar = readFileSync("src/components/code/status-bar.tsx", "utf8");
   expect(bar).toContain(`diff: "Diff"`);
 });
+
+it("hides whitespace markers in commit patches", () => {
+  const editor = readFileSync("src/components/code/editor-pane.tsx", "utf8");
+  expect(editor).toContain(String.raw`renderWhitespace: isPatch ? "none" : editorConfig.renderWhitespace`);
+});
