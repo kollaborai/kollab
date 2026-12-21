@@ -58,6 +58,7 @@ def test_smoke_strips_runtime_build_env_and_requires_final_version_line(
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
     monkeypatch.setattr(build_binary.subprocess, "run", run)
+    monkeypatch.setattr(build_binary, "check_macos_binary_portability", lambda _binary: 0)
     build_binary.smoke(tmp_path / "kollab", "0.18.0", "Build: live/0.18.0 @ aaaaaaaa")
 
     assert len(calls) == 2
