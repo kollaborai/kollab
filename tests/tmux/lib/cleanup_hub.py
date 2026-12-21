@@ -33,7 +33,9 @@ def _directory_exists(path: Path) -> bool | None:
     return True
 
 
-def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
+def cleanup_test_hub(
+    home: Path, project_root: Path, socket_root: Path, *, private: bool = False
+) -> bool:
     """Allow HOME disposal only when no Hub state remains in either location.
 
     Presence records are evidence, not deletion authority. Process shutdown owns
@@ -57,6 +59,19 @@ def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
         if _directory_exists(config_dir / "hub") is not False:
             return False
 
+    if private:
+        if socket_root != home / "hs":
+            return False
+        exists = _directory_exists(socket_root)
+        if exists is None:
+            return False
+        if not exists:
+            return True
+        try:
+            return not any(socket_root.iterdir())
+        except OSError:
+            return False
+
     # Source and installed runtimes use separate socket roots. The runner passes
     # a physical /tmp path so macOS /tmp symlinks cannot turn absence into unknown.
     socket_key = project_socket_key(project_root)
@@ -70,6 +85,9 @@ def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
 if __name__ == "__main__":
     sys.exit(
         0
-        if cleanup_test_hub(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
+        if cleanup_test_hub(
+            Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]),
+            private=sys.argv[4:] == ["--private"],
+        )
         else 1
     )
