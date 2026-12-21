@@ -19436,7 +19436,11 @@ class HubPlugin(BasePlugin):
         nothing waits or knocks are unavailable; it never holds up the status.
         """
         try:
-            result = await asyncio.wait_for(self._knocks("summary", {}), KNOCK_SUMMARY_TIMEOUT)
+            # Shielded: this call can be the one that makes this process the
+            # relay owner, and a timeout must stop the wait, never that work.
+            result = await asyncio.wait_for(
+                asyncio.shield(self._knocks("summary", {})), KNOCK_SUMMARY_TIMEOUT
+            )
         except Exception as e:
             logger.debug("network_status: knock summary unavailable: %s", e)
             return {}
