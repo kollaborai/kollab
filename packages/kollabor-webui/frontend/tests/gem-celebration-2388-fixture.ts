@@ -10,4 +10,7 @@ const avatar = engine.byCanvas.get(canvas);
   gemEngine.update(canvas, { ...props, activity: "idle" });
   gemEngine.update(canvas, { ...props, activity: "typing" });
 };
-(window as any).celebration = () => ({ activity: avatar.activity, shown: engine.shownActivity(avatar, performance.now() / 1000), play: avatar.play?.r.id });
+(window as any).celebration = () => {
+  const t = performance.now() / 1000;
+  return { activity: avatar.activity, shown: engine.shownActivity(avatar, t), play: avatar.play?.r.id, elapsed: t - avatar.danceAt };
+};
