@@ -39,6 +39,11 @@ class DeepThoughtPlugin(BasePlugin):
     It just responds with richer, more considered answers.
     """
 
+    plugin_description = (
+        "Explores a question from several perspectives using additional agents before producing an answer."
+    )
+    plugin_surface = "both"
+
     def __init__(
         self,
         name: str = "deep_thought",

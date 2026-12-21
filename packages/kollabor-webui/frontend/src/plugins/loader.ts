@@ -434,6 +434,8 @@ export function normalizePluginEntry(value: unknown, previous?: PluginEntry): Pl
   const kind = raw.kind === "built-in" || raw.kind === "installed" || raw.kind === "dev" ? raw.kind : "installed";
   const state = PLUGIN_STATES.has(raw.state as PluginEntry["state"]) ? raw.state as PluginEntry["state"] : "off";
   const version = safeText(raw.version, 256);
+  const description = safeText(raw.description, 4096);
+  const surface = raw.surface === "both" || raw.surface === "terminal" || raw.surface === "web" ? raw.surface : null;
   const source = safeText(raw.source);
   const commit = typeof raw.commit === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(raw.commit) ? raw.commit : null;
   const suppliedError = typeof raw.error === "string" && FIXED_PLUGIN_ERRORS.has(raw.error) ? raw.error : null;
@@ -495,6 +497,8 @@ export function normalizePluginEntry(value: unknown, previous?: PluginEntry): Pl
     id,
     name: safeText(raw.name, 256) ?? id,
     version,
+    description,
+    surface,
     kind,
     source,
     commit,

@@ -269,7 +269,8 @@ as `kollab_plugin_pr_chain` and two packages never collide.
 | `services.<name>` | `<name>` matches `^[a-z0-9][a-z0-9-]{0,39}$`; `command` (run from the plugin folder); `autostart`; `restart` (`on-failure` default, `always`, `never`); `stop_timeout_s` (default 30); `heartbeat_s` (optional); both must be numbers above 0 and at most 86400 seconds; `secrets` (granted secrets the wrapper puts in its environment) |
 | `web` | the entry module and stylesheet, both inside `web/dist/` |
 | `contributes` | everything the plugin adds: `menu` rows, `views`, `pages`, `modals`, `slash` commands and chat `renderers`. Each non-menu row has exactly one identity field (`id`, `name`, `tool` or `tag`); menu rows use `id`. Renderer rows must declare exactly one `{ "tool": "..." }` or `{ "tag": "..." }`; bare strings and `{ "id": ... }` or `{ "name": ... }` renderer rows are malformed and counted as omissions. Tag names use `[A-Za-z][A-Za-z0-9_-]*`. The sheet's Adds line and the app's rows come from here, so a row exists even when the bundle fails; the bundle's `k.*` calls bind to these ids, and an undeclared id is ignored with a warning |
-| `version`, `description` | strings |
+| `version`, `description` | strings; `description` is one plain sentence on what the plugin does, shown in Settings → Plugins |
+| `surface` | optional: `both` (the plugin acts in an agent session whichever screen is attached), `terminal` (it only does something in the terminal) or `web`. The review refuses any other value. Settings → Plugins shows it as "Works In"; a plugin that leaves it out shows no line |
 | `agents`, `skills`, `commands`, `hooks`, `mcp`, `settings` | paths inside the plugin, in the formats kollab already reads |
 | `uses` | see the next section |
 
@@ -682,7 +683,7 @@ The configuration menu's own scanner goes (`_discover_plugin_modules`, `_find_pl
 registry replaces it, and `GET /plugins` serves the same entries:
 
 ```
-PluginEntry = {id, name, version, kind: "built-in" | "installed" | "dev", source, commit, enabled, enable_order, shadowed,
+PluginEntry = {id, name, version, description, surface: "both" | "terminal" | "web" | null, kind: "built-in" | "installed" | "dev", source, commit, enabled, enable_order, shadowed,
                state: "ok" | "error" | "off" | "stopping" | "stop-failed" | "changed-on-disk" | "skipped", error, settings: [make_field fields],
                web: {entry, style, hash} | null, contributes: {menu, views, pages, modals, slash, renderers},
                services: [{name, state: "starting" | "running" | "backoff" | "stopping" | "stop-failed" | "exited" | "stopped"
@@ -694,7 +695,8 @@ PluginEntry = {id, name, version, kind: "built-in" | "installed" | "dev", source
 
 `kollabor_plugins.registry.plugin_entries()` lists what the loader found: the bundled `plugins/`, loose
 modules in `~/.kollab/plugins`, and every package, on or off. Nothing is matched by file name or class
-name. `settings` is the plugin's section turned into panel fields with the conversion the `config` panel
+name, and the `BasePlugin` class itself is never listed. A bundled plugin class sets `plugin_description` and
+`plugin_surface`; a package takes both from its manifest. `settings` is the plugin's section turned into panel fields with the conversion the `config` panel
 already applies to `get_config_widgets()` sections, with current values from the plugin's store. Fields
 that do not apply to a kind are `null`. The terminal's `/config` builds its Plugins part from it, the web
 reads it from `GET /plugins`, and the `config` panel stops adding plugin sections. `PluginConfigManager`

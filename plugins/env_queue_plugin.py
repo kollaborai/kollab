@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 class EnvQueuePlugin(BasePlugin):
     """Plugin wrapper for the EnvQueue lifecycle."""
 
+    plugin_description = "Queues notifications for your agent and lets it check or clear them."
+    plugin_surface = "both"
+
     def __init__(self, name: str, event_bus: Any, renderer: Any, config: Any) -> None:
         self.name = name
         self.event_bus = event_bus

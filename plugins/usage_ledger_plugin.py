@@ -39,6 +39,9 @@ PRUNE_INTERVAL_S = 3600
 class UsageLedgerPlugin(BasePlugin):
     """Records one ledger row per LLM turn and reports rollups via /usage."""
 
+    plugin_description = "Records model usage and estimated costs so you can track spending by agent."
+    plugin_surface = "both"
+
     def __init__(self, name: str, event_bus: Any, renderer: Any, config: Any) -> None:
         self.name = name
         self.event_bus = event_bus

@@ -35,6 +35,8 @@ ENROLL_PASSAGE = (
 
 
 class VoicePlugin(BasePlugin):
+    plugin_description = "Lets you speak to your agent and hear spoken replies."
+    plugin_surface = "both"
 
     # First voice.bind after activation rides the hub socket while the daemon
     # may still be busy with session startup; give it more than the 2s

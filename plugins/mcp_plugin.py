@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 class MCPPlugin:
     """Plugin for MCP (Model Context Protocol) integration."""
 
+    plugin_description = "Lets you configure and check connections to external tools your agent can use."
+    plugin_surface = "both"
+
     def __init__(
         self, name: str = "mcp", event_bus=None, renderer=None, config=None
     ) -> None:

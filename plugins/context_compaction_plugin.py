@@ -259,6 +259,9 @@ AUTO_THRESHOLD_CAP = 272_000
 class ContextCompactionPlugin(BasePlugin):
     """Automatically compacts conversation history by summarizing old messages."""
 
+    plugin_description = "Condenses older conversation content to keep long sessions within the model's context limit."
+    plugin_surface = "both"
+
     @staticmethod
     def get_default_config() -> Dict[str, Any]:
         return {
