@@ -1,0 +1,22 @@
+{
+  "display_name": "Frontend Engineer",
+  "description": "Builds accessible, responsive and tested user interfaces",
+  "division": "Engineering",
+  "tools": [
+    "terminal",
+    "file-read",
+    "file-grep",
+    "file-create",
+    "file-edit",
+    "web-search",
+    "web-fetch"
+  ],
+  "skills": [
+    "frontend-engineer-playbook",
+    "mascot-creation",
+    "debugging",
+    "tdd",
+    "performance-profiling"
+  ],
+  "vault_enabled": true
+}
