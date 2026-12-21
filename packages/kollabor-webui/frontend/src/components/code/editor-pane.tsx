@@ -369,6 +369,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   }
 
   const language = EXT_TO_LANG[file.ext] ?? "plaintext";
+  const isPatch = file.virtual === true && language === "diff";
 
   const showMarkdownPreview = isMarkdown && mdPreview;
 
@@ -469,7 +470,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
                   cursorSmoothCaretAnimation: "on",
                   cursorBlinking: "phase",
                   roundedSelection: true,
-                  renderWhitespace: editorConfig.renderWhitespace,
+                  renderWhitespace: isPatch ? "none" : editorConfig.renderWhitespace,
                   tabSize: editorConfig.tabSize,
                   wordWrap: file.virtual && language === "diff" ? "on" : editorConfig.wordWrap,
                   lineNumbers: editorConfig.lineNumbers,

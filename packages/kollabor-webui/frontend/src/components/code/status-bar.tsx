@@ -51,7 +51,7 @@ export function StatusBar({ paneId, cursorLine, cursorColumn, selectionLength }:
   const dirty = isDirty(file);
 
   return (
-    <div className="flex items-center justify-between px-3 py-0.5 shrink-0 text-[10px] text-muted-foreground font-mono bg-muted/30">
+    <div className="@container flex items-center justify-between gap-3 whitespace-nowrap px-3 py-0.5 shrink-0 text-[10px] text-muted-foreground font-mono bg-muted/30">
       <div className="flex items-center gap-3">
         <span className="hover:bg-muted/50 px-1 rounded-sm cursor-default transition-colors">
           Ln {cursorLine}, Col {cursorColumn}
@@ -59,18 +59,18 @@ export function StatusBar({ paneId, cursorLine, cursorColumn, selectionLength }:
         {(selectionLength ?? 0) > 0 && (
           <span className="text-foreground/70">{selectionLength} selected</span>
         )}
-        <span>{lines} lines</span>
+        <span className="@max-sm:hidden">{lines} lines</span>
         {dirty && (
           <span className="flex items-center gap-1 text-amber-500/70">
-            <span className="w-1 h-1 rounded-full bg-amber-500/70 animate-pulse" />
+            <span className="w-1 h-1 rounded-full bg-amber-500/70 motion-safe:animate-pulse" />
             unsaved
           </span>
         )}
       </div>
       <div className="flex items-center gap-3">
-        <span>{sizeLabel}</span>
-        <span>UTF-8</span>
-        <span>LF</span>
+        <span className="@max-sm:hidden">{sizeLabel}</span>
+        <span className="@max-sm:hidden">UTF-8</span>
+        <span className="@max-sm:hidden">LF</span>
         <span className="text-foreground/70">{language}</span>
       </div>
     </div>

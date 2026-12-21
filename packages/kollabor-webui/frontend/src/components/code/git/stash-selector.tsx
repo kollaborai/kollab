@@ -180,7 +180,7 @@ function StashRow({
       className={stashRowVariants({ loading })}
     >
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[11px] text-foreground/80" title={stash.message}>
+        <div className="line-clamp-2 break-words text-[11px] text-foreground/80" title={stash.message}>
           {stash.message || `stash@{${stash.id}}`}
         </div>
         <div className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
