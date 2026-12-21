@@ -400,7 +400,7 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
    paints no shade; its wrapper shows focus with `focus-within:` (or the field itself with
    `focus-visible:bg-`) using the same --focus-shade-strength. `:is` keeps this rule above the
    global one by specificity, not just by order.
-   tests/composer-focus-shade-3046.test.ts checks each such field has one of those classes. */
+   tests/composer-focus-shade-3046.test.ts checks every such field for one of those classes on itself or on the wrapper right above it. */
 :is(input, textarea).bg-transparent:focus-visible {
   box-shadow: none !important;
 }
