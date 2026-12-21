@@ -81,6 +81,7 @@ def _run(plugin, coro):
 def test_identity_is_in_the_system_prompt_once_across_calls(monkeypatch):
     history = [ConversationMessage(role="system", content="base prompt")]
     plugin = _plugin(history, monkeypatch)
+    asyncio.run(plugin._register_identity_hook())
     asyncio.run(plugin._register_mesh_hooks())
     for _ in range(3):
         asyncio.run(plugin.event_bus.before_llm_call())
@@ -93,6 +94,7 @@ def test_identity_is_in_the_system_prompt_once_across_calls(monkeypatch):
 def test_identity_returns_after_compaction_leaves_no_system_message(monkeypatch):
     history = [ConversationMessage(role="system", content="base prompt")]
     plugin = _plugin(history, monkeypatch)
+    asyncio.run(plugin._register_identity_hook())
     asyncio.run(plugin._register_mesh_hooks())
     asyncio.run(plugin.event_bus.before_llm_call())
     # a compaction that replaces the whole history with a summary
@@ -110,6 +112,7 @@ def test_identity_survives_leaving_the_hub(monkeypatch):
     plugin._relay_agent = None
     plugin._election = None
     plugin._presence = None
+    asyncio.run(plugin._register_identity_hook())
     asyncio.run(plugin._register_mesh_hooks())
     asyncio.run(plugin.set_solo(True))
     asyncio.run(plugin.event_bus.before_llm_call())
@@ -130,6 +133,7 @@ def test_no_persona_no_identity_block(monkeypatch, solo):
     plugin._relay_agent = None
     plugin._election = None
     plugin._presence = None
+    asyncio.run(plugin._register_identity_hook())
     asyncio.run(plugin._register_mesh_hooks())
     if solo:
         asyncio.run(plugin.set_solo(True))
