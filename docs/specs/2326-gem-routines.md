@@ -88,6 +88,8 @@ The error mode includes routines such as Pound It, Facepalm, Pillow Scream and
 Duck Blame. Busy includes Super Mode, which uses two laptops and completes its
 full routine span. Routines may move the body, change eyes, mouth or gaze, hide
 or show existing props, and draw effects or held props.
+In the stuck mode's Wall Push routine, the gem strains against an invisible wall
+and may sweat; the wall itself has no visible outline or glint.
 
 All 25 hats use shaded drawings. The seasonal set includes New Year,
 Valentine's Day, St. Patrick's Day, Easter, Fourth of July and Thanksgiving in
