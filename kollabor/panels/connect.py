@@ -184,7 +184,7 @@ class ConnectPanel:
             {"label": "Offline Devices", "value": names(snap["offline_devices"])},
         ]
         if snap["knocks"]:
-            panel["summary"].append({"label": "Knocks", "value": f"{snap['knocks']} waiting"})
+            panel["summary"].append({"label": "Knocks", "value": f"{snap['knocks']} ringing or missed"})
         panel["rows"] = [
             {
                 "id": row["enrollment_id"],
