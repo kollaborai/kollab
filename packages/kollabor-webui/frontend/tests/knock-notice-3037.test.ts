@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { AgentNetwork } from "../src/api";
@@ -68,5 +71,12 @@ describe("knock notice (#3037)", () => {
     const live = { id: "b", name: "b", devices: [], folder: "/home/me/live", knocks: { ringing: ["ana-laptop"], missed: 0, notices: [] } };
     expect(knockNotice({ device: "mac-box", remote: [], networks: [quiet, live] })?.folder).toBe("/home/me/live");
     expect(knockNotice({ device: "mac-box", remote: [], networks: [quiet] })?.folder).toBe("/home/me/quiet");
+  });
+
+  it("keeps rounded corners outside a chat, where the composer radius is not set", () => {
+    // --composer-radius exists only inside the thread; the card also sits at the top of the page.
+    const card = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/components/shell/KnockCard.tsx"), "utf8");
+    expect(card).not.toContain("rounded-(--composer-radius)");
+    expect(card).toContain("rounded-md");
   });
 });
