@@ -15,7 +15,7 @@ function Proof() {
   const [fallback, setFallback] = useState(false);
   return <GemAppearanceProvider api={api}><main style={{ fontFamily: "sans-serif", padding: 32 }}>
     <h1>Gem portrait after a short visit</h1>
-    {!fallback ? <GemAvatar gem="lapis" size={160} label="Live gem" /> : <GemAvatar gem="lapis" size={160} label="Saved portrait" />}
+    {!fallback ? <GemAvatar key="live" gem="lapis" size={160} label="Live gem" /> : <GemAvatar key="fallback" gem="lapis" size={160} label="Saved portrait" />}
     <button onClick={() => { gemEngine.mount = () => false; setFallback(true); }}>Show saved portrait</button>
   </main></GemAppearanceProvider>;
 }
