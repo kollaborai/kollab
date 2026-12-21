@@ -178,7 +178,7 @@ export function TabBar({ paneId, rootPath }: TabBarProps) {
                   e.stopPropagation();
                   handleSave(file.path, file.content);
                 }}
-                className="shrink-0 rounded px-1 font-mono text-[10px] text-highlight/80 transition-colors hover:text-highlight"
+                className="shrink-0 rounded px-1 font-mono text-[10px] text-highlight/80 transition-colors hover:text-highlight pointer-coarse:min-h-11 pointer-coarse:px-2"
                 title="Save (Cmd+S)"
                 aria-label="Save file"
               >
@@ -196,7 +196,7 @@ export function TabBar({ paneId, rootPath }: TabBarProps) {
                   return;
                 closeFile(paneId, file.path);
               }}
-              className="shrink-0 opacity-0 group-hover:opacity-60 hover:opacity-100 transition-all"
+              className="flex shrink-0 items-center justify-center opacity-0 group-hover:opacity-60 hover:opacity-100 transition-all pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:opacity-60"
               aria-label="Close tab"
             >
               <CloseCircleFilled className="h-3 w-3" />
