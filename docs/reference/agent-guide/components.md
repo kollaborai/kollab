@@ -86,7 +86,8 @@ and launcher reaping uses bounded waits with terminate/kill escalation.
 
 - `terminal_renderer.py` - Main terminal rendering with status areas
 - `input_handler.py` - Raw mode input handling with key parsing
-- `render_layout.py` - Terminal layout management
+- `render_layout.py` - Terminal layout management; region heights count painted rows at the region's width
+- `cell_wrap.py` - Terminal-cell-aware wrapping (`wrap_cells`, `cell_width`); uses `wcwidth` (a `kollabor-tui` dependency) so wide and combining characters and ANSI codes are measured as display cells, not `len()`
 - `visual_effects.py` - Color palettes, visual effects, terminal color detection
 - `status_renderer.py` - Multi-area status display
 - `message_coordinator.py` - **CRITICAL** - Message flow AND render state coordination
