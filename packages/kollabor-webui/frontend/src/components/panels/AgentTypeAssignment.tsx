@@ -1,11 +1,12 @@
 import { agentNameSlug } from "@/components/agents/agent-name";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BriefcaseFilled, LampChargeFilled } from "@aliimam/icons";
+import { ArrowCircleLeftFilled, BriefcaseFilled, LampChargeFilled } from "@aliimam/icons";
 import type { AgentDefinition, AgentPoolEntry, AgentType, AgentTypeEntry, AgentSettingsApi, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useTimedToast } from "@/hooks/use-timed-toast";
 import { AgentTypeFields, type AgentTypeDraft } from "./AgentTypes";
 import type { ChoiceRow } from "./ChoiceList";
@@ -38,6 +39,9 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry,
   const [types, setTypes] = useState<AgentTypeEntry[]>([]);
   const [definition, setDefinition] = useState<AgentDefinition | null>(null);
   const [assignedType, setAssignedType] = useState<AgentType | null>(null);
+  // Below lg the list and editor stack: show one at a time, the agent's type first (#3142).
+  const narrow = useIsMobile(1024);
+  const [showList, setShowList] = useState(false);
   const [viewedType, setViewedType] = useState<AgentType | null>(null);
   const [viewedSlug, setViewedSlugState] = useState<string | null>(null);
   const viewedSlugRef = useRef<string | null>(null);
@@ -373,6 +377,8 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry,
   if (loading) return <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} aria-hidden="true" /></div>;
   const count = viewedSlug ? types.find((item) => item.slug === viewedSlug)?.agents ?? 0 : 0;
   const viewedIsAssigned = viewedSlug === assignedType?.slug;
+  const editorShown = Boolean(draft && (viewedType || creating));
+  const listOnly = narrow && (showList || !editorShown);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
@@ -381,7 +387,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry,
       {runningName && assignedType ? <p role="status" className="text-muted-foreground text-sm">{agentName} runs {runningName} now. {assignedType.name} applies the next time {agentName} starts.</p> : null}
       {definition?.type_missing && !agentEntry ? <p role="status" className="text-sm">Type “{definition.type}” is missing. Choose an available type below.</p> : null}
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(10rem,13rem)_minmax(0,1fr)]">
-        <section className="-ml-2.5 flex flex-col gap-px">
+        {!narrow || listOnly ? <section className="-ml-2.5 flex flex-col gap-px">
           <div className="px-2.5 pb-2"><h2 className="text-sm font-semibold">Types</h2>{loadSucceeded && types.length > 0 ? <p className="text-muted-foreground mt-1 text-xs">{types.length} Shared {types.length === 1 ? "Type" : "Types"}</p> : null}</div>
           {loadSucceeded && types.length === 0 ? <div className="px-2.5 py-2 text-sm">
             <p className="text-muted-foreground">No shared types yet.</p>
@@ -391,13 +397,13 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry,
               <p className="text-muted-foreground text-xs">This role is read-only here. Its prompt can be copied into a shared type from Session.</p>
             </div> : null}
           </div> : null}
-          {types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => void chooseType(item.slug)} className={cn("relative min-h-11 rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]")}>
+          {types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => { setShowList(false); void chooseType(item.slug); }} className={cn("relative min-h-11 rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]")}>
             <span className="block pr-14 text-sm font-medium">{item.name}</span>{assignedType?.slug === item.slug ? <span className="text-muted-foreground absolute top-2 right-2 font-mono text-xs">Current</span> : null}<span className="text-muted-foreground mt-0.5 block text-xs">{item.agents} {item.agents === 1 ? "Agent" : "Agents"}{assignedType?.slug === item.slug ? ` · Assigned To ${agentName}` : ""}</span>
           </button>)}
-          <Button type="button" variant="secondary" size="sm" className="mt-2 w-fit px-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving || readOnly} onClick={startCreateDraft}>New Agent Type</Button>
-        </section>
-        {draft && (viewedType || creating) ? <section className="flex min-w-0 flex-col gap-3">
-          <div><h2 className="text-sm font-semibold">{creating ? "New Agent Type" : "Edit Agent Type"}</h2><p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p>{!creating ? <p className="text-muted-foreground mt-1 text-xs">Used By {count} {count === 1 ? "Agent" : "Agents"}</p> : null}</div>
+          <Button type="button" variant="secondary" size="sm" className="mt-2 w-fit px-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving || readOnly} onClick={() => { setShowList(false); startCreateDraft(); }}>New Agent Type</Button>
+        </section> : null}
+        {draft && (viewedType || creating) && !listOnly ? <section className="flex min-w-0 flex-col gap-3">{narrow ? <Button type="button" variant="ghost" size="sm" className="-ml-2 w-fit pointer-coarse:min-h-11" onClick={() => setShowList(true)}><ArrowCircleLeftFilled className="size-4" />All Agent Types</Button> : null}
+          <div><h2 className="flex items-baseline justify-between gap-3 text-sm font-semibold">{creating ? "New Agent Type" : "Edit Agent Type"}{!creating && viewedIsAssigned ? <span className="text-muted-foreground font-mono text-xs font-normal">Current For {agentName}</span> : null}</h2><p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p>{!creating ? <p className="text-muted-foreground mt-1 text-xs">Used By {count} {count === 1 ? "Agent" : "Agents"}</p> : null}</div>
           <fieldset disabled={readOnly} className="min-w-0">
           <AgentTypeFields key={`${creating ? "new" : viewedSlug ?? "existing"}#${sectionReset}`} draft={draft} onChange={updateDraft} onEdit={() => { draftRevision.current += 1; }} providers={providers} tools={tools} skills={skills} resetSectionEdit={sectionReset} beforeSections={<>
             {!creating && !viewedIsAssigned && viewedType ? <Button type="button" size="sm" variant="secondary" className="w-fit pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving} onClick={() => void assign(viewedSlug ?? viewedType.slug, `Using {type} For ${agentName}`)}>Use For {agentName}</Button> : null}
