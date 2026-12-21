@@ -35,3 +35,9 @@ it("shows the close button on coarse pointers, where there is no hover, at touch
   expect(button).toContain("pointer-coarse:min-h-11");
   expect(button).toContain("pointer-coarse:min-w-11");
 });
+
+it("gives the save button a full 44 px touch width too", () => {
+  const bar = readFileSync("src/components/code/tab-bar.tsx", "utf8");
+  const save = bar.slice(bar.indexOf('title="Save (Cmd+S)"') - 600, bar.indexOf('title="Save (Cmd+S)"'));
+  expect(save).toContain("pointer-coarse:min-w-11");
+});
