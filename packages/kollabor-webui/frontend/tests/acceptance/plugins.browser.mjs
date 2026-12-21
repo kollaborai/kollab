@@ -293,8 +293,14 @@ async function openApp(width, height, { route = "/", touch = false } = {}) {
     const cdp = await context.newCDPSession(page);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   }
+  // The app has booted once its passive update check answers. A current release shows no
+  // notice on a passive load (#3048), so the check's response is the signal, not a banner.
+  const updateChecked = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/engine/update/check",
+    { timeout: 10_000 },
+  );
   await page.goto(`${origin}${route}`, { waitUntil: "domcontentloaded" });
-  await page.getByText("Kollab is up to date.", { exact: false }).waitFor({ timeout: 10_000 });
+  await updateChecked;
   return { context, page };
 }
 
