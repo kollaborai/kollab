@@ -23,7 +23,7 @@ afterEach(() => { act(() => root.render(null)); host.remove(); });
 describe("Agent Settings session (#3049)", () => {
   it("puts Session first and opens it for live agents", () => {
     expect(AGENT_SETTINGS_TABS[0]?.id).toBe("session");
-    const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+    const app = readFileSync("src/App.tsx", "utf8");
     const open = app.slice(app.indexOf("const openProperties ="), app.indexOf("const switchSettingsMode ="));
     expect(open).toContain('setAgentSettingsTab("session")');
   });
