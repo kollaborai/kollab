@@ -15,7 +15,7 @@ describe("Temple Tap's thinking label (#2413)", () => {
       routine.fx!({ ctx, box: { x: 0, y: 0, s } } as never, { u: 1, t: 1, seed: 0, desk: 0 });
       expect(Number(ink.font!.match(/(\d+)px/)![1]), `font at size ${s}`).toBeGreaterThanOrEqual(12);
       expect(ink.alpha).toBeGreaterThanOrEqual(0.9);
-      expect(ink.y! / s, `label position at size ${s}`).toBeGreaterThanOrEqual(0.3);
+      expect(ink.y! / s, `label clears the Santa pompom at size ${s}`).toBeGreaterThanOrEqual(0.42);
     }
   });
 });
