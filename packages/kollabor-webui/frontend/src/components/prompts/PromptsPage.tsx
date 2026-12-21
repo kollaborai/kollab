@@ -739,7 +739,7 @@ export function PromptsView(props: {
           {!isRole && target.name !== DEFAULTS_LIBRARY && (
             <InlineCreate label="New section" placeholder="tool-workflow" busy={busy || !!props.readOnly} onCreate={(key) => props.onAddSection(key)} />
           )}
-          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5">
+          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5 focus-within:bg-foreground/[0.1]">
             <SearchNormal1Filled className="size-4" />
             <input
               type="search"
