@@ -10,7 +10,7 @@ from plugins.hub.plugin import HubPlugin
 
 
 @pytest.mark.asyncio
-async def test_coordinator_does_not_claim_live_unresponsive_holder(monkeypatch):
+async def test_coordinator_retains_identity_for_persistent_previous_holder(monkeypatch):
     plugin = HubPlugin(event_bus=MagicMock())
     plugin._cli_args = Namespace(as_identity=None, attach=None)
     plugin._identity = AgentRuntime(name="default")
@@ -32,8 +32,8 @@ async def test_coordinator_does_not_claim_live_unresponsive_holder(monkeypatch):
 
     await plugin._start_hub()
 
-    assert plugin._identity.identity == ""
-    assert not plugin._identity.is_coordinator
-    plugin._presence.publish.assert_not_called()
-    plugin._election.release.assert_called_once()
+    assert plugin._identity.identity == "koordinator"
+    assert plugin._identity.is_coordinator
+    plugin._presence.publish.assert_called_once()
+    plugin._election.release.assert_not_called()
     plugin._presence.cleanup_agent.assert_not_called()
