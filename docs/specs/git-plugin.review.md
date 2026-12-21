@@ -58,3 +58,24 @@ Also settled: tag targets must resolve to a commit; discard refuses mode changes
 Rejected, with reasons (sample): findings that repeat a round 1 decision without new evidence (settled); a Git-only trust store (the trust list belongs to #3093 and covers every project folder); per-spec writer queues (the plugin spec owns build order); light-theme contrast work (the web UI is dark-only, `src/main.tsx:10`).
 
 Verdict: FAIL (P0s found). Round 3 follows.
+
+## Round 3 (final)
+
+Findings (lanes + deeper reviewer): group 0: 3 P0, 38 P1; group 1: 4 P0, 49 P1; group 2: 6 P0, 40 P1, and the deeper reviewer passed group 2; group 3: 2 P0, 46 P1; group 4: 5 P0, 47 P1. No P0 was new in kind: each tightened a ruling already made. The editor settled them in one set of rulings and the fixers applied only those.
+
+What changed:
+
+1. Commit commits the checked tree: hooks run first, then `git write-tree`, the staged fingerprint is checked again, and `git commit-tree` plus a compare-and-swap `update-ref` lands it. A hook that changes the staged files makes the person review again. A lost response is resolved by comparing HEAD's parent and tree.
+2. The repository lock is an OS file lock in the common Git directory, taken by every Git write and editor save, so two sessions on one repository serialize.
+3. A safety field added to an existing action gets a new action name, so an older daemon refuses instead of ignoring it.
+4. Text generation never sends secret-shaped files, lists what it will send, names the provider and model through a read that sends nothing, and checks every path in a PR comparison against the workspace policy.
+5. Writes in a PR worktree run with an empty hooks path until the folder is trusted (#3093).
+6. Amend re-checks publication and the index right before moving HEAD and keeps the original author.
+7. Conflict Resolve and Save hold the lock through the file replacement; the Result editor names Ctrl+M to move focus out.
+8. Unsaved-buffer gates are UI-only, through one host call; each spec says other windows are not seen.
+9. The bridge allows exactly the daemon's action tables. Branch creation for one-click commit is its own write action.
+10. Force branch delete has no tip check in today's product (`kollabor/code_service/git.py:635`); filed as #3100 and linked from the plugin spec.
+
+Rejected: `<N>` paths and missing mockup links (filled when each issue is filed and each mockup approved, by design); P1s that restate settled rulings.
+
+Verdict: stopped at the three-round limit. Remaining P1s are wording and test detail; each spec's build lane re-reads its spec against current code before writing code.
