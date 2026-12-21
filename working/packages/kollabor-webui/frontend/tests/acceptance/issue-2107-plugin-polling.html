@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Plugin polling visibility proof (#2107)</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { margin: 0; padding: 32px; color: #17202a; background: #f3f5f7; font: 16px system-ui, sans-serif; }
+      main { box-sizing: border-box; max-width: 720px; margin: 0 auto; padding: 28px; background: #fff; }
+      h1 { margin: 0 0 8px; font-size: 24px; }
+      p { margin: 8px 0 20px; color: #44515e; }
+      dl { display: grid; grid-template-columns: 1fr auto; gap: 12px 24px; margin: 24px 0; }
+      dt { color: #44515e; }
+      dd { margin: 0; font: 600 18px ui-monospace, monospace; }
+      #proof-status { padding-top: 16px; border-top: 1px solid #d5dbe1; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <main id="root"><p>Loading plugin polling proof…</p></main>
+    <script type="module" src="/tests/acceptance/issue-2107-plugin-polling.fixture.ts"></script>
+  </body>
+</html>
