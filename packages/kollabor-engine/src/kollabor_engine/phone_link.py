@@ -137,7 +137,7 @@ MAX_BODY = 8 * 1024 * 1024
 API_ROOTS = frozenset(
     {
         "sessions", "agents", "profiles", "workspaces", "mcp", "hub", "sidebar", "rosters", "teams",
-        "prompts", "voice", "phone-app",
+        "prompts", "voice", "phone-app", "update",
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"

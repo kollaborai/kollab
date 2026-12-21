@@ -172,7 +172,7 @@ function engine(url, req, res) {
     sendJson(res, { engine_url: "/engine" });
     return true;
   }
-  if (pathname === "/api/update/check") {
+  if (pathname === "/engine/update/check") {
     sendJson(res, {
       current_version: "0.0.1",
       available: false,

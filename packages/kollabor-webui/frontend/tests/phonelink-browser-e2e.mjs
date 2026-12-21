@@ -553,7 +553,7 @@ try {
   if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-relinked-390.png") });
   await control("DELETE", `/phones/${again.id}`);
   assert.ok(
-    httpErrors.every((error) => error.url.endsWith("/api/update/check")),
+    httpErrors.every((error) => error.url.endsWith("/update/check")),
     `unexpected HTTP errors: ${JSON.stringify(httpErrors)}`,
   );
   const lazyOutputBytes = chatMetrics.tool_output_reads.reduce(
