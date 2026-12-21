@@ -132,6 +132,11 @@ existing package, artifact, tag, and publication gates below.
       `python -m kollabor_engine serve --port 7433`.
 - [ ] Docker installed-user runtime smoke path passes when runtime/package
       behavior changed.
+- [ ] The network end-to-end check passes on a real model when networking,
+      the relay, joins or knocks changed:
+      `OPENROUTER_API_KEY=... tests/docker/network_e2e/run.sh` (three Docker
+      machines join by code, message each other and knock across networks; see
+      `tests/docker/network_e2e/README.md`, #2142).
 - [ ] tmux/raw-JSONL smoke evidence is captured for user-visible CLI/TUI/runtime
       behavior.
 - [ ] CI passes on the release commit.
