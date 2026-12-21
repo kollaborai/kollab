@@ -46,16 +46,19 @@ REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 class GitRequestError(Exception):
     """A request git cannot serve: the envelope's HTTP status, snake_case code and one-sentence message."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str, message: str, *, tip: str | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.tip = tip
 
 
-def _fail(status: int, code: str, message: str) -> Reply:
+def _fail(status: int, code: str, message: str, *, tip: str | None = None) -> Reply:
     # `detail` repeats the message so a folder refusal reads like the engine's other routes' 400s.
     body = {"success": False, "error": {"code": code, "message": message}, "detail": message}
+    if tip is not None:
+        body["error"]["tip"] = tip
     return Reply(body, status_code=status)
 
 
@@ -428,7 +431,7 @@ async def serve(root: str, body: dict[str, Any], settings: CodeSettings | None =
             raise GitRequestError(400, "unknown_action", "That git action is not available here.")
         data = await ACTIONS[action](root, body, DEFAULTS if settings is None else settings)
     except GitRequestError as exc:
-        return _fail(exc.status, exc.code, exc.message)
+        return _fail(exc.status, exc.code, exc.message, tip=exc.tip)
     return Reply({"success": True, "data": data})
 
 
@@ -634,18 +637,41 @@ async def _switch_branch(root: str, body: dict[str, Any], settings: CodeSettings
 
 
 async def _delete_branch(root: str, body: dict[str, Any], settings: CodeSettings | None = None) -> dict[str, Any]:
-    """Delete a local branch with ``-d``, or ``-D`` when ``force`` is true. The checked-out branch is never deleted."""
+    """Delete a local branch, comparing the confirmed tip for force deletion."""
     name = _branch_name(body)
     if name == await _head_name(root):
         raise GitRequestError(409, "current_branch", "Cannot delete the checked-out branch; switch to another first.")
     force = body.get("force") is True
-    proc = await _git(root, ["branch", "-D" if force else "-d", name], read=False)
-    if proc.returncode != 0:
-        if not force and "not fully merged" in f"{proc.stderr}{proc.stdout}":
-            raise GitRequestError(
-                409, "not_fully_merged", "Branch has unmerged commits. Use force delete to remove it anyway."
-            )
-        raise GitRequestError(409, "git_failed", _reason(proc))
+    ref = f"refs/heads/{name}"
+    if force:
+        tip = body.get("expectedTip")
+        if (not isinstance(tip, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", tip)
+                or not tip.strip("0")):
+            raise GitRequestError(400, "expected_tip_required", "A full expected branch tip is required.")
+        worktrees = await _git(root, ["worktree", "list", "--porcelain"])
+        if worktrees.returncode != 0:
+            raise GitRequestError(409, "git_failed", "Could not check worktrees; branch was not deleted.")
+        if f"branch {ref}" in worktrees.stdout.splitlines():
+            raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
+        proc = await _git(root, ["update-ref", "-d", ref, tip], read=False)
+        if proc.returncode != 0:
+            current = await _git(root, ["rev-parse", "--verify", ref])
+            if current.returncode != 0 or current.stdout.strip().lower() != tip.lower():
+                raise GitRequestError(409, "branch_moved", "Branch moved or was deleted; refresh before deleting it.")
+            raise GitRequestError(409, "git_failed", _reason(proc))
+    else:
+        proc = await _git(root, ["branch", "-d", name], read=False, stable_messages=True)
+        if proc.returncode != 0:
+            if "not fully merged" in f"{proc.stderr}{proc.stdout}":
+                current = await _git(root, ["rev-parse", "--verify", ref])
+                tip = current.stdout.strip()
+                if current.returncode != 0 or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tip):
+                    raise GitRequestError(409, "git_failed", "Could not read branch tip; refresh and try again.")
+                raise GitRequestError(
+                    409, "not_fully_merged", "Branch has unmerged commits. Use force delete to remove it anyway.",
+                    tip=tip,
+                )
+            raise GitRequestError(409, "git_failed", _reason(proc))
     return {"ok": True, "deleted": name, "forceUsed": force}
 
 

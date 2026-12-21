@@ -83,7 +83,7 @@ export interface GitBranchDeleteResult {
   ok: boolean;
   deleted?: string;
   error?: string;
-  /** True when `git branch -D` (force delete) was used. */
+  /** True when force delete was used. */
   forceUsed?: boolean;
 }
 
