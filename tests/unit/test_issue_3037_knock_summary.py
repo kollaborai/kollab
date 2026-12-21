@@ -177,3 +177,36 @@ async def test_an_attached_window_gets_the_summary_from_its_daemon():
     state_handlers.register_state_handlers(_RpcServer(), state)
 
     assert await captured["state.hub_knocks"]({"action": "summary", "args": {}}) == {"summary": summary}
+
+
+@pytest.mark.asyncio
+async def test_a_slow_summary_is_never_cancelled_by_the_status_timeout(monkeypatch):
+    # The summary's first call may be the one that makes this process the relay
+    # owner; the status answer stops waiting for it but must never cut it short.
+    import asyncio
+
+    from plugins.hub import plugin as hub_plugin
+
+    monkeypatch.setattr(hub_plugin, "KNOCK_SUMMARY_TIMEOUT", 0.05)
+    relay = SimpleNamespace(
+        device_name=lambda: "laptop-kollab",
+        trust_level=lambda: "open",
+        network_name=lambda: "laptop-kollab-net",
+        _state=lambda: SimpleNamespace(state=SimpleNamespace(origin="https://kollabor.ai")),
+        remote_agents=AsyncMock(return_value=[]),
+        _owner_call=AsyncMock(return_value={"state": "online"}),
+    )
+    plugin = _make_plugin(relay_agent=relay)
+    finished = asyncio.Event()
+
+    async def slow_knocks(action, args):
+        await asyncio.sleep(0.2)
+        finished.set()
+        return {"summary": {"ringing": [], "missed": 0, "notices": []}}
+
+    plugin._knocks = slow_knocks
+
+    result = await plugin._handle_network_status_request()
+
+    assert "knocks" not in result  # the answer did not wait
+    await asyncio.wait_for(finished.wait(), 1.0)  # and the work still finished
