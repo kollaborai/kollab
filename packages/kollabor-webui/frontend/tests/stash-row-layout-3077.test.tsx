@@ -1,0 +1,11 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+
+it("keeps the message flexible and the actions visible in a narrow row", () => {
+  const source = readFileSync("src/components/code/git/stash-selector.tsx", "utf8");
+  const row = source.slice(source.indexOf("function StashRow("), source.indexOf("// ── create stash dialog"));
+  expect(row).toContain('className="min-w-0 flex-1"');
+  expect(row).toContain('className="truncate text-[10px] text-foreground/70"');
+  expect(row).not.toContain("group-hover:opacity-100");
+  expect(row).not.toContain("w-24 shrink-0");
+});
