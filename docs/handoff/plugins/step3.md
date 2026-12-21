@@ -3,11 +3,11 @@
 ## Current state
 
 - Issue: #1028. Branch: `lane/issue-1028-step3-web-plugin-runtime`; checkout: `~/workspace/kollab-1028-step3`.
-  Base: `origin/main` at `ed43e51aaa037730b90fbd82f1101ad44ee50d59`, no merges since.
-- Tested code head: `0c530aaa85742d863147de613a3c9ae38304be76`. Commits on the base: `085be3e01` (CSP hash),
-  `42793983f` (web runtime, wiring, hello fixture, changelog), `b48e3c1e8` (failing test for a review
-  finding), `0c530aaa8` (its fix). The commit after them changes docs only: this file, the spec's
-  clarifications and the agent-guide page. Committed locally only: not pushed, no PR.
+  Original base: `origin/main` at `ed43e51aaa037730b90fbd82f1101ad44ee50d59`; later commits merged main.
+- The verification recorded below was on code head `0c530aaa85742d863147de613a3c9ae38304be76`.
+  Later commits added portal scoping and split-chunk checks, including tests; PR #1312 merged with
+  head `0fe5fb4265f3470e2b27e4265cdb3a168ac76b51` in merge commit `f5c9693ab`. The verification
+  below does not establish that the later head was tested.
 - Step 3 of the build order is split. This part is the web runtime foundation; Settings → Plugins, the add
   sheet, the hello plugin's `web/src` template and the pr-chain plugin are later parts. Agent runs (step 4)
   stay blocked by #890, #893 and #895.
