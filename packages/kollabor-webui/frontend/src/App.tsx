@@ -44,6 +44,7 @@ import { AppsDialog } from "@/components/apps/AppsDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { knockNotice } from "@/knock-notice";
+import { KnockCard } from "@/components/shell/KnockCard";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
 import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
@@ -270,6 +271,7 @@ function RuntimeShell({
   view,
   onViewChange: setView,
   locked,
+  composerNotice,
 }: {
   session: Session;
   profiles: Profile[];
@@ -298,6 +300,8 @@ function RuntimeShell({
   onViewChange: (view: SessionView) => void;
   /** Why the composer is closed while another chat starts or loads; empty when open. */
   locked: string;
+  /** Shown just above the composer, or atop the pane when another view is open (#3037). */
+  composerNotice?: ReactNode;
 }) {
   // The chat's store (ChatSession above this component): rows, inputs and the running state.
   const store = useChatStore();
@@ -452,6 +456,7 @@ function RuntimeShell({
             </details>
           )}
           <SupervisorAlertBanner events={supervisorEvents} />
+          {composerNotice && shown !== "chat" ? <div className="px-3 pt-2">{composerNotice}</div> : null}
           <div className="flex min-h-0 flex-1 flex-col">
             {shown === "chat" ? (
               <Thread
@@ -475,7 +480,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
+                queuePanel={<>{composerNotice}<WebQueuePanelMount canSendNow={!Boolean(session.harness)} /></>}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -1070,6 +1075,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // Knocks on this device (#3037): the notice put away for this page load, by what it said.
   const [dismissedKnockNotice, setDismissedKnockNotice] = useState("");
   const knock = knockNotice(network);
+  const knockCard = knock && knock.key !== dismissedKnockNotice ? (
+    <KnockCard
+      notice={knock}
+      onOpen={() => openSettings({ tab: "network", intent: "knocks" })}
+      onDismiss={() => setDismissedKnockNotice(knock.key)}
+    />
+  ) : null;
 
   useEffect(() => {
     if (__KOLLAB_STORE_BUILD__) return;
@@ -1932,18 +1944,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {WELCOME_GUIDE_DISMISSED_NOTICE}
             </NoticeBar>
           ) : null}
-          {knock && knock.key !== dismissedKnockNotice ? (
-            <NoticeBar
-              actions={
-                <NoticeAction onClick={() => openSettings({ tab: "network", intent: "knocks" })}>
-                  {knock.action}
-                </NoticeAction>
-              }
-              onDismiss={() => setDismissedKnockNotice(knock.key)}
-            >
-              {knock.text}
-            </NoticeBar>
-          ) : null}
+          {knockCard && (!activeSession || activeSession.halted) ? <div className="px-3 pt-2">{knockCard}</div> : null}
           {versionMismatch ? (
             <NoticeBar
               detail={`Page v${versionMismatch.page} · build ${versionMismatch.pageBuild} · engine v${versionMismatch.engine}`}
@@ -2086,6 +2087,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   view={sessionView}
                   onViewChange={setSessionView}
                   locked={busy ? busyMessage || "Loading…" : ""}
+                  composerNotice={knockCard}
                 />
               </ChatSession>
             </VoiceRoomProvider>
