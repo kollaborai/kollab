@@ -29,3 +29,12 @@ async def test_only_a_missed_knock_can_be_knocked_back():
     with pytest.raises(PanelError) as err:
         await KNOCKS.act(Hub(), "knock_back", {"id": "ringing:" + "1" * 32})
     assert err.value.status == 404
+
+
+@pytest.mark.asyncio
+async def test_the_overview_says_ringing_or_missed_not_waiting():
+    # KnockService.waiting() counts ringing plus missed; "waiting" read as ringing.
+    from tests.unit.test_panels_connect import CONNECT, SNAP
+
+    panel = await CONNECT.describe(Hub(dict(SNAP, knocks=2)), {})
+    assert {"label": "Knocks", "value": "2 ringing or missed"} in panel["summary"]
