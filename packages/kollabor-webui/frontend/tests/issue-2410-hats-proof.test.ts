@@ -9,6 +9,10 @@ const completeEvidence = () => ({
 });
 
 test("the #2410 browser proof requires the light gallery and all seven rendered hats", () => {
+  assert.deepEqual(
+    HAT_PROOF_HATS.map(({ id }) => id),
+    ["bunny", "tiara", "liberty", "sailor", "chef", "propeller", "santa"],
+  );
   assert.doesNotThrow(() => assertHatGalleryEvidence(completeEvidence()));
 
   const missingHat = completeEvidence();
