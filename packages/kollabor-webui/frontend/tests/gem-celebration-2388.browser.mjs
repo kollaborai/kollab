@@ -19,9 +19,14 @@ try {
   await page.waitForFunction(() => typeof window.startCelebration === "function");
   await page.evaluate(() => window.startCelebration());
   await page.waitForFunction(() => window.celebration?.().play === "victory-jump");
+  const started = await page.evaluate(() => window.celebration());
+  assert.equal(typeof started.elapsed, "number", "browser proof reports celebration time");
+  await page.waitForFunction(() => window.celebration?.().elapsed >= 0.65);
   const state = await page.evaluate(() => window.celebration());
   assert.equal(state.activity, "typing");
   assert.equal(state.shown, "dance");
+  assert.equal(state.play, "victory-jump");
+  assert.ok(state.elapsed >= 0.65, "screenshot captures Victory Jump after it is underway");
   await page.screenshot({ path: path.join(output, "gem-celebration-2388.png") });
   console.log("gem celebration browser proof: PASS");
 } finally {
