@@ -211,6 +211,17 @@ class OAuthTokenStorage:
             self._atomic_write(self._token_path(provider), json.dumps(current.to_dict(), indent=2))
             return True
 
+    async def drop_shared_login(self, provider: str, device_key: str) -> bool:
+        """Delete the login only when device_key shares it; no logout marker."""
+        async with self._exclusive_lock(provider):
+            current = await self.read_login(provider)
+            if current is None or current.shared_by != device_key:
+                return False
+            for path in self._token_path_candidates(provider):
+                path.unlink(missing_ok=True)
+            (self._oauth_dir / f"{provider}.prev.json").unlink(missing_ok=True)
+            return True
+
     async def replace_login(
         self, provider: str, tokens: OAuthTokens, *, keep_previous: bool,
         accept: Callable[[OAuthTokens | None], bool],
@@ -255,6 +266,7 @@ class OAuthTokenStorage:
                 return RefreshResult("no_answer", None)
             fresh.shared_by = fresh.shared_by or current.shared_by
             fresh.made_by = made_by
+            fresh.network_from = current.network_from
             self._atomic_write(self._token_path(provider), json.dumps(fresh.to_dict(), indent=2))
             return RefreshResult("ok", fresh)
 
@@ -320,6 +332,7 @@ class OAuthTokenStorage:
             if current and not tokens.shared_by:
                 tokens.shared_by = current.shared_by
             tokens.made_by = None
+            tokens.network_from = None
             self._atomic_write(path, json.dumps(tokens.to_dict(), indent=2))
             (self._oauth_dir / f"{provider}.off").unlink(missing_ok=True)
         logger.info(f"Stored OAuth tokens for {provider}")
@@ -523,6 +536,7 @@ class OAuthTokenStorage:
                     previous_account_id=current.account_id,
                 )
                 new_tokens.shared_by = new_tokens.shared_by or current.shared_by
+                new_tokens.network_from = current.network_from
                 self._atomic_write(path, json.dumps(new_tokens.to_dict(), indent=2))
                 logger.info(f"Auto-refreshed OAuth token for {provider}")
                 return new_tokens

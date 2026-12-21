@@ -147,6 +147,7 @@ class OAuthTokens:
     account_id: Optional[str] = field(default=None)
     shared_by: Optional[str] = None
     made_by: Optional[str] = None
+    network_from: Optional[str] = None  # peer device key a network record came from
 
     @property
     def is_expired(self) -> bool:
@@ -167,6 +168,8 @@ class OAuthTokens:
             result["shared_by"] = self.shared_by
         if self.made_by is not None:
             result["made_by"] = self.made_by
+        if self.network_from is not None:
+            result["network_from"] = self.network_from
         return result
 
     @classmethod
@@ -178,6 +181,7 @@ class OAuthTokens:
             account_id=data.get("account_id"),
             shared_by=data.get("shared_by"),
             made_by=data.get("made_by"),
+            network_from=data.get("network_from"),
         )
 
 
