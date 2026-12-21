@@ -482,7 +482,7 @@ function StudioBody({
                       missing={missingCharacter}
                       loadPoster={catalog ? (entry) => catalog.loadAsset(entry, "poster") : undefined}
                       onCharacter={(id) => {
-                        if (!character) setStageHeight(stageRef.current?.offsetHeight);
+                        if (!character && !compactStage) setStageHeight(stageRef.current?.offsetHeight);
                         set({ avatar: { kind: "mascot", id } });
                       }}
                     />
