@@ -1,6 +1,6 @@
 # feat(webui): commit, push and open a PR in one action
 
-Issue: parent #3068 (own issue filed after review)  
+Issue: #3103 (parent #3068)  
 Status: Draft  
 Owner: Web UI  
 Priority score: 2.4 | Blocks go-live: no
@@ -95,7 +95,7 @@ Step 0: mockup approved by the owner before any code.
 - Prerequisite #1673 owns its plugin-host changes and migration. These lanes begin after #1673 is merged and its actual plugin paths are established; paths below are proposed, plugin-owned files, not claims that they exist.
 - Backend lane owns `kollabor/code_service/git.py` (new `ACTIONS` entries); implements the daemon actions behind the existing read-only and outside-workspace gates; follow the cross-spec build order in `docs/specs/git-plugin.md`; use the OS file lock on `<git-common-dir>/kollab-write.lock` through `kollabor_config.file_lock.locked_file`, built once by the #1673 daemon lane, for every Git write and every editor save in the repository across sessions and daemons; own the needed GET allowlist changes in `packages/kollabor-engine/src/kollabor_engine/routes/code.py` and read policy changes in `kollabor/code_service/__init__.py`. Waits for #1673 and any named feature prerequisites.
 - Web lane owns the feature-specific file named below and exports its component for the plugin lane 3 owner to mount in `bundles/plugins/git/web/src/git-panel.tsx` and `git-types.ts`; implements presentation and request fencing. Waits for backend contract; can start against a fixture.
-- Tests lane owns only the test files below; docs lane owns `docs/features/code-shell.md` and `changes/<N>.added.md`. Coordinate shared plugin files with the other feature lanes; never run concurrent writers on the same file.
+- Tests lane owns only the test files below; docs lane owns `docs/features/code-shell.md` and `changes/3103.added.md`. Coordinate shared plugin files with the other feature lanes; never run concurrent writers on the same file.
 - Feature web file: `bundles/plugins/git/web/src/stacked-action.tsx`. Generation and PR features share contracts; spec 03 waits for specs 02, 04 and 05, and spec 04 integrates with the form in 05. Implement the host bridge on the selected daemon; no engine-local Git shortcut.
 
 ## Test plan
@@ -103,7 +103,7 @@ Test hook index changes, checked-tree binding, compare-and-swap failure, lost-re
 
 Verify the bridge rejects file writes and terminal calls; test keyboard row actions, visible labels, error persistence and the 390 px touch targets.
 
-Red-first: `tests/unit/test_issue_<N>_git_stacked_action.py` and `packages/kollabor-webui/frontend/tests/git-stacked-action-<N>.test.tsx`. Cover each scenario and failure above with deterministic fixtures.
+Red-first: `tests/unit/test_issue_3103_git_stacked_action.py` and `packages/kollabor-webui/frontend/tests/git-stacked-action-3103.test.tsx`. Cover each scenario and failure above with deterministic fixtures.
 
 Start with failing tests; use fake providers, local Git repositories and fake host responses, never the internet. Run every new or changed Python file in a required CI suite 20 times; any non-quarantined failure blocks the PR. Verify read-only and outside-workspace rules, selected remote session, hidden/disabled state, stale responses, keyboard and screen reader labels. Live proof: desktop web at 1280, 820 and 390 px; after phone plugin loading ships, repeat on a phone over PhoneLink. Sweep existing stage, commit, push, branch, log and stash behavior. Create and run a JSON tmux verification spec as required by `CLAUDE.md:256`; also verify the web UI in a browser. An independent reviewer runs ui-slop-review on screenshots at 1280, 820 and 390 px before merge.
 
@@ -111,7 +111,7 @@ Start with failing tests; use fake providers, local Git repositories and fake ho
 Kollab has no usage telemetry yet (#421), so success is measured on fixtures, not counted in the field. A desktop run against a fixture repository and a local bare remote with a fake PR host, repeated 20 times per path: the clean path reaches Open PR; a failing pre-commit hook stops at Commit with its output shown; a rejected push stops at Push with the commit kept. Target 20 of 20 per path, and zero force pushes in the remote's reflog.
 
 ## Docs, site and changelog
-Update `docs/features/code-shell.md` with behavior and limits, and its `docs/reference/agent-guide/components.md` entry if the contract changes. Update in-app Learn/help and What's New if they describe Git. README, CLAUDE.md, landing page, site docs, screenshots and demo video: review for affected claims; update only if affected. Add `changes/<N>.added.md`; do not edit the release changelog.
+Update `docs/features/code-shell.md` with behavior and limits, and its `docs/reference/agent-guide/components.md` entry if the contract changes. Update in-app Learn/help and What's New if they describe Git. README, CLAUDE.md, landing page, site docs, screenshots and demo video: review for affected claims; update only if affected. Add `changes/3103.added.md`; do not edit the release changelog.
 
 ## Open questions
 None.

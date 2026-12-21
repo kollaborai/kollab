@@ -1,6 +1,6 @@
 # feat(webui): conflict resolver
 
-Issue: parent #3068 (own issue filed after review)  
+Issue: #3116 (parent #3068)  
 Status: Draft  
 Owner: Web UI  
 Priority score: 1.67 | Blocks go-live: no
@@ -85,17 +85,17 @@ Paths below are proposed and must be reconciled with the final #1673 plugin layo
 1. Plugin backend: `kollabor/code_service/git.py`, `kollabor/code_service/__init__.py`, `kollabor/code_service/files.py`; waits for the #1673 session-code bridge, implements bounded stage reads and guarded writes.
 3. Plugin UI: `bundles/plugins/git/web/src/conflicts.tsx` and `bundles/plugins/git/web/src/git-panel.tsx`; waits for lanes 1 and 2 and the three-way editor host callback.
 2. Host: `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/plugins/surfaces.tsx`, `packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx`; waits for #1673 editor slot and exposes fenced three-way editing.
-4. Documentation: `docs/features/code-shell.md`, `docs/reference/agent-guide/components.md`, `changes/<N>.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
+4. Documentation: `docs/features/code-shell.md`, `docs/reference/agent-guide/components.md`, `changes/3116.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
 
 ## Test plan
 Provide a Retry button for recoverable read failures; never automatically retry an uncertain write. Test the restart message and focus restoration.
-Write red-first `tests/unit/test_issue_<N>_conflict_resolver.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/conflict-resolver-<N>.test.tsx` for UI, access, errors and stale state. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Test concurrent editor saves, symlink swaps, outside paths, stale stages and index-update/replace failures. Test that Tab inserts text by default and that Tab and Shift+Tab leave Result when Ctrl+M enables tab focus. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. Create and run a JSON tmux verification spec under `tests/tmux/specs/` (`CLAUDE.md:258`).
+Write red-first `tests/unit/test_issue_3116_conflict_resolver.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/conflict-resolver-3116.test.tsx` for UI, access, errors and stale state. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Test concurrent editor saves, symlink swaps, outside paths, stale stages and index-update/replace failures. Test that Tab inserts text by default and that Tab and Shift+Tab leave Result when Ctrl+M enables tab focus. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. Create and run a JSON tmux verification spec under `tests/tmux/specs/` (`CLAUDE.md:258`).
 
 ## Measuring success
 In a manual test repository, all supported conflict choices save and stage the intended bytes in 100% of cases on desktop; measure with `git show :path` and working-tree comparison.
 
 ## Docs, site and changelog
-Update `docs/features/code-shell.md` and `docs/reference/agent-guide/components.md` if the host contract changes; add `changes/<N>.added.md`. Add concise in-app help for the new action. README, CLAUDE.md, Learn, What's New, site landing page, site docs, screenshots and demo video: N/A unless the implemented surface changes their existing claims.
+Update `docs/features/code-shell.md` and `docs/reference/agent-guide/components.md` if the host contract changes; add `changes/3116.added.md`. Add concise in-app help for the new action. README, CLAUDE.md, Learn, What's New, site landing page, site docs, screenshots and demo video: N/A unless the implemented surface changes their existing claims.
 
 ## Open questions
 None.

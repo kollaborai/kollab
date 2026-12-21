@@ -1,6 +1,6 @@
 # feat(webui): amend and undo the last commit
 
-Issue: parent #3068 (own issue filed after review)  
+Issue: #3113 (parent #3068)  
 Status: Draft  
 Owner: Web UI  
 Priority score: 4 | Blocks go-live: no
@@ -84,12 +84,12 @@ Requests cross the authenticated web-to-engine-to-session-daemon boundary. Valid
 ## Build plan
 Step 0: mockup approved by the owner before any code.
 1. #1673 must deliver: plugin lifecycle, editor host callbacks, session-code bridge and the Git panel move. Follow the build order in `docs/specs/git-plugin.md`: #3065, #1673, then features by priority; one lane at a time owns `git.py` and each starts from the merged previous lane. Wait for its contracts; no file scope is claimed here.
-2. Backend lane owns `kollabor/code_service/__init__.py`, `kollabor/code_service/git.py` and `tests/unit/test_issue_<N>_amend_and_undo_commit.py`: implement the bounded operation and red-first service tests. Wait for lane 1.
-3. UI lane owns `bundles/plugins/git/web/src/git-rewrite.tsx` and `packages/kollabor-webui/frontend/tests/amend-and-undo-commit-<N>.test.tsx`: implement controls, state, accessibility and red-first tests. Wait for lane 1; coordinate the contract with lane 2. These two lanes share no files.
-4. Integration lane owns `bundles/plugins/git/web/src/index.tsx`, `bundles/plugins/git/kollab-plugin.json`, `docs/features/code-shell.md`, and `changes/<N>.added.md`: wire contributions and docs after lanes 2 and 3. The entry follows the shared plugin contract. Serialize shared backend and integration files across feature lanes; file the feature issue before work starts. Implementation handoff must include `bundles/skills/kollab-development/SKILL.md`.
+2. Backend lane owns `kollabor/code_service/__init__.py`, `kollabor/code_service/git.py` and `tests/unit/test_issue_3113_amend_and_undo_commit.py`: implement the bounded operation and red-first service tests. Wait for lane 1.
+3. UI lane owns `bundles/plugins/git/web/src/git-rewrite.tsx` and `packages/kollabor-webui/frontend/tests/amend-and-undo-commit-3113.test.tsx`: implement controls, state, accessibility and red-first tests. Wait for lane 1; coordinate the contract with lane 2. These two lanes share no files.
+4. Integration lane owns `bundles/plugins/git/web/src/index.tsx`, `bundles/plugins/git/kollab-plugin.json`, `docs/features/code-shell.md`, and `changes/3113.added.md`: wire contributions and docs after lanes 2 and 3. The entry follows the shared plugin contract. Serialize shared backend and integration files across feature lanes; file the feature issue before work starts. Implementation handoff must include `bundles/skills/kollab-development/SKILL.md`.
 
 ## Test plan
-Verify the mockup and screenshots at desktop, 820 px and 390 px through independent visual review. Write red-first tests in `tests/unit/test_issue_<N>_amend_and_undo_commit.py` and `packages/kollabor-webui/frontend/tests/amend-and-undo-commit-<N>.test.tsx`; cover amend message and staged tree, original author name, email and date, hook execution and output, changes during hooks and the final fetch and checks, parent mismatch with both IDs, soft undo, dirty index, refs, fetch failure, detached and merge, concurrent changes, policy. Run the changed Python test file 20 times for the required gate. Verify desktop at all three widths, keyboard and screen reader, local and remote daemons, disable/re-enable, workspace switching and existing Git flows. Live proof on desktop; on phone confirm plugin absence, then repeat full interaction only once phone plugin support exists. Include an XSS-subject fixture and verify plain-text rendering. An independent reviewer checks the exact final head; an independent visual reviewer checks screenshots at all three widths. Tmux spec: N/A: TUI is not touched.
+Verify the mockup and screenshots at desktop, 820 px and 390 px through independent visual review. Write red-first tests in `tests/unit/test_issue_3113_amend_and_undo_commit.py` and `packages/kollabor-webui/frontend/tests/amend-and-undo-commit-3113.test.tsx`; cover amend message and staged tree, original author name, email and date, hook execution and output, changes during hooks and the final fetch and checks, parent mismatch with both IDs, soft undo, dirty index, refs, fetch failure, detached and merge, concurrent changes, policy. Run the changed Python test file 20 times for the required gate. Verify desktop at all three widths, keyboard and screen reader, local and remote daemons, disable/re-enable, workspace switching and existing Git flows. Live proof on desktop; on phone confirm plugin absence, then repeat full interaction only once phone plugin support exists. Include an XSS-subject fixture and verify plain-text rendering. An independent reviewer checks the exact final head; an independent visual reviewer checks screenshots at all three widths. Tmux spec: N/A: TUI is not touched.
 
 ## Measuring success
 In a fixture repository, target 100% correct results across 20 repeated representative operations on desktop, with zero unintended file or index changes. Record results manually; no telemetry is collected (#421).
@@ -98,7 +98,7 @@ In a fixture repository, target 100% correct results across 20 repeated represen
 - Repository: update `docs/features/code-shell.md`; README, `docs/reference/agent-guide/`, and CLAUDE.md only if their current contracts change.
 - In app: update contextual help and Learn topic if one covers Git; What's New links to the changelog.
 - kollabor.ai: update docs and screenshots when the feature ships; landing page and demo video are N/A unless they show this workflow.
-- Add `changes/<N>.added.md`; only release work edits the consolidated changelog.
+- Add `changes/3113.added.md`; only release work edits the consolidated changelog.
 
 ## Open questions
 None.

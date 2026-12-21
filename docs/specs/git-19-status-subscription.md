@@ -1,6 +1,6 @@
 # feat(webui): wait for Git status changes
 
-Issue: parent #3068 (own issue filed after review)  
+Issue: #3119 (parent #3068)  
 Status: Draft  
 Owner: Web UI  
 Priority score: 2.5 | Blocks go-live: no
@@ -83,17 +83,17 @@ Paths below are proposed and must be reconciled with the final #1673 plugin layo
 1. Plugin daemon: `kollabor/code_service/git.py`, `kollabor/code_service/__init__.py`; implement watcher, read allowlist and snapshots.
 2. Transport host: `packages/kollabor-engine/src/kollabor_engine/routes/code.py`, `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/lib/code-fetch.ts`; waits for #1673, uses the authenticated request bridge and cancellation for long polls.
 3. Plugin UI: `bundles/plugins/git/web/src/status-subscription.ts`, `bundles/plugins/git/web/src/git-panel.tsx`; waits for lanes 1 and 2 and replaces status polling.
-4. Documentation: `docs/features/code-shell.md`, `docs/reference/agent-guide/components.md`, `changes/<N>.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
+4. Documentation: `docs/features/code-shell.md`, `docs/reference/agent-guide/components.md`, `changes/3119.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
 
 ## Test plan
 Provide a Retry button for recoverable read failures; never automatically retry an uncertain write. Test the restart message and focus restoration.
-Write red-first `tests/unit/test_issue_<N>_status_subscription.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/status-subscription-<N>.test.tsx` for UI, access, errors and stale state. Rewrite `packages/kollabor-webui/frontend/tests/git-status-race-2100.test.tsx` and `packages/kollabor-webui/frontend/tests/git-background-polling-2100.test.tsx` for long polling, preserving race and lifecycle coverage. Keep `packages/kollabor-webui/frontend/tests/git-selector-polling-2100.test.tsx` for the separate selector polling. Coordinate the existing-test exception with the plugin migration lane. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Test cancellation kills the Git child, daemon restart invalidates revisions, fallback polling works, and 5,000 short paths fit while oversized output fails. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. Create and run a JSON tmux verification spec under `tests/tmux/specs/` (`CLAUDE.md:258`).
+Write red-first `tests/unit/test_issue_3119_status_subscription.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/status-subscription-3119.test.tsx` for UI, access, errors and stale state. Rewrite `packages/kollabor-webui/frontend/tests/git-status-race-2100.test.tsx` and `packages/kollabor-webui/frontend/tests/git-background-polling-2100.test.tsx` for long polling, preserving race and lifecycle coverage. Keep `packages/kollabor-webui/frontend/tests/git-selector-polling-2100.test.tsx` for the separate selector polling. Coordinate the existing-test exception with the plugin migration lane. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Test cancellation kills the Git child, daemon restart invalidates revisions, fallback polling works, and 5,000 short paths fit while oversized output fails. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. Create and run a JSON tmux verification spec under `tests/tmux/specs/` (`CLAUDE.md:258`).
 
 ## Measuring success
 In a desktop test with an idle visible panel for 60 seconds, observe at most 3 status requests and at most one held request at a time; record network requests, daemon reads and watcher timestamps, including a 5,000-path fixture sized to fit 512 KiB and a separate oversized fixture that must fail.
 
 ## Docs, site and changelog
-Update `docs/features/code-shell.md` and `docs/reference/agent-guide/components.md` if the host contract changes; add `changes/<N>.added.md`. Add concise in-app help for the new action. README, CLAUDE.md, Learn, What's New, site landing page, site docs, screenshots and demo video: N/A unless the implemented surface changes their existing claims.
+Update `docs/features/code-shell.md` and `docs/reference/agent-guide/components.md` if the host contract changes; add `changes/3119.added.md`. Add concise in-app help for the new action. README, CLAUDE.md, Learn, What's New, site landing page, site docs, screenshots and demo video: N/A unless the implemented surface changes their existing claims.
 
 ## Open questions
 None.

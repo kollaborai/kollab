@@ -1,6 +1,6 @@
 # feat(webui): per-file collapsible commit diffs
 
-Issue: parent #3068 (own issue filed after review)  
+Issue: #3108 (parent #3068)  
 Status: Draft  
 Owner: Web UI  
 Priority score: 4.5 | Blocks go-live: no
@@ -85,12 +85,12 @@ The plugin entry is `bundles/plugins/git/web/src/index.tsx`.
 Step 0: mockup approved by the owner before any code.
 Follow the shared order in `docs/specs/git-plugin.md`: #3065, #1673, then features by priority score. Only one lane at a time owns `kollabor/code_service/git.py`; each starts from the merged preceding lane. The daemon lane adds its actions to `ACTIONS` and `GIT_READ_ACTIONS` as applicable and owns its read-only gate additions in `kollabor/code_service/__init__.py`.
 1. #1673 editor callback: `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/plugins/surfaces.tsx`, `packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx`; delivers a structured read-only virtual tab after the existing patch-flow parity pass.
-2. Daemon: `kollabor/code_service/git.py`, `tests/unit/test_issue_<N>_commit_diff.py`; waits on contract and preceding plugin UI lanes that own shared files.
-3. Plugin UI: `bundles/plugins/git/web/src/commit-diff.tsx`, `packages/kollabor-webui/frontend/tests/commit-diff-<N>.test.tsx`; waits on editor callback and daemon.
-4. Docs: `docs/features/code-shell.md`, `changes/<N>.added.md`; waits on final controls.
+2. Daemon: `kollabor/code_service/git.py`, `tests/unit/test_issue_3108_commit_diff.py`; waits on contract and preceding plugin UI lanes that own shared files.
+3. Plugin UI: `bundles/plugins/git/web/src/commit-diff.tsx`, `packages/kollabor-webui/frontend/tests/commit-diff-3108.test.tsx`; waits on editor callback and daemon.
+4. Docs: `docs/features/code-shell.md`, `changes/3108.added.md`; waits on final controls.
 
 ## Test plan
-Red-first: `tests/unit/test_issue_<N>_commit_diff.py` covers root, merge, rename, binary, size and path validation; `packages/kollabor-webui/frontend/tests/commit-diff-<N>.test.tsx` covers expansion, layout, wrapping and stale loads.
+Red-first: `tests/unit/test_issue_3108_commit_diff.py` covers root, merge, rename, binary, size and path validation; `packages/kollabor-webui/frontend/tests/commit-diff-3108.test.tsx` covers expansion, layout, wrapping and stale loads.
 
 Run each new or changed required-suite Python test file 20 times; any non-quarantined failure blocks the PR. Test with isolated repositories and no network. Create and run a feature JSON test in `tests/tmux/specs/` for startup and plugin lifecycle (`CLAUDE.md:258`); browser proof covers the web UI. Live proof: exercise the desktop web UI at 1280, 820 and 390 px, local and remote daemon, with the plugin enabled and disabled; include screenshots and accessibility checks; an independent vision reviewer checks screenshots at 1280, 820 and 390 px, and the UI is held if none is available; phone proof is blocked until plugin loading exists. Sweep retained editor tabs, workspace changes, hidden polling and read-only policy.
 
@@ -98,7 +98,7 @@ Run each new or changed required-suite Python test file 20 times; any non-quaran
 Kollab has no usage telemetry yet (#421), so success is measured on fixtures, not counted in the field. A scripted desktop browser run over a fixture set (rename, delete, binary, empty file, merge commit, root commit, a 3,000-line file): every changed file appears once, expands to the right diff, and unified and side-by-side views show identical hunks. Target all fixtures passing at 1280, 820 and 390 px.
 
 ## Docs, site and changelog
-Update `docs/features/code-shell.md`, the relevant `docs/reference/agent-guide/` page, and in-app Learn/help. README and CLAUDE.md: update only if their described behavior changes. What's New: add the user-facing change. kollabor.ai landing page, docs, screenshots and demo video: update the Git material if it depicts the changed screen. Add `changes/<N>.added.md`; do not edit the consolidated changelog.
+Update `docs/features/code-shell.md`, the relevant `docs/reference/agent-guide/` page, and in-app Learn/help. README and CLAUDE.md: update only if their described behavior changes. What's New: add the user-facing change. kollabor.ai landing page, docs, screenshots and demo video: update the Git material if it depicts the changed screen. Add `changes/3108.added.md`; do not edit the consolidated changelog.
 
 ## Open questions
 Child issue number and corresponding test and changelog filenames must be assigned before implementation.

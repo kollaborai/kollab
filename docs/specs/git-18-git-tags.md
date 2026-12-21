@@ -1,6 +1,6 @@
 # feat(webui): list, create and push tags
 
-Issue: parent #3068 (own issue filed after review)  
+Issue: #3118 (parent #3068)  
 Status: Draft  
 Owner: Web UI  
 Priority score: 1.5 | Blocks go-live: no
@@ -83,17 +83,17 @@ If a valid unique name and existing commit are confirmed, then create the local 
 Paths below are proposed and must be reconciled with the final #1673 plugin layout before implementation. Follow the build order and shared-file serialization in `docs/specs/git-plugin.md`; each lane owns only its named files. Step 0: mockup approved by the owner before any code.
 1. Plugin backend: `kollabor/code_service/git.py`, `kollabor/code_service/__init__.py`; waits for the #1673 session-code bridge and implements safe bounded operations.
 2. Plugin UI: `bundles/plugins/git/web/src/tags.tsx`, `bundles/plugins/git/web/src/git-panel.tsx`; waits for lane 1 and adds list and confirmations.
-3. Documentation: `docs/features/code-shell.md`, `docs/reference/agent-guide/components.md`, `changes/<N>.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
+3. Documentation: `docs/features/code-shell.md`, `docs/reference/agent-guide/components.md`, `changes/3118.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
 
 ## Test plan
 Provide a Retry button for recoverable read failures; never automatically retry an uncertain write. Test the restart message and focus restoration.
-Write red-first `tests/unit/test_issue_<N>_git_tags.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/git-tags-<N>.test.tsx` for UI, access, errors and stale state. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Test blob and tree targets are refused, option-like tag names are refused, pagination and stale cursors are deterministic, and duplicate create leaves the original target unchanged. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. Create and run a JSON tmux verification spec under `tests/tmux/specs/` (`CLAUDE.md:258`).
+Write red-first `tests/unit/test_issue_3118_git_tags.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/git-tags-3118.test.tsx` for UI, access, errors and stale state. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Test blob and tree targets are refused, option-like tag names are refused, pagination and stale cursors are deterministic, and duplicate create leaves the original target unchanged. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. Create and run a JSON tmux verification spec under `tests/tmux/specs/` (`CLAUDE.md:258`).
 
 ## Measuring success
 In desktop fixture tests with a local bare remote, 100% of created tags point to the selected object and pushes affect only the selected ref.
 
 ## Docs, site and changelog
-Update `docs/features/code-shell.md` and `docs/reference/agent-guide/components.md` if the host contract changes; add `changes/<N>.added.md`. Add concise in-app help for the new action. README, CLAUDE.md, Learn, What's New, site landing page, site docs, screenshots and demo video: N/A unless the implemented surface changes their existing claims.
+Update `docs/features/code-shell.md` and `docs/reference/agent-guide/components.md` if the host contract changes; add `changes/3118.added.md`. Add concise in-app help for the new action. README, CLAUDE.md, Learn, What's New, site landing page, site docs, screenshots and demo video: N/A unless the implemented surface changes their existing claims.
 
 ## Open questions
 None.

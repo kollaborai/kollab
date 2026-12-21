@@ -1,6 +1,6 @@
 # feat(webui): manage worktrees from the Git panel
 
-Issue: parent #3068 (own issue filed after review)  
+Issue: #3107 (parent #3068)  
 Status: Draft  
 Owner: Web UI  
 Priority score: 3.33 | Blocks go-live: no
@@ -89,12 +89,12 @@ The plugin entry is `bundles/plugins/git/web/src/index.tsx`.
 Step 0: mockup approved by the owner before any code.
 Follow the shared order in `docs/specs/git-plugin.md`: #3065, #1673, then features by priority score. Only one lane at a time owns `kollabor/code_service/git.py`; each starts from the merged preceding lane. The daemon lane adds its actions to `ACTIONS` and `GIT_READ_ACTIONS` as applicable and owns its read-only gate additions in `kollabor/code_service/__init__.py`.
 1. Git-plugin lane 2 host prerequisite: `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/plugins/surfaces.tsx`, `packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx`; deliver editor slot, selected workspace, transport and `dirtyPathsUnder(root)`.
-2. Daemon and assignment: `kollabor/code_service/git.py`, `kollabor/code_service/worktrees.py`, `tests/unit/test_issue_<N>_worktrees.py`; waits on transport, the agent identity contract and preceding daemon lanes; shared daemon files have one owner at a time.
-3. Plugin UI: `bundles/plugins/git/web/src/worktrees.tsx`, `packages/kollabor-webui/frontend/tests/worktrees-<N>.test.tsx`; waits on contract and preceding plugin UI lanes that own shared files.
-4. Docs: `docs/features/code-shell.md`, `changes/<N>.added.md`; waits on final UI.
+2. Daemon and assignment: `kollabor/code_service/git.py`, `kollabor/code_service/worktrees.py`, `tests/unit/test_issue_3107_worktrees.py`; waits on transport, the agent identity contract and preceding daemon lanes; shared daemon files have one owner at a time.
+3. Plugin UI: `bundles/plugins/git/web/src/worktrees.tsx`, `packages/kollabor-webui/frontend/tests/worktrees-3107.test.tsx`; waits on contract and preceding plugin UI lanes that own shared files.
+4. Docs: `docs/features/code-shell.md`, `changes/3107.added.md`; waits on final UI.
 
 ## Test plan
-Red-first: `tests/unit/test_issue_<N>_worktrees.py` covers presence unavailable, nested agent folders, start/removal races, untrusted PR assignment, path validation, dirty, ignored, detached and active refusal, assignment clearing, post-checkout hook suppression and partial failures; `packages/kollabor-webui/frontend/tests/worktrees-<N>.test.tsx` covers switch, removal confirmation and the unsaved-buffer gate, including its current-page scope.
+Red-first: `tests/unit/test_issue_3107_worktrees.py` covers presence unavailable, nested agent folders, start/removal races, untrusted PR assignment, path validation, dirty, ignored, detached and active refusal, assignment clearing, post-checkout hook suppression and partial failures; `packages/kollabor-webui/frontend/tests/worktrees-3107.test.tsx` covers switch, removal confirmation and the unsaved-buffer gate, including its current-page scope.
 
 Run each new or changed required-suite Python test file 20 times; any non-quarantined failure blocks the PR. Test with isolated repositories and no network. Create and run a feature JSON test in `tests/tmux/specs/` for startup and plugin lifecycle (`CLAUDE.md:258`); browser proof covers the web UI. Live proof: exercise the desktop web UI at 1280, 820 and 390 px, local and remote daemon, with the plugin enabled and disabled; include screenshots and accessibility checks; an independent vision reviewer checks screenshots at 1280, 820 and 390 px, and the UI is held if none is available; phone proof is blocked until plugin loading exists. Sweep retained editor tabs, workspace changes, hidden polling and read-only policy.
 
@@ -102,7 +102,7 @@ Run each new or changed required-suite Python test file 20 times; any non-quaran
 In desktop trials, 10 of 10 clean create/switch/remove journeys preserve all other worktrees; record Git state before and after.
 
 ## Docs, site and changelog
-Update `docs/features/code-shell.md`, the relevant `docs/reference/agent-guide/` page, and in-app Learn/help. README and CLAUDE.md: update only if their described behavior changes. What's New: add the user-facing change. kollabor.ai landing page, docs, screenshots and demo video: update the Git material if it depicts the changed screen. Add `changes/<N>.added.md`; do not edit the consolidated changelog.
+Update `docs/features/code-shell.md`, the relevant `docs/reference/agent-guide/` page, and in-app Learn/help. README and CLAUDE.md: update only if their described behavior changes. What's New: add the user-facing change. kollabor.ai landing page, docs, screenshots and demo video: update the Git material if it depicts the changed screen. Add `changes/3107.added.md`; do not edit the consolidated changelog.
 
 ## Open questions
 Child issue number and corresponding test and changelog filenames must be assigned before implementation.

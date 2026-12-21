@@ -1,6 +1,6 @@
 # feat(webui): preview stashes before apply, and pop
 
-Issue: parent #3068 (own issue filed after review)  
+Issue: #3109 (parent #3068)  
 Status: Draft  
 Owner: Web UI  
 Priority score: 6.75 | Blocks go-live: no
@@ -87,13 +87,13 @@ The plugin entry is `bundles/plugins/git/web/src/index.tsx`.
 Step 0: mockup approved by the owner before any code.
 Follow the shared order in `docs/specs/git-plugin.md`: #3065, #1673, then features by priority score. Only one lane at a time owns `kollabor/code_service/git.py`; each starts from the merged preceding lane. The daemon lane adds its actions to `ACTIONS` and `GIT_READ_ACTIONS` as applicable and owns its read-only gate additions in `kollabor/code_service/__init__.py`.
 1. Git-plugin lane 2 host: `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/plugins/surfaces.tsx`, `packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx`; delivers transport and editor operations.
-2. Daemon: `kollabor/code_service/git.py`, `tests/unit/test_issue_<N>_stash_preview.py`; waits on transport and the preceding Git daemon lane; shared daemon files have one owner at a time.
-3. Plugin UI: `bundles/plugins/git/web/src/stash-preview.tsx`, `packages/kollabor-webui/frontend/tests/stash-preview-<N>.test.tsx`; waits on contract and preceding plugin UI lanes that own shared files.
-4. Docs: `docs/features/code-shell.md`, `changes/<N>.added.md`; waits on UI.
+2. Daemon: `kollabor/code_service/git.py`, `tests/unit/test_issue_3109_stash_preview.py`; waits on transport and the preceding Git daemon lane; shared daemon files have one owner at a time.
+3. Plugin UI: `bundles/plugins/git/web/src/stash-preview.tsx`, `packages/kollabor-webui/frontend/tests/stash-preview-3109.test.tsx`; waits on contract and preceding plugin UI lanes that own shared files.
+4. Docs: `docs/features/code-shell.md`, `changes/3109.added.md`; waits on UI.
 
 ## Test plan
 Test rejection of tracked and untracked paths outside the workspace, stale membership before apply, conflicts with unmerged paths, and failed wrong-entry restoration with its SHA and message.
-Red-first: `tests/unit/test_issue_<N>_stash_preview.py` covers untracked and binary content, shifted index, conflict, drop failure, concurrent shifted drop and restoration, and policy; `packages/kollabor-webui/frontend/tests/stash-preview-<N>.test.tsx` covers preview and Apply/Pop outcomes.
+Red-first: `tests/unit/test_issue_3109_stash_preview.py` covers untracked and binary content, shifted index, conflict, drop failure, concurrent shifted drop and restoration, and policy; `packages/kollabor-webui/frontend/tests/stash-preview-3109.test.tsx` covers preview and Apply/Pop outcomes.
 
 Run each new or changed required-suite Python test file 20 times; any non-quarantined failure blocks the PR. Test with isolated repositories and no network. Create and run a feature JSON test in `tests/tmux/specs/` for startup and plugin lifecycle (`CLAUDE.md:258`); browser proof covers the web UI. Live proof: exercise the desktop web UI at 1280, 820 and 390 px, local and remote daemon, with the plugin enabled and disabled; include screenshots and accessibility checks; an independent vision reviewer checks screenshots at 1280, 820 and 390 px, and the UI is held if none is available; phone proof is blocked until plugin loading exists. Sweep retained editor tabs, workspace changes, hidden polling and read-only policy.
 
@@ -101,7 +101,7 @@ Run each new or changed required-suite Python test file 20 times; any non-quaran
 Kollab has no usage telemetry yet (#421), so success is measured on fixtures, not counted in the field. A scripted desktop browser run over fixture stashes (tracked, staged, untracked, binary, oversized): the preview lists every file `git stash show --include-untracked --name-status` lists, Apply keeps the stash, Pop drops exactly that stash only on clean apply, and a conflicting Pop keeps it. Target all fixtures passing, repeated 20 times.
 
 ## Docs, site and changelog
-Update `docs/features/code-shell.md`, the relevant `docs/reference/agent-guide/` page, and in-app Learn/help. README and CLAUDE.md: update only if their described behavior changes. What's New: add the user-facing change. kollabor.ai landing page, docs, screenshots and demo video: update the Git material if it depicts the changed screen. Add `changes/<N>.added.md`; do not edit the consolidated changelog.
+Update `docs/features/code-shell.md`, the relevant `docs/reference/agent-guide/` page, and in-app Learn/help. README and CLAUDE.md: update only if their described behavior changes. What's New: add the user-facing change. kollabor.ai landing page, docs, screenshots and demo video: update the Git material if it depicts the changed screen. Add `changes/3109.added.md`; do not edit the consolidated changelog.
 
 ## Open questions
 Child issue number and corresponding test and changelog filenames must be assigned before implementation.
