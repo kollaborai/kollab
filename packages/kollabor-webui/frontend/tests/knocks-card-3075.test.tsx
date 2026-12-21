@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -104,5 +107,19 @@ describe("the ringing notice says View (#3075)", () => {
   it("offers View, which opens the session panel's Knocks card", () => {
     const network: AgentNetwork = { device: "mac", remote: [], networks: [{ id: "a", name: "a", devices: [], knocks: { ringing: ["friend-desk"], missed: 0, notices: [] } }] };
     expect(knockNotice(network)?.action).toBe("View");
+  });
+});
+
+describe("an open card sits outside its row's hover card (#3075)", () => {
+  // React counts a portaled card as inside whatever wraps the component that draws it, so a hover card wrapped
+  // around the whole component opened over the card itself whenever the pointer was on it.
+  const src = (file: string) => readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/components/shell", file), "utf8");
+  it("wraps only the Context row, not the Context card", () => {
+    expect(src("SessionPanel.tsx")).not.toMatch(/<MenuHoverCard card=\{MENU_CARDS\.context\}>\s*<div className="w-full"><SessionContextMeter/);
+    expect(src("SessionContextMeter.tsx")).toMatch(/<MenuHoverCard card=\{MENU_CARDS\.context\}>/);
+  });
+  it("wraps only the Knocks row, not the Knocks card", () => {
+    expect(src("SessionPanel.tsx")).not.toMatch(/<MenuHoverCard[^>]*>\s*<div className="w-full"><SessionKnocks/);
+    expect(src("SessionKnocks.tsx")).toMatch(/<MenuHoverCard card=\{KNOCK_CARDS\.knocks\}>/);
   });
 });
