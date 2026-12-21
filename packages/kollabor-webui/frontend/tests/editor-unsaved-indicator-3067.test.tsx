@@ -12,3 +12,9 @@ it("uses a motion-safe warning marker aligned with the markdown toggle", () => {
   expect(status).toContain("h-6");
   expect(status).toContain("items-center");
 });
+
+it("calls a dirty file unsaved in the status bar too", () => {
+  const source = readFileSync("src/components/code/status-bar.tsx", "utf8");
+  expect(source).not.toMatch(/>\s*modified\s*</);
+  expect(source).toMatch(/>\s*unsaved\s*</);
+});

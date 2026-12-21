@@ -1,9 +1,20 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-it("uses a save icon for the dirty tab action", () => {
+function saveButton(): string {
   const source = readFileSync("src/components/code/tab-bar.tsx", "utf8");
-  const button = source.slice(source.indexOf('title="Save (Cmd+S)"'), source.indexOf("</button>", source.indexOf('title="Save (Cmd+S)"')));
-  expect(button).not.toContain("ReceiveSquareFilled");
-  expect(button).toContain("SaveAddFilled");
+  const title = source.indexOf('title="Save (Cmd+S)"');
+  return source.slice(source.lastIndexOf("<button", title), source.indexOf("</button>", title));
+}
+
+it("labels the dirty tab action with the word save instead of an icon", () => {
+  const button = saveButton();
+  expect(button).not.toMatch(/ReceiveSquareFilled|SaveAddFilled/);
+  expect(button).toMatch(/>\s*save\s*$/);
+});
+
+it("shows the save action whenever the tab is dirty, in the highlight color", () => {
+  const button = saveButton();
+  expect(button).not.toContain("opacity-0");
+  expect(button).toContain("text-highlight");
 });
