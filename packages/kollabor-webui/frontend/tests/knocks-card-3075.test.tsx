@@ -105,6 +105,11 @@ describe("knock counts for one folder (#3075)", () => {
     expect(knockCounts(network, "/work")).toEqual({ ringing: 1, missed: 2 });
     expect(knockCounts(network, "/none")).toBeNull();
   });
+  it("shows the row for a networked folder with nothing waiting", () => {
+    // The hub leaves the knock summary out when nothing rings or was missed; the address and Knock are still needed.
+    const quiet: AgentNetwork = { device: "mac", remote: [], networks: [{ id: "a", name: "a", devices: [], folder: "/work" }] };
+    expect(knockCounts(quiet, "/work")).toEqual({ ringing: 0, missed: 0 });
+  });
 });
 
 describe("the ringing notice says View (#3075)", () => {
