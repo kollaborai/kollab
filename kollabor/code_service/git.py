@@ -199,7 +199,7 @@ def _fields(line: str, sep: str, count: int) -> list[str]:
 
 def _stash_branch(message: str) -> str:
     """The branch a stash was made on, read the way mentiko reads it: ``WIP on main: abc123 subject`` gives ``main``."""
-    match = re.search(r"on (.+?):", message)
+    match = re.search(r"^(?:WIP on|On) (.+?):", message, re.IGNORECASE)
     return match.group(1) if match else "unknown"
 
 
@@ -746,13 +746,26 @@ async def _apply_stash(root: str, body: dict[str, Any], settings: CodeSettings |
 
 
 async def _drop_stash(root: str, body: dict[str, Any], settings: CodeSettings | None = None) -> dict[str, Any]:
-    # Git only deletes a positional reflog entry. Another process can insert a stash between a check and the
-    # deletion, so refuse until deletion by object identity can be made atomic across all Git writers.
-    raise GitRequestError(
-        409,
-        "stash_drop_unavailable",
-        "Stash deletion is unavailable because concurrent Git activity can change its position.",
-    )
+    position, commit = await _named_stash(root, body)
+    proc = await _git(root, ["stash", "drop", f"stash@{{{position}}}"], read=False, stable_messages=True)
+    if proc.returncode != 0:
+        raise GitRequestError(409, "git_failed", _reason(proc))
+    match = re.search(r"Dropped stash@\{\d+\} \(([0-9a-fA-F]+)\)", proc.stdout)
+    if not match:
+        raise GitRequestError(
+            502, "stash_outcome_unknown", "Stash deletion could not be verified; check the repository."
+        )
+    dropped = match.group(1)
+    if dropped.lower() != commit.lower():
+        subject = await _git(root, ["show", "-s", "--format=%s", dropped])
+        if subject.returncode != 0:
+            raise GitRequestError(502, "stash_restore_failed", f"Restore the dropped stash manually: {dropped}")
+        restored = await _git(root, ["stash", "store", "-m", subject.stdout.strip(), dropped], read=False)
+        if restored.returncode != 0:
+            raise GitRequestError(502, "stash_restore_failed", f"Restore the dropped stash manually: {dropped}")
+        raise GitRequestError(409, "stash_moved", "The stash moved during deletion; the dropped stash was restored.")
+    return {"ok": True}
+
 
 
 ACTIONS.update(
