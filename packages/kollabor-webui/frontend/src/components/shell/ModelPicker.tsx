@@ -311,7 +311,7 @@ export function ModelPicker({
           )}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
-          <label className="flex h-11 shrink-0 items-center gap-2 px-3 focus-within:bg-foreground/[0.06]">
+          <label className="flex h-11 shrink-0 items-center gap-2 px-3 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]">
             <SearchNormal1Filled className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
             <input
               ref={search}

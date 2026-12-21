@@ -397,9 +397,11 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
 /* #3046: a text field that declares `bg-transparent` has no surface of its own: it sits
    inside a rounded wrapper (the composer shell, a filter box) that owns the look, so a
    shade on the field itself shows as a square patch inside that wrapper. Such a field
-   paints no shade; its wrapper shows focus with `focus-within:` instead.
-   tests/focus-shade-wrapper-3046.test.ts requires that wrapper in the same file. */
-:where(input, textarea).bg-transparent:focus-visible {
+   paints no shade; its wrapper shows focus with `focus-within:` (or the field itself with
+   `focus-visible:bg-`) using the same --focus-shade-strength. `:is` keeps this rule above the
+   global one by specificity, not just by order.
+   tests/composer-focus-shade-3046.test.ts checks each such field has one of those classes. */
+:is(input, textarea).bg-transparent:focus-visible {
   box-shadow: none !important;
 }
 
