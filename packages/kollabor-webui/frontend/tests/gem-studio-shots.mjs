@@ -83,7 +83,8 @@ console.log(`fixture server ${base}`);
 
 const pool = {
   agents: [
-    { name: "sapphire", display_name: displayName, avatar: { kind: "gem" }, color: [48, 96, 220], caste: "specialist", available: true, active: false, pool: true },
+    // An omitted roster avatar follows the same Gem Studio fallback as the built-in gem.
+    { name: "sapphire", display_name: displayName, color: [48, 96, 220], caste: "specialist", available: true, active: false, pool: true },
     { name: "lapis", display_name: "Lapis", avatar: { kind: "gem" }, color: [38, 84, 180], caste: "specialist", available: true, active: false, pool: true },
     { name: "peridot", display_name: "Peridot", avatar: { kind: "gem" }, color: [70, 160, 80], caste: "specialist", available: true, active: false, pool: true },
   ],
@@ -268,9 +269,11 @@ const openStudio = async (page, label) => {
       const studioDialog = page.getByRole("dialog", { name: "Gem Studio" });
       const gems = studioDialog.getByRole("navigation", { name: "Gems" }).getByRole("button");
       await gems.first().waitFor({ state: "visible", timeout: 12000 });
-      const expectedGems = pool.agents.filter((agent) => agent.avatar?.kind === "gem").length;
+      const expectedGems = pool.agents.filter((agent) => !agent.avatar || agent.avatar.kind === "gem").length;
       if (await gems.count() !== expectedGems)
         throw new Error(`all-gems list has ${await gems.count()} entries, expected ${expectedGems}`);
+      if (await studioDialog.getByText("No Gems", { exact: true }).count())
+        throw new Error("the fallback gem was not rendered in the preview");
       await studioDialog.getByText("Season · All Gems", { exact: true }).waitFor({ state: "visible", timeout: 12000 });
       return true;
     } catch (error) {
