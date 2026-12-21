@@ -293,6 +293,12 @@ the UI calls them Background Processes.
 | `net:<hosts>` | talk to these hosts | no |
 | `files:<paths>` | read or write outside its data folder | no |
 
+Saving a granted secret from the web UI uses two engine routes (#2590). `GET /plugins/<id>/secrets`
+returns `[{"name", "saved"}]` for each secret the plugin was granted and never a value; it answers 409
+when the plugin is not approved. `PUT /plugins/<id>/secrets/<name>` with `{"value": "<text>"}` stores the
+value in that plugin's own slot and replies `{"name", "saved": true}`; it answers 422 for a body without a text
+`value`, an empty value, a name the plugin was not granted, or a secret store that cannot take it. The route publishes the plugin change event, and Settings > Plugins reloads the secret list after a save.
+
 The sheet's lines come from `uses`, `contributes` and each process's `secrets`; a process secret with no
 matching `secret:` entry is refused at add. Once agent-run support exists, requests through kollab without
 the required entry will fail with 403. That refusal covers only implemented requests through kollab's
@@ -592,7 +598,7 @@ adds or removes rows, tabs and pages without a reload.
 
 One React: the app build adds a `plugin-runtime` entry that re-exports the app's own `react`,
 `react-dom`, `react/jsx-runtime` and `@kollab/plugin`, and `index.html` carries an import map from those
-names to the built files. A plugin build marks them external. `add` and `dev` refuse a bundle that
+names to the built files. A plugin build marks them external. At load the page refuses a bundle that
 carries its own React (`web/dist/index.js bundles its own React: mark react as external`).
 
 The hello plugin template carries the dev loop: `package.json` with `npm run build` (Vite library build
@@ -621,17 +627,16 @@ background processes; the `python` part reaches agents when they restart.
   reports `state: "error"`), `Stopped` (a background process is `crash-stopped`), `Stopping` (without the
   minutes left); otherwise the plugin's own `{text, hint}`.
 - At load the page reads the entry file before importing it and refuses one that assigns React's internals
-  export, with the message above. Only the entry file is read, not the files it imports; `add` and `dev` do
-  not check yet.
+  export, with the message above. It also checks literal local imports and re-exports recursively within
+  the plugin web directory; `add` and `dev` do not check yet.
 - A module that arrives after the 5 s limit is never set up, and once a plugin fails, is replaced or goes
   off, its old `k` refuses `k.api` and `k.settings` (`<id> no longer runs on this page`) and adds nothing.
 - Page and modal tabs get kollab's own inset (as What's New); a view fills the main area like Code Editor.
   On a touch screen the 44 px minimum covers buttons, tabs, links, selects and text fields inside
   `[data-plugin]`; switches, checkboxes, radios and sliders keep their shape. `[data-plugin]` marks only
   plugin UI mounts (the plugin's stylesheet link carries `data-plugin-style`).
-- Open: `k.ui` dialogs, sheets, select lists and tooltips render in portals outside `[data-plugin]`, so the
-  touch size and a plugin's scoped CSS do not reach them yet; the fix is a portal container inside each
-  plugin mount.
+- `k.ui` dialogs, sheets, select lists and tooltips use a portal container inside their plugin mount, so
+  the touch size rules and plugin-scoped CSS reach them.
 - A manifest `icon` names one of a short list of lucide icons (`frontend/src/plugins/mount.tsx`); any
   other name shows a puzzle piece. A modal uses the Settings dialog surface until `dialog.tsx` has its
   full-screen phone variant.
