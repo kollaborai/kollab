@@ -1,0 +1,40 @@
+{
+  "name": "agent-seeded-read-only-edit",
+  "description": "A seeded global agent opens read-only in /agent with a reason and no Save action (#1304).",
+  "config": {
+    "command": "sh -c 'R=$(pwd); mkdir -p \"$HOME/ws\" && cd \"$HOME/ws\" && exec env KOLLAB_NO_KEYRING=1 \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
+    "app_init_sleep": 3,
+    "term_width": 120,
+    "term_height": 40
+  },
+  "steps": [
+    {
+      "action": "shell",
+      "description": "seed a global coder agent and mark the isolated home configured",
+      "command": "mkdir -p \"$HOME/.kollab/agents/coder\"; printf 'A seeded prompt.\\n' > \"$HOME/.kollab/agents/coder/system_prompt.md\"; printf '{\"application\":{\"setup_completed\":true}}' > \"$HOME/.kollab/config.json\"; echo 'seeded global coder ready'",
+      "assert_contains": "seeded global coder ready"
+    },
+    { "action": "start_app" },
+    { "action": "slash_command", "command": "agent" },
+    { "action": "wait_for", "pattern": "Available Agents", "timeout": 15 },
+    { "action": "edit_mode" },
+    {
+      "action": "wait_for",
+      "pattern": "read-only in /agent",
+      "timeout": 15,
+      "description": "the selected seeded agent explains why it cannot be edited"
+    },
+    { "action": "capture" },
+    {
+      "action": "assert_contains",
+      "pattern": "System Prompts",
+      "description": "the read-only view gives the prompt editing destination"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "Ctrl\\+S save|Failed to update agent",
+      "description": "there is no Save action or unexplained update failure"
+    },
+    { "action": "escape" }
+  ]
+}
