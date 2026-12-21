@@ -87,6 +87,20 @@ describe("PhoneLink panel on a paired phone (#3081)", () => {
     expect(api.approvePhoneLink).toHaveBeenCalledWith("waiting1", "peer-key", true);
   });
 
+  it("says Creating Code only while a code is being created, not while approving", async () => {
+    const api = await open();
+    let finish: () => void = () => {};
+    (api.approvePhoneLink as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise((resolve) => { finish = () => resolve(phoneLinkState()); }),
+    );
+
+    await act(async () => button("Approve Phone")!.click());
+
+    expect(host.textContent).not.toContain("Creating Code");
+    expect(button("Link a Phone")?.disabled).toBe(true);
+    await act(async () => finish());
+  });
+
   it("revokes a linked phone from the phone after the confirmation", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const api = await open();
