@@ -22,6 +22,8 @@ const EXT_TO_LANG: Record<string, string> = {
   ".sql": "SQL",
   ".toml": "TOML",
   ".txt": "Plain Text",
+  ".diff": "Diff",
+  diff: "Diff",
 };
 
 interface StatusBarProps {

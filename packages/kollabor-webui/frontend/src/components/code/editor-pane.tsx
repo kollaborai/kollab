@@ -57,6 +57,8 @@ function defineVoidTheme(monaco: typeof import("monaco-editor"), accent: string)
   const activePalette = editorThemeColors(document.documentElement.classList.contains("dark"), {
     background: toHex(style.getPropertyValue("--background").trim()),
     foreground: toHex(style.getPropertyValue("--foreground").trim()),
+    added: toHex(style.getPropertyValue("--highlight").trim()),
+    removed: toHex(style.getPropertyValue("--destructive").trim()),
   });
   const hexToRgb = (hex: string) => {
     const h = hex.replace('#', '');
@@ -137,6 +139,8 @@ const EXT_TO_LANG: Record<string, string> = {
   ".ini": "ini",
   ".conf": "ini",
   ".txt": "plaintext",
+  "diff": "diff",
+  ".diff": "diff",
 };
 
 /** The `error.message` of a `{ success: false, error }` body, or the fallback. */
@@ -467,7 +471,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
                   roundedSelection: true,
                   renderWhitespace: editorConfig.renderWhitespace,
                   tabSize: editorConfig.tabSize,
-                  wordWrap: editorConfig.wordWrap,
+                  wordWrap: file.virtual && language === "diff" ? "on" : editorConfig.wordWrap,
                   lineNumbers: editorConfig.lineNumbers,
                   overviewRulerBorder: false,
                   hideCursorInOverviewRuler: true,
@@ -483,7 +487,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
             variant="ghost"
             size="xs"
             onClick={() => setMdPreview((v) => !v)}
-            className="absolute top-2 right-4 z-10 font-mono text-[10px] text-muted-foreground"
+            className="absolute top-2 right-4 z-10 h-6 font-mono text-[10px] text-muted-foreground"
           >
             {mdPreview ? "edit" : "preview"}
           </Button>
@@ -491,18 +495,18 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
 
         {/* floating save indicator - offset right when md toggle is present */}
         {isDirty(file) && !saveError && (
-          <div className={`absolute top-2 z-10 flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground animate-in fade-in duration-300 ${statusRight}`}>
-            <span className="size-1 animate-pulse rounded-full bg-foreground/60" />
+          <div className={`absolute top-2 z-10 flex h-6 items-center gap-1.5 font-mono text-[10px] text-muted-foreground animate-in fade-in duration-300 ${statusRight}`}>
+            <span className="size-1 motion-safe:animate-pulse rounded-full bg-amber-500" />
             unsaved
           </div>
         )}
         {saving && (
-          <div className={`absolute top-2 z-10 font-mono text-[10px] text-muted-foreground ${statusRight}`}>
+          <div className={`absolute top-2 z-10 flex h-6 items-center font-mono text-[10px] text-muted-foreground ${statusRight}`}>
             saving...
           </div>
         )}
         {!saving && saveError && (
-          <div className={`absolute top-2 z-10 flex items-center gap-3 font-mono text-[10px] text-destructive ${statusRight}`}>
+          <div className={`absolute top-2 z-10 flex min-h-6 items-center gap-3 font-mono text-[10px] text-destructive ${statusRight}`}>
             <button
               type="button"
               title={saveError}

@@ -1,6 +1,8 @@
 export interface EditorThemePalette {
   background: string;
   foreground: string;
+  added?: string;
+  removed?: string;
 }
 
 interface EditorThemeRule {
@@ -72,7 +74,13 @@ export function editorThemeColors(isDark: boolean, palette: EditorThemePalette) 
 
   return {
     base: isDark ? "vs-dark" as const : "vs" as const,
-    rules: isDark ? DARK_SYNTAX_RULES : LIGHT_SYNTAX_RULES,
+    rules: [
+      ...(isDark ? DARK_SYNTAX_RULES : LIGHT_SYNTAX_RULES),
+      { token: "diff.added", foreground: palette.added || activePalette.foreground },
+      { token: "diff.removed", foreground: palette.removed || activePalette.foreground },
+      { token: "diff.hunk", foreground: (isDark ? DARK_SYNTAX_RULES : LIGHT_SYNTAX_RULES).find((rule) => rule.token === "keyword")?.foreground ?? activePalette.foreground },
+      { token: "diff.header", foreground: activePalette.foreground, fontStyle: "bold" },
+    ],
     colors: {
       "editor.background": activePalette.background,
       "editor.foreground": activePalette.foreground,
@@ -84,3 +92,16 @@ export function editorThemeColors(isDark: boolean, palette: EditorThemePalette) 
     },
   };
 }
+
+/** Monaco tokenizer for patches: file headers, hunk lines, added and removed lines. */
+export const DIFF_TOKENIZER: { tokenizer: { root: [RegExp, string][] } } = {
+  tokenizer: {
+    root: [
+      [/^diff --git.*$/, "diff.header"],
+      [/^(?:---|\+\+\+) .*$/, "diff.header"],
+      [/^@@.*$/, "diff.hunk"],
+      [/^\+.*$/, "diff.added"],
+      [/^-.*$/, "diff.removed"],
+    ],
+  },
+};
