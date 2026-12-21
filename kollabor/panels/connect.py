@@ -393,10 +393,12 @@ def _clock(seconds: int) -> str:
     return f"{max(0, seconds) // 60}:{max(0, seconds) % 60:02d}"
 
 
+KNOCK_BACK_TEXT = "Returning your knock."  # the web has no words box; the terminal asks
+
 _KNOCK_ROW_ACTIONS = {
     "ringing": ["accept", "reject", "block"],
     "call": ["stop"],
-    "missed": ["block", "delete"],
+    "missed": ["knock_back", "block", "delete"],
     "blocked": ["unblock"],
     "contact": ["unexpect"],
 }
@@ -467,6 +469,7 @@ class ConnectKnocksPanel:
         ]
         panel["row_actions"] = [
             {"id": "accept", "label": "Accept"},
+            {"id": "knock_back", "label": "Knock Back"},
             {"id": "reject", "label": "Reject", "confirm": True},
             {"id": "block", "label": "Block", "confirm": True},
             {"id": "stop", "label": "Stop"},
@@ -506,11 +509,13 @@ class ConnectKnocksPanel:
                 if match is None:
                     return error_result("That is not a contact route.", {field: "domain/c/16 hex"})
                 args = {"route": match.group(1).lower()}
-        elif action in ("accept", "reject", "block", "stop", "delete", "unblock", "unexpect"):
+        elif action in ("accept", "reject", "block", "stop", "delete", "unblock", "unexpect", "knock_back"):
             kind, _, key = str(payload.get("id") or "").partition(":")
             if action not in _KNOCK_ROW_ACTIONS.get(kind, ()):
                 raise PanelError("that knock is gone", status=404)
             args = {"id": key} if kind in ("ringing", "missed") else {"route": key}
+            if action == "knock_back":
+                args["text"] = KNOCK_BACK_TEXT
         else:
             raise unknown_action(self.name, action)
         result = await ctx.hub_knocks(action, args)
