@@ -96,6 +96,19 @@ runs for these versions and any later update.
 | `claude-code` | `npm install -g @anthropic-ai/claude-code`, then `claude` and `/login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save @agentclientprotocol/claude-agent-acp@0.89.0` |
 | `codex-cli` | `npm install -g @openai/codex`, then `codex login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/codex-2.5.0 --no-save @agentclientprotocol/codex-acp@2.5.0` |
 
+Which CLI the adapter drives (#2705). `claude-agent-acp` and `codex-acp` each
+read an environment variable that names the CLI to run (`CLAUDE_CODE_EXECUTABLE`,
+`CODEX_PATH`). Before a session starts, kollab looks for the `claude` or `codex`
+you already have: on `PATH`, then the login shell's `PATH` (a Dock launch gets
+a bare one), then `~/.local/bin`, `~/.claude/local`, kollab's managed folders
+and `/opt/homebrew/bin` and `/usr/local/bin`. It runs `--version` on the one
+it finds. If that version is at least the adapter's bundled copy, kollab sets
+the variable to the installed CLI. If none is found, `--version` fails, or the
+installed one is older or the bundled version cannot be read, the variable is
+left unset and the adapter keeps its bundled copy. A session never runs an
+older CLI than the adapter shipped with. Implementation:
+`kollabor/llm/adapter_cli.py` (`installed_cli_env`).
+
 Antigravity CLI is not a built-in profile. A user-defined ACP profile can run
 its ACP server with `agy acp`; positive Antigravity support remains unqualified.
 
