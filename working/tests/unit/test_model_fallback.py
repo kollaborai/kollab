@@ -1,0 +1,281 @@
+"""Model fallback: configured fallbacks advise explicit selection without changing routing."""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+import kollabor_ai.loadout_manager as loadout_module
+from kollabor.llm.usage_limits import failure_kind
+from kollabor_events.models import EventType
+from kollabor_tui.display_tap import DisplayTap
+from plugins.model_fallback_plugin import ModelFallbackPlugin
+
+
+@pytest.mark.parametrize(
+    "message, kind",
+    [
+        ("Usage limit reached for 5 hour. Your limit will reset at 14:00", "usage"),
+        ("Insufficient balance or no resource package. Please recharge.", "usage"),
+        ("claude-code: Claude AI usage limit reached", "usage"),
+        ("codex-cli: You've hit your usage limit.", "usage"),
+        ("You exceeded your current quota, please check your plan", "usage"),
+        ("Rate limit exceeded. Please try again later.", "rate"),
+        ("claude-code: Authentication required. Log in using this harness's CLI.", "login"),
+        ("Invalid openai API key. Please check your API key.", "login"),
+        ("prompt is too long: 250000 tokens > 200000 maximum", None),
+        ("Request exceeds the model's context window", None),
+        ("Connection reset by peer", None),
+        ("ValueError at line 429", None),
+        ("", None),
+    ],
+)
+def test_failure_kind(message, kind):
+    assert failure_kind(message) == kind
+
+
+def test_a_native_errors_type_and_code_decide_where_its_text_cannot():
+    assert failure_kind("Request failed", error_type="AuthenticationError") == "login"
+    assert failure_kind("Request failed", error_code="insufficient_quota") == "usage"
+    assert failure_kind("prompt is too long", error_type="AuthenticationError") is None
+    assert failure_kind("Connection reset by peer", error_type="APIConnectionError") is None
+
+
+class _Profile:
+    def __init__(self, name, model, provider="openai"):
+        self.name, self.model, self.provider = name, model, provider
+
+    def get_model(self):
+        return self.model
+
+    def get_provider(self):
+        return self.provider
+
+
+class _Profiles:
+    def __init__(self, *profiles, active):
+        self.profiles = {p.name: p for p in profiles}
+        self.active = active
+
+    def get_active_profile(self):
+        return self.profiles[self.active]
+
+    def set_active_profile(self, name, persist=True):
+        self.active = name
+        return True
+
+    def get_profile(self, name):
+        return self.profiles.get(name)
+
+
+class _Loadouts:
+    """Stands in for LoadoutManager. Like it, it knows loadout names
+    ("<profile>-loadout"), never bare profile names."""
+
+    activated = []
+
+    def __init__(self, profile_manager, config=None):
+        self.pm = profile_manager
+
+    def resolve(self, query):
+        profile = self.pm.get_profile(query.removesuffix("-loadout"))
+        if profile is None or not query.endswith("-loadout"):
+            return None, []
+        return SimpleNamespace(name=query, provider_profile=profile.name, model=profile.model), []
+
+    async def activate(self, loadout, event_bus=None, *, persist=True, for_current_run=False):
+        _Loadouts.activated.append(loadout.name)
+        self.pm.active = loadout.provider_profile
+        return loadout
+
+
+class _Config:
+    def __init__(self, values):
+        self.values = dict(values)
+
+    def get(self, path, default=None):
+        return self.values.get(path, default)
+
+    def save_key(self, path, value, save_target=None):
+        self.values[path] = value
+        return True
+
+
+class _Bus:
+    def __init__(self, services):
+        self.services, self.emitted, self.hooks = services, [], []
+
+    def get_service(self, name):
+        return self.services.get(name)
+
+    def register_service(self, name, service):
+        self.services[name] = service
+
+    async def register_hook(self, hook):
+        self.hooks.append(hook)
+
+    async def fire(self, event_type):
+        for hook in self.hooks:
+            if hook.event_type == event_type:
+                await hook.callback({}, None)
+
+    async def emit_with_hooks(self, event_type, data, source):
+        self.emitted.append((event_type, data))
+
+
+async def _agent(monkeypatch, config, fallback_provider="openai", tap_at_init=True):
+    monkeypatch.setattr(loadout_module, "LoadoutManager", _Loadouts)
+    _Loadouts.activated = []
+    tap = DisplayTap()
+    profiles = _Profiles(
+        _Profile("glm", "glm-5.3-flash"),
+        _Profile("codex", "gpt-6.1-terra", provider=fallback_provider),
+        active="glm",
+    )
+    bus = _Bus({
+        "profile_manager": profiles,
+        "hub_plugin": SimpleNamespace(_identity=SimpleNamespace(identity="lapis")),
+    })
+    if tap_at_init:
+        bus.register_service("display_tap", tap)
+    plugin = ModelFallbackPlugin("model_fallback", bus, None, _Config(config))
+    await plugin.initialize()
+    await plugin.register_hooks()
+    bus.register_service("display_tap", tap)  # the hub starts after plugin files
+    return plugin, bus, tap, profiles
+
+
+async def _native_turn_fails(plugin, message, **fields):
+    """What the queue processor's LLM_REQUEST_ERROR hook gets; True if the turn asks again."""
+    data = {"message": message, "error_type": "ProviderError", "error_code": None,
+            "context_window_exceeded": False, **fields}
+    await plugin._on_request_error(data, None)
+    return data.get("retry") is True
+
+
+async def _settle(plugin):
+    for _ in range(5):
+        await asyncio.sleep(0)
+    if getattr(plugin, "_task", None) is not None:
+        await plugin._task
+
+
+async def _acp_turn_fails(plugin, tap, message):
+    tap.publish({"type": "error", "message": message, "generation": 1})
+    tap.publish({"type": "turn_complete"})
+    await _settle(plugin)
+
+
+def _continues(bus):
+    return [e for e, _ in bus.emitted if e == EventType.TRIGGER_LLM_CONTINUE]
+
+
+@pytest.mark.asyncio
+async def test_same_model_fallback_reports_no_switch_once(monkeypatch):
+    plugin, bus, tap, profiles = await _agent(
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex"}}}
+    )
+    profiles.profiles["codex"].model = "glm-5.3-flash"
+
+    assert not await _native_turn_fails(plugin, "Rate limit exceeded.")
+    assert _Loadouts.activated == []
+    notices = [e for e in tap.get_snapshot() if e["type"] == "model_fallback"]
+    assert len(notices) == 1
+    assert "same model" in notices[0]["message"]
+    assert profiles.active == "glm"
+
+
+@pytest.mark.asyncio
+async def test_voice_failure_uses_voice_job_fallback(monkeypatch):
+    plugin, _, tap, _ = await _agent(
+        monkeypatch,
+        {
+            "kollabor.llm.jobs": {
+                "default": {"fallback": "glm-loadout"},
+                "voice": {"fallback": "codex-loadout"},
+            }
+        },
+    )
+
+    await _native_turn_fails(plugin, "Usage limit reached.", job="voice")
+
+    notices = [event for event in tap.get_snapshot() if event["type"] == "model_fallback"]
+    assert len(notices) == 1
+    assert "/profiles voice codex-loadout" in notices[0]["message"]
+    assert "/llm" not in notices[0]["message"]
+    assert "same model" not in notices[0]["message"]
+    assert _Loadouts.activated == []
+
+def test_the_orchestrator_refuses_prompts_while_a_switch_closes_it():
+    from kollabor.llm.acp_orchestrator import ACPError, ACPOrchestrator
+    from kollabor.llm.llm_coordinator import _acp_unavailable_result
+
+    acp = ACPOrchestrator.__new__(ACPOrchestrator)
+    acp._runner, acp._closed, acp.startup_error = SimpleNamespace(), False, None
+    acp.closing_reason = "Switching to codex. Send your message again once it has switched."
+    with pytest.raises(ACPError, match="Switching to codex"):
+        acp.admit("hello", request_id="r1", source="rpc")
+    # What a web client or a peer that sent the prompt is told.
+    assert _acp_unavailable_result(acp)["message"] == acp.closing_reason
+    acp.closing_reason = ""
+    assert "message" not in _acp_unavailable_result(acp)
+
+@pytest.mark.asyncio
+async def test_a_runner_is_busy_while_a_prompt_runs_or_waits():
+    from kollabor.llm.acp_bridge import ACPRunner
+
+    runner = ACPRunner.__new__(ACPRunner)
+    runner._active_future, runner._queue = None, asyncio.Queue()
+    assert runner.busy is False
+    runner._active_future = asyncio.get_running_loop().create_future()
+    assert runner.busy is True
+    runner._active_future.set_result(None)
+    assert runner.busy is False
+    runner._queue.put_nowait(object())  # admitted, waiting its turn
+    assert runner.busy is True
+
+@pytest.mark.asyncio
+async def test_other_errors_and_unset_fallbacks_never_switch(monkeypatch):
+    plugin, bus, tap, _ = await _agent(
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex"}}}
+    )
+    assert not await _native_turn_fails(plugin, "Connection reset by peer")
+    assert not await _native_turn_fails(plugin, "Usage limit reached.", context_window_exceeded=True)
+    # A slash command's error is no failed turn, whatever it says.
+    tap.publish({"type": "error", "message": "Rate limit exceeded."})
+    tap.publish({"type": "turn_complete"})
+    await asyncio.sleep(0)
+    assert _Loadouts.activated == []
+
+    plugin, bus, tap, _ = await _agent(monkeypatch, {
+        "kollabor.llm.jobs": {"default": {"fallback": "codex"}},
+        "plugins.model_fallback.agents.lapis": "off",
+    })
+    assert not await _native_turn_fails(plugin, "Usage limit reached for 5 hour.")
+    assert _Loadouts.activated == [] and plugin.choice() == ""
+
+@pytest.mark.asyncio
+async def test_set_choice_saves_this_agents_setting(monkeypatch):
+    plugin, _, _, _ = await _agent(
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex"}}}
+    )
+    assert plugin.set_choice("glm")
+    assert plugin.config.values["plugins.model_fallback.agents.lapis"] == "glm"
+    assert plugin.choice() == "glm"
+
+@pytest.mark.asyncio
+async def test_a_replaced_tap_and_a_shut_down_plugin_switch_nothing(monkeypatch):
+    # The review of 01b359ed: each read of self._on_tap_event is a new bound
+    # method, so remove_listener matched none. The old tap, and the current
+    # one after shutdown, still switched the agent.
+    plugin, bus, first, _ = await _agent(
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex"}}}
+    )
+    second = DisplayTap()
+    bus.register_service("display_tap", second)
+    await bus.fire(EventType.SYSTEM_STARTUP)
+    await _acp_turn_fails(plugin, first, "Usage limit reached for 5 hour.")
+    assert _Loadouts.activated == []
+    await plugin.shutdown()
+    await _acp_turn_fails(plugin, second, "Usage limit reached for 5 hour.")
+    assert _Loadouts.activated == []
