@@ -24,11 +24,8 @@ def test_engine_halt_waiter_copy_does_not_show_the_cli_repair_command():
 
 
 def test_missing_voice_server_copy_describes_the_page_state():
-    assert voice_livekit.LIVEKIT_MISSING == (
-        "Voice is unavailable because this engine is missing its voice server. "
-        "The page cannot start a voice room."
-    )
-    assert "brew install" not in voice_livekit.LIVEKIT_MISSING
+    assert "livekit-server" in voice_livekit.LIVEKIT_MISSING
+    assert "brew install livekit" in voice_livekit.LIVEKIT_MISSING
 
 
 def test_hub_copy_uses_request_source_instead_of_daemon_environment(monkeypatch):

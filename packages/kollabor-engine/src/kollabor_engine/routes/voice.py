@@ -137,6 +137,15 @@ def _prompt_agent(request: Request, session_id: str | None, thread_id: str | Non
     return session.agent or getattr(daemon, "agent_name", "") or "default"
 
 
+@router.get("/voice/readiness")
+async def get_voice_readiness(request: Request):
+    async def run():
+        status = await _control(request).host.get_status("")
+        return JSONResponse(status.model_dump(mode="json"))
+
+    return await _guard(run)
+
+
 @router.get("/voice/settings")
 async def get_voice_settings(request: Request):
     async def run():

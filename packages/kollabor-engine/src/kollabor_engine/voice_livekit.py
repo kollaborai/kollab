@@ -58,8 +58,8 @@ USER_PREFIX = (
 )
 PHONE_PREFIX = "phone-"
 LIVEKIT_MISSING = (
-    "Voice is unavailable because this engine is missing its voice server. "
-    "The page cannot start a voice room."
+    "Voice is unavailable because livekit-server is not installed on the computer "
+    "running Kollab. On macOS, install it with brew install livekit."
 )
 
 # Runs the server and a watchdog in one process group: if the engine dies

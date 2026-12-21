@@ -42,6 +42,7 @@ const ticket = {
 
 const api = {
   json: async (url: string, init?: RequestInit) => {
+    if (url === "/voice/readiness") return { state: "ready", detail: "ready" };
     if (url.endsWith("/voice")) return view;
     if (url.endsWith("/join")) return ticket;
     if (init?.method === "DELETE") return view;

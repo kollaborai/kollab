@@ -44,7 +44,9 @@ same room.
 Web voice also needs
 `livekit-server` (`brew install livekit`) and, to install voice support, `uv`
 (`brew install uv`); a missing one is named at once. Kollab.app opened from the
-Dock finds them on your login shell's PATH, as a terminal does.
+Dock finds them on your login shell's PATH, as a terminal does. The browser mic
+is disabled until the voice server is ready. If the server is missing, install
+it on the computer running Kollab and select **Check again** above the composer.
 
 Synthesized audio is clipped to the playable PCM range before it is sent to the
 voice worker. Non-finite samples still fail the speech stream.

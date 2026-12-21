@@ -1,5 +1,5 @@
 import { ImportFilled, Microphone2Filled, MicrophoneSlashFilled, StopCircleFilled } from "@aliimam/icons";
-import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { EngineApi } from "../api";
 import type { VoiceMode } from "../voice-mode";
@@ -11,7 +11,8 @@ import { createPhoneAudio, phoneCallTransport } from "./phone-audio";
 import type { PhoneTransport } from "../phonelink/phone-transport";
 import { inPhoneApp } from "../utils/page-route";
 
-type Ctx = { api: EngineApi; controller: VoiceRoomController; sessionId: string };
+type Readiness = { state: string; detail: string | null };
+type Ctx = { api: EngineApi; controller: VoiceRoomController; sessionId: string; readiness: Readiness | null; checkReadiness: () => void };
 const VoiceRoomContext = createContext<Ctx | null>(null);
 
 /** One LiveKit voice room for the open chat; leaving the chat stops it. */
@@ -24,7 +25,10 @@ export function VoiceRoomProvider({
   sessionId: string;
   children: ReactNode;
 }) {
-  const value = useMemo(
+  const [readiness, setReadiness] = useState<Readiness | null>(null);
+  const [check, setCheck] = useState(0);
+  const checkReadiness = useCallback(() => setCheck((n) => n + 1), []);
+  const base = useMemo(
     () => {
       const callPacket = (window as Window & { __KOLLAB_PHONE_CALL__?: PhoneTransport["callPacket"] }).__KOLLAB_PHONE_CALL__;
       const phoneAudio = inPhoneApp(window.location.pathname)
@@ -37,7 +41,17 @@ export function VoiceRoomProvider({
     },
     [api, sessionId],
   );
-  useEffect(() => () => void value.controller.stop("session_switch"), [value]);
+  useEffect(() => () => void base.controller.stop("session_switch"), [base]);
+  useEffect(() => {
+    let cancelled = false;
+    setReadiness(null);
+    void api.json<Readiness>("/voice/readiness").then(
+      (status) => { if (!cancelled) setReadiness(status); },
+      () => { if (!cancelled) setReadiness({ state: "error", detail: "Could not check voice readiness. Check the connection and try again." }); },
+    );
+    return () => { cancelled = true; };
+  }, [api, sessionId, check]);
+  const value = useMemo(() => ({ ...base, readiness, checkReadiness }), [base, readiness, checkReadiness]);
   return <VoiceRoomContext.Provider value={value}>{children}</VoiceRoomContext.Provider>;
 }
 
@@ -170,10 +184,10 @@ export function useRoomVoiceMode(): VoiceMode | null {
     if (!ctx || !room || !REACHABLE) return null;
     const on = isActive(room);
     return {
-      pending: room.state === "starting" || room.state === "stopping",
+      pending: room.state === "starting" || room.state === "stopping" || (!on && ctx.readiness?.state !== "ready"),
       error: null,
       on,
-      toggle: () => void (on ? ctx.controller.stop() : ctx.controller.start(ctx.sessionId, null)),
+      toggle: () => { if (on) void ctx.controller.stop(); else if (ctx.readiness?.state === "ready") void ctx.controller.start(ctx.sessionId, null); },
       activity: null,
     };
   }, [ctx, room]);
@@ -188,6 +202,14 @@ export function VoiceRoomBar() {
   const { ctx, room } = useVoiceRoom();
   if (!ctx || !room || !REACHABLE) return null;
   const active = isActive(room);
+  if (!active && ctx.readiness?.state !== "ready") {
+    return (
+      <div data-slot="aui_voice-readiness" className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground" role="status">
+        <span>{ctx.readiness?.detail ?? "Checking voice readiness…"}</span>
+        {ctx.readiness ? <Button type="button" size="sm" onClick={ctx.checkReadiness}>Check again</Button> : null}
+      </div>
+    );
+  }
   if (!active && !room.error) return null;
   const notice = remoteNotice(room, inPhoneApp(window.location.pathname));
   // A fixable setup step reads as a notice with a button, not as a red error.
