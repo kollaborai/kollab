@@ -1,0 +1,10 @@
+{
+  "name": "lint-hub-vault-clean",
+  "description": "Run Ruff on plugins/hub/vault.py and require a clean exit.",
+  "steps": [
+    {
+      "action": "shell",
+      "command": "python -m ruff check plugins/hub/vault.py"
+    }
+  ]
+}
