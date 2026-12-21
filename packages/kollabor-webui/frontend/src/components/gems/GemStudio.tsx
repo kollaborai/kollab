@@ -287,6 +287,8 @@ function StudioBody({
   const pick = (pool: readonly string[]) => pool[Math.floor(Math.random() * pool.length)];
   const season = draft.season ?? "auto";
   const phone = useIsMobile();
+  const compactStage = useIsMobile(1024);
+  const previewSize = compactStage ? (phone ? 80 : 100) : 150;
   const revealFocused = (event: FocusEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLElement) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
@@ -373,8 +375,8 @@ function StudioBody({
 
           <section
             ref={stageRef}
-            style={character ? { minHeight: stageHeight } : undefined}
-            className="flex min-h-[19rem] min-w-0 shrink-0 flex-col items-center justify-center gap-4 px-4 py-10 sm:px-6"
+            style={character && !compactStage ? { minHeight: stageHeight } : undefined}
+            className="bg-background sticky top-0 z-10 flex max-h-[40vh] min-w-0 shrink-0 flex-col items-center gap-2 overflow-y-auto px-4 py-6 sm:px-6 lg:static lg:max-h-none lg:min-h-[19rem] lg:justify-center lg:gap-4 lg:overflow-visible lg:py-10"
           >
             {current ? (
               <Avatar
@@ -392,13 +394,12 @@ function StudioBody({
                 season="auto"
                 follow
                 animationPriority="active"
-                size={phone ? 120 : 150}
+                size={previewSize}
                 label={name}
               />
             ) : null}
-            {/* Gems and characters both draw past their box by the canvas overhang (a gem's routine props, a character's
-                feet); the name starts below it. gap-4 gives 1rem of it. */}
-            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
+            {/* Leave space for the canvas overhang before the name. */}
+            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * previewSize) / 16 - (compactStage ? 0.5 : 1)}rem` }}>
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{character ? characterLabel : titleCase(current?.caste || "")}</p>
             </div>

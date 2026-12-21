@@ -763,6 +763,25 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
     }
     await page.waitForTimeout(900); // Let the dialog animation settle before measuring.
     await recordInitialFocus(page, dialog, label);
+    if (width < 1024) {
+      await dialog.getByRole("tab", { name: "Hat", exact: true }).click();
+      const choice = dialog.getByRole("button", { name: "Elf", exact: true });
+      await choice.scrollIntoViewIfNeeded();
+      await choice.click();
+      const result = await dialog.getByRole("radiogroup", { name: "Preview activity" }).evaluate((node) => {
+        const stage = node.closest("section");
+        const scroll = stage.parentElement;
+        const preview = stage.querySelector("canvas").getBoundingClientRect();
+        const bounds = scroll.getBoundingClientRect();
+        return { top: preview.top, bottom: preview.bottom, clipTop: bounds.top, clipBottom: bounds.bottom, scrollTop: scroll.scrollTop };
+      });
+      if (result.scrollTop <= 0 || result.top < result.clipTop - 1 || result.bottom > result.clipBottom + 1)
+        failures.push(`${label}: scrolled preview is not visible ${JSON.stringify(result)}`);
+      if (await choice.getAttribute("aria-pressed") !== "true") failures.push(`${label}: hat choice was not applied`);
+      await page.screenshot({ path: path.join(out, `gem-studio-${name}-${theme}-${pointer}-${surface}-scrolled.png`) });
+      await dialog.getByRole("radiogroup", { name: "Preview activity" }).evaluate((node) => { node.closest("section").parentElement.scrollTop = 0; });
+      await dialog.getByRole("tab", { name: "Eyes", exact: true }).click();
+    }
     await verifyHeaderScroll(page, dialog, label);
     if (recheckResize) await verifyHeaderResize(page, dialog, label);
     if (enableReset) {
@@ -790,7 +809,7 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
     await verifyFooter(page, dialog, label);
     if (width === 390) {
       const scroll = await dialog.getByRole("radiogroup", { name: "Preview activity" }).evaluate((node) => {
-        let parent = node.parentElement;
+        let parent = node.closest("section").parentElement;
         while (parent && getComputedStyle(parent).overflowY !== "auto") parent = parent.parentElement;
         if (!parent) return null;
         const before = parent.scrollTop;

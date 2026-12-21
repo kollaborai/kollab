@@ -24,6 +24,8 @@ A change that is not saved yet is marked "changed" on its field; closing the dia
 
 The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
 
+On narrow screens, the gem preview stays visible as you scroll through appearance options in Agent Settings or Gem Studio.
+
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
