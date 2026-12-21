@@ -771,7 +771,7 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
       const result = await dialog.getByRole("radiogroup", { name: "Preview activity" }).evaluate((node) => {
         const stage = node.closest("section");
         const scroll = stage.parentElement;
-        const preview = stage.querySelector("canvas").getBoundingClientRect();
+        const preview = stage.querySelector('[role="img"], img').getBoundingClientRect();
         const bounds = scroll.getBoundingClientRect();
         return { top: preview.top, bottom: preview.bottom, clipTop: bounds.top, clipBottom: bounds.bottom, scrollTop: scroll.scrollTop };
       });
