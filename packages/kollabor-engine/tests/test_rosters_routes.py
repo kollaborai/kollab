@@ -154,7 +154,7 @@ async def test_launch_starts_every_member_lead_first_and_a_second_call_starts_no
     assert [s["session_id"] for s in first["sessions"]] == [f"s-{i}" for i in range(1, 7)]
 
     lead, maya = hub.calls[0], hub.calls[1]
-    assert (lead.identity, lead.agent, lead.workspace) == ("marketing-crew/campaign-lead", "default", folders.project)
+    assert (lead.identity, lead.agent, lead.workspace) == ("marketing-crew/campaign-lead", "team-lead", folders.project)
     # A member with no profile of its own names none: POST /sessions picks, as it does for New Session.
     assert all(c.profile is None for c in hub.calls)
     assert maya.agent == "research" and "you report to: campaign-lead" in maya.launch_brief

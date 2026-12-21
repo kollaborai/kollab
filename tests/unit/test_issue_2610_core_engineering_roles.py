@@ -74,9 +74,13 @@ def test_metadata(role_id):
     assert meta["division"] == division
     assert meta["skills"] == [f"{role_id}-playbook", "mascot-creation", *extra_skills]
     assert meta["vault_enabled"] is True
-    reference = "dispute-resolution" if role_id == "team-lead" else "coder"
-    reference_meta = json.loads((ROOT / "bundles/agents" / reference / "agent.json").read_text())
-    assert meta["tools"] == reference_meta["tools"]
+    if role_id == "team-lead":
+        reference_meta = json.loads((ROOT / "bundles/agents/dispute-resolution/agent.json").read_text())
+        assert meta["tools"] == reference_meta["tools"]
+    else:
+        # A role written to the #2604 standard lists its own tools; only the pre-standard roles use "*".
+        assert "*" not in meta["tools"]
+        assert {"terminal", "git", "file-read", "file-edit", "file-create"} <= set(meta["tools"])
 
 
 @pytest.mark.parametrize("role_id", ROLES)
