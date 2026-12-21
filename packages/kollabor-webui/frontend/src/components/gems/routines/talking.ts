@@ -83,11 +83,17 @@ export const TALKING_ROUTINES: readonly Routine[] = [
       ctx.lineCap = "round";
       for (let i = 0; i < 3; i += 1) {
         const p = (u * 1.6 + i / 3) % 1;
-        ctx.strokeStyle = `rgba(255,255,255,${(0.85 * Math.sin(p * Math.PI)).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1, s * 0.018);
+        ctx.save();
+        ctx.globalAlpha *= 0.85 * Math.sin(p * Math.PI);
+        edge(f);
+        ctx.lineWidth = Math.max(2, s * 0.04);
         ctx.beginPath();
         ctx.arc(bx, by, (0.1 + 0.22 * p) * s, -0.55, 0.55);
         ctx.stroke();
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = Math.max(1, s * 0.018);
+        ctx.stroke();
+        ctx.restore();
       }
     },
   },
