@@ -293,7 +293,12 @@ async function openApp(width, height, { route = "/", touch = false } = {}) {
     const cdp = await context.newCDPSession(page);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   }
+  const updateCheck = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/engine/update/check",
+  );
   await page.goto(`${origin}${route}`, { waitUntil: "domcontentloaded" });
+  const updateCheckResponse = await updateCheck;
+  assert.equal(updateCheckResponse.status(), 200, "the passive update check reaches the engine");
   await page.getByText("Kollab is up to date.", { exact: false }).waitFor({ timeout: 10_000 });
   return { context, page };
 }
