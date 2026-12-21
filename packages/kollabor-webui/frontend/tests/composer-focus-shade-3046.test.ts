@@ -33,17 +33,26 @@ describe("focus shade on text fields with no surface of their own (#3046)", () =
     expect(thread).toMatch(/data-slot="aui_composer-shell"[\s\S]{0,400}focus-within:bg-\[color-mix\(in_oklab,var\(--foreground\)_var\(--focus-shade-strength\)/);
   });
 
-  // A transparent field must show focus another way: its wrapper (`focus-within:`) or the field itself
-  // (`focus-visible:bg-`). Counted per file: each such field needs one of them.
-  it("every transparent text field has a focus shade on itself or its wrapper", () => {
+  // A transparent field must show focus another way: the field itself (`focus-visible:bg-[`) or a wrapper
+  // that opens just before it (`focus-within:bg-` within 2500 characters above the field). Checked per field.
+  it("every transparent text field has a focus shade on itself or on the wrapper right above it", () => {
     const transparent = /(?<![\w:-])bg-transparent(?![\w-])/;
-    const offenders = tsxFiles("src").filter((file) => {
+    const offenders: string[] = [];
+    for (const file of tsxFiles("src")) {
       const source = read(file);
-      const fields = source.match(/<(?:input|textarea|ComposerPrimitive\.Input)\b[\s\S]*?\/>/g) ?? [];
-      const needed = fields.filter((field) => transparent.test(field)).length;
-      const shades = (source.match(/focus-within:bg-|focus-visible:bg-\[/g) ?? []).length;
-      return needed > 0 && shades < needed;
-    });
+      for (const match of source.matchAll(/<(?:input|textarea|ComposerPrimitive\.Input)\b[\s\S]*?\/>/g)) {
+        if (!transparent.test(match[0])) continue;
+        const above = source.slice(Math.max(0, (match.index ?? 0) - 2500), match.index);
+        if (!/focus-visible:bg-\[/.test(match[0]) && !/focus-within:bg-/.test(above)) {
+          offenders.push(`${file}:${source.slice(0, match.index).split("\n").length}`);
+        }
+      }
+    }
     expect(offenders).toEqual([]);
+  });
+  it("the model search box is inset with margin and shades on focus", () => {
+    const picker = read("src/components/shell/ModelPicker.tsx");
+    expect(picker).toMatch(/<label className="[^"]*\bm-2\b[^"]*\brounded-lg\b[^"]*focus-within:bg-\[color-mix\(in_oklab,var\(--foreground\)_var\(--focus-shade-strength\)/);
+    expect(picker).toMatch(/<label className="[^"]*\bpointer-coarse:h-11\b/);
   });
 });
