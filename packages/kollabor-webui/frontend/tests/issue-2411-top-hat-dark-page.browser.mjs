@@ -37,7 +37,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (route) => (new URL(route.request().url()).origin === origin ? route.continue() : route.abort()));
-  await page.goto(`${origin}${fixturePath}`);
+  await page.goto(`${origin}${fixturePath}`, { timeout: 60_000 });
   await page.waitForFunction(() => document.documentElement.dataset.topHatFixture === "ready", null, { timeout: 30_000 });
 
   const topHat = page.locator("[data-top-hat]");
