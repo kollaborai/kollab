@@ -16,3 +16,14 @@ test("the update notice browser suite has a workflow inventory entry", async () 
     "the workflow inventory must link the update notice browser proof",
   );
 });
+
+test("the update notice browser suite is assigned to the core CI lane", async () => {
+  const workflowPath = path.resolve(frontendRoot, "../../../.github/workflows/ci.yml");
+  const workflow = await readFile(workflowPath, "utf8");
+  const coreLane = workflow.match(/- lane: core\s*\n\s+suites:\s*([^\n]+)/)?.[1];
+
+  assert.ok(
+    coreLane?.split(",").map((name) => name.trim()).includes("issue-944-update-check"),
+    "the update notice browser suite must run in the core CI lane",
+  );
+});
