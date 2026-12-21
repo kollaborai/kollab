@@ -700,6 +700,9 @@ class APICommunicationService:
                         tokens.account_id
                     )
 
+                elif self._profile.extra_headers:
+                    self._profile.extra_headers.pop("ChatGPT-Account-Id", None)
+
                 # Resolve generic model name to latest available
                 if self._profile.model in ("codex", ""):
                     await self._resolve_oauth_model(tokens)
@@ -708,7 +711,7 @@ class APICommunicationService:
                     "OAuth token refresh failed - token may be expired. Use /login openai to re-authenticate."
                 )
         except Exception as e:
-            logger.warning(f"OAuth token refresh error: {e}")
+            logger.warning("OAuth token refresh error (%s)", type(e).__name__)
 
     async def _resolve_oauth_model(self, tokens) -> None:
         """Resolve generic 'codex' model name to the latest available model."""
@@ -1168,6 +1171,28 @@ class APICommunicationService:
             return  # backoff elapsed untouched, retry as normal
         raise asyncio.CancelledError("API request cancelled during retry backoff")
 
+    def _global_oauth(self) -> bool:
+        return self._profile.auth_type == "oauth" and self._profile.name == "openai-oauth"
+
+    async def _reload_global_oauth(self) -> None:
+        from kollabor_ai.oauth import OAuthTokenStorage
+
+        storage = OAuthTokenStorage()
+        try:
+            mtime = storage._token_path("openai").stat().st_mtime_ns
+        except FileNotFoundError:
+            mtime = None
+        if mtime == getattr(self, "_oauth_login_mtime", object()):
+            return
+        self._oauth_login_mtime = mtime
+        if mtime is None:
+            return
+        before = (self._profile.api_key, (self._profile.extra_headers or {}).get("ChatGPT-Account-Id"))
+        await self._refresh_oauth_token()
+        after = (self._profile.api_key, (self._profile.extra_headers or {}).get("ChatGPT-Account-Id"))
+        if after != before:
+            await self._initialize_provider()
+
     async def _call_provider(
         self,
         messages: List[Dict[str, Any]],
@@ -1188,15 +1213,23 @@ class APICommunicationService:
                 )
             return await self._call_provider_nonstream(messages, tools)
 
+        if self._global_oauth():
+            await self._reload_global_oauth()
         rejected_key = self._profile.api_key
         try:
-            return await send()
+            result = await send()
         except AuthenticationError:
             if self._profile.auth_type != "oauth" or not (
                 await self._refresh_oauth_after_401(rejected_key)
             ):
                 raise
-        return await send()
+            rejected_key = self._profile.api_key
+            result = await send()
+        if self._global_oauth():
+            from kollabor_ai.oauth import OAuthTokenStorage
+
+            await OAuthTokenStorage().login_served("openai", rejected_key)
+        return result
 
     async def _refresh_oauth_after_401(self, rejected_key: str) -> bool:
         """Refresh the OAuth token after a 401 and rebuild the provider.
@@ -1207,7 +1240,23 @@ class APICommunicationService:
         async with self._oauth_refresh_lock:
             expected_generation = getattr(self, "_provider_generation", 0)
             if self._profile.api_key == rejected_key:
-                await self._refresh_oauth_token(expected_generation)
+                restored = None
+                if self._global_oauth():
+                    from kollabor_ai.oauth import OAuthTokenStorage
+
+                    restored = await OAuthTokenStorage().login_rejected("openai", rejected_key)
+                    if expected_generation != getattr(self, "_provider_generation", 0):
+                        return False
+                if restored:
+                    self._profile.api_key = restored.access_token
+                    if not self._profile.extra_headers:
+                        self._profile.extra_headers = {}
+                    if restored.account_id:
+                        self._profile.extra_headers["ChatGPT-Account-Id"] = restored.account_id
+                    else:
+                        self._profile.extra_headers.pop("ChatGPT-Account-Id", None)
+                else:
+                    await self._refresh_oauth_token(expected_generation)
                 if expected_generation != getattr(self, "_provider_generation", 0):
                     return False
                 if self._profile.api_key == rejected_key:
