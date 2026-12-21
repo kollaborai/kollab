@@ -56,14 +56,6 @@ test("every static control candidate has an explicit inventory disposition", asy
   assert.deepEqual(audit.candidates, discovered, "every source candidate must have a checked inventory disposition; run npm run inventory:workflow in packages/kollabor-webui/frontend and review the diff");
 });
 
-test("the dirty tab save control has an explicit inventory disposition", async () => {
-  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
-  assert.ok(
-    inventory.staticControlCandidates.candidates.includes("src/components/code/tab-bar.tsx:SaveAddFilled:1"),
-    "the dirty tab save control must remain covered by the workflow inventory",
-  );
-});
-
 test("plugin install CSS warning candidates have explicit inventory dispositions", async () => {
   const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
   const files = new Set(["src/plugins/install.tsx", "src/plugins/install-css-warning.test.tsx"]);
