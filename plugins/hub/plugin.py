@@ -6266,16 +6266,16 @@ class HubPlugin(BasePlugin):
                             holder.socket_path, timeout=2.0
                         )
                     )
-                    if not holder_responds:
+                    from .presence import _owner_gone
+
+                    if not holder_responds and holder and _owner_gone(holder):
                         # A previous coordinator can release the election lock
-                        # before its presence record is removed. After the
-                        # retry window, an unresponsive holder must not leave
-                        # the newly elected coordinator without its identity.
-                        # Keep the record; cleanup still requires proof its
-                        # owner is gone.
+                        # before its process and presence record finish shutting down.
+                        # Only claim its identity after the process is proven gone;
+                        # a silent socket alone can belong to a busy live agent.
                         logger.warning(
                             "Claiming coordinator identity '%s' after its "
-                            "previous holder remained unresponsive",
+                            "previous holder exited",
                             preferred,
                         )
                         taken = [
