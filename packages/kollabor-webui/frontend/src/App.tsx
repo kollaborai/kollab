@@ -2033,7 +2033,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   </NoticeAction>
                 </>
               ) : updateStatus === "disabled" ? undefined : (
-                <>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 max-sm:basis-full">
                   <NoticeAction disabled={updateRetryBlocked || desktopUpdateActive} onClick={() => void retryUpdateCheck()}>
                     {updateCheckBusy ? "Checking…" : updateStatus === "failed" ? "Try Again" : "Check Again"}
                   </NoticeAction>
@@ -2050,7 +2050,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                       </NoticeAction>
                     </>
                   ) : null}
-                </>
+                </div>
               )}
               onDismiss={desktopUpdateActive ? undefined : () => {
                 const version = updateInfo?.release?.version;
