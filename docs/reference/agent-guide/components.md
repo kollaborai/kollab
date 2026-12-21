@@ -161,6 +161,10 @@ Both web UI pages set `viewport-fit=cover`, so iOS draws them under the status b
 
 `TrajectoryView` owns the selected record ID shared by the Table and Waterfall layouts. Each selectable row exposes `aria-expanded`; `TrajectoryRecordDetail` opens directly below it and bounds long content in a scrolling text area. Escape closes the current row in either layout.
 
+### Web UI focus shade
+
+Keyboard focus in the Web UI is a shade, not a ring: the global `:focus-visible` rule in `frontend/src/styles.css` paints `--focus-shade-strength` (10% light, 16% dark) of the foreground over the focused element. An `input` or `textarea` that declares `bg-transparent` has no surface of its own, so the rule skips it and the field must show focus another way: its rounded wrapper takes `focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]` (the composer shell mixes into `--composer-bg` instead), or the field itself takes `focus-visible:bg-[...]` with the same value. `tests/composer-focus-shade-3046.test.ts` fails when a transparent text field has neither on itself nor on the wrapper right above it.
+
 ### Web UI Learn
 
 The Learn dialog uses one renderer (`frontend/src/components/learn/`) and the typed catalog in `frontend/src/learn/`, under `packages/kollabor-webui/`. Each topic's JSON defines workflows, exact entry points, steps, command examples, expected results, recovery, and product media. Keep topic IDs stable and change the shared renderer for repeated presentation changes. See [Learn maintenance](../../features/learn.md) for the content contract and recording process.

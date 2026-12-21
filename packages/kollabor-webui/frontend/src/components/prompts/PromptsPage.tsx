@@ -739,7 +739,7 @@ export function PromptsView(props: {
           {!isRole && target.name !== DEFAULTS_LIBRARY && (
             <InlineCreate label="New section" placeholder="tool-workflow" busy={busy || !!props.readOnly} onCreate={(key) => props.onAddSection(key)} />
           )}
-          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5">
+          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]">
             <SearchNormal1Filled className="size-4" />
             <input
               type="search"
@@ -1011,7 +1011,7 @@ function SectionEditor(
           className={cn(
             "bg-background placeholder:text-muted-foreground min-h-0 flex-1 resize-none rounded-lg p-4 font-mono text-base leading-6 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xs md:leading-5",
             perTurn && "text-muted-foreground",
-            !selected && "bg-transparent px-0 font-sans text-sm md:text-sm",
+            !selected && "bg-transparent px-0 font-sans text-sm focus-visible:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)] md:text-sm",
           )}
         />
       )}
