@@ -1,15 +1,13 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
+import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
-import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
-import { AgentPicker, choiceLabel } from "@/components/agents/AgentPicker";
-import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
-import type { LaunchChoice } from "@/components/agents/launch-choices";
+import { NewAgentDialog, type NewAgentPick } from "@/components/agents/NewAgentDialog";
+import { MascotAvatar } from "@/components/agents/Avatar";
 import { presenceActivity } from "@/components/gems/activity";
 import type { Activity } from "@/components/gems/gem-face";
-import { agentStatus, bundleName, roleDisplayName, titleCase } from "@/components/panels/panel-model";
+import { agentStatus, titleCase } from "@/components/panels/panel-model";
 import { groupNetworkTree } from "@/components/shell/agent-network";
 import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
@@ -23,13 +21,11 @@ import type { HiddenAgents } from "@/hooks/use-hidden-agents";
 import type { SidebarOrder } from "@/hooks/use-sidebar-order";
 import { HaltedLine } from "@/components/shell/HaltedLine";
 import { buildLocalOrderRows, groupByFolder, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName, groupCount, isPluginGroup } from "@/components/shell/sidebar-order";
-import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { MENU_CARDS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
-import { HoverHelp } from "@/components/ui/hover-help";
 import { lastRanLabel, since } from "@/last-ran";
 import { Button } from "@/components/ui/button";
+import { DialogTrigger } from "@/components/ui/dialog";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Label } from "@/components/ui/label";
 import {
   Popover,
   PopoverContent,
@@ -49,13 +45,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Sidebar,
   SidebarContent,
@@ -147,15 +136,16 @@ export function AppSidebar({
   api,
   agents,
   liveAgents,
-  launchChoices,
+  builderBundles = [],
+  bundlesError = false,
+  onRetryBundles,
+  runningNames = [],
   network,
   offline,
   hiddenAgents,
   sidebarOrder,
   bundles,
   selectedProfile,
-  selectedIdentity,
-  selectedBundle,
   workspacePath,
   activeId,
   activeActivity,
@@ -165,8 +155,6 @@ export function AppSidebar({
   selectedModel,
   selectedEffort,
   onModelPick,
-  onIdentityChange,
-  onBundleChange,
   onWorkspaceChange,
   onApps,
   onAgents,
@@ -197,8 +185,11 @@ export function AppSidebar({
   agents: AgentPoolEntry[];
   /** Every running agent, one per process: a row finds its own by its instance, never by name. */
   liveAgents: LiveAgent[];
-  /** What New Session can start in the chosen folder: its roster, then the other rosters (an agent running in another folder is free here). */
-  launchChoices: LaunchChoice[];
+  /** Bundles available to the builder and running names in the selected folder. */
+  builderBundles?: AgentBundleEntry[];
+  bundlesError?: boolean;
+  onRetryBundles?: () => void;
+  runningNames?: string[];
   network: AgentNetwork;
   /** Agents that ran in this folder and are not running; a click starts one. */
   offline: OfflineAgent[];
@@ -208,8 +199,6 @@ export function AppSidebar({
   sidebarOrder: SidebarOrder;
   bundles: AgentBundleEntry[];
   selectedProfile: string;
-  selectedIdentity: string;
-  selectedBundle: string;
   workspacePath: string;
   activeId: string | null;
   /** The open session's live action, read from its thread; other rows act out their presence's tool. */
@@ -222,8 +211,6 @@ export function AppSidebar({
   selectedModel: string;
   selectedEffort: string;
   onModelPick: (choice: ModelChoice) => void;
-  onIdentityChange: (identity: string) => void;
-  onBundleChange: (bundle: string) => void;
   onWorkspaceChange: (path: string) => void;
   onApps: () => void;
   /** Opens the Agents view: every roster and team this folder can start. */
@@ -244,7 +231,7 @@ export function AppSidebar({
   onSelectRemote: (handle: string) => Promise<boolean>;
   /** Starts an offline agent as itself; resolves true once its chat is open. */
   onStartOffline: (identity: string, workspace: string, conversationId?: string) => Promise<boolean>;
-  onCreate: () => Promise<boolean>;
+  onCreate: (pick: NewAgentPick) => Promise<boolean>;
   onDelete: (id: string) => void;
   /** A session's Agent Settings: its row menu or a right-click (long press) for Session, a double-click on its gem for Appearance. */
   onProperties: (id: string, tab?: "chat") => void;
@@ -255,16 +242,6 @@ export function AppSidebar({
   // Deleting a session stops its daemon and is irreversible, so it goes behind
   // an AlertDialog rather than the bare "x" the previous shell shipped.
   const [pendingDelete, setPendingDelete] = useState<Session | null>(null);
-  const bundleOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const options = bundles.filter((bundle) => {
-      if (seen.has(bundle.name)) return false;
-      seen.add(bundle.name);
-      return true;
-    });
-    if (!seen.has("default")) options.unshift({ name: "default" });
-    return options;
-  }, [bundles]);
   const poolByName = useMemo(
     () => new Map(agents.map((agent) => [agent.name, agent])),
     [agents],
@@ -369,8 +346,6 @@ export function AppSidebar({
     const next = reorderWithinFolder(folderGroups, key, to, sidebarOrder.order);
     if (next) void sidebarOrder.save(next);
   };
-  const pickedAgent = launchChoices.find((choice) => choice.ref === selectedIdentity);
-  const identityLabel = pickedAgent ? choiceLabel(pickedAgent) : "Next Free Agent";
   const modelLabel =
     [
       selectedModel || profiles.find((profile) => profile.name === selectedProfile)?.model || selectedProfile,
@@ -378,15 +353,7 @@ export function AppSidebar({
     ]
       .filter(Boolean)
       .join(" · ") || "default";
-  // On a phone the sidebar is a sheet over the chat: close it when the chat changes.
-  const create = async () => {
-    if (await onCreate()) {
-      setOptionsOpen(false);
-      setOpenMobile(false);
-    } else {
-      setOptionsOpen(true);
-    }
-  };
+
 
   const renderSession = (session: Session, drag: AgentRowDrag) => {
                   const gem = session.identity || session.agent || "";
@@ -538,135 +505,48 @@ export function AppSidebar({
         <div className="flex h-8 shrink-0 items-center gap-0.5 px-2">
           <KollabLogo glass className="h-6 w-auto shrink-0" />
           <span className="sr-only">kollab</span>
-          <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
-            <MenuHoverCard card={MENU_CARDS.sessionOptions} side="bottom" off={optionsOpen} status={`Starts ${identityLabel} on ${modelLabel}.`}>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  disabled={busy}
-                  aria-label={MENU_CARDS.sessionOptions.title}
-                  data-testid="new-session-options"
-                  className="text-muted-foreground hover:text-foreground ml-auto size-8 shrink-0 pointer-coarse:size-11"
-                >
-                  {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <UserAddFilled className="size-4" />}
-                </Button>
-              </PopoverTrigger>
-            </MenuHoverCard>
-            <PopoverContent
-              side="bottom"
-              align="start"
-              collisionPadding={16}
-              className="w-80 p-0"
-            >
-              <div className="bg-foreground/[0.04] flex items-center gap-3 px-4 py-3">
-                <Avatar
-                  gem={pickedAgent?.name ?? ""}
-                  avatar={pickedAgent?.avatar}
-                  displayName={pickedAgent?.display_name}
-                  folder={workspacePath.trim()}
-                  caste={pickedAgent?.caste}
-                  color={pickedAgent?.color}
-                  state="idle"
-                  live
-                  season="auto"
-                  follow
-                  size={40}
-                />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">New Session</p>
-                  <p className="text-muted-foreground truncate text-xs">
-                    {identityLabel} · {modelLabel}
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 px-4 py-3">
-                <Label htmlFor="new-session-gem" className="text-muted-foreground text-xs font-normal">
-                  Agent
-                </Label>
-                <AgentPicker
-                  id="new-session-gem"
-                  choices={launchChoices}
-                  value={selectedIdentity}
-                  onChange={onIdentityChange}
-                  folder={workspacePath.trim()}
-                />
-                <Label htmlFor="new-session-agent" className="text-muted-foreground text-xs font-normal">
-                  Type
-                </Label>
-                <Select value={selectedBundle || "default"} onValueChange={onBundleChange}>
-                  <SelectTrigger id="new-session-agent" size="sm" className="w-full">
-                    <SelectValue placeholder={bundleName()} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {bundleOptions.map((bundle) => (
-                      <SelectItem key={bundle.name} value={bundle.name}>
-                        {/* No profile suffix: a web session always sends the Model
-                            field's profile, so the bundle's preferred one never
-                            applies ("coder · default" also read as two agents). */}
-                        {roleDisplayName(bundle.name, bundle.display_name)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Label htmlFor="new-session-model" className="text-muted-foreground text-xs font-normal">
-                  Model
-                </Label>
-                <ModelPicker
-                  id="new-session-model"
-                  api={api}
-                  profiles={profiles}
-                  value={{ profile: selectedProfile, model: selectedModel, effort: selectedEffort }}
-                  onPick={onModelPick}
-                  disabled={!profiles.length}
-                  folder={workspacePath.trim()}
-                />
-                <Label htmlFor="new-session-workspace" className="text-muted-foreground text-xs font-normal">
-                  Workspace
-                </Label>
-                <WorkspacePicker api={api} value={workspacePath} onChange={onWorkspaceChange} />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mx-4 mb-3 w-[calc(100%-2rem)] justify-start"
-                onClick={() => {
-                  setOptionsOpen(false);
-                  onLaunchTeam();
-                }}
-              >
-                <PeopleFilled className="size-4" />
-                Launch a Team
-              </Button>
-              {creationError ? (
-                <div role="alert" className="text-destructive bg-destructive/10 px-4 py-3 text-xs leading-relaxed break-words whitespace-pre-wrap">
-                  {creationError}
-                </div>
-              ) : null}
-              <div className="bg-foreground/[0.04] flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                <HoverHelp side="bottom" align="start" text="Opens your saved profiles. A profile picks the provider, model and endpoint a new session talks to.">
+          <NewAgentDialog
+            trigger={
+              <MenuHoverCard card={MENU_CARDS.sessionOptions} side="bottom" off={optionsOpen} status={`Choose an Agent Type and name · ${modelLabel}.`}>
+                <DialogTrigger asChild>
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setOptionsOpen(false);
-                      // Let the Popover restore focus before the Dialog takes focus.
-                      requestAnimationFrame(() => onManageProfiles());
-                    }}
+                    size="icon"
+                    disabled={busy}
+                    aria-label={MENU_CARDS.sessionOptions.title}
+                    data-testid="new-session-options"
+                    className="text-muted-foreground hover:text-foreground ml-auto size-8 shrink-0 pointer-coarse:size-11"
                   >
-                    Manage Profiles
+                    {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <UserAddFilled className="size-4" />}
                   </Button>
-                </HoverHelp>
-                <Button type="button" size="sm" disabled={busy} onClick={create}>
-                  <AddFilled className="size-4" />
-                  Start Session
-                </Button>
-              </div>
-            </PopoverContent>
-          </Popover>
+                </DialogTrigger>
+              </MenuHoverCard>
+            }
+            api={api}
+            open={optionsOpen}
+            onOpenChange={setOptionsOpen}
+            bundles={builderBundles}
+            bundlesError={bundlesError}
+            onRetryBundles={onRetryBundles}
+            runningNames={runningNames}
+            workspacePath={workspacePath}
+            onWorkspaceChange={onWorkspaceChange}
+            profiles={profiles}
+            selectedProfile={selectedProfile}
+            selectedModel={selectedModel}
+            selectedEffort={selectedEffort}
+            onModelPick={onModelPick}
+            busy={busy}
+            creationError={creationError}
+            onStart={async (pick) => {
+              const started = await onCreate(pick);
+              if (started) setOpenMobile(false);
+              return started;
+            }}
+            onLaunchTeam={onLaunchTeam}
+            onManageProfiles={onManageProfiles}
+          />
           <MenuHoverCard card={MENU_CARDS.agents} side="bottom">
             <Button
               type="button"

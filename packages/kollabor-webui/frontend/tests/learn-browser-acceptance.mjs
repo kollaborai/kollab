@@ -217,7 +217,9 @@ export function makeFixtures(options = {}) {
       return json(route, { workspace: "/learn-demo", default: "test", rosters: [], problems: [] });
     }
     if (endpoint === "/teams") return json(route, { teams: [], problems: [] });
-    if (endpoint === "/agents/bundles") return json(route, { bundles: [{ name: "coder", agent_type: "coder" }] });
+    if (endpoint === "/agents/bundles") return json(route, { bundles: [{ name: "coder", agent_type: "coder", division: "Engineering" }] });
+    if (endpoint === "/agent-types") return json(route, { types: [{ slug: "coder", name: "Coder", description: "Writes code", agents: 0, version: 1, updated_at: "" }], count: 1 });
+    if (endpoint === "/agent-types/coder") return json(route, { slug: "coder", name: "Coder", description: "Writes code", version: 1, updated_at: "", tools: ["*"], skills: [], section_order: [], enabled_sections: [], sections: [] });
     if (endpoint.startsWith("/agents")) return json(route, agents);
     if (endpoint === "/workspaces") {
       const recent = (options.recentFolders ?? []).map((folder) => ({ path: folder, name: folder.split("/").pop(), live: 0 }));
@@ -660,8 +662,12 @@ export async function launchAcceptanceBrowser() {
   });
 }
 
+export async function chooseAgentType(page) {
+  await page.getByRole("dialog", { name: "New Agent" }).getByRole("button", { name: /^Coder/ }).click();
+}
+
 export async function pickModel(page, profile, model) {
-  const picker = page.getByRole("dialog");
+  const picker = page.getByRole("dialog").last();
   await picker.getByRole("button", { name: profile, exact: true }).click();
   await picker.getByRole("group", { name: profile, exact: true })
     .getByRole("option", { name: model }).click();
@@ -734,10 +740,10 @@ async function main() {
     await discoveryWarning.waitFor({ state: "hidden" });
     assert.equal(fixtures.refreshRequests(), 1);
     await pickModel(shell.page, "review", /claude-haiku/);
-    await shell.page.locator("#new-session-gem").click();
-    await shell.page.getByRole("option", { name: /Local Coder/ }).click();
+    await chooseAgentType(shell.page);
+    await shell.page.getByPlaceholder("Next Free Name").fill("local-coder");
     const createWait = fixtures.createRequest;
-    await shell.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await shell.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     const createPayload = await Promise.race([
       createWait,
       new Promise((_, reject) => setTimeout(() => reject(new Error("Session launch request did not arrive.")), 15000)),

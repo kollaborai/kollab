@@ -253,7 +253,7 @@ export function ModelPicker({
         search.current?.focus();
       }}
       className={cn(
-        "grid size-9 shrink-0 place-items-center rounded-lg transition-colors outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring",
+        "grid size-9 shrink-0 place-items-center rounded-lg transition-colors outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring max-sm:size-11",
         !searching && rail === key && "bg-foreground/[0.08]",
       )}
     >
@@ -337,7 +337,7 @@ export function ModelPicker({
             <p role="status" className={STATUS}>
               <span>{failed ? "The full model list did not load." : "Loading models…"}</span>
               {failed ? (
-                <Button type="button" variant="ghost" size="xs" onClick={retry} className="-my-1 shrink-0">
+                <Button type="button" variant="ghost" size="xs" onClick={retry} className="-my-1 shrink-0 max-sm:min-h-11 max-sm:min-w-11">
                   Retry
                 </Button>
               ) : null}
@@ -351,7 +351,7 @@ export function ModelPicker({
           {loaded !== null && addedIncomplete.length > 0 ? (
             <p role="status" className={STATUS}>
               <span>Some model options did not load: {addedIncomplete.join(", ")}.</span>
-              <Button type="button" variant="ghost" size="xs" onClick={retry} className="-my-1 shrink-0">
+              <Button type="button" variant="ghost" size="xs" onClick={retry} className="-my-1 shrink-0 max-sm:min-h-11 max-sm:min-w-11">
                 Retry
               </Button>
             </p>
@@ -375,7 +375,7 @@ export function ModelPicker({
                       onMouseEnter={() => setActive(index)}
                       onClick={() => pick(choice)}
                       className={cn(
-                        "group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2",
+                        "group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 max-sm:min-h-11",
                         index === active && "bg-accent text-accent-foreground",
                       )}
                     >
@@ -394,7 +394,7 @@ export function ModelPicker({
                               star(choice);
                             }}
                             className={cn(
-                              "text-muted-foreground hover:text-foreground ml-1 grid size-5 shrink-0 place-items-center rounded outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100",
+                              "text-muted-foreground hover:text-foreground ml-1 grid size-5 shrink-0 place-items-center rounded outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100 max-sm:size-11",
                               isFavorite || index === active ? "opacity-100" : "opacity-0 group-hover:opacity-100",
                             )}
                           >

@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel } from "./learn-browser-acceptance.mjs";
+import { chooseAgentType, launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel } from "./learn-browser-acceptance.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -26,7 +26,8 @@ async function main() {
     await heldView.page.getByTestId("new-session-options").click();
     await heldView.page.locator("#new-session-model").click();
     await pickModel(heldView.page, "review", /claude-haiku/);
-    await heldView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await chooseAgentType(heldView.page);
+    await heldView.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     const heldNotice = heldView.page.getByRole("alert").filter({ hasText: "Couldn't switch to claude-haiku" });
     await heldNotice.waitFor({ state: "visible", timeout: 60_000 });
     heldRetry.holdPicks();
@@ -72,7 +73,8 @@ async function main() {
     await manualView.page.getByTestId("new-session-options").click();
     await manualView.page.locator("#new-session-model").click();
     await pickModel(manualView.page, "review", /claude-haiku/);
-    await manualView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await chooseAgentType(manualView.page);
+    await manualView.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     const manualNotice = manualView.page.getByRole("alert").filter({ hasText: "Couldn't switch to claude-haiku" });
     await manualNotice.waitFor({ state: "visible", timeout: 60_000 });
     const manualPanel = manualView.page.getByRole("complementary", { name: "Session Controls", exact: true });
@@ -96,7 +98,8 @@ async function main() {
     await partialView.page.getByTestId("new-session-options").click();
     await partialView.page.locator("#new-session-model").click();
     await pickModel(partialView.page, "review", /claude-haiku/);
-    await partialView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await chooseAgentType(partialView.page);
+    await partialView.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     const partialNotice = partialView.page.getByRole("alert").filter({ hasText: "Couldn't switch to claude-haiku" });
     await partialNotice.waitFor({ state: "visible", timeout: 60_000 });
     const partialPanel = partialView.page.getByRole("complementary", { name: "Session Controls", exact: true });

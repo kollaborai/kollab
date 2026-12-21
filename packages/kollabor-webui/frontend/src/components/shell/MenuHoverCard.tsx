@@ -131,7 +131,7 @@ export const MENU_CARDS = {
   // Left sidebar: the header's Agent and Agents buttons, then the footer row.
   sessionOptions: {
     title: "Agent",
-    description: "Start one agent: pick who it is, its type, model and folder, then Start Session. Launch a team or manage profiles from here too.",
+    description: "Start one agent: choose its name, Agent Type, model and folder, then Start Agent. Launch a team or manage profiles here too.",
     icon: UserAddFilled,
     color: MENU_COLORS.settings,
   },

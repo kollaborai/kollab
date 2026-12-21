@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel, until } from "./learn-browser-acceptance.mjs";
+import { chooseAgentType, launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel, until } from "./learn-browser-acceptance.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -32,7 +32,8 @@ async function main() {
     const switchAnswered = defaultView.page.waitForResponse(
       (response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/profile"),
     );
-    await defaultView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await chooseAgentType(defaultView.page);
+    await defaultView.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     const defaultPayload = await Promise.race([
       onDefault.createRequest,
       new Promise((_, reject) => setTimeout(() => reject(new Error("Default-loadout launch request did not arrive.")), 15000)),
@@ -81,7 +82,8 @@ async function main() {
     await folderView.page.locator("#new-session-model", { hasText: "claude-haiku" }).waitFor({ state: "visible", timeout: 5000 });
     assert.doesNotMatch(await folderView.page.locator("#new-session-model").innerText(), /gpt-6-luna/);
     assert.ok(perFolder.profileListings().includes("/learn-other"), "the other folder's default was never asked for");
-    await folderView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await chooseAgentType(folderView.page);
+    await folderView.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     const folderPayload = await launchPayload(perFolder, "Other-folder");
     assert.equal(folderPayload.workspace, "/learn-other");
     assert.equal(folderPayload.profile, "review");
@@ -99,7 +101,8 @@ async function main() {
     await chooseOtherFolder(keptView.page);
     await keptView.page.waitForTimeout(500); // an answer that replaced the pick would be drawn by now
     assert.match(await keptView.page.locator("#new-session-model").innerText(), /claude-haiku/);
-    await keptView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await chooseAgentType(keptView.page);
+    await keptView.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     const keptPayload = await launchPayload(keptPick, "Kept-pick");
     assert.equal(keptPayload.workspace, "/learn-other");
     assert.equal(keptPayload.profile, "review");
@@ -113,7 +116,8 @@ async function main() {
     await racingView.page.locator("#new-session-model", { hasText: "gpt-6-luna" }).waitFor({ state: "visible", timeout: 5000 });
     racing.holdFolderDefaults();
     await chooseOtherFolder(racingView.page);
-    await racingView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await chooseAgentType(racingView.page);
+    await racingView.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     await racingView.page.waitForTimeout(300);
     assert.equal(racing.createPayload(), null, "Start Session outran the other folder's default");
     racing.releaseFolderDefaults();

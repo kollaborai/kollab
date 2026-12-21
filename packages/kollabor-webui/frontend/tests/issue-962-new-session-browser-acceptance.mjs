@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { launchAcceptanceBrowser, makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
+import { chooseAgentType, launchAcceptanceBrowser, makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
 
 const screenshotName = "issue-962-new-session-last-completed.png";
 
@@ -66,7 +66,8 @@ async function main() {
     await view.page.screenshot({ path: path.join(outputDir, screenshotName), animations: "disabled" });
 
     const created = view.fixture.createRequest;
-    await view.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+    await chooseAgentType(view.page);
+    await view.page.getByRole("button", { name: "Start Agent", exact: true }).last().click();
     const payload = await Promise.race([
       created,
       new Promise((_, reject) => setTimeout(() => reject(new Error("New Session did not reach the mocked engine.")), 15000)),

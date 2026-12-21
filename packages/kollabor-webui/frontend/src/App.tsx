@@ -49,6 +49,7 @@ import { GalleryView } from "@/components/media/gallery-view";
 import { MediaImageProvider, MediaSessionProvider, MediaViewerProvider } from "@/components/media/media-view";
 import { AgentLibrary } from "@/components/agents/AgentLibrary";
 import { buildLaunchChoices, keepPick } from "@/components/agents/launch-choices";
+import { sessionAgentFields } from "@/components/agents/new-agent-start";
 import { GemAppearanceProvider } from "@/components/gems/gem-appearance";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { titleCase } from "@/components/panels/panel-model";
@@ -590,12 +591,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // What New Session can start in the chosen folder: every folder has its own hub, so a
   // gem running elsewhere is free here. `agents` stays the whole computer's live state.
   const [launchPool, setLaunchPool] = useState<AgentPoolEntry[]>([]);
+  const [launchPoolWorkspace, setLaunchPoolWorkspace] = useState<string | null>(null);
   const [network, setNetwork] = useState<AgentNetwork>({ device: "", remote: [] });
   const [offline, setOffline] = useState<OfflineAgent[]>([]);
   const hiddenAgents = useHiddenAgents(api);
   const sidebarOrder = useSidebarOrder(api);
   const [bundles, setBundles] = useState<AgentBundleEntry[]>([]);
   const [bundlesWorkspace, setBundlesWorkspace] = useState<string | null>(null);
+  const [bundlesError, setBundlesError] = useState(false);
+  const [bundlesRetry, setBundlesRetry] = useState(0);
   const [selectedProfile, setSelectedProfile] = useState("default");
   // New Session's model and effort, picked with the profile; empty is the profile's own.
   const [selectedPick, setSelectedPick] = useState<Pick<ModelChoice, "provider" | "model" | "effort">>({
@@ -675,11 +679,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   } | null>(null);
   const [settingsJump, setSettingsJump] = useState(0);
   const intentNonceRef = useRef(0);
-  // The Type a new session runs, shown in New Session. Until the user picks
-  // one it is the agent's own bundle: the hub moves an unpinned gem onto it
-  // (plugins/hub/plugin.py, "Reconcile agent bundle to hub role"), so showing
-  // "default" there was false.
-  const [pickedBundle, setPickedBundle] = useState<string | null>(null);
   // Everyone the chosen folder can start: its own list, then the other rosters' personas.
   const { library } = useRosters(api, workspacePath.trim());
   const launchChoices = useMemo(() => buildLaunchChoices(launchPool, library), [launchPool, library]);
@@ -688,8 +687,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A Type picked in one folder may not exist in the next (a project-local agent).
   const offered = (name?: string | null): name is string =>
     Boolean(name) && (name === "default" || bundles.some((bundle) => bundle.name === name));
-  const selectedBundle =
-    (offered(pickedBundle) ? pickedBundle : null) ?? (offered(gemBundle) ? gemBundle : "default");
+  const selectedBundle = offered(gemBundle) ? gemBundle : "default";
   // What New Session will use, for the empty state's greeting.
   const nextGem = pickedAgent;
   const selectedModelLabel =
@@ -824,21 +822,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [launchChoices]);
 
   const refreshAgentPool = useCallback(async (includeLaunchPool = true) => {
+    const folder = workspacePathRef.current.trim();
     try {
       const [result, launch] = await Promise.all([
         api.listAgentPool(true),
-        includeLaunchPool ? api.listLaunchPool(workspacePathRef.current.trim()) : null,
+        includeLaunchPool ? api.listLaunchPool(folder) : null,
       ]);
       const next = result.agents || [];
       setAgents(next);
       setLiveAgents(result.live || []);
       setRestartAgents(result.restart_agents === true);
-      if (launch) applyLaunchPool(launch.agents || []);
+      if (launch && folder === workspacePathRef.current.trim()) {
+        applyLaunchPool(launch.agents || []);
+        setLaunchPoolWorkspace(folder);
+      }
       return next;
     } catch {
       setAgents([]);
       setLiveAgents([]);
-      if (includeLaunchPool) setLaunchPool([]);
+      if (includeLaunchPool && folder === workspacePathRef.current.trim()) { setLaunchPool([]); setLaunchPoolWorkspace(null); }
       return [];
     }
   }, [applyLaunchPool]);
@@ -849,7 +851,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     api
       .listLaunchPool(workspacePath.trim())
       .then((result) => {
-        if (!stale) applyLaunchPool(result.agents || []);
+        if (!stale) {
+          applyLaunchPool(result.agents || []);
+          setLaunchPoolWorkspace(workspacePath.trim());
+        }
       })
       .catch(() => {});
     return () => {
@@ -861,6 +866,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     let stale = false;
     const workspace = workspacePath.trim();
+    setBundlesError(false);
     api.listAgentBundles(workspace).then(
       (result) => {
         if (!stale) {
@@ -872,11 +878,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         if (!stale) {
           setBundles([]);
           setBundlesWorkspace(workspace);
+          setBundlesError(true);
         }
       },
     );
     return () => { stale = true; };
-  }, [workspacePath]);
+  }, [workspacePath, bundlesRetry]);
 
   // The session's event stream carries what the chat's own stream does not: supervisor alerts, compaction, agent
   // restarts, and the activity of a turn this page did not start. The chat itself follows its store (ChatSession).
@@ -1021,16 +1028,20 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           }
           // Live hub state for the sidebar gems; skip the update when nothing
           // moved so the chat does not re-render every poll.
+          const launchFolder = workspacePathRef.current.trim();
           const [poolResult, launchResult] = await Promise.all([
             api.listAgentPool(true, controller.signal),
-            api.listLaunchPool(workspacePathRef.current.trim(), controller.signal),
+            api.listLaunchPool(launchFolder, controller.signal),
           ]);
           const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
           if (!controller.signal.aborted) {
             setRestartAgents(restartFlag === true);
             setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
             setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
-            applyLaunchPool(launchResult.agents || []);
+            if (launchFolder === workspacePathRef.current.trim()) {
+              applyLaunchPool(launchResult.agents || []);
+              setLaunchPoolWorkspace(launchFolder);
+            }
           }
           delayMs = intervalMs;
         } catch {
@@ -1368,14 +1379,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       const created = await createWithPick((body) => api.createSession(body), {
         restore_pick: pick.restore || undefined,
         profile: start.profile || "default",
-        // Pin what New Session shows. "default" is only a placeholder until
-        // such a bundle exists (the first daemon start seeds it).
-        agent: pick.identity
-          ? pick.agent
-          : bundles.some((bundle) => bundle.name === selectedBundle)
-            ? selectedBundle
-            : undefined,
-        identity: pick.identity || selectedIdentity || undefined,
+        ...sessionAgentFields(pick, {
+          agent: bundles.some((bundle) => bundle.name === selectedBundle) ? selectedBundle : undefined,
+          identity: selectedIdentity,
+        }),
         resume_conversation_id: pick.resumeConversationId,
         workspace: folder || undefined,
         // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
@@ -1767,17 +1774,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           api={api}
           agents={agents}
           liveAgents={liveAgents}
-          launchChoices={launchChoices}
+          builderBundles={bundlesWorkspace === workspacePath.trim() ? bundles : []}
+          bundlesError={bundlesWorkspace === workspacePath.trim() && bundlesError}
+          onRetryBundles={() => setBundlesRetry((value) => value + 1)}
+          runningNames={launchPoolWorkspace === workspacePath.trim() ? launchPool.filter((agent) => agent.active).map((agent) => agent.name) : []}
           network={network}
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
           bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined }))}
           selectedProfile={selectedProfile}
-          selectedIdentity={selectedIdentity}
           workspacePath={workspacePath}
           onWorkspaceChange={setWorkspacePath}
-          selectedBundle={selectedBundle}
           activeId={activeId}
           activeActivity={activeActivity}
           opening={opening}
@@ -1790,12 +1798,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             setSelectedProfile(choice.profile);
             setSelectedPick(choice);
           }}
-          onIdentityChange={(ref) => {
-            // A new pick brings its own Type along.
-            setSelectedIdentity(ref);
-            setPickedBundle(null);
-          }}
-          onBundleChange={setPickedBundle}
           onApps={() => setAppsOpen(true)}
           onAgents={() => {
             setAgentLibraryInitialTab("rosters");
@@ -1822,9 +1824,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             returnToChat();
             return startOffline(...args);
           }}
-          onCreate={() => {
+          onCreate={(pick) => {
             returnToChat();
-            return createSession();
+            return createSession(pick);
           }}
           onDelete={(id) => void deleteSession(id)}
           onProperties={openProperties}

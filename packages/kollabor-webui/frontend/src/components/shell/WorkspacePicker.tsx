@@ -118,7 +118,7 @@ export function WorkspacePicker({
       type="button"
       onClick={() => choose(entry.path)}
       title={entry.path}
-      className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
+      className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left max-sm:min-h-11"
     >
       <FolderFilled className="text-muted-foreground size-4 shrink-0" />
       <span className="flex min-w-0 flex-1 flex-col">
@@ -172,7 +172,7 @@ export function WorkspacePicker({
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
             placeholder="Type a path, press Enter"
-            className="h-8 text-xs"
+            className="h-8 text-xs max-sm:min-h-11"
             aria-label="Folder path"
           />
         </form>
@@ -201,7 +201,7 @@ export function WorkspacePicker({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="size-7 shrink-0"
+                  className="size-7 shrink-0 max-sm:size-11"
                   disabled={!listing.parent}
                   onClick={() => listing.parent && void browse(listing.parent)}
                   aria-label="Up One Folder"
@@ -215,7 +215,7 @@ export function WorkspacePicker({
                   key={dir}
                   type="button"
                   onClick={() => void browse(`${listing.path.replace(/\/$/, "")}/${dir}`)}
-                  className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs"
+                  className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs max-sm:min-h-11"
                 >
                   <FolderFilled className="text-muted-foreground size-3.5 shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{dir}</span>
@@ -237,7 +237,7 @@ export function WorkspacePicker({
             <Button
               type="button"
               size="sm"
-              className={cn("min-w-0 flex-1", listing.path === chosen && "opacity-80")}
+              className={cn("min-w-0 flex-1 max-sm:min-h-11", listing.path === chosen && "opacity-80")}
               onClick={() => choose(listing.path)}
             >
               <span className="truncate">Use {listing.name}</span>
