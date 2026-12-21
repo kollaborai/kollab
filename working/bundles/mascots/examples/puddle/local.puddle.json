@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "kind": "character",
+  "id": "local.puddle",
+  "label": "Puddle",
+  "poster": "poster.png",
+  "visual": {
+    "format": "frames2d",
+    "defaultAnchors": { "crown": [0.5, 0.28, 0, 1] },
+    "activities": {
+      "idle": { "loop": true, "frames": [
+        { "durationMs": 700, "shapes": [{ "shape": "ellipse", "cx": 0.5, "cy": 0.57, "rx": 0.28, "ry": 0.31, "fill": "#49B9AD" }, { "shape": "ellipse", "cx": 0.42, "cy": 0.53, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.58, "cy": 0.53, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.5, "cy": 0.65, "rx": 0.055, "ry": 0.018, "fill": "#17675F" }], "anchors": { "crown": [0.5, 0.28, -0.04, 1] } },
+        { "durationMs": 700, "shapes": [{ "shape": "ellipse", "cx": 0.5, "cy": 0.55, "rx": 0.28, "ry": 0.33, "fill": "#49B9AD" }, { "shape": "ellipse", "cx": 0.42, "cy": 0.51, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.58, "cy": 0.51, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.5, "cy": 0.63, "rx": 0.055, "ry": 0.018, "fill": "#17675F" }], "anchors": { "crown": [0.5, 0.26, 0.04, 1] } }
+      ] },
+      "thinking": { "loop": true, "frames": [{ "durationMs": 500, "shapes": [{ "shape": "ellipse", "cx": 0.5, "cy": 0.57, "rx": 0.28, "ry": 0.31, "fill": "#49B9AD" }, { "shape": "ellipse", "cx": 0.43, "cy": 0.54, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.59, "cy": 0.54, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.51, "cy": 0.65, "rx": 0.025, "ry": 0.035, "fill": "#17675F" }], "anchors": { "crown": [0.55, 0.27, 0.18, 0.92] } }] },
+      "speaking": { "loop": true, "frames": [{ "durationMs": 160, "shapes": [{ "shape": "ellipse", "cx": 0.5, "cy": 0.57, "rx": 0.28, "ry": 0.31, "fill": "#49B9AD" }, { "shape": "ellipse", "cx": 0.42, "cy": 0.53, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.58, "cy": 0.53, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.5, "cy": 0.65, "rx": 0.07, "ry": 0.04, "fill": "#17675F" }] }, { "durationMs": 160, "shapes": [{ "shape": "ellipse", "cx": 0.5, "cy": 0.57, "rx": 0.28, "ry": 0.31, "fill": "#49B9AD" }, { "shape": "ellipse", "cx": 0.42, "cy": 0.53, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.58, "cy": 0.53, "rx": 0.025, "ry": 0.04, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.5, "cy": 0.65, "rx": 0.035, "ry": 0.02, "fill": "#17675F" }] }] },
+      "error": { "loop": false, "frames": [{ "durationMs": 500, "shapes": [{ "shape": "ellipse", "cx": 0.5, "cy": 0.57, "rx": 0.28, "ry": 0.31, "fill": "#49B9AD" }, { "shape": "ellipse", "cx": 0.42, "cy": 0.53, "rx": 0.03, "ry": 0.05, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.58, "cy": 0.53, "rx": 0.03, "ry": 0.05, "fill": "#123B42" }, { "shape": "ellipse", "cx": 0.5, "cy": 0.65, "rx": 0.07, "ry": 0.06, "fill": "#17675F" }] }] }
+    }
+  },
+  "slots": { "headwear": { "profile": "puddle.crown.v1", "format": "overlay2d", "anchor": "crown", "layer": "front" } }
+}
