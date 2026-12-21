@@ -332,7 +332,7 @@ function StudioBody({
         <DialogDescription>
           {focus
             ? "Pick this agent's avatar and dress it; every browser shows the same look."
-            : "Agents are born with a random look that sticks. Dress them over it; every browser shows the same gems. An agent in another folder or on another computer has its own look: dress it from Agent Settings."}
+            : "Agents are born with a random look that sticks. Dress them over it; every browser shows the same gems. An agent in another folder has its own look: use Actions for the agent → Agent Settings → Appearance. For an agent on another computer, use Settings → App Settings → Network → Devices, then select it under Device and Agent → Open Agent Settings → Appearance."}
         </DialogDescription>
       </DialogHeader>}
 
