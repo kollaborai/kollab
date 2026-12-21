@@ -7,10 +7,10 @@ function saveButton(): string {
   return source.slice(source.lastIndexOf("<button", title), source.indexOf("</button>", title));
 }
 
-it("labels the dirty tab action with the word save instead of an icon", () => {
+it("uses the save glyph for the dirty tab action", () => {
   const button = saveButton();
-  expect(button).not.toMatch(/ReceiveSquareFilled|SaveAddFilled/);
-  expect(button).toMatch(/>\s*save\s*$/);
+  expect(button).toContain("<SaveAddFilled className=");
+  expect(button).not.toContain("ReceiveSquareFilled");
 });
 
 it("shows the save action whenever the tab is dirty, in the highlight color", () => {
