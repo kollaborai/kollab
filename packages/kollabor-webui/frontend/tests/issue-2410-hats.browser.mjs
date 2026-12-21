@@ -9,8 +9,9 @@ import { build } from "vite";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-if (!process.argv[2]) throw new Error("Pass an output directory.");
-const out = path.resolve(process.argv[2]);
+const outputDirectory = process.argv[2] ?? process.env.KOLLAB_BROWSER_ARTIFACT_DIR;
+if (!outputDirectory) throw new Error("Pass an output directory or set KOLLAB_BROWSER_ARTIFACT_DIR.");
+const out = path.resolve(outputDirectory);
 fs.mkdirSync(out, { recursive: true });
 const site = path.join(out, "build");
 await build({ root, configFile: path.join(root, "vite.config.ts"), logLevel: "warn", build: { outDir: site, emptyOutDir: true, rollupOptions: { input: path.join(root, "gem-lab.html") } } });

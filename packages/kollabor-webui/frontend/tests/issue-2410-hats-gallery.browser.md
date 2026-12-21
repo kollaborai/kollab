@@ -1,21 +1,14 @@
 # Issue 2410: light hat gallery capture
 
-## Setup
+## Run the browser proof
 
-From `packages/kollabor-webui/frontend`, install the frontend dependencies with `npm ci` when they are not installed, then start the local frontend:
+From `packages/kollabor-webui/frontend`, install the frontend dependencies with `npm ci` when they are not installed, then run:
 
 ```sh
-npm run dev -- --host 127.0.0.1 --port 4173
+npm run test:e2e:issue-2410-hats -- ./hat-proof
 ```
 
-The `gem-lab.html` development page renders the hat gallery from the built-in hat list.
-
-## Browser scenario
-
-1. Open `http://127.0.0.1:4173/gem-lab.html?view=hats` in Chromium.
-2. Select **Light**.
-3. Wait until the gallery canvases finish rendering. Check the gallery includes Bunny Ears, Glitter Tiara, Liberty Crown, Sailor, Chef, Propeller, and Santa.
-4. Open Chromium DevTools, run **Capture full size screenshot**, and save the image as `hats-light.png`.
+The script builds the standalone Gem Lab entry, opens it in Chromium, selects **Light**, verifies the seven named hats have rendered canvases, and saves `hat-proof/hats-light.png`. It runs on the registered CI browser suite too; CI stores the screenshot with the browser acceptance artifacts.
 
 ## Pass condition
 

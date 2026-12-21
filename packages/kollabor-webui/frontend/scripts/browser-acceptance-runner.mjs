@@ -38,6 +38,7 @@ export const browserSuites = Object.freeze([
   { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
   { name: "mascot-host", script: "tests/acceptance/mascot-host-2630.browser.mjs" },
   { name: "gem-crown", script: "tests/acceptance/gem-crown-2632.browser.mjs" },
+  { name: "issue-2410-hats", script: "tests/issue-2410-hats.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

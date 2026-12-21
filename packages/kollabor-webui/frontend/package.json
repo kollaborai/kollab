@@ -39,6 +39,7 @@
     "test:e2e:gem-crown": "node tests/acceptance/gem-crown-2632.browser.mjs",
     "test:e2e:failed-turn-error": "node tests/acceptance/failed-turn-error-2040.browser.mjs",
     "test:e2e:chat-stream-failure": "node tests/acceptance/chat-stream-failure.browser.mjs",
+    "test:e2e:issue-2410-hats": "node tests/issue-2410-hats.browser.mjs",
     "test:e2e:live-pending-input": "node tests/acceptance/live-pending-input.browser.mjs",
     "test:e2e:turn-settle": "node tests/acceptance/turn-settle.browser.mjs",
     "test:e2e:plugins": "node tests/acceptance/plugins.browser.mjs",
