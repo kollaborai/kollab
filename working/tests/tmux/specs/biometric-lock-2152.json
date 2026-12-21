@@ -1,0 +1,15 @@
+{
+  "name": "biometric-lock-2152",
+  "description": "Run the focused mobile biometric approval, app-lock, and settings regression suite.",
+  "config": {
+    "show_captures": false
+  },
+  "steps": [
+    {
+      "action": "shell",
+      "command": "cd packages/kollabor-webui/frontend && npx vitest run tests/biometric-lock-2152.test.tsx",
+      "description": "Run the biometric lock regression suite",
+      "assert_contains": "Tests\\s+3 passed"
+    }
+  ]
+}
