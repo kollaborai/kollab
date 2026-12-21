@@ -275,14 +275,15 @@ export function drawKeyHands(f: FaceFrame) {
 function laptops(f: FaceFrame, hands: boolean) {
   if (f.desk < 0.02) return;
   const side = f.deskSide ?? 1;
+  const original = (f.laptopSide ?? side) >= 0 ? 1 : -1;
   const dual = f.dual ?? 0;
   if (dual < 0.02) {
-    laptop(f, side >= 0 ? 1 : -1, true, 0, hands);
+    laptop(f, original, true, true, 0, hands);
     return;
   }
   // Super mode: a laptop each side, the one it faces gets the hands.
-  laptop(f, 1, side >= 0, dual, hands);
-  laptop(f, -1, side < 0, dual, hands);
+  laptop(f, 1, side >= 0, original === 1, dual, hands);
+  laptop(f, -1, side < 0, original === -1, dual, hands);
 }
 
 /**
@@ -290,7 +291,7 @@ function laptops(f: FaceFrame, hands: boolean) {
  * `active` when the gem is at it; `dual` pushes it out to make room for a
  * second. `hands` draws only its typing hands (drawKeyHands), else only the laptop.
  */
-function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, dual: number, hands: boolean) {
+function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, original: boolean, dual: number, hands: boolean) {
   const { ctx, box, t } = f;
   const s = box.s;
   const enter = (1 - f.desk) * s * 0.3 + dual * s * 0.12;
@@ -318,8 +319,8 @@ function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, dual: number, hands:
     ctx.scale(-1, 1);
     ctx.translate(-cx, 0);
   }
-  // The second laptop fades in and out; the one the gem faces stays solid.
-  ctx.globalAlpha = Math.min(1, f.desk * 1.5) * (dual > 0 && !active ? Math.min(1, dual * 1.5) : 1);
+  // The second laptop fades independently of which way the gem faces.
+  ctx.globalAlpha = Math.min(1, f.desk * 1.5) * (!original ? Math.min(1, dual * 1.5) : 1);
   const base = ctx.globalAlpha;
   // Every stomp jolts the laptop on the desk.
   if (m) ctx.translate(0, m.squash * s * 0.12);
