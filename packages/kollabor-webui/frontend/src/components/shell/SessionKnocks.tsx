@@ -526,9 +526,21 @@ export function SessionKnocks({
   // A human is looking while the card is open, so it refreshes like the knock screen does; closed, it reads nothing.
   useEffect(() => {
     if (!expanded) return;
-    void load();
-    const timer = window.setInterval(() => void load(), 2000);
-    return () => window.clearInterval(timer);
+    // Only while the tab can be seen: a hidden tab (or a phone in a pocket over PhoneLink) reads nothing, and catches
+    // up once when it shows again.
+    const seen = () => document.visibilityState !== "hidden";
+    if (seen()) void load();
+    const timer = window.setInterval(() => {
+      if (seen()) void load();
+    }, 2000);
+    const onVisibility = () => {
+      if (seen()) void load();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [expanded, load]);
 
   const act: Act = (action, payload) => {
