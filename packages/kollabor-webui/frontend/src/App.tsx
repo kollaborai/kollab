@@ -1084,7 +1084,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         // not on whichever chat is open (or none) (#3037).
         const there = activeSession?.workspace === knock.folder
           ? activeSession
-          : sessions.find((item) => item.workspace === knock.folder && !item.device && !item.external);
+          : sessions.find((item) => item.workspace === knock.folder && !item.device); // detached agents are external
         openSettings({ tab: "network", intent: "knocks" });
         if (there) setAppSettingsTarget(there);
       }}
