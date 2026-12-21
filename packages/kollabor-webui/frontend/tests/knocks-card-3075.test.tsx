@@ -59,6 +59,10 @@ describe("Knocks card in the session panel (#3075)", () => {
     expect(first).toContain("friend-desk is knocking");
     expect(first).toContain("Step 1 of 2");
     expect(first).toMatch(/Accept[\s\S]*Decline[\s\S]*Block/);
+    // Step 1 adds the device; which agents it may message is step 2, so the question says only that.
+    expect(first).toContain("Step 1 of 2 · Add this device?");
+    expect(first).toContain("Next, you choose which agents it may message.");
+    expect(first).not.toContain("Let them in?");
     const second = text(render({ name: "ring", id: "r1", step: 2, device: "home-mac" }));
     expect(second).toContain("Step 2 of 2");
     expect(second).toContain("lapis");
