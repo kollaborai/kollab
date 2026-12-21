@@ -6256,13 +6256,39 @@ class HubPlugin(BasePlugin):
                     existing = remaining
                     taken = [a.identity for a in remaining]
                 if preferred in taken:
-                    self._election.release()
-                    self._identity.is_coordinator = False
-                    from kollabor.daemon import report_detached_startup
+                    holder = next(
+                        (agent for agent in existing if agent.identity == preferred),
+                        None,
+                    )
+                    holder_responds = bool(
+                        holder
+                        and await AgentMessenger.ping_agent(
+                            holder.socket_path, timeout=2.0
+                        )
+                    )
+                    if not holder_responds:
+                        # A previous coordinator can release the election lock
+                        # before its presence record is removed. After the
+                        # retry window, an unresponsive holder must not leave
+                        # the newly elected coordinator without its identity.
+                        # Keep the record; cleanup still requires proof its
+                        # owner is gone.
+                        logger.warning(
+                            "Claiming coordinator identity '%s' after its "
+                            "previous holder remained unresponsive",
+                            preferred,
+                        )
+                        taken = [
+                            identity for identity in taken if identity != preferred
+                        ]
+                    else:
+                        self._election.release()
+                        self._identity.is_coordinator = False
+                        from kollabor.daemon import report_detached_startup
 
-                    reason = f"{preferred} is still held by another agent"
-                    report_detached_startup(ready=False, reason=reason)
-                    raise RuntimeError(reason)
+                        reason = f"{preferred} is still held by another agent"
+                        report_detached_startup(ready=False, reason=reason)
+                        raise RuntimeError(reason)
 
             self._identity.identity = self._designator.assign(taken, preferred)
             self._identity.state = AgentState.IDLE.value
