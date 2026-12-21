@@ -237,7 +237,7 @@ export function LearnPage({ route, onNavigate, onExit }: LearnPageProps) {
                 </p> : null}
               </section>
               {topic.workflows.length ? <Tabs key={topic.id} defaultValue={topic.workflows[0].id} className="min-w-0">
-                {topic.workflows.length > 1 ? <TabsList aria-label={`${topic.title} workflows`} className="h-auto w-full flex-wrap justify-start rounded-none bg-transparent p-0">
+                {topic.workflows.length > 1 ? <TabsList aria-label={`${topic.title} workflows`} className="h-auto w-full flex-wrap justify-start">
                   {topic.workflows.map((workflow) => <TabsTrigger key={workflow.id} value={workflow.id} className="flex-none px-3 py-2">{workflow.label}</TabsTrigger>)}
                 </TabsList> : null}
                 {topic.workflows.map((workflow) => <TabsContent key={workflow.id} value={workflow.id} className="min-w-0">

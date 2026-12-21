@@ -1,10 +1,9 @@
 import { useId } from "react";
 import type { PanelAction, PanelField, PanelPicker, PanelRow } from "@/api";
-import { segmentedItem, segmentedTab, segmentedTrack } from "@/components/ui/segmented";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
 import { FieldRenderer, fieldValue, nextDraft, type Draft } from "./FieldRenderer";
 import { PanelSummary } from "./PanelSummary";
 import { PickerList } from "./PickerList";
@@ -162,11 +161,11 @@ export function NetworkPanel({
   };
   return (
     <Tabs value={activeSection} onValueChange={(next) => onSectionChange(next as NetworkSection)} className="min-w-0 gap-4">
-      <TabsList aria-label="Network sections" className={cn(segmentedTrack, "h-auto justify-start")}>
-        <TabsTrigger className={segmentedTab} value="overview" disabled={busy}>Overview</TabsTrigger>
-        <TabsTrigger className={segmentedTab} value="access" disabled={busy || !canAccess}>Access</TabsTrigger>
-        {devices ? <TabsTrigger className={segmentedTab} value="devices" disabled={busy}>Devices</TabsTrigger> : null}
-        <TabsTrigger className={segmentedTab} value="knocks" disabled={busy || !canKnock}>Knocks</TabsTrigger>
+      <TabsList aria-label="Network sections" className="h-auto max-w-full justify-start overflow-x-auto">
+        <TabsTrigger value="overview" disabled={busy}>Overview</TabsTrigger>
+        <TabsTrigger value="access" disabled={busy || !canAccess}>Access</TabsTrigger>
+        {devices ? <TabsTrigger value="devices" disabled={busy}>Devices</TabsTrigger> : null}
+        <TabsTrigger value="knocks" disabled={busy || !canKnock}>Knocks</TabsTrigger>
       </TabsList>
       <TabsContent value="overview" className="min-w-0 space-y-4">
         {rootPanel.notice ? <p className="rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}
