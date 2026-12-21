@@ -324,11 +324,11 @@ export const STUCK_ROUTINES: readonly Routine[] = [
       const x = -s * (0.3 + 0.05 * wave);
       const y = s * (0.28 - 0.56 * up);
       const angle = -1.4 + 0.5 * wave;
-      hand(f, x, y, angle, 2);
+      hand(f, x, y, angle, 2.8);
       // A thumb distinguishes the raised palm from the other oval hands.
       const { ctx } = f;
       ctx.beginPath();
-      ctx.ellipse(x - Math.sin(angle) * s * 0.065, y + Math.cos(angle) * s * 0.065, s * 0.034, s * 0.019, angle + 0.9, 0, TAU);
+      ctx.ellipse(x - Math.sin(angle) * s * 0.09, y + Math.cos(angle) * s * 0.09, s * 0.045, s * 0.028, angle + 0.9, 0, TAU);
       ctx.fill();
       ctx.stroke();
     },
