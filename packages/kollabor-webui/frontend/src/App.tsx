@@ -480,7 +480,8 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<>{composerNotice}<WebQueuePanelMount canSendNow={!Boolean(session.harness)} /></>}
+                composerNotice={composerNotice}
+                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -1078,7 +1079,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const knockCard = knock && knock.key !== dismissedKnockNotice ? (
     <KnockCard
       notice={knock}
-      onOpen={() => openSettings({ tab: "network", intent: "knocks" })}
+      onOpen={() => {
+        // A knock rings on one folder's device: open Knocks on a chat there,
+        // not on whichever chat is open (or none) (#3037).
+        const there = activeSession?.workspace === knock.folder
+          ? activeSession
+          : sessions.find((item) => item.workspace === knock.folder && !item.device && !item.external);
+        openSettings({ tab: "network", intent: "knocks" });
+        if (there) setAppSettingsTarget(there);
+      }}
       onDismiss={() => setDismissedKnockNotice(knock.key)}
     />
   ) : null;
