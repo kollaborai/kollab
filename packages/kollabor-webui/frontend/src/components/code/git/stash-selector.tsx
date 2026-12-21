@@ -179,31 +179,20 @@ function StashRow({
       role="listitem"
       className={stashRowVariants({ loading })}
     >
-      {/* Stash ID */}
-      <span className="w-20 shrink-0 font-mono text-[9px] text-foreground/40" aria-hidden="true">
-        {`stash@{${stash.id}}`}
-      </span>
-
-      {/* Branch */}
-      <span className="w-24 shrink-0 truncate text-[10px] text-muted-foreground" title={stash.branch}>
-        {stash.branch}
-      </span>
-
-      {/* Message */}
-      <span className="flex-1 truncate text-[10px] text-foreground/70" title={stash.message}>
-        {stash.message}
-      </span>
-
-      {/* Date */}
-      <span className="w-20 shrink-0 text-right text-[10px] text-foreground/25">
-        {stash.date}
-      </span>
-
-      {/* Actions — always in DOM; visible on hover or focus-within for keyboard users */}
-      <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[10px] text-foreground/70" title={stash.message}>
+          {stash.message || `stash@{${stash.id}}`}
+        </div>
+        <div className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
+          <span className="min-w-0 truncate" title={stash.branch}>{stash.branch}</span>
+          <span className="shrink-0">{stash.date}</span>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={() => onApply(stash.id)}
+          title="Apply Stash"
           aria-label={`Apply ${stashLabel}`}
           className={cn(
             "flex h-5 w-5 items-center justify-center rounded text-foreground/25 transition-colors hover:bg-foreground/5 hover:text-highlight",
@@ -215,9 +204,8 @@ function StashRow({
         <button
           type="button"
           onClick={() => onDrop(stash.id)}
-          disabled
-          title="Stash deletion is unavailable while concurrent Git activity can change stash positions."
-          aria-label={`Delete ${stashLabel} unavailable`}
+          title="Delete Stash"
+          aria-label={`Delete ${stashLabel}`}
           className={cn(
             "flex h-5 w-5 items-center justify-center rounded text-foreground/25 transition-colors hover:bg-foreground/5 hover:text-destructive",
             FOCUS_RING
@@ -888,6 +876,7 @@ export function StashSelector({
             type="button"
             onClick={() => fetchStashes()}
             disabled={loading}
+            title="Refresh"
             aria-label="Refresh stash list"
             className={cn(
               "rounded p-1 text-foreground/40 transition-colors hover:bg-foreground/5 hover:text-foreground/70 disabled:opacity-50",
@@ -903,6 +892,7 @@ export function StashSelector({
               setCreateError(null);
             }}
             disabled={loading}
+            title="Create Stash"
             aria-label="Create new stash"
             className={cn(
               "rounded p-1 text-foreground/40 transition-colors hover:bg-foreground/5 hover:text-highlight disabled:opacity-50",
@@ -955,7 +945,6 @@ export function StashSelector({
 
         {!loading && !error && stashes.length > 0 && (
           <div role="list" aria-label="Git stashes">
-            <p className="px-3 py-2 text-xs text-muted-foreground">Stash deletion is unavailable while concurrent Git activity can change stash positions.</p>
             {stashes.map((stash) => (
               <StashRow
                 key={stash.id}
