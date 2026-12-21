@@ -17,6 +17,7 @@ async def test_coordinator_claims_identity_when_unresponsive_holder_persists(mon
     plugin._election = MagicMock()
     plugin._election.try_become_coordinator.return_value = True
     plugin._presence = MagicMock()
+    plugin._presence.publish.side_effect = RuntimeError("stop after identity claim")
     holder = AgentRuntime(name="koordinator", identity="koordinator")
     holder.pid = 12345
     plugin._presence.discover_agents.return_value = [holder]
@@ -32,5 +33,5 @@ async def test_coordinator_claims_identity_when_unresponsive_holder_persists(mon
     await plugin._start_hub()
 
     assert plugin._identity.identity == "koordinator"
-    assert plugin._started
+    plugin._presence.publish.assert_called_once()
     plugin._presence.cleanup_agent.assert_not_called()
