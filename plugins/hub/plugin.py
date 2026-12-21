@@ -6233,6 +6233,37 @@ class HubPlugin(BasePlugin):
                         )
                         _os._exit(1)
 
+            if is_coordinator and not explicit_as and not explicit_agent:
+                # The previous coordinator may have released the election lock
+                # before its process and presence record finish shutting down.
+                # Wait for that owner to disappear, without displacing a live
+                # holder or silently giving the elected coordinator a gem name.
+                for _ in range(20):
+                    if preferred not in taken:
+                        break
+                    await asyncio.sleep(0.25)
+                    existing = self._presence.discover_agents(
+                        include_solo=True, include_busy=True
+                    )
+                    remaining = []
+                    for agent in existing:
+                        if agent.identity == preferred:
+                            from .presence import _owner_gone
+
+                            if _owner_gone(agent) and self._presence.cleanup_agent(agent):
+                                continue
+                        remaining.append(agent)
+                    existing = remaining
+                    taken = [a.identity for a in remaining]
+                if preferred in taken:
+                    self._election.release()
+                    self._identity.is_coordinator = False
+                    from kollabor.daemon import report_detached_startup
+
+                    reason = f"{preferred} is still held by another agent"
+                    report_detached_startup(ready=False, reason=reason)
+                    raise RuntimeError(reason)
+
             self._identity.identity = self._designator.assign(taken, preferred)
             self._identity.state = AgentState.IDLE.value
 
