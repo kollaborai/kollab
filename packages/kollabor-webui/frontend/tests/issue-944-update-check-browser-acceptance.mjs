@@ -25,18 +25,18 @@ function response(status, extra = {}) {
     retry_reason: null,
     dismissed_version: null,
     snoozed_version: null,
+    snoozed_until: null,
     notes: [],
     ...extra,
   };
 }
 
 // The engine's update routes, the same ones a phone reaches through the relay (#3048). Answers every check
-// with current(), and counts the checks and records the paths they asked for.
+// with current() and counts how many requests were made.
 async function serveUpdateCheck(page, current) {
-  const checks = { count: 0, paths: [] };
+  const checks = { count: 0 };
   await page.route("**/update/check*", (route) => {
     checks.count += 1;
-    checks.paths.push(new URL(route.request().url()).pathname);
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(current()) });
   });
   return checks;
@@ -52,10 +52,11 @@ async function serveUpdateWrite(page, route, status, body) {
   return posted;
 }
 
-async function waitForCheck(checks) {
-  for (let i = 0; i < 300 && checks.count === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.ok(checks.count > 0, "the page asked for an update check");
-  assert.deepEqual(checks.paths.slice(0, 1), ["/update/check"], "the check uses the engine route, not the web server's /api");
+function waitForCheck(page) {
+  return page.waitForResponse(
+    (result) => result.request().method() === "GET" && new URL(result.url()).pathname === "/update/check",
+    { timeout: 60_000 },
+  );
 }
 
 // The notice must fit the phone (390px) and tablet (820px) widths. Restores the desktop width after.
@@ -72,7 +73,10 @@ async function checkFitsWidths(page, notice, name) {
 
 async function main() {
   await fs.mkdir(screenshotDir, { recursive: true });
-  const { server, baseUrl } = await openVite();
+  // Pre-discover the app entry so Vite does not hold React's JSX runtime on a cold isolated cache.
+  const { server, baseUrl } = await openVite({
+    optimizeDeps: { entries: ["index.html"], holdUntilCrawlEnd: false },
+  });
   let browser;
   try {
     browser = await launchAcceptanceBrowser();
@@ -81,8 +85,11 @@ async function main() {
     {
       const { page, context } = await openPage(browser, baseUrl, makeFixtures());
       const checks = await serveUpdateCheck(page, () => response("failed"));
-      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-      await waitForCheck(checks);
+      const initialCheck = waitForCheck(page);
+      await Promise.all([
+        page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60_000 }),
+        initialCheck,
+      ]);
       await page.waitForLoadState("networkidle");
       assert.equal(await page.getByText("Couldn't check for updates.", { exact: false }).count(), 0);
       assert.equal(await page.getByText("Kollab is up to date.", { exact: false }).count(), 0);
@@ -96,7 +103,11 @@ async function main() {
       let next = response("available");
       const checks = await serveUpdateCheck(page, () => next);
       const dismissed = await serveUpdateWrite(page, "dismiss", 200, { dismissed_version: "99.0.0" });
-      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      const initialCheck = waitForCheck(page);
+      await Promise.all([
+        page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60_000 }),
+        initialCheck,
+      ]);
       const available = page.getByRole("status").filter({ hasText: "A Kollab update is available." });
       await available.waitFor({ state: "visible", timeout: 30_000 });
       assert.equal(await available.getAttribute("title"), "Kollab 99.0.0 is available.");
@@ -119,7 +130,11 @@ async function main() {
       await checkFitsWidths(page, current, "current-after-check");
 
       next = response("available");
-      await page.reload({ waitUntil: "domcontentloaded" });
+      const availableCheck = waitForCheck(page);
+      await Promise.all([
+        page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 }),
+        availableCheck,
+      ]);
       await available.waitFor({ state: "visible", timeout: 30_000 });
       await available.getByRole("button", { name: "Dismiss", exact: true }).click();
       await available.waitFor({ state: "hidden", timeout: 30_000 });
@@ -127,7 +142,11 @@ async function main() {
 
       next = response("available", { dismissed_version: "99.0.0" });
       const checksBeforeClosedReload = checks.count;
-      await page.reload({ waitUntil: "domcontentloaded" });
+      const closedCheck = waitForCheck(page);
+      await Promise.all([
+        page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 }),
+        closedCheck,
+      ]);
       await page.waitForLoadState("networkidle");
       assert.ok(checks.count > checksBeforeClosedReload, "the reload asked the server for its update state");
       assert.equal(await available.count(), 0, "a closed release stays closed after a reload");
@@ -140,16 +159,27 @@ async function main() {
       let next = response("available");
       const checks = await serveUpdateCheck(page, () => next);
       const remindedLater = await serveUpdateWrite(page, "remind-later", 200, { snoozed_version: "99.0.0" });
-      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      const initialCheck = waitForCheck(page);
+      await Promise.all([
+        page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60_000 }),
+        initialCheck,
+      ]);
       const available = page.getByRole("status").filter({ hasText: "A Kollab update is available." });
       await available.waitFor({ state: "visible", timeout: 30_000 });
       await available.getByRole("button", { name: "Remind me later", exact: true }).click();
       await available.waitFor({ state: "hidden", timeout: 30_000 });
       assert.deepEqual(remindedLater, [{ version: "99.0.0" }]);
 
-      next = response("available", { snoozed_version: "99.0.0" });
+      next = response("available", {
+        snoozed_version: "99.0.0",
+        snoozed_until: Date.now() / 1000 + 24 * 60 * 60,
+      });
       const checksBeforeReload = checks.count;
-      await page.reload({ waitUntil: "domcontentloaded" });
+      const snoozedCheck = waitForCheck(page);
+      await Promise.all([
+        page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 }),
+        snoozedCheck,
+      ]);
       await page.waitForLoadState("networkidle");
       assert.ok(checks.count > checksBeforeReload, "the reload asked the server for its update state");
       assert.equal(await available.count(), 0, "a release put off for a day stays hidden on the next load");
@@ -162,7 +192,11 @@ async function main() {
       await serveUpdateCheck(page, () => response("available"));
       await serveUpdateWrite(page, "dismiss", 500, { detail: "The engine could not write the notice." });
       await serveUpdateWrite(page, "remind-later", 500, { detail: "The engine could not write the notice." });
-      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      const initialCheck = waitForCheck(page);
+      await Promise.all([
+        page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60_000 }),
+        initialCheck,
+      ]);
       const available = page.getByRole("status").filter({ hasText: "A Kollab update is available." });
       await available.waitFor({ state: "visible", timeout: 30_000 });
 
@@ -182,7 +216,11 @@ async function main() {
       const { page, context } = await openPage(browser, baseUrl, makeFixtures());
       await serveUpdateCheck(page, () => response("available"));
       const dismissed = await serveUpdateWrite(page, "dismiss", 200, { dismissed_version: "99.0.0" });
-      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      const initialCheck = waitForCheck(page);
+      await Promise.all([
+        page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60_000 }),
+        initialCheck,
+      ]);
       const available = page.getByRole("status").filter({ hasText: "A Kollab update is available." });
       await available.waitFor({ state: "visible", timeout: 30_000 });
       await page.evaluate(() => window.dispatchEvent(new CustomEvent("kollab-update-progress", {
@@ -193,7 +231,11 @@ async function main() {
       await installFailure.getByRole("button", { name: "Dismiss", exact: true }).click();
       await installFailure.waitFor({ state: "hidden", timeout: 30_000 });
       assert.deepEqual(dismissed, [], "a failed desktop install is not recorded as closed");
-      await page.reload({ waitUntil: "domcontentloaded" });
+      const restoredCheck = waitForCheck(page);
+      await Promise.all([
+        page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 }),
+        restoredCheck,
+      ]);
       await available.waitFor({ state: "visible", timeout: 30_000 });
       await context.close();
     }
@@ -211,7 +253,11 @@ async function main() {
       const { page, context } = await openPage(browser, baseUrl, makeFixtures());
       let next = response("available");
       await serveUpdateCheck(page, () => next);
-      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      const initialCheck = waitForCheck(page);
+      await Promise.all([
+        page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60_000 }),
+        initialCheck,
+      ]);
       const available = page.getByRole("status").filter({ hasText: "A Kollab update is available." });
       await available.waitFor({ state: "visible", timeout: 30_000 });
       next = body;
