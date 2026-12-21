@@ -168,7 +168,7 @@ export function KnocksCardBody({
               <ClampText text={entry.text} title={`${entry.device}'s message`} />
             </div>
           </div>
-          <Label>Step 1 of 2 · Let them in?</Label>
+          <Label>Step 1 of 2 · Add this device?</Label>
           <div className="flex gap-2">
             <MenuHoverCard card={KNOCK_CARDS.accept}>
               <Button type="button" size="xs" className="flex-1 pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("accept", { id: `ringing:${entry.id}` })}>
@@ -186,7 +186,7 @@ export function KnocksCardBody({
               </Button>
             </MenuHoverCard>
           </div>
-          <Note>Accept adds {entry.device} to your Knock List. Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
+          <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
           {status}
         </>
       );
