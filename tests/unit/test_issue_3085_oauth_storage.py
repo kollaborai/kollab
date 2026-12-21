@@ -192,3 +192,32 @@ async def test_request_reloads_changed_file(storage):
     os.utime(path, ns=(current + 1_000_000, current + 1_000_000))
     await service._call_provider([], None, None)
     assert seen[-1] == (second.access_token, "second")
+
+
+@pytest.mark.asyncio
+async def test_network_origin_travels_with_the_login(storage, monkeypatch):
+    await storage.store_tokens("openai", tokens(shared_by="a" * 64))
+    assert (await storage.read_login("openai")).network_from is None
+    net = tokens(jwt(iat=200), refresh="net", network_from="c" * 64)
+    assert await storage.replace_login("openai", net, keep_previous=True, accept=lambda cur: True) == "ok"
+    assert (await storage.read_login("openai")).network_from == "c" * 64
+
+    async def success(self, refresh_token, previous_account_id=None):
+        return tokens(jwt(iat=300), refresh="rotated")
+
+    monkeypatch.setattr(oauth.OpenAIOAuthClient, "refresh_access_token", success)
+    result = await storage.refresh_now("openai", made_by="b" * 64, expect=lambda cur: True)
+    assert result.status == "ok" and result.tokens.network_from == "c" * 64
+    await storage.store_tokens("openai", tokens(jwt(iat=400), network_from="c" * 64))
+    assert (await storage.read_login("openai")).network_from is None
+
+
+@pytest.mark.asyncio
+async def test_drop_shared_login_only_for_its_owner(storage):
+    assert await storage.drop_shared_login("openai", "a" * 64) is False
+    await storage.store_tokens("openai", tokens(shared_by="a" * 64))
+    assert await storage.drop_shared_login("openai", "b" * 64) is False
+    assert await storage.read_login("openai") is not None
+    assert await storage.drop_shared_login("openai", "a" * 64) is True
+    assert await storage.read_login("openai") is None
+    assert not storage.is_off("openai")
