@@ -3,7 +3,13 @@
   "description": "Builds reliable delivery pipelines and operating infrastructure",
   "division": "Engineering",
   "tools": [
-    "*"
+    "terminal",
+    "file-read",
+    "file-grep",
+    "file-create",
+    "file-edit",
+    "web-search",
+    "web-fetch"
   ],
   "skills": [
     "infrastructure-devops-engineer-playbook",

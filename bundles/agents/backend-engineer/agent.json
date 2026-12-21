@@ -3,7 +3,13 @@
   "description": "Builds reliable APIs, server logic and data access",
   "division": "Engineering",
   "tools": [
-    "*"
+    "terminal",
+    "file-read",
+    "file-grep",
+    "file-create",
+    "file-edit",
+    "web-search",
+    "web-fetch"
   ],
   "skills": [
     "backend-engineer-playbook",
