@@ -238,9 +238,10 @@ const ensureSidebar = async (page) => {
   const sidebar = mobile
     ? page.locator('[data-sidebar="sidebar"][data-mobile="true"]').first()
     : page.locator('[data-slot="sidebar"][data-state]').first();
+  const state = await sidebar.getAttribute("data-state").catch(() => null);
   const open = mobile
     ? await sidebar.isVisible().catch(() => false)
-    : (await sidebar.getAttribute("data-state").catch(() => null)) !== "collapsed";
+    : state === "expanded";
   if (!open) {
     const toggle = page.locator('[data-sidebar="trigger"]').first();
     if (!(await toggle.waitFor({ state: "visible", timeout: 4000 }).then(() => true).catch(() => false))) return false;
@@ -782,6 +783,7 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
         failures.push(`${label}: scrolled preview is not visible ${JSON.stringify(result)}`);
       if (await choice.getAttribute("aria-pressed") !== "true") failures.push(`${label}: hat choice was not applied`);
       await page.screenshot({ path: path.join(out, `gem-studio-${name}-${theme}-${pointer}-${surface}-scrolled.png`) });
+      if (onlyCase === `${name}/${theme}/${pointer}/${surface}`) return;
       await dialog.getByRole("radiogroup", { name: "Preview activity" }).evaluate((node) => { node.closest("section").parentElement.scrollTop = 0; });
       await dialog.getByRole("tab", { name: "Eyes", exact: true }).click();
     }
