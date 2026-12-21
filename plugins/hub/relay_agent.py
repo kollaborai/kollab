@@ -390,6 +390,32 @@ class RelayAgentBridge:
             self.store.revoke(client.state.room, recipient_key)
             raise
 
+    def _knock_allow(self) -> list[dict]:
+        """Accepted knocks (`agents` trust) and which local agents each may message.
+
+        Open-trust members reach every agent already, and manual trust asks each
+        time, so only `agents` peers are listed. A granted agent that is offline
+        stays listed so its grant can still be removed (#3041).
+        """
+        self._state()  # opens the conversation store on first use
+        client = self.commands.client
+        online = {agent.name for agent in self.directory.agents(self.workspace)}
+        granted: dict[str, set[str]] = {}
+        for row in self.store.grants(client.state.room):
+            granted.setdefault(row["peer"], set()).add(row["agent"])
+        return [
+            {
+                "key": key,
+                "device": self._peer_name(key),
+                "agents": [
+                    {"name": name, "allowed": name in granted.get(key, set()), "online": name in online}
+                    for name in sorted(online | granted.get(key, set()))
+                ],
+            }
+            for key in client.state.approvals
+            if self.effective_trust(key) == "agents"
+        ]
+
     def is_stranger(self, address: str) -> bool:
         """Whether an agent lives on an accepted stranger's device, not on this network."""
         try:
@@ -1612,7 +1638,7 @@ class RelayAgentBridge:
         agent = self._local_agent(params["agent_id"])
         service = self.commands.knocks
         if params["action"] == "list":
-            return {"snapshot": service.snapshot()}
+            return {"snapshot": {**service.snapshot(), "allow": self._knock_allow()}}
         if params["action"] == "summary":
             return {"summary": service.summary()}
         try:

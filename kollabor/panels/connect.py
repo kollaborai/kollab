@@ -393,6 +393,7 @@ def _clock(seconds: int) -> str:
     return f"{max(0, seconds) // 60}:{max(0, seconds) % 60:02d}"
 
 
+ALLOW_EMPTY = "Accept a knock, then choose here which of your agents that device may message."
 KNOCK_BACK_TEXT = "Returning your knock."  # the web has no words box; the terminal asks
 
 _KNOCK_ROW_ACTIONS = {
@@ -455,6 +456,7 @@ class ConnectKnocksPanel:
         for row in snap["contacts"]:
             rows.append(("contact", row["route"], row["route"],
                          "First knock accepted" if row["expected"] else "", "Contacts"))
+        allow = snap.get("allow") or []
         panel["rows"] = [
             {
                 "id": f"{kind}:{key}",
@@ -466,7 +468,22 @@ class ConnectKnocksPanel:
                 "actions": _KNOCK_ROW_ACTIONS[kind],
             }
             for kind, key, label, detail, group in rows
+        ] + [
+            {
+                "id": f"allow:{peer['key']}:{agent['name']}",
+                "label": agent["name"],
+                "detail": f"{peer['device']} {'can' if agent['allowed'] else 'cannot'} message this agent"
+                + ("" if agent["online"] else " · offline"),
+                "group": f"Allow {peer['device']}",
+                "current": False,
+                "badges": [],
+                "actions": ["disallow" if agent["allowed"] else "allow"],
+            }
+            for peer in allow
+            for agent in peer["agents"]
         ]
+        if not allow:
+            panel["empty_groups"] = [{"group": "Allow", "reason": ALLOW_EMPTY}]
         panel["row_actions"] = [
             {"id": "accept", "label": "Accept"},
             {"id": "knock_back", "label": "Knock Back"},
@@ -476,6 +493,8 @@ class ConnectKnocksPanel:
             {"id": "delete", "label": "Delete"},
             {"id": "unblock", "label": "Unblock"},
             {"id": "unexpect", "label": "Remove"},
+            {"id": "allow", "label": "Allow"},
+            {"id": "disallow", "label": "Remove"},
         ]
         if snap["missed"]:
             panel["toolbar_actions"] = [{"id": "clear", "label": "Clear Missed"}]
@@ -497,7 +516,28 @@ class ConnectKnocksPanel:
             panel["notice"] = panel.get("notice") or "No knocks."
         return panel
 
+    async def _allow(self, ctx: Any, action: str, payload: dict) -> dict:
+        """Allow or Remove one agent for one accepted knock: `/connect allow|deny`."""
+        kind, _, rest = str(payload.get("id") or "").partition(":")
+        key, _, name = rest.partition(":")
+        peer = next((p for p in (await self._snapshot(ctx)).get("allow") or [] if p["key"] == key), None)
+        agent = next((a for a in (peer or {}).get("agents", []) if a["name"] == name), None)
+        if kind != "allow" or agent is None or agent["allowed"] == (action == "allow"):
+            raise PanelError("that agent is no longer listed", status=404)
+        try:
+            text = str(await ctx.hub_connect(f"{'allow' if action == 'allow' else 'deny'} {key} {name}"))
+        except Exception as exc:  # noqa: BLE001 - the daemon's reason is the message
+            text = f"connect: {exc}"
+        fresh = await self.describe(ctx, {})
+        if _failed(text):
+            reason = text.split(":", 1)[1].strip() or "Try again."
+            return error_result(reason[:1].upper() + reason[1:], panel=fresh)
+        verb = "can now" if action == "allow" else "can no longer"
+        return ok_result(f"{peer['device']} {verb} message {name}.", panel=fresh)
+
     async def act(self, ctx: Any, action: str, payload: dict) -> dict:
+        if action in ("allow", "disallow"):
+            return await self._allow(ctx, action, payload)
         if action in ("mode", "clear", "expect", "block_route"):
             args: dict = {}
             if action == "mode":
