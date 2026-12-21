@@ -6,13 +6,16 @@ outcomes) rides the hub's `network_status` answer instead, which the engine
 asks every few seconds for the sidebar.
 """
 
+import os
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from kollabor.state import handlers as state_handlers
 from plugins.hub.knocks import NOTICE_SECONDS, Ringing
+from plugins.hub.messenger import AgentMessenger, AgentSocketServer
 from tests.unit.test_hub_network_cli_requests import _make_plugin
 from tests.unit.test_knock_accept import _bridge
 from tests.unit.test_knocks import ANA, BOB_HEX, BOB_ROUTE, _answer, _knock, _world
@@ -134,3 +137,43 @@ async def test_network_status_leaves_knocks_out_when_nothing_waits(answer):
     result = await plugin._handle_network_status_request()
 
     assert "knocks" not in result
+
+
+@pytest.mark.asyncio
+async def test_the_summary_survives_the_status_socket(tmp_path):
+    # The engine reads network_status over the agent's socket, not from the
+    # handler: the frame must carry `knocks` through.
+    summary = {"ringing": ["ana-laptop"], "missed": 0, "notices": []}
+
+    async def on_status():
+        return {"network": "net", "device": "laptop-kollab", "trust": "open", "agents": [], "knocks": summary}
+
+    server = AgentSocketServer(
+        "knock-status-id",
+        lambda _message: None,
+        on_network_status=on_status,
+        socket_name=f"knock-status-{os.getpid()}",
+    )
+    sock_path = await server.start()
+    try:
+        result = await AgentMessenger.request_network_status(sock_path)
+    finally:
+        await server.stop()
+
+    assert result["knocks"] == summary
+
+
+@pytest.mark.asyncio
+async def test_an_attached_window_gets_the_summary_from_its_daemon():
+    # A window attached to a daemon asks it over state.hub_knocks.
+    summary = {"ringing": [], "missed": 2, "notices": []}
+    captured = {}
+
+    class _RpcServer:
+        def register(self, name, handler):
+            captured[name] = handler
+
+    state = SimpleNamespace(hub_knocks=AsyncMock(return_value={"summary": summary}))
+    state_handlers.register_state_handlers(_RpcServer(), state)
+
+    assert await captured["state.hub_knocks"]({"action": "summary", "args": {}}) == {"summary": summary}
