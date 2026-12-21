@@ -112,6 +112,8 @@ running sessions use the edited prompt after rebuilding through
 When the Agent Type tab has no shared types, it explains that the store is
 empty. For a bundled agent, it also shows the bundle name as a read-only role;
 copy the role prompt from Session into a shared type when you want to reuse it.
+On narrow screens, scroll the type list independently to choose a type while
+keeping its editor nearby.
 
 ### agent.json (Optional)
 
