@@ -32,3 +32,29 @@ Rejected, with reasons (sample): migration-only specs keep today's response shap
 Open for round 2: a total Sync deadline; the plugin entry file name across specs; trust for project agent definitions inside a PR worktree; mockups before build for new UX; issue numbers for each feature.
 
 Verdict: FAIL (P0s found). Round 2 follows.
+
+## Round 2
+
+Findings (lanes + deeper reviewer): group 0: 1 P0, 39 P1, and the deeper reviewer passed the plugin spec; group 1: 3 P0, 51 P1; group 2: 4 P0, 47 P1; group 3: 7 P0, 43 P1; group 4: 2 P0, 45 P1. Decisions: 120 accepted, 53 rejected.
+
+What the P0s were, and the rulings that settled them:
+
+1. A PR worktree could run the PR author's project hooks. Kollab loads a folder's `.kollab/hooks.json` with no trust check (`kollabor/config_hooks.py:333`); filed as #3093. Ruling: PR worktrees start untrusted and Start Agent there waits for the #3093 trust list. This replaces round 1's label-only answer.
+2. Commit could not be bound to the reviewed index. Ruling: `commit` takes the staged fingerprint and the previewed HEAD and refuses with 409 when either changed.
+3. The repository lock had no builder. Ruling: the plugin spec's daemon lane builds it once, keyed by the common Git directory, and every write handler takes it.
+4. Amend and Undo moved HEAD without a compare-and-swap. Ruling: HEAD moves only through `git update-ref HEAD <new> <previewed-head>`; Amend runs hooks with `git hook run` and builds the commit with `git commit-tree` (Git 2.36+).
+5. The amend preview fetched from remotes while registered as a read. Ruling: the preview is fetch-free; the fetch runs inside the write, after the read-only gate.
+6. Removing a worktree could not see agents using it. Ruling: removal reads agent folders from hub presence and refuses while any agent uses the worktree, or when presence cannot be read.
+7. A conflict resolve could overwrite a concurrent editor save. Ruling: hold the repository lock from the final version check through the file replacement.
+8. Revert and cherry-pick path checks could miss renamed paths. Ruling: list a commit's paths with renames off, NUL-delimited, and apply the workspace policy to every path.
+9. Stash and Switch could overwrite ignored files. Ruling: refuse when an ignored file has the same path as a file the target branch tracks.
+10. Discard's recovery copy went through clean filters. Ruling: save it with `git hash-object -w --no-filters`.
+11. Changed-file rows open only on a mouse click (`git-panel.tsx:72`). Ruling: the plugin move makes them real buttons.
+12. A commit draft survived a folder switch. Ruling: a folder switch clears the draft and disables Commit, Push and Stage All until the new folder's status loads.
+13. Generation had two provider homes, and the plugin move had lanes waiting on each other. Rulings: one home, the session daemon; lane 2 merges with the old mount in place and lane 3 removes it last.
+
+Also settled: tag targets must resolve to a commit; discard refuses mode changes; the plugin entry is `web/src/index.tsx` in every spec; Sync has per-step timeouts and no total deadline; new UX gets an approved mockup before code.
+
+Rejected, with reasons (sample): findings that repeat a round 1 decision without new evidence (settled); a Git-only trust store (the trust list belongs to #3093 and covers every project folder); per-spec writer queues (the plugin spec owns build order); light-theme contrast work (the web UI is dark-only, `src/main.tsx:10`).
+
+Verdict: FAIL (P0s found). Round 3 follows.
