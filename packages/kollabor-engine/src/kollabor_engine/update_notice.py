@@ -42,8 +42,8 @@ def _write(state: dict[str, object]) -> None:
     write_text_atomic(path, json.dumps(state))
 
 
-def notice_snapshot(now: float | None = None) -> tuple[str | None, str | None]:
-    """Return (closed_version, put_off_version). The put-off one is None once its time has passed."""
+def notice_snapshot(now: float | None = None) -> tuple[str | None, str | None, float | None]:
+    """Return the closed and put-off releases, plus the active put-off deadline."""
     with _LOCK:
         state = _read()
     closed = state.get("dismissed_version")
@@ -51,9 +51,9 @@ def notice_snapshot(now: float | None = None) -> tuple[str | None, str | None]:
     put_off = state.get("remind_version")
     until = state.get("remind_until")
     if not isinstance(put_off, str) or not put_off or isinstance(until, bool) or not isinstance(until, (int, float)):
-        return closed, None
+        return closed, None, None
     current = time.time() if now is None else now
-    return closed, put_off if until > current else None
+    return closed, put_off if until > current else None, float(until) if until > current else None
 
 
 def dismiss(version: str) -> None:

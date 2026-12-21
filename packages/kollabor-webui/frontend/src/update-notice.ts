@@ -8,6 +8,8 @@ export type UpdateNoticeInput = {
   dismissedVersion: string | null;
   /** The release the user chose to be reminded about later; hidden until the engine's time passes. */
   snoozedVersion: string | null;
+  /** The end of the snooze, in epoch seconds. */
+  snoozedUntil: number | null;
   /** A manual Check Again asked for the newest result. */
   checkRequested: boolean;
   /** A manual Check Again is running now. */
@@ -26,6 +28,7 @@ export function shouldShowUpdateNotice(input: UpdateNoticeInput): boolean {
   const available = input.status === "available" && input.releaseVersion !== null;
   if (available && input.releaseVersion === input.dismissedVersion) return false;
   if (input.checkRequested) return input.status !== null;
-  if (available && input.releaseVersion === input.snoozedVersion) return false;
+  if (available && input.releaseVersion === input.snoozedVersion
+    && input.snoozedUntil !== null && input.snoozedUntil > Date.now() / 1000) return false;
   return available;
 }

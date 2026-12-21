@@ -1101,6 +1101,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [updateInfo?.retry_at]);
 
   useEffect(() => {
+    const snoozedUntil = updateInfo?.snoozed_until;
+    if (!snoozedUntil) return;
+    const delay = snoozedUntil * 1000 - Date.now();
+    const timer = window.setTimeout(() => {
+      setUpdateInfo((previous) => previous
+        ? { ...previous, snoozed_version: null, snoozed_until: null }
+        : previous);
+    }, Math.max(0, delay));
+    return () => window.clearTimeout(timer);
+  }, [updateInfo?.snoozed_until]);
+
+  useEffect(() => {
     const onDesktopUpdateProgress = (event: Event) => {
       const detail = (event as CustomEvent<DesktopUpdateProgress>).detail;
       if (detail?.stage === "cancelled") {
@@ -1994,6 +2006,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             releaseVersion: updateInfo?.release?.version ?? null,
             dismissedVersion: updateInfo?.dismissed_version ?? null,
             snoozedVersion: updateInfo?.snoozed_version ?? null,
+            snoozedUntil: updateInfo?.snoozed_until ?? null,
             checkRequested: updateCheckRequested,
             checking: updateCheckBusy,
           }) || desktopUpdateProgress) ? (

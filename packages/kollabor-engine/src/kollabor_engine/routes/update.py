@@ -113,7 +113,7 @@ async def check_update(request: Request, refresh: bool = False):
         service = runtime.service
     result = await service.check_status(force=refresh)
     release = result.release
-    closed, put_off = await asyncio.to_thread(notice_snapshot)
+    closed, put_off, put_off_until = await asyncio.to_thread(notice_snapshot)
     payload = {
         "current_version": __version__,
         "status": result.status,
@@ -132,6 +132,7 @@ async def check_update(request: Request, refresh: bool = False):
         "retry_reason": result.retry_reason,
         "dismissed_version": closed,
         "snoozed_version": put_off,
+        "snoozed_until": put_off_until,
         "notes": [
             {"version": item.version, "date": item.date,
              "sections": [{"title": s.title, "items": s.items} for s in item.sections]}

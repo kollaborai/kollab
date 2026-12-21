@@ -7,6 +7,7 @@ const pageLoad: UpdateNoticeInput = {
   releaseVersion: null,
   dismissedVersion: null,
   snoozedVersion: null,
+  snoozedUntil: null,
   checkRequested: false,
   checking: false,
 };
@@ -42,8 +43,24 @@ describe("update notice on page load (issue 3048)", () => {
 
   it("stays hidden for the release the user put off, until its time passes", () => {
     expect(
-      shouldShowUpdateNotice({ ...pageLoad, status: "available", releaseVersion: "0.35.0", snoozedVersion: "0.35.0" }),
+      shouldShowUpdateNotice({
+        ...pageLoad,
+        status: "available",
+        releaseVersion: "0.35.0",
+        snoozedVersion: "0.35.0",
+        snoozedUntil: Date.now() / 1000 + 60,
+      }),
     ).toBe(false);
+  });
+
+  it("shows the release again after its put-off deadline", () => {
+    expect(shouldShowUpdateNotice({
+      ...pageLoad,
+      status: "available",
+      releaseVersion: "0.35.0",
+      snoozedVersion: "0.35.0",
+      snoozedUntil: Date.now() / 1000 - 1,
+    })).toBe(true);
   });
 
   it("shows a newer release even while an older one is put off", () => {

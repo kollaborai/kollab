@@ -124,6 +124,8 @@ export type UpdateCheckResponse = {
   dismissed_version: string | null;
   /** The release the user put off for a day, while that time has not passed; otherwise null. */
   snoozed_version: string | null;
+  /** The epoch second when the put-off release should show again, or null. */
+  snoozed_until: number | null;
   notes: Array<{ version: string; date: string; sections: Array<{ title: string; items: string[] }> }>;
 };
 export type UpdateApplyResponse = { success: boolean; changed: boolean; message: string; method: string };

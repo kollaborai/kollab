@@ -99,7 +99,7 @@ def test_remind_later_reports_the_release_as_put_off_until_its_time_passes(home,
 
     # A day and a minute later the same release is no longer put off.
     later = time.time() + update_notice.REMIND_LATER_SECONDS + 60
-    assert update_notice.notice_snapshot(now=later) == (None, None)
+    assert update_notice.notice_snapshot(now=later) == (None, None, None)
 
 
 @pytest.mark.parametrize(
@@ -170,6 +170,6 @@ def test_a_close_and_a_remind_at_once_keep_both(home):
         putting_off = pool.submit(update_notice.remind_later, "99.1.0")
         closing.result()
         putting_off.result()
-    closed, put_off = update_notice.notice_snapshot()
+    closed, put_off, _until = update_notice.notice_snapshot()
     assert closed == "99.0.0"
     assert put_off == "99.1.0"
