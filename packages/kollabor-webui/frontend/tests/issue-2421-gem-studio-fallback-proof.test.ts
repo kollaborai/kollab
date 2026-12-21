@@ -30,4 +30,12 @@ test("Gem Studio scroll proof stages a fallback gem and checks the selected Hat"
   const focusedExit = narrowScenario.indexOf("if (onlyCase === `${name}/${theme}/${pointer}/${surface}`) return;");
   assert.ok(screenshot >= 0, "the proof must save the scrolled selection screenshot");
   assert.ok(focusedExit > screenshot, "the filtered scroll proof must finish after its checked screenshot");
+
+  const sidebar = source.match(/const ensureSidebar = async \(page\) => \{([\s\S]*?)\n\};/)?.[1];
+  assert.ok(sidebar, "the proof must open its settings navigation");
+  assert.match(
+    sidebar,
+    /const state = await sidebar\.getAttribute\("data-state"\)\.catch\(\(\) => null\);[\s\S]*const open = mobile[\s\S]*: state === "expanded";/,
+    "a missing desktop sidebar state must be treated as closed so the proof opens it",
+  );
 });
