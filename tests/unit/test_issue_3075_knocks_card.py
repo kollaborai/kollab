@@ -4,7 +4,6 @@ import asyncio
 
 from kollabor.panels import connect as connect_panel
 from plugins.hub.device_names import contact_route_hex
-
 from tests.unit.test_panels_connect import KNOCKS_SNAPSHOT, SNAP, Hub
 
 KNOCKS = connect_panel.PANELS["connect-knocks"]
