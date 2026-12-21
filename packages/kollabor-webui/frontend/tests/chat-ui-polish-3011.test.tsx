@@ -63,17 +63,29 @@ describe("chat UI polish", () => {
     }
     expect(toolGroupSource).toContain("aui-tool-group-trigger");
     expect(toolGroupSource).toContain('data-slot="tool-group-trigger"');
-    expect(toolGroupSource).toContain("group-data-[variant=ghost]/tool-group-root:group-data-open/tool-group-root:ms-0");
-    expect(toolGroupSource).toContain("group-data-[variant=ghost]/tool-group-root:group-data-open/tool-group-root:w-full");
+    expect(toolGroupSource).toContain(
+      "group-data-[variant=ghost]/tool-group-root:group-data-open/tool-group-root:ms-0",
+    );
+    expect(toolGroupSource).toContain(
+      "group-data-[variant=ghost]/tool-group-root:group-data-open/tool-group-root:w-full",
+    );
+    expect(reasoningSource).toContain("aui-reasoning-trigger");
     expect(reasoningSource).toContain('data-slot="reasoning-content"');
-    expect(reasoningSource).toContain("group-data-open/reasoning-root:ms-0 group-data-[variant=ghost]/reasoning-root:group-data-open/reasoning-root:w-full");
+    expect(reasoningSource).toContain(
+      "group-data-[variant=ghost]/reasoning-root:group-data-open/reasoning-root:ms-0",
+    );
+    expect(reasoningSource).toContain(
+      "group-data-[variant=ghost]/reasoning-root:group-data-open/reasoning-root:w-full",
+    );
 
     expect(threadSource).toContain('data-has-active-activity={hasActiveActivityPart ? "true" : undefined}');
     expect(threadSource).toContain('(part.type === "tool-call" &&');
     expect(threadSource).toContain('(part.type === "reasoning" && part.status?.type === "running")');
     expect(stylesSource).toContain('[data-has-active-activity="true"] .aui-md[data-status="running"]');
     expect(stylesSource).toContain("--kollab-stream-dot: none;");
-    expect(stylesSource).toContain("kollab-stream-pulse");
+    expect(stylesSource).toMatch(
+      /@media \(prefers-reduced-motion: no-preference\)[\s\S]*animation: kollab-stream-pulse/,
+    );
   });
 
   it("falls back to summarizeToolCall on ACP diff cards without an explicit title and uses highlight/destructive diff colors", () => {
