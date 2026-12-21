@@ -68,7 +68,7 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { CliBadge } from "@/components/shell/CliBadge";
 import { TodoCard } from "@/components/shell/TodoCard";
 import { SessionContextMeter } from "@/components/shell/SessionContextMeter";
-import { KNOCK_CARDS, SessionKnocks } from "@/components/shell/SessionKnocks";
+import { SessionKnocks } from "@/components/shell/SessionKnocks";
 import { KNOCKS_OPEN_EVENT, knocksOpenPending } from "@/knocks-card";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -703,13 +703,9 @@ export function SessionPanel({
             <MessageAddFilled className="size-3.5" /><span>New Chat</span>
           </Button>
         </MenuHoverCard>
-        <MenuHoverCard card={MENU_CARDS.context}>
-          <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
-        </MenuHoverCard>
+        <SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} />
         {knocks ? (
-          <MenuHoverCard card={KNOCK_CARDS.knocks}>
-            <div className="w-full"><SessionKnocks api={api} sessionId={session.session_id} counts={knocks} cardHost={cardSurface === "panel" ? knocksCardHost : null} cardSurface={cardSurface} /></div>
-          </MenuHoverCard>
+          <SessionKnocks api={api} sessionId={session.session_id} counts={knocks} cardHost={cardSurface === "panel" ? knocksCardHost : null} cardSurface={cardSurface} />
         ) : null}
       </div>
     </div>

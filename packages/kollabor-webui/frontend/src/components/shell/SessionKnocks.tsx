@@ -473,6 +473,8 @@ export function SessionKnocks({
   const [copied, setCopied] = useState(false);
   // An open from the knock notice lands on the first ringing knock once the card has its data.
   const wantRing = useRef(false);
+  // An open from the notice also brings the card on screen: on a phone it sits below the sheet's rows.
+  const reveal = useRef(false);
   const generation = useRef(0);
   const current = useRef(sessionId);
   current.current = sessionId;
@@ -487,6 +489,7 @@ export function SessionKnocks({
     if (cardSurface === "peek") return;
     const open = () => {
       wantRing.current = true;
+      reveal.current = true;
       setView({ name: "list" });
       setExpanded(true);
     };
@@ -560,6 +563,12 @@ export function SessionKnocks({
       });
   };
 
+  useEffect(() => {
+    if (!expanded || !loaded || !reveal.current) return;
+    reveal.current = false;
+    document.getElementById("session-knocks-card")?.scrollIntoView({ block: "nearest" });
+  }, [expanded, loaded, view]);
+
   const copy = () => {
     if (!data?.address) return;
     void copyText(data.address).then(() => {
@@ -587,30 +596,36 @@ export function SessionKnocks({
       />
     ) : null;
 
+  // Only the row sits inside its hover card: React counts a portaled card as inside whatever wraps it, so a
+  // wrapped card would open the row's hover card over its own (the cut text's full-text card among them).
   return (
     <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-expanded={expanded}
-        aria-controls="session-knocks-card"
-        className={cn(ROW, expanded && "bg-accent text-accent-foreground")}
-        onClick={() => {
-          setView({ name: "list" });
-          setExpanded((open) => !open);
-        }}
-      >
-        <KnockFilled className="size-3.5 shrink-0" />
-        <span className="shrink-0">Knocks</span>
-        <span className="ml-auto text-[11px] tabular-nums">
-          {counts.ringing ? (
-            <span className="text-highlight font-medium">{counts.ringing} ringing</span>
-          ) : counts.missed ? (
-            <span className="text-muted-foreground">{counts.missed} missed</span>
-          ) : null}
-        </span>
-      </Button>
+      <MenuHoverCard card={KNOCK_CARDS.knocks}>
+        <div className="w-full">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={expanded}
+            aria-controls="session-knocks-card"
+            className={cn(ROW, expanded && "bg-accent text-accent-foreground")}
+            onClick={() => {
+              setView({ name: "list" });
+              setExpanded((open) => !open);
+            }}
+          >
+            <KnockFilled className="size-3.5 shrink-0" />
+            <span className="shrink-0">Knocks</span>
+            <span className="ml-auto text-[11px] tabular-nums">
+              {counts.ringing ? (
+                <span className="text-highlight font-medium">{counts.ringing} ringing</span>
+              ) : counts.missed ? (
+                <span className="text-muted-foreground">{counts.missed} missed</span>
+              ) : null}
+            </span>
+          </Button>
+        </div>
+      </MenuHoverCard>
       {cardHost ? (cardNode ? createPortal(cardNode, cardHost) : null) : cardNode}
     </>
   );

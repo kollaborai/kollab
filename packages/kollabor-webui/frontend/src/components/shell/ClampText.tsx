@@ -13,10 +13,15 @@ export function ClampText({ text, title, lines = 3, className }: { text: string;
   const ref = useRef<HTMLDivElement>(null);
   const [cut, setCut] = useState(false);
   const [open, setOpen] = useState(false);
+  const [hover, setHover] = useState(false);
+  // The hover card always wraps the text and only opening it depends on the cut: wrapping it once something is cut
+  // would remount the text, and the old observer would then measure the detached copy and unwrap it again.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    const measure = () => {
+      if (el.isConnected) setCut(el.scrollHeight > el.clientHeight + 1);
+    };
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(el);
@@ -35,9 +40,8 @@ export function ClampText({ text, title, lines = 3, className }: { text: string;
       {text}
     </div>
   );
-  if (!cut) return body;
   return (
-    <HoverCardPrimitive.Root openDelay={220} closeDelay={120}>
+    <HoverCardPrimitive.Root openDelay={220} closeDelay={120} open={cut && !open && hover} onOpenChange={setHover}>
       <HoverCardPrimitive.Trigger asChild>{body}</HoverCardPrimitive.Trigger>
       <HoverCardPrimitive.Portal>
         <HoverCardPrimitive.Content
