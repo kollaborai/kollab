@@ -1,0 +1,136 @@
+"""#3037: a knock on this device reaches the web UI, whichever chat is open.
+
+Knock lines go to the relay owner's renderer, which web clients never get. The
+device-wide summary (who is ringing, how many were missed, the latest call
+outcomes) rides the hub's `network_status` answer instead, which the engine
+asks every few seconds for the sidebar.
+"""
+
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from plugins.hub.knocks import NOTICE_SECONDS, Ringing
+from tests.unit.test_hub_network_cli_requests import _make_plugin
+from tests.unit.test_knock_accept import _bridge
+from tests.unit.test_knocks import ANA, BOB_HEX, BOB_ROUTE, _answer, _knock, _world
+
+
+def _ring(world, sender=ANA, device="ana-laptop"):
+    return world.svc.on_frame(_knock(world, sender, device=device))
+
+
+@pytest.mark.asyncio
+async def test_the_summary_names_ringing_devices_and_never_their_text(tmp_path):
+    world = _world(tmp_path)
+    await _ring(world)
+
+    summary = world.svc.summary()
+
+    assert summary["ringing"] == ["ana-laptop"]
+    assert summary["missed"] == 0
+    assert "Ana from Acme" not in repr(summary)  # a stranger's text stays on the knock screen
+
+
+@pytest.mark.asyncio
+async def test_reading_the_summary_does_not_mute_the_main_pane(tmp_path):
+    # The knock screen being open mutes the main-pane line for a few seconds;
+    # the engine reads the summary every few seconds and must never count as it.
+    world = _world(tmp_path)
+    world.svc.summary()
+
+    await _ring(world)
+
+    assert any("is knocking" in line for line in world.said)
+
+
+@pytest.mark.asyncio
+async def test_a_missed_knock_is_counted(tmp_path):
+    world = _world(tmp_path)
+    await _ring(world)
+    world.clock.now += 301
+    await world.svc.tick()
+
+    summary = world.svc.summary()
+
+    assert summary["ringing"] == [] and summary["missed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_call_outcome_shows_for_a_while_then_goes(tmp_path):
+    world = _world(tmp_path, links_changed=AsyncMock())
+    world.client.lookups[BOB_ROUTE] = ("found", BOB_HEX)
+    await world.svc.knock("relay.example", BOB_ROUTE, "hello", "ops")
+    call_id = world.client.knocks[-1][1]
+
+    await world.svc.on_frame(_answer(world, call_id))
+
+    notices = world.svc.summary()["notices"]
+    assert [row["text"] for row in notices] == ["bob-desk accepted. Its agents appear once it allows them."]
+    assert notices[0]["at"] == int(world.clock.now)
+
+    world.clock.now += NOTICE_SECONDS + 1
+    assert world.svc.summary()["notices"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_owner_answers_a_summary_over_the_local_knock_method(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    bridge.commands.knocks.ringing["b" * 32] = Ringing(
+        "b" * 32, "a" * 64, "ana-laptop", "private introduction", {}, time.time() + 300
+    )
+
+    result = await bridge._rpc_knocks({"agent_id": "local-agent", "action": "summary", "args": {}})
+
+    assert result == {"summary": {"ringing": ["ana-laptop"], "missed": 0, "notices": []}}
+    await bridge.close()
+
+
+@pytest.mark.asyncio
+async def test_network_status_carries_the_knock_summary():
+    relay = SimpleNamespace(
+        device_name=lambda: "laptop-kollab",
+        trust_level=lambda: "open",
+        network_name=lambda: "laptop-kollab-net",
+        _state=lambda: SimpleNamespace(state=SimpleNamespace(origin="https://kollabor.ai")),
+        remote_agents=AsyncMock(return_value=[]),
+        _owner_call=AsyncMock(return_value={"state": "online"}),
+    )
+    plugin = _make_plugin(relay_agent=relay)
+    summary = {"ringing": ["ana-laptop"], "missed": 0, "notices": []}
+    plugin._knocks = AsyncMock(return_value={"summary": summary})
+
+    result = await plugin._handle_network_status_request()
+
+    assert result["knocks"] == summary
+    plugin._knocks.assert_awaited_once_with("summary", {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"summary": {"ringing": [], "missed": 0, "notices": []}},  # nothing waiting
+        {"text": "connect: the kollab on this computer needs an update for knocks"},
+        RuntimeError("owner gone"),
+    ],
+)
+async def test_network_status_leaves_knocks_out_when_nothing_waits(answer):
+    relay = SimpleNamespace(
+        device_name=lambda: "laptop-kollab",
+        trust_level=lambda: "open",
+        network_name=lambda: "laptop-kollab-net",
+        _state=lambda: SimpleNamespace(state=SimpleNamespace(origin="https://kollabor.ai")),
+        remote_agents=AsyncMock(return_value=[]),
+        _owner_call=AsyncMock(return_value={"state": "online"}),
+    )
+    plugin = _make_plugin(relay_agent=relay)
+    plugin._knocks = AsyncMock(side_effect=answer) if isinstance(answer, Exception) else AsyncMock(
+        return_value=answer
+    )
+
+    result = await plugin._handle_network_status_request()
+
+    assert "knocks" not in result
