@@ -39,6 +39,21 @@ does not write the registry.
 - Unsupported models.dev providers, deprecated models.dev entries, malformed
   OpenRouter rows without IDs, and entries without a positive context window
   are skipped. The latter are not chat models representable by this schema.
+- Limits and capabilities are taken only from well-formed source values (#3017):
+  a context window or output cap must be a positive integer (booleans are
+  rejected), and `supports_vision`, `supports_tools` and `supports_thinking`
+  are set only when the source states them with the right type. A missing or
+  malformed field leaves the existing registry value alone instead of
+  writing `false`.
+- OpenRouter IDs that differ only by a `:free` or `:nitro` style tag share
+  one registry key. The untagged row wins ties, other variants fill missing
+  fields, and `context_window` and `max_output` take the lowest positive
+  value any variant reports, so the result does not depend on row order.
+- `OPENROUTER_MAX_OUTPUT_OVERRIDES` in the generator holds output caps checked
+  against the provider's own model specs (DeepSeek V4.1 Flash, GLM 5.2 to
+  5.4). An override applies to a model or to the alias target it points at,
+  and the lower of the override and the source cap is kept, so a stricter
+  provider cap is never raised.
 - `--source-models-dev` and `--source-openrouter` accept local JSON payloads;
   `--registry` selects a registry file. Without source payload paths, the
   generator fetches the published catalogs.
