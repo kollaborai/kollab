@@ -1,0 +1,32 @@
+{
+  "name": "chief-of-staff",
+  "description": "A personal staff for one person: a chief of staff who runs the day, plus finance, travel, communications, inbox and calendar specialists. Reads freely; drafts every email, payment, booking and calendar change for approval.",
+  "roster": "personal-crew",
+  "lead": "chief-of-staff",
+  "members": [
+    {
+      "persona": "chief-of-staff",
+      "reports_to": null
+    },
+    {
+      "persona": "inbox-monitor",
+      "reports_to": "chief-of-staff"
+    },
+    {
+      "persona": "communications-lead",
+      "reports_to": "chief-of-staff"
+    },
+    {
+      "persona": "calendar-scheduling-manager",
+      "reports_to": "chief-of-staff"
+    },
+    {
+      "persona": "personal-finance-manager",
+      "reports_to": "chief-of-staff"
+    },
+    {
+      "persona": "travel-planner",
+      "reports_to": "chief-of-staff"
+    }
+  ]
+}
