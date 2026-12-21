@@ -148,10 +148,11 @@ rely on (#3002):
   next region.
 - A double-cell character in a one-cell region is drawn as a replacement
   character rather than dropped. Tabs expand to 8-cell stops.
-- `TerminalRenderer` still diffs by logical line when nothing wrapped and the
-  line count is unchanged. It rewrites the whole area instead when the previous
-  frame had a wrapped line, the painted row count differs from the line count,
-  or the line count changed. A full rewrite clears every previous physical row,
+- `TerminalRenderer` diffs by logical line only when nothing wrapped, the
+  line count is unchanged and no resize or cache reset is pending. It rewrites
+  the whole area when the previous frame had a wrapped line, the painted row
+  count differs from the line count, the line count changed, or a resize or
+  cache reset is pending. A full rewrite clears every previous physical row,
   and `last_line_count` stores painted rows.
 
 ### DesignSystem (Visual Consistency)
