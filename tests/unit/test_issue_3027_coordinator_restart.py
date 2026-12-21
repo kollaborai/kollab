@@ -45,6 +45,10 @@ async def test_coordinator_retries_live_looking_previous_holder(monkeypatch):
 async def test_live_holder_is_not_displaced_or_silently_demoted(monkeypatch, caplog):
     plugin, holder = _startup(monkeypatch)
     plugin._presence.discover_agents.return_value = [holder]
+    monkeypatch.setattr(
+        "plugins.hub.plugin.AgentMessenger.ping_agent",
+        AsyncMock(return_value=True),
+    )
 
     await plugin._start_hub()
 
