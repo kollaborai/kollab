@@ -190,7 +190,7 @@ export function AppsDialog({
   const visible = sections.filter((section) => section.rows.length > 0);
   const plugins = useAppsPlugins(q, installedOnly);
   // The Plugins section goes after the catalog kinds (MCP Servers, CLI Tools) and before the skill sections.
-  const pluginsAt = visible.findIndex((section) => ["your-skills", "built-in", "mascot"].includes(section.id));
+  const pluginsAt = visible.findIndex((section) => ["skill", "your-skills", "built-in", "mascot"].includes(section.id));
   const pluginsIndex = pluginsAt === -1 ? visible.length : pluginsAt;
   const showRegistry = !installedOnly && q.length >= REGISTRY_MIN_CHARS;
 
