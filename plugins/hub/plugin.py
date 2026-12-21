@@ -307,6 +307,7 @@ CONNECT_SUBCOMMANDS = [
     ),
     SubcommandInfo("deny", "<device> [agent]", "Revoke a device's access"),
     SubcommandInfo("revoke", "<device>", "Remove a device or peer"),
+    SubcommandInfo("share", "<device>", "Share this computer's ChatGPT login"),
     SubcommandInfo("halt", '[--reason "text"] [--revoke <device>]', "Halt the network"),
     SubcommandInfo("resume", "[--confirm <hash> | --local]", "Propose or confirm a resume"),
     SubcommandInfo("leave", "[domain]", "Disconnect and stop reconnecting"),
@@ -837,6 +838,7 @@ class HubPlugin(BasePlugin):
             "plugins": {
                 "hub": {
                     "enabled": True,
+                    "login_sync_enabled": True,
                     "heartbeat_interval": 5,
                     "identity": "",
                     "roster": DEFAULT_ROSTER,
@@ -14832,6 +14834,14 @@ class HubPlugin(BasePlugin):
 
             async def decide(row, decision: str):
                 """None when decided; otherwise the reason it was not."""
+                sharing = decision == "share"
+                if sharing:
+                    snapshot = await load()
+                    if not snapshot.login_sharing_enabled:
+                        return "connect: ChatGPT login sharing is off"
+                    if snapshot.login not in ("local", "shared"):
+                        return "connect: no local ChatGPT login to share; run /login here"
+                    decision = "accept"
                 if self._attached():
                     state = self.event_bus.get_service("state_service")
                     reason = await state.hub_connect_decide(row.enrollment_id, decision)
@@ -14839,6 +14849,13 @@ class HubPlugin(BasePlugin):
                     reason = await self._decide_join_request(
                         row.enrollment_id, decision
                     )
+                if not reason and sharing:
+                    if self._attached():
+                        result = await state.hub_connect(f"share {row.device}")
+                    else:
+                        result = await self._run_connect_command(f"share {row.device}")
+                    if not result.startswith("chatgpt login shared with "):
+                        return result
                 return reason or None
 
             stack_mgr = self._altview_stack()
