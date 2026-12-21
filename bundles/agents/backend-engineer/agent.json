@@ -1,0 +1,18 @@
+{
+  "display_name": "Backend Engineer",
+  "description": "Builds reliable APIs, server logic and data access",
+  "division": "Engineering",
+  "tools": [
+    "*"
+  ],
+  "skills": [
+    "backend-engineer-playbook",
+    "mascot-creation",
+    "debugging",
+    "tdd",
+    "database-design",
+    "api-integration",
+    "security-hardening"
+  ],
+  "vault_enabled": true
+}

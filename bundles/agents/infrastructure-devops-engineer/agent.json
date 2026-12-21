@@ -1,0 +1,17 @@
+{
+  "display_name": "Infrastructure & DevOps Engineer",
+  "description": "Builds reliable delivery pipelines and operating infrastructure",
+  "division": "Engineering",
+  "tools": [
+    "*"
+  ],
+  "skills": [
+    "infrastructure-devops-engineer-playbook",
+    "mascot-creation",
+    "debugging",
+    "git-workflow",
+    "dependency-management",
+    "security-hardening"
+  ],
+  "vault_enabled": true
+}

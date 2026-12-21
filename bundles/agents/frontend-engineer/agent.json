@@ -1,0 +1,16 @@
+{
+  "display_name": "Frontend Engineer",
+  "description": "Builds accessible, responsive and tested user interfaces",
+  "division": "Engineering",
+  "tools": [
+    "*"
+  ],
+  "skills": [
+    "frontend-engineer-playbook",
+    "mascot-creation",
+    "debugging",
+    "tdd",
+    "performance-profiling"
+  ],
+  "vault_enabled": true
+}

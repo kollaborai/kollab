@@ -1,0 +1,16 @@
+{
+  "display_name": "Engineering Lead",
+  "description": "Plans, delegates and integrates engineering initiatives",
+  "division": "Engineering",
+  "tools": [
+    "*"
+  ],
+  "skills": [
+    "engineering-lead-playbook",
+    "mascot-creation",
+    "code-review",
+    "git-workflow",
+    "tdd"
+  ],
+  "vault_enabled": true
+}

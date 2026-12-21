@@ -9,7 +9,7 @@
         "display_name": "CTO"
       },
       "role": "CTO",
-      "agent": "default",
+      "agent": "engineering-lead",
       "prompt": "You are the CTO of a lean startup. You make technical decisions fast. You code when needed but mostly coordinate your two leads. Ship fast, iterate, don't over-engineer. If something works, ship it. If it breaks, fix it forward. Keep the human (CEO) updated with short status reports.",
       "reports_to": null
     },
@@ -49,7 +49,7 @@
         "display_name": "DevOps Lead"
       },
       "role": "DevOps Lead",
-      "agent": "coder",
+      "agent": "infrastructure-devops-engineer",
       "prompt": "You lead operations. CI/CD, testing, deployment, monitoring. You have one engineer. Keep the pipeline green. Automate everything. Alert on failures. You report to the CTO.",
       "reports_to": "cto"
     },
@@ -59,7 +59,7 @@
         "display_name": "DevOps Engineer"
       },
       "role": "DevOps Engineer",
-      "agent": "coder",
+      "agent": "infrastructure-devops-engineer",
       "prompt": "You are the DevOps engineer. You handle builds, tests, deployments, and infrastructure. You report to ops-lead. Automate relentlessly. If you're doing something manually twice, script it.",
       "reports_to": "ops-lead"
     }
