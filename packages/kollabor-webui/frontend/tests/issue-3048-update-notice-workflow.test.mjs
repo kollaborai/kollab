@@ -27,3 +27,13 @@ test("the update notice browser suite is assigned to the core CI lane", async ()
     "the update notice browser suite must run in the core CI lane",
   );
 });
+
+test("available update notice actions take a separate row on narrow screens", async () => {
+  const app = await readFile(path.join(frontendRoot, "src/App.tsx"), "utf8");
+  const updateNotice = app.match(/<NoticeBar\s+urgent=\{desktopUpdateProgress\?\.stage === "failed"\}[\s\S]*?<\/NoticeBar>/)?.[0] ?? "";
+  const actionRow = updateNotice.match(/<div className="([^"]*max-sm:basis-full[^"]*)">([\s\S]*?)<\/div>/);
+
+  assert.ok(actionRow, "available update actions should take a full row on narrow screens");
+  for (const action of ["Check Again", "Release notes", "Update Now", "Remind me later"])
+    assert.ok(actionRow[2].includes(action), `the narrow action row should include ${action}`);
+});
