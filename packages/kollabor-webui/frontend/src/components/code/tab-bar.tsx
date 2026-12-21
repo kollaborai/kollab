@@ -178,7 +178,7 @@ export function TabBar({ paneId, rootPath }: TabBarProps) {
                   e.stopPropagation();
                   handleSave(file.path, file.content);
                 }}
-                className="shrink-0 rounded px-1 font-mono text-[10px] text-highlight/80 transition-colors hover:text-highlight pointer-coarse:min-h-11 pointer-coarse:px-2"
+                className="shrink-0 rounded px-1 font-mono text-[10px] text-highlight/80 transition-colors hover:text-highlight pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:px-2"
                 title="Save (Cmd+S)"
                 aria-label="Save file"
               >
