@@ -32,7 +32,7 @@ async def test_coordinator_does_not_claim_live_unresponsive_holder(monkeypatch):
 
     await plugin._start_hub()
 
-    assert plugin._identity.identity == "koordinator"
+    assert plugin._identity.identity == ""
     assert not plugin._identity.is_coordinator
     plugin._presence.publish.assert_not_called()
     plugin._election.release.assert_called_once()
