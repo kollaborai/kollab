@@ -21,13 +21,14 @@ async def test_coordinator_retains_identity_for_persistent_previous_holder(monke
     holder = AgentRuntime(name="koordinator", identity="koordinator")
     holder.pid = 12345
     plugin._presence.discover_agents.return_value = [holder]
+    plugin._presence.cleanup_agent.return_value = False
     plugin.config = None
     plugin.event_bus.get_service.return_value = None
     monkeypatch.setattr(
         "plugins.hub.plugin.AgentMessenger.ping_agent",
         AsyncMock(return_value=False),
     )
-    monkeypatch.setattr("plugins.hub.presence._owner_gone", lambda agent: False)
+    monkeypatch.setattr("plugins.hub.presence._owner_gone", lambda agent: True)
     monkeypatch.setattr("plugins.hub.plugin.asyncio.sleep", AsyncMock())
 
     await plugin._start_hub()
@@ -36,4 +37,4 @@ async def test_coordinator_retains_identity_for_persistent_previous_holder(monke
     assert plugin._identity.is_coordinator
     plugin._presence.publish.assert_called_once()
     plugin._election.release.assert_not_called()
-    plugin._presence.cleanup_agent.assert_not_called()
+    plugin._presence.cleanup_agent.assert_called_with(holder)
