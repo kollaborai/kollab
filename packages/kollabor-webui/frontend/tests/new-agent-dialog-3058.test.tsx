@@ -116,7 +116,7 @@ describe("New Agent builder #3058", () => {
     await render({ runningNames: ["analytics-lead"] });
     await click(button("EngineerBuilds things"));
     await typeInto(nameInput(), " Analytics Lead ");
-    expect(document.body.textContent).toContain("An agent named Analytics Lead is already running here.");
+    expect(document.body.textContent).toContain("An agent named Analytics Lead is already running in this folder.");
     expect(button("Start Agent")?.disabled).toBe(true);
     await typeInto(nameInput(), "analytics lead");
     expect(button("Start Agent")?.disabled).toBe(true);
@@ -184,7 +184,8 @@ describe("New Agent builder #3058", () => {
     trigger.focus();
     await click(trigger);
     await click(button("Cancel"));
-    expect(document.activeElement).toBe(trigger);
+    // Radix returns focus after the close settles: wait for it.
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   it("keeps the explicit Agent Type and omits an empty identity in the session request", () => {

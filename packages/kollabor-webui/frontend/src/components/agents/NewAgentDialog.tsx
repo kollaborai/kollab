@@ -104,7 +104,7 @@ export function NewAgentDialog({
   const nameError = trimmedName && !slug
     ? "Use at least one letter or digit."
     : slug && runningNames.some((running) => agentNameSlug(running) === slug)
-      ? `An agent named ${trimmedName} is already running here.`
+      ? `An agent named ${trimmedName} is already running in this folder.`
       : "";
   const existing = agents.find((agent) => agent.name === slug && agent.roster === "my-agents" && !agent.active);
   const selectedName = types?.find((type) => type.slug === selected)?.name;

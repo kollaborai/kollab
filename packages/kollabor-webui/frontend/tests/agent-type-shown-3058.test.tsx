@@ -52,7 +52,7 @@ describe("saved agents and type assignment #3058", () => {
     await click("Kitchen Manager"); await click("Use For Freeman");
     expect(api.saveMyAgent).toHaveBeenCalledWith("freeman", { display_name: "Freeman", agent: "kitchen-manager" }, "/work");
     expect(api.updateAgentDefinition).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Applies the next time Freeman starts.");
+    expect(host.textContent).toContain("Freeman runs Restaurant Manager now. Kitchen Manager applies the next time Freeman starts.");
     const after = (name: string) => [...host.querySelectorAll('[data-testid="agent-type-choice"]')].find((e) => e.textContent?.includes(name))?.textContent ?? "";
     expect(after("Kitchen Manager")).toContain("Current");
     expect(after("Restaurant Manager")).not.toContain("Current");
@@ -62,7 +62,7 @@ describe("saved agents and type assignment #3058", () => {
     await act(async () => root.render(<AgentTypeAssignment api={api as unknown as EngineApi} agent={restaurant.slug} agentName="Freeman" workspace="/work" agentEntry={pending} />));
     const row = (name: string) => [...host.querySelectorAll('[data-testid="agent-type-choice"]')].find((e) => e.textContent?.includes(name))?.textContent ?? "";
     expect(row("Kitchen Manager")).toContain("Current");
-    expect(host.textContent).toContain("Applies the next time Freeman starts.");
+    expect(host.textContent).toContain("Freeman runs Restaurant Manager now. Kitchen Manager applies the next time Freeman starts.");
   });
   it("keeps shared bundle assignment for a persona in another roster", async () => {
     await assignment("marketing-crew"); await click("Kitchen Manager"); await click("Use For Freeman");

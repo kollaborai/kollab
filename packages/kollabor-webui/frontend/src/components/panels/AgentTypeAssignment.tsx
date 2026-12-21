@@ -35,7 +35,6 @@ function lastUpdated(iso: string | undefined) {
 
 export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry, workspace, readOnly = false }: { api: AgentSettingsApi; agent: string; agentName?: string; agentEntry?: AgentPoolEntry; workspace: string; readOnly?: boolean }) {
   const personal = Boolean(agentEntry && (!agentEntry.roster || agentEntry.roster === "my-agents"));
-  const [nextStart, setNextStart] = useState(false);
   const [types, setTypes] = useState<AgentTypeEntry[]>([]);
   const [definition, setDefinition] = useState<AgentDefinition | null>(null);
   const [assignedType, setAssignedType] = useState<AgentType | null>(null);
@@ -87,7 +86,6 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry,
       setTypes(typeList.types);
       setDefinition(current);
       const actualType = agentEntry ? (agentEntry.agent_type || agentEntry.agent || "default") : (current.type && !current.type_missing ? current.type : null);
-      setNextStart(Boolean(personal && agentEntry?.agent && actualType !== agentEntry.agent));
       const initialSlug = actualType || typeList.types[0]?.slug;
       let initiallyAssigned: AgentType | null = null;
       let initiallyViewed: AgentType | null = null;
@@ -154,6 +152,11 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry,
     }
   };
 
+  // A saved agent keeps running its old type until it restarts: say both.
+  const runningName = personal && agentEntry?.agent && assignedType && assignedType.slug !== agentEntry.agent
+    ? types.find((item) => item.slug === agentEntry.agent)?.name ?? agentEntry.agent
+    : null;
+
   const writeAssignment = async (slug: string | null) => {
     if (personal && agentEntry) {
       const saveMyAgent = (api as Partial<EngineApi>).saveMyAgent;
@@ -161,7 +164,6 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry,
       const name = agentNameSlug(agentEntry.name);
       if (!name) throw new Error("Use at least one letter or digit.");
       await saveMyAgent.call(api, name, { display_name: agentEntry.display_name || agentName, agent: slug }, workspace);
-      setNextStart(true);
       return { type: slug };
     }
     return api.updateAgentDefinition(agent, { type: slug, scope: definition?.layer === "global" ? "global" : "project", workspace });
@@ -376,7 +378,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry,
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       {error ? <div className="flex flex-col items-start gap-3"><p role="alert" className="text-destructive text-sm break-words">{error}</p>{loadFailed ? <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Try Again</Button> : null}</div> : null}
       {conflict ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm"><span>This type changed elsewhere.</span><Button type="button" size="xs" variant="secondary" onClick={() => void reload()}>Reload Type</Button></div> : null}
-      {nextStart ? <p role="status" className="text-muted-foreground text-sm">Applies the next time {agentName} starts.</p> : null}
+      {runningName && assignedType ? <p role="status" className="text-muted-foreground text-sm">{agentName} runs {runningName} now. {assignedType.name} applies the next time {agentName} starts.</p> : null}
       {definition?.type_missing && !agentEntry ? <p role="status" className="text-sm">Type “{definition.type}” is missing. Choose an available type below.</p> : null}
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(10rem,13rem)_minmax(0,1fr)]">
         <section className="-ml-2.5 flex flex-col gap-px">
