@@ -299,7 +299,14 @@ async function openApp(width, height, { route = "/", touch = false } = {}) {
   await page.goto(`${origin}${route}`, { waitUntil: "domcontentloaded" });
   const updateCheckResponse = await updateCheck;
   assert.equal(updateCheckResponse.status(), 200, "the passive update check reaches the engine");
-  await page.getByText("Kollab is up to date.", { exact: false }).waitFor({ timeout: 10_000 });
+  const updateResult = await updateCheckResponse.json();
+  assert.equal(updateResult.status, "current", "the plugin fixture starts with a current install");
+  assert.equal(updateResult.available, false, "the plugin fixture has no available release");
+  assert.equal(
+    await page.getByText("Kollab is up to date.", { exact: false }).count(),
+    0,
+    "a passive current update result stays hidden",
+  );
   return { context, page };
 }
 
