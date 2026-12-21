@@ -27,31 +27,43 @@ Choose Check Out Pull Request, enter a number or URL, review repository, PR numb
 
 Desktop budget after panel is visible: one request to resolve, then one request after confirmation to create; open is local UI navigation. Each response ≤64 KiB, enforced; oversized data errors. Existing visible status poll is one request per five seconds; no PR polling, and hidden panel stops its polling (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:304`).
 
-Keyboard: all controls reachable by Tab and operable with Enter or Space; Escape closes dialogs and returns focus. Screen readers receive named controls, live loading/errors and expanded state. Touch targets are at least 44 x 44 CSS pixels where touch is supported.
+Keyboard: every row action is an always-rendered button, reachable by Tab, with an item-specific aria-label; Enter or Space activates it. Escape closes dialogs and returns focus to the trigger or list heading; after removal focus moves to the next row or heading. Announce errors and partial results as alerts, success and counts as status. Text contrast is at least 4.5:1. Use `pointer-coarse:min-h-11` and 44 x 44 CSS pixel targets for coarse pointers, including existing tabs, Refresh and Stage All; fix hover-only and mouse-only controls as parity work.
+
+The existing Changes, Stashes and Log tabs remain. Put new actions in the Git header menu, except row actions beside their item. When opening a file or diff on a narrow screen, hide the overlay as the file tree does (`packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx:325`).
+
+Phone over PhoneLink: N/A; the phone does not load plugin code yet.
 
 ## Surfaces
-Web UI: preserve the sidebar and editor at 1280 and 820 px; at 390 px use a full-width, scrollable panel with no clipped controls. Phone over PhoneLink: unavailable until the phone loads plugin code (`packages/kollabor-webui/frontend/src/plugins/loader.ts:888`); do not claim phone support.
+Web UI: preserve the sidebar and editor at 1280 and 820 px; at 390 px use the existing 280 px overlay, closed by its title-bar toggle; dialogs fill the available screen. Phone over PhoneLink: unavailable until the phone loads plugin code (`packages/kollabor-webui/frontend/src/plugins/loader.ts:888`); do not claim phone support.
 
-TUI: N/A: no terminal changes. CLI flags, slash commands and pipe mode: N/A. Desktop wrapper: use the same web UI; iOS/Android wrappers: no plugin feature until their host supports it. Agents and hub: no new agent tool or prompt; session daemon operations reach the selected remote computer. Engine and hooks: extend session code forwarding; emit no new hook events.
+TUI: N/A: no terminal changes. CLI flags, slash commands and pipe mode: N/A. Desktop wrapper: use the same web UI; iOS/Android wrappers: no plugin feature until their host supports it. Agents and hub: no new agent tool or prompt; session daemon operations reach the selected remote computer. Engine and hooks: use the scoped session code bridge; add actions to `kollabor/code_service/git.py`, with no engine-local Git process and no new hook events.
 
 ## What people see
-Check Out Pull Request; Pull Request Number Or URL; Resolve; Create Worktree; Open Worktree; Cancel. Loading: "Loading Pull Request…" Empty: "Enter A Pull Request Number Or URL." Errors: "Could Not Resolve Pull Request.", "Pull Request Does Not Belong To This Repository.", "Worktree Already Exists.", "Could Not Create Worktree."
+Check Out Pull Request; Pull Request Number Or URL; Look Up; Create Worktree; Open Worktree; Cancel. Loading: "Loading pull request…" Empty: "Enter a pull request number or URL." Errors: "Could not resolve pull request.", "Pull request does not belong to this repository.", "Worktree already exists.", "Could not create worktree."
 
 ## Contract
-POST through the plugin session-code capability to daemon actions `resolve_pr {reference}` and `create_pr_worktree {reference, expectedHead, path, branch}`. Resolve returns `{number, repository, headSha, headRef}`; create returns `{path, branch, headSha}`. The daemon re-resolves and compares SHA at confirmation, validates the PR belongs to the configured repository, fetches its immutable head and creates a fresh branch/worktree without moving existing refs. A partial result must report the exact created path/ref and cleanup instructions; never silently delete data. Provider credentials stay in the daemon’s established credential mechanism. Support configured GitHub repositories first; other providers return a clear unsupported error.
+POST through the plugin session-code capability to daemon actions `resolve_pr {reference}` and `create_pr_worktree {reference, expectedHead, path, branch}`. Resolve returns `{number, repository, headSha, headRef}`; create returns `{path, branch, headSha}`. The daemon re-resolves and compares SHA at confirmation, validates the PR belongs to the configured repository, fetches its immutable head and creates a fresh branch/worktree without moving existing refs. A partial result must report the exact created path/ref and cleanup instructions; never silently delete data. Parse a number or URL locally and require the URL host and owner/repository to match the configured remote. Run `gh` on the daemon host with the daemon user’s GitHub CLI login; pass validated arguments after `--` to `gh`. Only github.com and remotes covered by that login are supported. Without `gh` or login show "Sign in with the GitHub CLI on this computer". Git fetch uses the daemon user’s credential helper or SSH agent; Kollab does not read, store or send credentials. Tokens never reach the engine or browser. Fetch the confirmed SHA and compare the fetched commit before creating the branch. Checkout uses `-c core.hooksPath=<empty directory>`; test that post-checkout does not run. Add `resolve_pr` to `GIT_READ_ACTIONS` (`kollabor/code_service/__init__.py:31`).
 
-Marcode resolves a change request and prepares a worktree (`apps/server/src/git/GitManager.ts:4055`, `packages/contracts/src/git.ts:177`, `packages/contracts/src/git.ts:469`). Port reference resolution, verified head and worktree result; drop local-checkout mode, automatic setup scripts, implicit reuse and thread coupling. Marcode paths are relative to its repository root.
+Marcode resolves a change request and prepares a worktree (`apps/server/src/git/GitManager.ts:4055`, `packages/contracts/src/git.ts:177`, `packages/contracts/src/git.ts:469`). Port reference resolution and worktree result; the head-moved refusal is this project’s own rule; drop local-checkout mode, automatic setup scripts, implicit reuse and thread coupling.
+
+Network operations use a 60-second timeout; worktree creation uses a separately bounded write timeout; reads use `GIT_TIMEOUT` (30 seconds). For partial creation, return a failure envelope with `error` plus `data: {path, branch, headSha}` for confirmed artifacts; unknown fields are null. Refresh Git state after timeout before reporting or retrying.
+
+Reads retain `GIT_TIMEOUT` (30 seconds; `kollabor/code_service/git.py:29`). Keep the existing 512 KiB per-stream limit (`kollabor/code_service/git.py:30`); return an explicit size error on overflow. Paged actions use opaque `cursor`, `limit` capped at 100, `nextCursor`, and `invalid_cursor` for malformed cursors. On timeout send SIGTERM, then SIGKILL after 2 seconds; return `git_timeout`. Never delete `.git/index.lock`. If a later write fails on it, show "Git left a lock file. Remove .git/index.lock if no other Git command is running." On disconnect or timeout the outcome may be unknown: refresh affected state before any manual retry; never automatically retry a write.
+
+Every new action raises `GitRequestError(status, code, message)` on failure. The existing envelope is `{success:false, error:{code,message}, detail:message}`; success is `{success:true, data}` (`kollabor/code_service/git.py:46`, `:53`, `:420`). Reuse `git_failed`, `git_timeout`, `git_output_too_large`, `path_outside_workspace` and the existing read-only refusal where applicable. A `400 unknown_action` hides that feature’s control and shows "Restart this agent to use <Feature>." There is no capability handshake.
+
+New codes: `invalid_reference` (400), `unsupported_repository` (400), `pr_auth_required` (401), `pr_head_moved` (409), `path_exists` (409) and `branch_exists` (409). Preserve created artifacts in the partial failure envelope. Success: "Worktree created." Read-only refusal: "Git is read-only." Head moved: "Pull request changed. Look it up again."
 
 ## Configuration
-No new setting. Existing global `plugins.git.enabled` defaults to true and is changed in Settings > Plugins, subject to #1673 implementing bundled discovery. No new `/config` command or environment variable. Request limits and policy checks are fixed in code to bound resource use and enforce the trust boundary.
+No new setting. New global `plugins.git.enabled`, added by #1673, defaults to true and is changed in Settings > Plugins, subject to #1673 implementing bundled discovery. No new `/config` command or environment variable. Request limits and policy checks are fixed in code to bound resource use and enforce the trust boundary.
 
 ## Packaging
-Bundled Git plugin (#1673): enabled by default in Settings > Plugins, with its entry at today’s Git location (Owner, 2026-12-20). It depends on PLUGIN-GAPS.md gaps 1–3 and 5–8: bundled lifecycle, editor slot, selected workspace/identity, daemon transport, folder boundary, visibility and retention. Gap 4 (editor operations) is also required where an editor tab is opened. Plugin-owned daemon dispatch is required if the backend moves; a local engine Git process cannot serve remote sessions. The owner chose the plugin so the panel can be disabled.
+Bundled Git plugin (#1673): enabled by default in Settings > Plugins, with its entry at today’s Git location (Owner, 2026-12-20). #1673 must deliver: bundled lifecycle, editor slot, selected workspace and identity, daemon transport, folder boundary, visibility and retention. Git operations remain in the core daemon. The owner chose the plugin so the panel can be disabled.
 
 Generated text, if later added, must use the Utility profile selected in Settings > Providers > Profiles, never a hardcoded model (Owner, 2026-12-20). The existing resolver reads `kollabor.llm.jobs`, resolves Utility and falls back to Default when its primary is empty (`packages/kollabor-ai/src/kollabor_ai/jobs.py:26`, `packages/kollabor-ai/src/kollabor_ai/jobs.py:82`). This feature generates no text.
 
 ## Security and privacy
-The browser crosses the authenticated engine-to-session-daemon boundary; validate on the daemon, preserve code enable, read-only and outside-workspace gates (`kollabor/code_service/__init__.py:51`, `kollabor/code_service/settings.py:77`). Use argument arrays, validate refs and paths, do not execute shell text or repository-supplied scripts. The relay can see only transport metadata if the existing encrypted transport provides that guarantee; verify its actual contract before implementation. No secret is returned to the UI or written to logs.
+The bundled Git plugin is first-party code in the web UI page; its scoped bridge prevents mistakes, not malicious plugin code. Third-party plugin sandboxing is out of scope. The bridge permits only the `git` op (`/api/git`) with actions in the daemon `ACTIONS` table and the existing file-tree status read; no file writes or terminal access. The browser crosses the authenticated engine-to-session-daemon boundary; validate on the daemon, preserve code enable, read-only and outside-workspace gates (`kollabor/code_service/__init__.py:51`, `kollabor/code_service/settings.py:77`). Use argument arrays, validate refs and paths, do not execute shell text or repository-supplied scripts. The relay can see only transport metadata if the existing encrypted transport provides that guarantee; verify its actual contract before implementation. Git output and diffs may contain secrets. Show them only in this session’s panel; never log them or send them to a model except through confirmed review (spec 20). No redaction is promised. Render repository and remote strings as text, never HTML. Build diff highlighting from text spans, never HTML.
 
 ## Scenarios
 If the PR belongs to the selected repository and its head is unchanged, then confirmation creates a worktree at that head. If the repository differs or the head changed, then no worktree is created and the person must resolve again.
@@ -59,7 +71,7 @@ If the PR belongs to the selected repository and its head is unchanged, then con
 ## Failure modes
 1. Invalid reference: show input error.
 2. Unsupported provider: report unsupported.
-3. Authentication or network failure: preserve input and retry.
+3. Authentication or network failure: preserve input; after timeout the outcome is unknown, refresh state and never automatically retry a write.
 4. Head moved: require re-resolution.
 5. Existing path or branch: refuse without overwriting.
 6. Fetch succeeds but creation fails: report any created ref and cleanup.
@@ -69,21 +81,22 @@ If the PR belongs to the selected repository and its head is unchanged, then con
 Owner, 2026-12-20: ship this inside the default-on bundled Git plugin at the existing entry; allow disabling it in Settings > Plugins. Owner, 2026-12-20: any generated text uses the Utility profile, so provider choice remains configurable. Remaining behavior in this draft is proposed for review.
 
 ## Build plan
-1. Prerequisite #1673 host contracts: `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/plugins/surfaces.tsx`, `packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx`; deliver gaps, then hand off.
-2. Daemon: `kollabor/code_service/git.py`, `tests/unit/test_issue_<N>_pr_worktree.py`; waits on host transport.
-3. Plugin UI: `bundles/plugins/git/web/src/pr-worktree.tsx`, `packages/kollabor-webui/frontend/tests/pr-worktree-<N>.test.tsx`; waits on contract.
+Follow the shared order in `docs/specs/git-plugin.md`: #3065, #1673, then features by priority score. Only one lane at a time owns `kollabor/code_service/git.py`; each starts from the merged preceding lane. The daemon lane owns its read-only gate additions in `kollabor/code_service/__init__.py`.
+1. Prerequisite #1673 host contracts: `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/plugins/surfaces.tsx`, `packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx`; deliver the named host contracts, then hand off.
+2. Daemon: `kollabor/code_service/git.py`, `tests/unit/test_issue_<N>_pr_worktree.py`; waits on host transport and the preceding daemon lane; shared daemon files have one owner at a time.
+3. Plugin UI: `bundles/plugins/git/web/src/pr-worktree.tsx`, `packages/kollabor-webui/frontend/tests/pr-worktree-<N>.test.tsx`; waits on contract and preceding plugin UI lanes that own shared files.
 4. Docs: `docs/features/code-shell.md`, `changes/<N>.added.md`; waits on final labels.
 
 ## Test plan
-Red-first: `tests/unit/test_issue_<N>_pr_worktree.py` checks URL matching, stale SHA, collisions, policy and partial failures; `packages/kollabor-webui/frontend/tests/pr-worktree-<N>.test.tsx` checks confirmation, error recovery and stale responses.
+Red-first: `tests/unit/test_issue_<N>_pr_worktree.py` checks URL matching, stale SHA, collisions, policy, partial failures and a non-running post-checkout hook; `packages/kollabor-webui/frontend/tests/pr-worktree-<N>.test.tsx` checks confirmation, error recovery and stale responses.
 
-Run each new or changed required-suite Python test file 20 times; any non-quarantined failure blocks the PR. Test with isolated repositories and no network. Tmux: N/A: no TUI change. Live proof: exercise the desktop web UI at 1280, 820 and 390 px, local and remote daemon, with the plugin enabled and disabled; phone proof is blocked until plugin loading exists. Sweep retained editor tabs, workspace changes, hidden polling and read-only policy.
+Run each new or changed required-suite Python test file 20 times; any non-quarantined failure blocks the PR. Test with isolated repositories and no network. Tmux: N/A: no TUI change. Live proof: exercise the desktop web UI at 1280, 820 and 390 px, local and remote daemon, with the plugin enabled and disabled; include screenshots and accessibility checks; phone proof is blocked until plugin loading exists. Sweep retained editor tabs, workspace changes, hidden polling and read-only policy.
 
 ## Measuring success
-In a desktop usability run, at least 9 of 10 valid PR checkouts produce a distinct worktree at the confirmed SHA without altering the original checkout; record attempts and Git state.
+In a desktop fixture run, at least 9 of 10 valid PR checkouts produce a distinct worktree at the confirmed SHA without altering the original checkout; record attempts and Git state.
 
 ## Docs, site and changelog
 Update the Git feature page in `docs/`, the relevant `docs/reference/agent-guide/` page, and in-app Learn/help. README and CLAUDE.md: update only if their described behavior changes. What's New: add the user-facing change. kollabor.ai landing page, docs, screenshots and demo video: update the Git material if it depicts the changed screen. Add `changes/<N>.added.md`; do not edit the consolidated changelog.
 
 ## Open questions
-None.
+Child issue number and corresponding test and changelog filenames must be assigned before implementation.

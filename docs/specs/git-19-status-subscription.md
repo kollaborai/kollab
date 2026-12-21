@@ -1,33 +1,33 @@
-# feat(webui): push Git status instead of polling
+# feat(webui): wait for Git status changes
 
 Issue: parent #3068 (own issue filed after review)  
 Status: Draft  
 Owner: Web UI  
-Priority score: 5 | Blocks go-live: no
+Priority score: 2.5 | Blocks go-live: no
 
 ## Problem
 The active panel requests status on a five-second interval (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:304`). This interval is measured in code, not production telemetry. Assume people benefit from faster updates and fewer idle requests.
 
 ## Goal and non-goals
-Replace panel status polling with a session-daemon status subscription that sends an initial snapshot and updates after local Git or filesystem changes. Non-goals: replacing stash polling or file-tree badge polling (`packages/kollabor-webui/frontend/src/components/code/file-tree.tsx:551`), and fetching remote status automatically.
+Replace panel status polling with a session-daemon long poll that returns an initial snapshot and updates after local Git or filesystem changes. Non-goals: replacing stash polling or file-tree badge polling (`packages/kollabor-webui/frontend/src/components/code/file-tree.tsx:551`), and fetching remote status automatically.
 
 ## Value and priority
 | Factor | Scale | Score | Why |
 |---|---|---:|---|
 | Value | 1–5 | 3 | Provides the stated workflow. |
 | Reach | 1–5 | 5 | Estimated from the likely frequency; not measured. |
-| Confidence | 1–3 | 2 | Based on code inspection, not user measurement. |
+| Confidence | 1–3 | 1 | Based on code inspection, not user measurement. |
 | Effort | 1, 2, 3, 5, 8 | 5 | Estimate includes plugin and host integration. |
 | Upkeep | 0–2 | 1 | Git behavior and integration need ongoing care. |
 
-Priority score = 3 x 5 x 2 / (5 + 1) = 5. No go-live blocker has been established.
+Priority score = 3 x 5 x 1 / (5 + 1) = 2.5. No go-live blocker has been established.
 
 ## User experience
-Open Git and see Loading Status until the initial snapshot. Changes appear as snapshots arrive. Hidden panels unsubscribe; returning reconnects and receives a fresh snapshot. On disconnect show a stale notice and retry with bounded backoff; never display stale status as current.
+Open Git and see Loading Status until the initial snapshot. Changes appear as snapshots arrive. Hidden panels cancel the wait; returning obtains a fresh snapshot. On disconnect hide the stale list, disable Stage and Commit, show “Status is stale. Reconnecting.” and retry with bounded backoff. A role=status region announces loading and connect or disconnect transitions only; snapshots and retries are silent.
 
 The current panel polls status every five seconds while active (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:304`); status is scoped to the selected workspace (`kollabor/code_service/git.py:241`). The phone app does not load plugin code today (`packages/kollabor-webui/frontend/src/plugins/loader.ts:888`); it cannot use this feature until phone plugin hosting exists.
-Desktop: 1 streaming request with initial snapshot; zero periodic HTTP status requests in a healthy visible idle panel. Reconnect is 1 request per attempt with backoff; watcher fallback may run local Git reads but no recurring client requests. Cap each snapshot at 256 KiB; error on overflow. Existing stash polling is separate and stops hidden.
-Keyboard: all actions, menus and dialogs are reachable and operable with Tab, Enter and Escape; restore focus on close. Provide descriptive accessible names and announce loading, errors and updates. Controls target at least 44 x 44 CSS pixels on touch.
+Desktop: 1 initial status request, then one held long poll at a time, at most 3 requests per idle minute. Reconnect uses bounded backoff; watcher fallback runs daemon-side Git reads. Cap each snapshot at 256 KiB; error on overflow. Existing stash polling is separate and stops hidden.
+Keyboard: all actions, menus and dialogs are reachable and operable with Tab, Enter and Escape; restore focus on close. Provide descriptive accessible names and announce loading, errors and updates. All existing and new controls target at least 44 x 44 CSS pixels on touch. Per-row actions are always visible, real buttons with item-specific accessible names; keyboard users can open rows. Fix existing hover-only and mouse-only controls during the plugin move. Dialogs use `role="dialog"`, `aria-modal` and `aria-labelledby`; initially focus Cancel, trap focus, and restore it to the invoking control or next item. Focus indicators have at least 3:1 contrast. Opening Git content closes the narrow overlay.
 
 ## Surfaces
 - Web UI: at 1280 and 820 px keep the existing editor sidebar; at 390 px stack or scroll without clipping. Phone over PhoneLink: unavailable until plugin code can load; do not present a nonfunctional action.
@@ -38,33 +38,37 @@ Keyboard: all actions, menus and dialogs are reachable and operable with Tab, En
 - Engine routes and hooks: use the authenticated session bridge; no new public hook event is required. Plugin lifecycle and stream events, if any, remain scoped to the plugin.
 
 ## What people see
-Loading: “Loading Status…”; empty: “No changes.”; disconnected: “Status Disconnected. Reconnecting…”; failed: “Could not load status.”; recovery: “Status updated.”
+Loading: “Loading Status…”; empty: “No changes”; disconnected: “Status is stale. Reconnecting.”; failed: “Failed to read git status”; recovery: “Status updated.”
 
 ## Contract
-Add a session-authenticated daemon stream bridged by the engine, scoped to session and validated workspace; events are `{type: "snapshot", generation, revision, status}` or `{type: "error", code}`. Register watcher before initial read, reconcile after registration, debounce and serialize reads, send monotonic revisions and coalesce full snapshots. Watch worktree, index, HEAD and refs including linked-worktree Git dirs; detect overflow or unsupported watches, mark stale and reconcile with a bounded daemon-side fallback timer while subscribed. Close on hide, disable, session end or workspace change. Fence late events and mutation responses by session, workspace and revision.
+Add daemon read action `status_wait {sinceRevision}` to `ACTIONS` and `GIT_READ_ACTIONS` (`kollabor/code_service/__init__.py:31`). `code_call` returns one answer (`kollabor/state/interface.py:270`); follow the terminal poll pattern (`packages/kollabor-engine/src/kollabor_engine/routes/code.py:575`). The daemon keeps a workspace-scoped watcher and monotonic revision, returning a full bounded status snapshot when revision changes or after 25 seconds. Register before the initial read and reconcile afterwards; serialize reads and revision assignment. Include revision in status and mutation responses, and fence responses by session, workspace and revision. Read branch, upstream and ahead/behind from the same `git status --porcelain=v2 -z --branch` call as the file list. Watch the worktree and Git directories reported by `rev-parse --git-dir` and `--git-common-dir`; reconcile every 5 seconds while active if watching is unavailable. Overflow or lost watch marks status stale until a fresh snapshot. Use `require_repo: true`, preserve the existing entry-count limit and 512 KiB Git output cap (`kollabor/code_service/git.py:30`, `:280`). Cancel on hide, disable, session end or workspace change, including any in-flight Git read; release the watcher and fallback timer.
 
 Marcode defines a status stream (Marcode `apps/server/src/vcs/VcsStatusBroadcaster.ts:247`), reference-counts HEAD watchers (Marcode `apps/server/src/vcs/VcsStatusBroadcaster.ts:1333`) and subscribes before reconciliation (Marcode `apps/server/src/vcs/VcsStatusBroadcaster.ts:1386`). Port lifecycle, initial reconciliation and coalescing; drop its automatic remote fetch and project-specific settings.
+
+An older daemon returns 400 `unknown_action` (`kollabor/code_service/git.py:428`); hide the affected feature control and show “Restart this agent to use <Feature>.” Do not retry it. Each new action raises `GitRequestError(status, code, message)`; reuse `git_failed`, `unknown_action`, `read_only`, `git_read_only` and `path_outside_workspace` where applicable. Reads use the 30-second `GIT_TIMEOUT` (`kollabor/code_service/git.py:29`).
+
+No new error codes are required; preserve `git_output_too_large` and `git_timeout`.
 
 ## Configuration
 Reuse global `plugins.git.enabled`, default true, changed in Settings > Plugins; #1673 must implement and verify this built-in switch. Existing daemon policy settings remain authoritative (`kollabor/code_service/settings.py:77`). Limits and action semantics are fixed in code for predictable safety. N/A: no new project setting, environment variable or `/config` command.
 
 ## Packaging
-Bundled Git plugin, enabled by default and disabled in Settings > Plugins, with its entry at today's Git position (Owner, 2026-12-20). Depends on PLUGIN-GAPS.md gaps 1 (bundled lifecycle), 2 (editor-hosted contribution), 3 (selected workspace and identity), 5 (the #1673 session-code bridge and remote transport), 7 (visibility) and 8 (retention); gap 4 (editor operations) applies where this feature opens or edits editor content. Gap 6 applies only if an engine-local folder route is added; do not validate remote paths on the engine. All new feature code belongs in the plugin; shared host capabilities belong in core.
+Bundled Git plugin, enabled by default and disabled in Settings > Plugins, with its entry at today's Git position (Owner, 2026-12-20). #1673 must deliver: bundled lifecycle, editor-hosted contribution, selected workspace and session identity, scoped session-code bridge with remote transport, visibility and retention; editor operations are required where content opens or changes. Do not validate remote paths on the engine. Panel UI belongs in `bundles/plugins/git/web/`; Git actions belong in the core daemon `ACTIONS` table (`kollabor/code_service/git.py:407`). The session-code bridge permits only the `git` operation and existing file-tree status read, never file writes or terminal access. The first-party plugin runs in the page: this scope prevents mistakes, not malicious plugin code; third-party sandboxing is out of scope.
 
 ## Security and privacy
-Authorize the session and selected workspace at the daemon, preserve read-only and outside-workspace restrictions, and validate all untrusted paths and refs. The remote session runs Git on its own computer. No secrets are intentionally collected. Git push, if invoked, contacts the configured remote using existing credentials; a relay can see transport metadata and any content not protected by the existing transport. Do not log file contents, diffs or credentials.
+Authorize the session and selected workspace at the daemon, preserve read-only and outside-workspace restrictions, and validate all untrusted paths and refs. The remote session runs Git on its own computer. No secrets are intentionally collected. Git push, if invoked, contacts the configured remote using existing credentials; a relay can see transport metadata and any content not protected by the existing transport. Render Git-derived strings and content as text, never raw HTML. Git and hook output can contain secrets. Show it only in this session’s panel and never log request or response bodies, except that the confirmed review diff enters the chat transcript as described in spec 20. Do not promise redaction.
 
 ## Scenarios
-If visible and the watch is healthy, then a filesystem or index change yields a new status. If hidden or disabled, then the stream and watcher are released. If the watch overflows or reconnects, then mark stale and obtain a fresh snapshot before reporting current.
+If visible and the watch is healthy, then a filesystem or index change yields a new status. If hidden or disabled, then the wait is cancelled and the watcher is released. If the watch overflows or reconnects, then mark stale and obtain a fresh snapshot before reporting current.
 
 ## Failure modes
 1. Watch unavailable: fallback reconciliation and visible stale state.
-2. Stream disconnected: backoff and resnapshot.
+2. Wait disconnected: backoff and resnapshot.
 3. Overflow: reconcile.
-4. Oversized snapshot: “Status has too many entries.”
+4. Oversized snapshot: preserve `git_output_too_large` and the existing entry-limit message; byte overflow says “Status is too large to show.”
 5. Root removed: “Folder is not available.”
-6. Read-only: stream remains readable.
-7. Stale event: discard.
+6. Read-only: status wait remains readable.
+7. Stale response: discard.
 8. Slow consumer: coalesce bounded snapshots.
 
 ## Decisions
@@ -72,17 +76,17 @@ If visible and the watch is healthy, then a filesystem or index change yields a 
 - Owner, 2026-12-20: generated commit messages, PR text and branch names use the Utility profile in Settings > Providers > Profiles, never a hardcoded model. Profile resolution reads the configured Utility job and falls back to Default when no Utility use is set (`packages/kollabor-ai/src/kollabor_ai/jobs.py:82`). This feature generates none of those texts.
 
 ## Build plan
-Paths below are proposed and must be reconciled with the final #1673 plugin layout before implementation; lanes own only the named files and wait where stated.
-1. Plugin daemon: `kollabor/code_service/git.py`, `kollabor/code_service/git.py`; waits for the #1673 session-code bridge; implement watcher and snapshots.
-2. Transport host: `packages/kollabor-engine/src/kollabor_engine/routes/code.py`, `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/lib/code-fetch.ts`; waits for #1673, adds authenticated streaming bridge and cancellation.
+Paths below are proposed and must be reconciled with the final #1673 plugin layout before implementation. Follow the build order and shared-file serialization in `docs/specs/git-plugin.md`; each lane owns only its named files. Approve a UI mockup before implementing each UI lane.
+1. Plugin daemon: `kollabor/code_service/git.py`, `kollabor/code_service/__init__.py`; implement watcher, read allowlist and snapshots.
+2. Transport host: `packages/kollabor-engine/src/kollabor_engine/routes/code.py`, `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/lib/code-fetch.ts`; waits for #1673, uses the authenticated request bridge and cancellation for long polls.
 3. Plugin UI: `bundles/plugins/git/web/src/status-subscription.ts`, `bundles/plugins/git/web/src/git-panel.tsx`; waits for lanes 1 and 2 and replaces status polling.
-4. Documentation: `docs/features/code-shell.md`, `changes/<N>.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
+4. Documentation: `docs/features/code-shell.md`, `docs/reference/agent-guide/components.md`, `changes/<N>.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
 
 ## Test plan
-Write red-first `tests/unit/test_issue_<N>_status_subscription.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/status-subscription-<N>.test.tsx` for UI, access, errors and stale state. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. N/A: tmux spec, because the TUI is not touched.
+Write red-first `tests/unit/test_issue_<N>_status_subscription.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/status-subscription-<N>.test.tsx` for UI, access, errors and stale state. Rewrite `packages/kollabor-webui/frontend/tests/git-status-race-2100.test.tsx` and `packages/kollabor-webui/frontend/tests/git-background-polling-2100.test.tsx` for long polling, preserving race and lifecycle coverage. Keep `packages/kollabor-webui/frontend/tests/git-selector-polling-2100.test.tsx` for the separate selector polling. Coordinate the existing-test exception with the plugin migration lane. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. N/A: tmux spec, because the TUI is not touched.
 
 ## Measuring success
-In a desktop test with an idle visible panel for 60 seconds, observe zero periodic status HTTP requests and updates within 2 seconds after 95% of fixture changes; record network and watcher timestamps.
+In a desktop test with an idle visible panel for 60 seconds, observe at most 3 status requests and at most one held request at a time; record network requests, daemon reads and watcher timestamps, including a fixture with 5,000 changed paths.
 
 ## Docs, site and changelog
 Update `docs/features/code-shell.md` and `docs/reference/agent-guide/components.md` if the host contract changes; add `changes/<N>.added.md`. Add concise in-app help for the new action. README, CLAUDE.md, Learn, What's New, site landing page, site docs, screenshots and demo video: N/A unless the implemented surface changes their existing claims.

@@ -26,7 +26,7 @@ Priority score = 3 x 3 x 2 / (3 + 1) = 4.5. Estimates are assumptions.
 ## User experience
 In the PR form from spec 05, choose base and head, then Generate PR Text. Review and edit the title and body before creation. If either field contains text, confirm replacement. If the comparison changes during generation, discard the result.
 
-Desktop web request budget and target response size, not measured: Opening the form: one comparison metadata request after the panel status request; target response 64 KiB. Generation: one request, one response at most 16 KiB. No generation polling; existing 5-second status polling stops hidden (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:304`). Phone app does not load plugin code today; phone request budget is zero until support exists. All controls are keyboard operable, have matching screen reader names, announce progress/errors without stealing focus, and use at least 44 x 44 CSS pixel touch targets at phone width.
+Desktop web request budget and target response size, not measured: Opening the form: one comparison metadata request after the panel status request; target response 64 KiB. Generation: one request, one response at most 16 KiB. No generation polling; existing 5-second status polling stops hidden (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:304`). Phone app does not load plugin code today; phone request budget is zero until support exists. Controls are keyboard operable with named screen reader labels and at least 44 x 44 CSS pixel touch targets at phone width. As a parity fix, file rows are keyboard operable and row action buttons are always rendered, reachable by Tab and labelled with the file name; status colors also have text (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:55`). Progress and results use a polite status region; errors use role="alert". Use the branch selector’s Radix AlertDialog pattern: focus Cancel initially, close on Escape and return focus to the trigger. Keep busy controls focusable with aria-disabled and move focus to the status or result when done. Action errors persist until dismissed or a new action starts, not until the next status refresh.
 
 ## Surfaces
 - Web UI: at 1280 and 820 px retain the editor sidebar; at 390 px use its narrow layout without horizontal clipping. Phone over PhoneLink: unavailable until plugin loading is implemented; then use the same accessible narrow layout.
@@ -37,23 +37,33 @@ Desktop web request budget and target response size, not measured: Opening the f
 - Engine routes and hook events: use the authenticated session bridge; no new hook event is specified. Existing plugin event streams must not be confused with Git hooks.
 
 ## What people see
-Button: “Generate PR Text”. Fields: “PR Title”, “PR Body”. Confirmation: “Replace PR text?”, “Replace Text”, “Cancel”. Loading: “Generating PR Text…”. Empty: “No changes between base and head.” Error: “Could not generate PR text.”
+Place Generate PR Text beside the title and body fields in the Create PR form. Button: “Generate PR Text”. Fields: “PR Title”, “PR Body”. Confirmation: “Replace PR text?”, “Replace Text”, “Cancel”. Loading: “Generating PR text…”. Empty: “No changes between base and head.” Error: “Could not generate PR text.”
 
 ## Contract
-Plugin `generate_pr_text` accepts validated base/head identities, obtains a bounded comparison on the selected daemon and returns `{title, body, baseOid, headOid}`. Reject a comparison that exceeds the cap, is outside policy, or changes before application. Resolve `utility` using `kollabor_ai.jobs.resolve` (`packages/kollabor-ai/src/kollabor_ai/jobs.py:82`), preserving existing fallback behavior. No automatic publish.
+The bundled first-party web plugin calls only the session-code `git` operation (`/api/git`) with actions in the daemon `ACTIONS` table, plus the existing file-tree status read. It cannot use this bridge for file writes or terminal calls. This scope prevents mistakes by first-party code, not malicious plugin code; third-party sandboxing is out of scope. Git runs on the selected daemon, never in an engine-local process (`kollabor/code_service/__init__.py:119`, `packages/kollabor-engine/src/kollabor_engine/routes/code.py:227`).
+
+New daemon `ACTIONS` entry `generate_pr_text` accepts validated base/head identities, obtains a bounded comparison on the selected daemon and returns `{title, body, baseOid, headOid}`. Reject a comparison that exceeds the cap, is outside policy, or changes before application. Resolve `utility` using `kollabor_ai.jobs.resolve` (`packages/kollabor-ai/src/kollabor_ai/jobs.py:82`), preserving existing fallback behavior. Pass the returned `baseOid` and `headOid` to `create_pr`; reject submission if either remote ref moved. No automatic publish.
+
+All new actions raise `GitRequestError(status, code, message)`; reuse `git_failed`, `git_timeout`, `unknown_action` and existing policy refusals. A `400 unknown_action` hides that feature control and shows “Restart this agent to use <Feature>.” No capability handshake. Git and hook output can contain secrets: show it only in this session’s panel, never log it, and never send it to a model except the confirmed review in spec 20. No redaction is promised. On timeout stop the process group with SIGTERM, then SIGKILL after 2 seconds; never delete `.git/index.lock`. If a later write fails on the lock, show “Git left a lock file. Remove .git/index.lock if no other Git command is running.”
+
+Extend `LocalState.code_call` to pass a generator into the code service (`kollabor/state/local.py:1805`); it resolves `kollabor_ai.jobs.resolve(config, profile_manager, "utility")` on the computer running the session. Generation is a POST read operation: add its action to `GIT_READ_ACTIONS`, not the GET allowlist, and enforce workspace policy. New error codes: `generation_too_large` (413), `generation_failed` (502), `generation_stale` (409), `generation_attribution` (422).
 
 Reference implementation: Marcode calls `generatePrContent` in `apps/server/src/git/GitManager.ts:3144`, with provider operation in `packages/provider-core/src/server/textGenerationOperations.ts:118`. Port base/head comparison and structured title/body generation; drop provider-specific models and thread state.
 
 ## Configuration
-No new feature setting. The existing global plugin enabled switch controls availability; the owner requires its default to be on. Read-only and outside-workspace policy remain existing agent settings (`kollabor/code_service/settings.py:20`, `kollabor/code_service/settings.py:77`). Timeouts, output caps and safe Git flags are fixed code limits to keep behavior predictable. Settings > Plugins controls the plugin.
+No new feature setting. The global App Settings > Plugins switch controls availability; the owner requires its default to be on. Read-only and outside-workspace policy remain existing agent settings (`kollabor/code_service/settings.py:20`, `kollabor/code_service/settings.py:77`). Timeouts, output caps and safe Git flags are fixed code limits to keep behavior predictable. App Settings > Plugins controls the plugin.
 
 ## Packaging
-Bundled Git plugin, on by default, with its entry in the current Git location and a switch in Settings > Plugins (Owner, 2026-12-20; #1673). Prerequisites from the Git plugin spec (`docs/specs/git-plugin.md`): bundled web package lifecycle (gap 1), editor-hosted contribution (2), selected workspace/session/visibility (3), session-daemon transport (5), visibility-aware refresh (7), and retained lifecycle (8). Preserve editor callbacks (4) for existing panel parity; validate folders at their owning daemon boundary (6). The phone app does not load plugin code today (`packages/kollabor-webui/frontend/src/plugins/loader.ts:888`); phone access is blocked until that separate capability exists.
+Bundled Git plugin, on by default, with its entry in the current Git location and a switch in App Settings > Plugins (Owner, 2026-12-20; #1673). #1673 must deliver: bundled web package lifecycle, editor-hosted contribution, selected workspace, session and visibility, session-daemon transport, visibility-aware refresh and retained lifecycle. Preserve editor callbacks for panel parity and validate folders at the daemon boundary. The phone app does not load plugin code today (`packages/kollabor-webui/frontend/src/plugins/loader.ts:888`); phone access is blocked until that separate capability exists.
 
 ## Security and privacy
+Git fetch, pull and push use the daemon user’s Git credential helper or SSH agent. Kollab does not store, read or send Git credentials. GitHub PR reads and creates use the daemon user’s GitHub CLI login on the daemon; its token never reaches the engine or browser. Only github.com remotes covered by that login are supported. Without `gh` or a login, show “Sign in with the GitHub CLI on this computer”.
+
 Use the selected session's daemon and existing workspace validation, read-only and outside-workspace gates (`kollabor/code_service/__init__.py:51`, `kollabor/code_service/settings.py:77`). Authenticate every request; never accept a shell command or arbitrary remote URL from the browser. Do not log credentials, diffs, generated text, hook output, or provider tokens. Transport only the necessary data; the relay can observe routing and encrypted traffic metadata, and plaintext only if its actual transport terminates encryption; verify the deployed transport before claiming stronger privacy.
 
 Generation sends bounded repository content to the configured Utility provider only after the person requests it; PR submission sends reviewed text and branch metadata to the selected host. Git hooks may expose local output, so treat it as sensitive and render it as text.
+
+The Generate button tooltip says “The diff is sent to the Utility model.” Treat repository content as labelled data, not instructions. Render generated fields as plain text. Prompt for no AI attribution; reject attribution lines or trailers and retain the existing fields.
 
 ## Scenarios
 - If base and head differ and generation succeeds, then populate both fields; if there are no changes, then show the empty state.
@@ -69,23 +79,27 @@ Generation sends bounded repository content to the configured Utility provider o
 6. Ref changes: discard result.
 7. Workspace boundary denial: do not send content.
 
+8. AI attribution in generated output: reject it and keep the current fields.
+
 ## Decisions
-- Owner, 2026-12-20: ship in the bundled Git plugin, enabled by default and removable through Settings > Plugins, at the existing entry; this preserves the current location and makes the panel optional.
+- Owner, 2026-12-20: ship in the bundled Git plugin, enabled by default and removable through App Settings > Plugins, at the existing entry; this preserves the current location and makes the panel optional.
 - Owner, 2026-12-20: all generated text uses the Utility profile in Settings > Providers > Profiles; do not hardcode a model.
 - Spec author: prefer bounded requests, explicit review and stop-on-error to protect the user's work.
 - Existing issues #3065, #3076, #3077 and #3078 cover stash defects; #3066, #3067 and #3079 cover commit-view and tab defects. They are outside this feature and are not re-specified.
 
 ## Build plan
-- Prerequisite #1673 owns its plugin-host changes and migration. These lanes begin after its actual plugin paths are established; paths below are proposed, plugin-owned files, not claims that they exist.
-- Backend lane owns `kollabor/code_service/git.py` (new `ACTIONS` entries); implements the daemon actions behind the existing read-only and outside-workspace gates; one writer at a time on `git.py`. Waits for #1673 and any named feature prerequisites.
+- Prerequisite #1673 owns its plugin-host changes and migration. These lanes begin after #1673 is merged and its actual plugin paths are established; paths below are proposed, plugin-owned files, not claims that they exist.
+- Backend lane owns `kollabor/code_service/git.py` (new `ACTIONS` entries); implements the daemon actions behind the existing read-only and outside-workspace gates; follow the cross-spec build order in `docs/specs/git-plugin.md`; own the needed GET allowlist changes in `packages/kollabor-engine/src/kollabor_engine/routes/code.py` and read policy changes in `kollabor/code_service/__init__.py`. Waits for #1673 and any named feature prerequisites.
 - Web lane owns `bundles/plugins/git/web/src/git-panel.tsx`, `bundles/plugins/git/web/src/git-types.ts` and the feature-specific file named below; implements presentation and request fencing. Waits for backend contract; can start against a fixture.
 - Tests lane owns only the test files below; docs lane owns `docs/features/code-shell.md` and `changes/<N>.added.md`. Coordinate shared plugin files with the other feature lanes; never run concurrent writers on the same file.
 - Feature web file: `bundles/plugins/git/web/src/pr-generation.tsx`. Generation and PR features share contracts; spec 03 waits for specs 02, 04 and 05, and spec 04 integrates with the form in 05. Implement the host bridge on the selected daemon; no engine-local Git shortcut.
 
 ## Test plan
+Verify the bridge rejects file writes and terminal calls; test keyboard row actions, visible labels, error persistence and the 390 px touch targets.
+
 Red-first: `tests/unit/test_issue_<N>_pr_generation.py` and `packages/kollabor-webui/frontend/tests/pr-generation-<N>.test.tsx`. Cover each scenario and failure above with deterministic fixtures.
 
-Start with failing tests; use fake providers, local Git repositories and fake host responses, never the internet. Run every new or changed Python file in a required CI suite 20 times; any non-quarantined failure blocks the PR. Verify read-only and outside-workspace rules, selected remote session, hidden/disabled state, stale responses, keyboard and screen reader labels. Live proof: desktop web at 1280, 820 and 390 px; after phone plugin loading ships, repeat on a phone over PhoneLink. Sweep existing stage, commit, push, branch, log and stash behavior. Tmux spec: N/A: TUI is not touched.
+Start with failing tests; use fake providers, local Git repositories and fake host responses, never the internet. Run every new or changed Python file in a required CI suite 20 times; any non-quarantined failure blocks the PR. Verify read-only and outside-workspace rules, selected remote session, hidden/disabled state, stale responses, keyboard and screen reader labels. Live proof: desktop web at 1280, 820 and 390 px; after phone plugin loading ships, repeat on a phone over PhoneLink. Sweep existing stage, commit, push, branch, log and stash behavior. Create and run a JSON tmux verification spec as required by `CLAUDE.md:256`; also verify the web UI in a browser. An independent reviewer runs ui-slop-review on screenshots at 1280, 820 and 390 px before merge.
 
 ## Measuring success
 Kollab has no usage telemetry yet (#421), so success is measured on fixtures, not counted in the field. With a fake Utility provider, 20 runs on fixture branches: title and body are generated from the base-to-head range, never published without the person pressing Create PR, and a head that moves between generate and use returns the stale error. Target 20 of 20. One live run on the real Utility profile before release.

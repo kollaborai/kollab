@@ -23,11 +23,11 @@ List local tags, create a lightweight tag at a selected commit and explicitly pu
 Priority score = 3 x 2 x 1 / (3 + 1) = 1.5. No go-live blocker has been established.
 
 ## User experience
-Open Tags, inspect tag names and target IDs, choose Create Tag, enter a name and commit ID, and confirm. Select Push Tag, choose a configured remote and confirm the tag name and remote. No push occurs on creation. Validate with Git; never force push.
+Open Tags from a second tab row when the sidebar is too narrow. Inspect tag names and target IDs, choose Create Tag, enter a name and commit ID, and confirm. Select Push Tag, choose a configured remote and confirm the tag name and remote. No push occurs on creation. Validate with Git; never force push.
 
 The current panel polls status every five seconds while active (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:304`); status is scoped to the selected workspace (`kollabor/code_service/git.py:241`). The phone app does not load plugin code today (`packages/kollabor-webui/frontend/src/plugins/loader.ts:888`); it cannot use this feature until phone plugin hosting exists.
 Desktop: 1 request to list tags, then 1 per page; create adds 1 mutation and 1 refresh; push adds 1 remotes request then 1 mutation. Cap each response at 256 KiB. Status continues polling every 5 seconds while visible; stash polling remains separate.
-Keyboard: all actions, menus and dialogs are reachable and operable with Tab, Enter and Escape; restore focus on close. Provide descriptive accessible names and announce loading, errors and updates. Controls target at least 44 x 44 CSS pixels on touch.
+Keyboard: all actions, menus and dialogs are reachable and operable with Tab, Enter and Escape; restore focus on close. Provide descriptive accessible names and announce loading, errors and updates. All existing and new controls target at least 44 x 44 CSS pixels on touch. Per-row actions are always visible, real buttons with item-specific accessible names; keyboard users can open rows. Fix existing hover-only and mouse-only controls during the plugin move. Dialogs use `role="dialog"`, `aria-modal` and `aria-labelledby`; initially focus Cancel, trap focus, and restore it to the invoking control or next item. Focus indicators have at least 3:1 contrast. Opening Git content closes the narrow overlay.
 
 ## Surfaces
 - Web UI: at 1280 and 820 px keep the existing editor sidebar; at 390 px stack or scroll without clipping. Phone over PhoneLink: unavailable until plugin code can load; do not present a nonfunctional action.
@@ -38,21 +38,27 @@ Keyboard: all actions, menus and dialogs are reachable and operable with Tab, En
 - Engine routes and hooks: use the authenticated session bridge; no new public hook event is required. Plugin lifecycle and stream events, if any, remain scoped to the plugin.
 
 ## What people see
-Tab: “Tags”; loading: “Loading Tags…”; empty: “No tags.” Controls: “Create Tag”, “Tag Name”, “Commit”, “Push Tag”, “Remote”, “Confirm”, “Cancel”. Error: “Could not load tags.”; “Could not create tag.”; “Could not push tag.”
+Place “Tags” in a second tab row when the sidebar is too narrow; place Create Tag above the tag list and Push Tag on each tag row. Tab: “Tags”; loading: “Loading Tags…”; empty: “No tags.” Controls: “Create Tag”, “Tag Name”, “Commit”, “Push Tag”, “Remote”, “Confirm”, “Cancel”. Error: “Could not load tags.”; “Could not create tag.”; “Could not push tag.”
 
 ## Contract
-Add `list_tags`, `create_tag`, `list_remotes`, `push_tag` daemon actions. List returns bounded `{name, target}` entries and pagination cursor; create takes validated tag name and full commit ID; push takes an existing local tag and configured remote identity, sends exactly `refs/tags/<name>:refs/tags/<name>` without force. Argument arrays and `--` where supported; reject option-like names and invalid refs. Honor read-only, remote session and workspace policy.
+Add `list_tags`, `create_tag`, `list_remotes`, `push_tag` daemon actions. List returns bounded `{name, target}` entries and pagination (100 entries per page, `after` request, `next` response, null at end; invalid cursor returns 400 `invalid_cursor`); create takes validated tag name and full commit ID; push takes an existing local tag and configured remote identity, sends exactly `refs/tags/<name>:refs/tags/<name>` without force. Create uses `git tag` without `-f`; a duplicate must leave the original target unchanged. Return remote names only, validate names with `_ref_name` and membership, and full object IDs with `_commit_id` (`kollabor/code_service/git.py:215`, `:449`). Add `list_tags` and `list_remotes` to `GIT_READ_ACTIONS` (`kollabor/code_service/__init__.py:31`). Push uses a 60-second timeout and the daemon user’s Git credential helper or SSH agent; Kollab does not read, store or send credentials. Argument arrays and `--` where supported; reject option-like names and invalid refs. Honor read-only, remote session and workspace policy.
 
 No tag-management feature was established in the inspected Marcode reference; no code is proposed for porting.
+
+An older daemon returns 400 `unknown_action` (`kollabor/code_service/git.py:428`); hide the affected feature control and show “Restart this agent to use <Feature>.” Do not retry it. Each new action raises `GitRequestError(status, code, message)`; reuse `git_failed`, `unknown_action`, `read_only`, `git_read_only` and `path_outside_workspace` where applicable. Reads use the 30-second `GIT_TIMEOUT` (`kollabor/code_service/git.py:29`).
+
+New error code: `invalid_cursor` (400). Reuse `unknown_remote` and `commit_not_found`.
 
 ## Configuration
 Reuse global `plugins.git.enabled`, default true, changed in Settings > Plugins; #1673 must implement and verify this built-in switch. Existing daemon policy settings remain authoritative (`kollabor/code_service/settings.py:77`). Limits and action semantics are fixed in code for predictable safety. N/A: no new project setting, environment variable or `/config` command.
 
 ## Packaging
-Bundled Git plugin, enabled by default and disabled in Settings > Plugins, with its entry at today's Git position (Owner, 2026-12-20). Depends on PLUGIN-GAPS.md gaps 1 (bundled lifecycle), 2 (editor-hosted contribution), 3 (selected workspace and identity), 5 (the #1673 session-code bridge and remote transport), 7 (visibility) and 8 (retention); gap 4 (editor operations) applies where this feature opens or edits editor content. Gap 6 applies only if an engine-local folder route is added; do not validate remote paths on the engine. All new feature code belongs in the plugin; shared host capabilities belong in core.
+Bundled Git plugin, enabled by default and disabled in Settings > Plugins, with its entry at today's Git position (Owner, 2026-12-20). #1673 must deliver: bundled lifecycle, editor-hosted contribution, selected workspace and session identity, scoped session-code bridge with remote transport, visibility and retention; editor operations are required where content opens or changes. Do not validate remote paths on the engine. Panel UI belongs in `bundles/plugins/git/web/`; Git actions belong in the core daemon `ACTIONS` table (`kollabor/code_service/git.py:407`). The session-code bridge permits only the `git` operation and existing file-tree status read, never file writes or terminal access. The first-party plugin runs in the page: this scope prevents mistakes, not malicious plugin code; third-party sandboxing is out of scope.
 
 ## Security and privacy
-Authorize the session and selected workspace at the daemon, preserve read-only and outside-workspace restrictions, and validate all untrusted paths and refs. The remote session runs Git on its own computer. No secrets are intentionally collected. Git push, if invoked, contacts the configured remote using existing credentials; a relay can see transport metadata and any content not protected by the existing transport. Do not log file contents, diffs or credentials.
+Authorize the session and selected workspace at the daemon, preserve read-only and outside-workspace restrictions, and validate all untrusted paths and refs. The remote session runs Git on its own computer. No secrets are intentionally collected. Git push, if invoked, contacts the configured remote using existing credentials; a relay can see transport metadata and any content not protected by the existing transport. Render Git-derived strings and content as text, never raw HTML. Git and hook output can contain secrets. Show it only in this session’s panel and never log request or response bodies, except that the confirmed review diff enters the chat transcript as described in spec 20. Do not promise redaction.
+
+On timeout, stop the Git process with SIGTERM, then SIGKILL after 2 seconds. Never delete `.git/index.lock`. If a later write fails on that lock, show “Git left a lock file. Remove .git/index.lock if no other Git command is running.” Refresh after an uncertain write and never retry it automatically.
 
 ## Scenarios
 If a valid unique name and existing commit are confirmed, then create the local tag only. If the remote tag differs or the name already exists, then refuse without moving either tag. If a remote is selected and push is confirmed, then push only that tag.
@@ -61,23 +67,23 @@ If a valid unique name and existing commit are confirmed, then create the local 
 1. Duplicate name: “Tag already exists.”
 2. Invalid name: “Enter a valid tag name.”
 3. Missing commit: “Commit not found.”
-4. Read-only: “Git is read only.”
+4. Read-only: show the daemon refusal unchanged.
 5. No remote: “No remotes.”
 6. Remote rejection: “Could not push tag.”
-7. Disconnect after push: report unknown outcome and ask for manual verification, with no automatic retry.
+7. Disconnect or timeout after push: outcome is unknown; refresh and verify the remote before retry. Never retry automatically.
 
 ## Decisions
 - Owner, 2026-12-20: ship this feature in the default-on bundled Git plugin at the existing entry and allow disabling it in Settings > Plugins; this preserves placement and makes it optional.
 - Owner, 2026-12-20: generated commit messages, PR text and branch names use the Utility profile in Settings > Providers > Profiles, never a hardcoded model. Profile resolution reads the configured Utility job and falls back to Default when no Utility use is set (`packages/kollabor-ai/src/kollabor_ai/jobs.py:82`). This feature generates none of those texts.
 
 ## Build plan
-Paths below are proposed and must be reconciled with the final #1673 plugin layout before implementation; lanes own only the named files and wait where stated.
-1. Plugin backend: `kollabor/code_service/git.py`, `kollabor/code_service/git.py`; waits for the #1673 session-code bridge and implements safe bounded operations.
+Paths below are proposed and must be reconciled with the final #1673 plugin layout before implementation. Follow the build order and shared-file serialization in `docs/specs/git-plugin.md`; each lane owns only its named files. Approve a UI mockup before implementing each UI lane.
+1. Plugin backend: `kollabor/code_service/git.py`, `kollabor/code_service/__init__.py`; waits for the #1673 session-code bridge and implements safe bounded operations.
 2. Plugin UI: `bundles/plugins/git/web/src/tags.tsx`, `bundles/plugins/git/web/src/git-panel.tsx`; waits for lane 1 and adds list and confirmations.
-4. Documentation: `docs/features/code-shell.md`, `changes/<N>.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
+3. Documentation: `docs/features/code-shell.md`, `docs/reference/agent-guide/components.md`, `changes/<N>.added.md`; waits for behavior and owns only these files. Read `bundles/skills/kollab-development/SKILL.md` before implementation.
 
 ## Test plan
-Write red-first `tests/unit/test_issue_<N>_git_tags.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/git-tags-<N>.test.tsx` for UI, access, errors and stale state. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. N/A: tmux spec, because the TUI is not touched.
+Write red-first `tests/unit/test_issue_<N>_git_tags.py` for daemon behavior and `packages/kollabor-webui/frontend/tests/git-tags-<N>.test.tsx` for UI, access, errors and stale state. Add host/transport tests in separately named files if those contracts change. Run each new or changed Python test file in a required CI suite 20 times. Test that duplicate create leaves the original target unchanged. Exercise real temporary Git repositories, two sessions and selected folders, disabled plugin, read-only and remote-daemon boundaries. Live proof on desktop at 1280, 820 and 390 px; phone proof is blocked until phone plugin loading exists. Sweep editor, Git panel, chat and remote session for regressions. N/A: tmux spec, because the TUI is not touched.
 
 ## Measuring success
 In desktop fixture tests with a local bare remote, 100% of created tags point to the selected object and pushes affect only the selected ref.

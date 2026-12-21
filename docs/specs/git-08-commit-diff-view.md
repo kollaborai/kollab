@@ -23,35 +23,45 @@ Let a person expand individual changed files and choose unified or side-by-side 
 Priority score = 3 x 3 x 3 / (5 + 1) = 4.5. This does not block go-live: it extends an existing workflow.
 
 ## User experience
-Open a commit from Log. See its metadata and file list; expand a file to load its diff. Choose Unified or Side By Side and toggle Wrap Lines. Collapse files independently. On narrow screens side-by-side has horizontal scrolling and an accessible Unified option. Remember choices only while the tab is open.
+Open a commit from Log. See its metadata and file list; expand a file to load its diff. Choose Unified or Side By Side and toggle Wrap Lines. Collapse files independently. On narrow screens side-by-side has horizontal scrolling and an accessible Unified option. Label each side and mark changed lines with text such as + and −. Remember choices only while the tab is open.
 
-Desktop: one request to open the file list, then one per expanded file; no serial requests before the list. Each file response ≤1024 KiB; list page ≤128 KiB and 100 files. No diff polling. Existing status polling is one request per five seconds while visible (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:304`).
+Desktop: one request to open the file list, then one per expanded file; no serial requests before the list. Each file response ≤512 KiB; list page ≤128 KiB and 100 files. No diff polling. Existing status polling is one request per five seconds while visible (`packages/kollabor-webui/frontend/src/components/code/git/git-panel.tsx:304`).
 
-Keyboard: all controls reachable by Tab and operable with Enter or Space; Escape closes dialogs and returns focus. Screen readers receive named controls, live loading/errors and expanded state. Touch targets are at least 44 x 44 CSS pixels where touch is supported.
+Keyboard: every row action is an always-rendered button, reachable by Tab, with an item-specific aria-label; Enter or Space activates it. Escape closes dialogs and returns focus to the trigger or list heading; after removal focus moves to the next row or heading. Announce errors and partial results as alerts, success and counts as status. Text contrast is at least 4.5:1. Use `pointer-coarse:min-h-11` and 44 x 44 CSS pixel targets for coarse pointers, including existing tabs, Refresh and Stage All; fix hover-only and mouse-only controls as parity work.
+
+The existing Changes, Stashes and Log tabs remain. Put new actions in the Git header menu, except row actions beside their item. When opening a file or diff on a narrow screen, hide the overlay as the file tree does (`packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx:325`).
+
+Phone over PhoneLink: N/A; the phone does not load plugin code yet.
 
 ## Surfaces
-Web UI: preserve the sidebar and editor at 1280 and 820 px; at 390 px use a full-width, scrollable panel with no clipped controls. Phone over PhoneLink: unavailable until the phone loads plugin code (`packages/kollabor-webui/frontend/src/plugins/loader.ts:888`); do not claim phone support.
+Web UI: preserve the sidebar and editor at 1280 and 820 px; at 390 px use the existing 280 px overlay, closed by its title-bar toggle; dialogs fill the available screen. Phone over PhoneLink: unavailable until the phone loads plugin code (`packages/kollabor-webui/frontend/src/plugins/loader.ts:888`); do not claim phone support.
 
-TUI: N/A: no terminal changes. CLI flags, slash commands and pipe mode: N/A. Desktop wrapper: use the same web UI; iOS/Android wrappers: no plugin feature until their host supports it. Agents and hub: no new agent tool or prompt; session daemon operations reach the selected remote computer. Engine and hooks: extend session code forwarding; emit no new hook events.
+TUI: N/A: no terminal changes. CLI flags, slash commands and pipe mode: N/A. Desktop wrapper: use the same web UI; iOS/Android wrappers: no plugin feature until their host supports it. Agents and hub: no new agent tool or prompt; session daemon operations reach the selected remote computer. Engine and hooks: use the scoped session code bridge; add actions to `kollabor/code_service/git.py`, with no engine-local Git process and no new hook events.
 
 ## What people see
-Changed Files; Expand File; Collapse File; Unified; Side By Side; Wrap Lines. Loading: "Loading Commit…" and "Loading File Diff…" Empty: "No Changed Files." Errors: "Could Not Load Commit.", "Could Not Load File Diff.", "Diff Is Too Large To Display.", "Binary File Cannot Be Displayed."
+Changed Files; Expand File; Collapse File; Unified; Side By Side; Wrap Lines. Loading: "Loading commit…" and "Loading file diff…" Empty: "No changed files." Errors: "Could not load commit.", "Could not load file diff.", "Diff is too large to display.", "Binary file cannot be displayed."
 
 ## Contract
-Use plugin session-code POST actions `commit_files {commitHash, cursor}` -> `{files:[{path, oldPath, status, binary}], nextCursor}` and `commit_file_diff {commitHash, path, oldPath}` -> `{oldText, newText, binary}`. Validate immutable commit IDs and literal paths; expose read-only editor-host callback for a structured virtual commit tab (gap 4), retain pane/session/epoch fences. Explicitly handle root and merge commits using the first parent; expose that choice in the tab. Bound each text response and report binary or oversized files; preserve renames, deletions and empty files.
+Use plugin session-code POST actions `commit_files {commitHash, cursor}` -> `{files:[{path, oldPath, status, binary}], nextCursor}` and `commit_file_diff {commitHash, path, oldPath}` -> `{oldText, newText, binary}`. Validate immutable commit IDs and literal paths; expose a read-only editor-host callback for a structured virtual commit tab, retain pane/session/epoch fences. Compare root commits against the empty tree and merge commits against the first parent; label the first-parent choice in the tab. Paths are repository-root relative and must pass the workspace gate. Add both actions to `GIT_READ_ACTIONS` (`kollabor/code_service/__init__.py:31`). Bound each text response and report binary or oversized files; preserve renames, deletions and empty files.
 
-No verified Marcode equivalent was found for this exact view; no port is assumed. Marcode paths are relative to its repository root.
+No port is assumed for this structured view.
+
+Reads retain `GIT_TIMEOUT` (30 seconds; `kollabor/code_service/git.py:29`). Keep the existing 512 KiB per-stream limit (`kollabor/code_service/git.py:30`); return an explicit size error on overflow. Paged actions use opaque `cursor`, `limit` capped at 100, `nextCursor`, and `invalid_cursor` for malformed cursors. On timeout send SIGTERM, then SIGKILL after 2 seconds; return `git_timeout`. Never delete `.git/index.lock`. If a later write fails on it, show "Git left a lock file. Remove .git/index.lock if no other Git command is running." On disconnect or timeout the outcome may be unknown: refresh affected state before any manual retry; never automatically retry a write.
+
+Every new action raises `GitRequestError(status, code, message)` on failure. The existing envelope is `{success:false, error:{code,message}, detail:message}`; success is `{success:true, data}` (`kollabor/code_service/git.py:46`, `:53`, `:420`). Reuse `git_failed`, `git_timeout`, `git_output_too_large`, `path_outside_workspace` and the existing read-only refusal where applicable. A `400 unknown_action` hides that feature’s control and shows "Restart this agent to use <Feature>." There is no capability handshake.
+
+New code: `invalid_cursor` (400). Reuse `invalid_commit`, `commit_not_found`, `invalid_path` and `path_outside_workspace`. Label merge comparisons "Compared with first parent."
 
 ## Configuration
-No new setting. Existing global `plugins.git.enabled` defaults to true and is changed in Settings > Plugins, subject to #1673 implementing bundled discovery. No new `/config` command or environment variable. Request limits and policy checks are fixed in code to bound resource use and enforce the trust boundary.
+No new setting. New global `plugins.git.enabled`, added by #1673, defaults to true and is changed in Settings > Plugins, subject to #1673 implementing bundled discovery. No new `/config` command or environment variable. Request limits and policy checks are fixed in code to bound resource use and enforce the trust boundary.
 
 ## Packaging
-Bundled Git plugin (#1673): enabled by default in Settings > Plugins, with its entry at today’s Git location (Owner, 2026-12-20). It depends on PLUGIN-GAPS.md gaps 1–3 and 5–8: bundled lifecycle, editor slot, selected workspace/identity, daemon transport, folder boundary, visibility and retention. Gap 4 (editor operations) is also required where an editor tab is opened. Plugin-owned daemon dispatch is required if the backend moves; a local engine Git process cannot serve remote sessions. The owner chose the plugin so the panel can be disabled.
+Bundled Git plugin (#1673): enabled by default in Settings > Plugins, with its entry at today’s Git location (Owner, 2026-12-20). #1673 must deliver: bundled lifecycle, editor slot, selected workspace and identity, daemon transport, folder boundary, visibility and retention. Git operations remain in the core daemon. The owner chose the plugin so the panel can be disabled.
 
 Generated text, if later added, must use the Utility profile selected in Settings > Providers > Profiles, never a hardcoded model (Owner, 2026-12-20). The existing resolver reads `kollabor.llm.jobs`, resolves Utility and falls back to Default when its primary is empty (`packages/kollabor-ai/src/kollabor_ai/jobs.py:26`, `packages/kollabor-ai/src/kollabor_ai/jobs.py:82`). This feature generates no text.
 
 ## Security and privacy
-The browser crosses the authenticated engine-to-session-daemon boundary; validate on the daemon, preserve code enable, read-only and outside-workspace gates (`kollabor/code_service/__init__.py:51`, `kollabor/code_service/settings.py:77`). Use argument arrays, validate refs and paths, do not execute shell text or repository-supplied scripts. The relay can see only transport metadata if the existing encrypted transport provides that guarantee; verify its actual contract before implementation. No secret is returned to the UI or written to logs.
+The bundled Git plugin is first-party code in the web UI page; its scoped bridge prevents mistakes, not malicious plugin code. Third-party plugin sandboxing is out of scope. The bridge permits only the `git` op (`/api/git`) with actions in the daemon `ACTIONS` table and the existing file-tree status read; no file writes or terminal access. The browser crosses the authenticated engine-to-session-daemon boundary; validate on the daemon, preserve code enable, read-only and outside-workspace gates (`kollabor/code_service/__init__.py:51`, `kollabor/code_service/settings.py:77`). Use argument arrays, validate refs and paths, do not execute shell text or repository-supplied scripts. The relay can see only transport metadata if the existing encrypted transport provides that guarantee; verify its actual contract before implementation. Git output and diffs may contain secrets. Show them only in this session’s panel; never log them or send them to a model except through confirmed review (spec 20). No redaction is promised. Render repository and remote strings as text, never HTML. Build diff highlighting from text spans, never HTML.
 
 ## Scenarios
 If a file is expanded and its content is text within the limit, then its diff appears. If it is collapsed or binary, then no text diff is displayed; binary is labeled.
@@ -69,15 +79,16 @@ If a file is expanded and its content is text within the limit, then its diff ap
 Owner, 2026-12-20: ship this inside the default-on bundled Git plugin at the existing entry; allow disabling it in Settings > Plugins. Owner, 2026-12-20: any generated text uses the Utility profile, so provider choice remains configurable. Remaining behavior in this draft is proposed for review.
 
 ## Build plan
-1. #1673 editor callback: `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/plugins/surfaces.tsx`, `packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx`; delivers structured read-only virtual tab.
-2. Daemon: `kollabor/code_service/git.py`, `tests/unit/test_issue_<N>_commit_diff.py`; waits on contract.
+Follow the shared order in `docs/specs/git-plugin.md`: #3065, #1673, then features by priority score. Only one lane at a time owns `kollabor/code_service/git.py`; each starts from the merged preceding lane. The daemon lane owns its read-only gate additions in `kollabor/code_service/__init__.py`.
+1. #1673 editor callback: `packages/kollabor-webui/frontend/src/plugins/sdk.ts`, `packages/kollabor-webui/frontend/src/plugins/surfaces.tsx`, `packages/kollabor-webui/frontend/src/components/code/CodeEditorView.tsx`; delivers a structured read-only virtual tab after the existing patch-flow parity pass.
+2. Daemon: `kollabor/code_service/git.py`, `tests/unit/test_issue_<N>_commit_diff.py`; waits on contract and preceding plugin UI lanes that own shared files.
 3. Plugin UI: `bundles/plugins/git/web/src/commit-diff.tsx`, `packages/kollabor-webui/frontend/tests/commit-diff-<N>.test.tsx`; waits on editor callback and daemon.
 4. Docs: `docs/features/code-shell.md`, `changes/<N>.added.md`; waits on final controls.
 
 ## Test plan
 Red-first: `tests/unit/test_issue_<N>_commit_diff.py` covers root, merge, rename, binary, size and path validation; `packages/kollabor-webui/frontend/tests/commit-diff-<N>.test.tsx` covers expansion, layout, wrapping and stale loads.
 
-Run each new or changed required-suite Python test file 20 times; any non-quarantined failure blocks the PR. Test with isolated repositories and no network. Tmux: N/A: no TUI change. Live proof: exercise the desktop web UI at 1280, 820 and 390 px, local and remote daemon, with the plugin enabled and disabled; phone proof is blocked until plugin loading exists. Sweep retained editor tabs, workspace changes, hidden polling and read-only policy.
+Run each new or changed required-suite Python test file 20 times; any non-quarantined failure blocks the PR. Test with isolated repositories and no network. Tmux: N/A: no TUI change. Live proof: exercise the desktop web UI at 1280, 820 and 390 px, local and remote daemon, with the plugin enabled and disabled; include screenshots and accessibility checks; phone proof is blocked until plugin loading exists. Sweep retained editor tabs, workspace changes, hidden polling and read-only policy.
 
 ## Measuring success
 Kollab has no usage telemetry yet (#421), so success is measured on fixtures, not counted in the field. A scripted desktop browser run over a fixture set (rename, delete, binary, empty file, merge commit, root commit, a 3,000-line file): every changed file appears once, expands to the right diff, and unified and side-by-side views show identical hunks. Target all fixtures passing at 1280, 820 and 390 px.
@@ -86,4 +97,4 @@ Kollab has no usage telemetry yet (#421), so success is measured on fixtures, no
 Update the Git feature page in `docs/`, the relevant `docs/reference/agent-guide/` page, and in-app Learn/help. README and CLAUDE.md: update only if their described behavior changes. What's New: add the user-facing change. kollabor.ai landing page, docs, screenshots and demo video: update the Git material if it depicts the changed screen. Add `changes/<N>.added.md`; do not edit the consolidated changelog.
 
 ## Open questions
-None.
+Child issue number and corresponding test and changelog filenames must be assigned before implementation.
