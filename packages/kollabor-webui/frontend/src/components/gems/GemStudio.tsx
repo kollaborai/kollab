@@ -150,7 +150,7 @@ export function GemStudio({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          "flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0",
+          "flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0 max-sm:h-[100dvh] max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none max-sm:border-0 max-sm:pt-[var(--safe-top)] max-sm:pb-[var(--safe-bottom)] max-sm:[&>button]:top-[calc(1rem+var(--safe-top))]",
           focus ? "sm:max-w-[min(54rem,calc(100%-2rem))]" : "sm:max-w-[min(66rem,calc(100%-2rem))]",
         )}
       >
@@ -287,6 +287,8 @@ function StudioBody({
   const pick = (pool: readonly string[]) => pool[Math.floor(Math.random() * pool.length)];
   const season = draft.season ?? "auto";
   const phone = useIsMobile();
+  const compact = useIsMobile(640);
+  const previewSize = compact ? 96 : phone ? 120 : 150;
   const revealFocused = (event: FocusEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLElement) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
@@ -374,7 +376,7 @@ function StudioBody({
           <section
             ref={stageRef}
             style={character ? { minHeight: stageHeight } : undefined}
-            className="flex min-h-[19rem] min-w-0 shrink-0 flex-col items-center justify-center gap-4 px-4 py-10 sm:px-6"
+            className="flex min-h-[15rem] min-w-0 shrink-0 flex-col items-center justify-center gap-4 px-4 py-4 sm:min-h-[19rem] sm:px-6 sm:py-10"
           >
             {current ? (
               <Avatar
@@ -392,13 +394,13 @@ function StudioBody({
                 season="auto"
                 follow
                 animationPriority="active"
-                size={phone ? 120 : 150}
+                size={previewSize}
                 label={name}
               />
             ) : null}
             {/* Gems and characters both draw past their box by the canvas overhang (a gem's routine props, a character's
                 feet); the name starts below it. gap-4 gives 1rem of it. */}
-            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
+            <div className="max-w-full break-words text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (previewSize)) / 16 - 1}rem` }}>
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{character ? characterLabel : titleCase(current?.caste || "")}</p>
             </div>

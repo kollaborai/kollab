@@ -20,6 +20,8 @@ Settings rows, selected choices, and list boxes use theme-aware foreground shade
 
 A change that is not saved yet is marked "changed" on its field; closing the dialog with unsaved changes asks first.
 
+On phones, Gem Studio opens as a full-screen sheet with a compact preview and a scrolling column of controls.
+
 ## Agent Settings
 
 The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
