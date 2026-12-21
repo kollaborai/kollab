@@ -551,6 +551,61 @@ try {
   assert.equal(relinked.length, 1, "the computer has one linked phone again");
   assert.equal(relinked[0].id, again.id, "the new QR code replaced the removed link");
   if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-relinked-390.png") });
+
+  // #3081: the linked phone manages PhoneLink through the relay with the engine's own routes.
+  // It reads the computer's phones, approves a second phone from Settings > PhoneLink, sees
+  // that approval logged as made from a phone, and opens the network Halt panel.
+  const engineFetch = (route, init = {}) => phone.evaluate(async ([route, init]) => {
+    try {
+      const response = await fetch(`/engine${route}`, init);
+      return { status: response.status, body: await response.text() };
+    } catch (error) {
+      return { error: String(error?.message ?? error) };
+    }
+  }, [route, init]);
+  const listed = await engineFetch("/phonelink");
+  assert.equal(listed.status, 200, `a linked phone reads PhoneLink: ${JSON.stringify(listed)}`);
+  assert.ok(JSON.parse(listed.body).phones.some((item) => item.id === again.id), "the phone sees itself");
+  const reviewInvite = await engineFetch("/phonelink/review-invite", { method: "POST" });
+  assert.match(reviewInvite.error ?? "", /only on the computer/, "the review invite stays on the computer");
+
+  const secondContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+  await secondContext.addInitScript((port) => {
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(url, protocols) {
+        super(String(url).replace("wss://relay.example", `ws://127.0.0.1:${port}`), protocols);
+      }
+    };
+  }, relayPort);
+  const second = await secondContext.newPage();
+  await second.route(`${origin}/**`, relayRoute);
+  const secondOffer = await control("POST", "/offer");
+  await second.goto(`${origin}/relay/v1/phone/#${secondOffer.fragment}`);
+  await second.getByText("Your Computer's Fingerprint").waitFor();
+  await until(
+    async () => (await control("GET", "/status")).phones.some((item) => item.id === secondOffer.id && item.pending.length > 0),
+    "the second phone's pair request must reach the computer",
+    30_000,
+  );
+  await phone.getByRole("button", { name: /sidebar/i }).first().click().catch(() => {});
+  await phone.getByRole("button", { name: "Settings" }).first().click();
+  await phone.getByRole("button", { name: "PhoneLink" }).click();
+  await phone.getByRole("button", { name: "Approve Phone" }).click({ timeout: 30_000 });
+  await until(
+    async () => (await control("GET", "/status")).phones.some((item) => item.id === secondOffer.id && item.linked),
+    "the phone's approval must link the second phone",
+    30_000,
+  );
+  if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-approved-from-phone-390.png") });
+  const history = JSON.parse((await engineFetch("/phonelink/events")).body);
+  const approval = JSON.stringify(history).includes('"client_kind":"phone"');
+  assert.ok(approval, `the approval is logged as made from a phone: ${JSON.stringify(history).slice(0, 800)}`);
+  const halt = await engineFetch(`/network/halt/connect-halt?folder=${encodeURIComponent(path.join(scratch, "s"))}`);
+  assert.ok(!halt.error, `the phone reaches the Halt panel: ${JSON.stringify(halt)}`);
+  console.error("PHONE_MANAGE_E2E", JSON.stringify({ listed: listed.status, haltStatus: halt.status, haltBody: halt.body?.slice(0, 300) }));
+  await secondContext.close();
+  await control("DELETE", `/phones/${secondOffer.id}`);
   await control("DELETE", `/phones/${again.id}`);
   assert.ok(
     httpErrors.every((error) => error.url.endsWith("/update/check")),

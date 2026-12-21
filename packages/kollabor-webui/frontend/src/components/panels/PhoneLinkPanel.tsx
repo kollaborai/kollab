@@ -218,8 +218,11 @@ function PhoneLinkManager({ api, onOpenNetwork, before }: PhoneLinkPanelProps & 
     )
       setOffer(null);
   }, [state, offer]);
-  const run = async (action: () => Promise<void>) => {
+  // Every action disables the panel; only Link a Phone says Creating Code (#3081).
+  const [creating, setCreating] = useState(false);
+  const run = async (action: () => Promise<void>, linking = false) => {
     setBusy(true);
+    setCreating(linking);
     setError("");
     try {
       await action();
@@ -227,6 +230,7 @@ function PhoneLinkManager({ api, onOpenNetwork, before }: PhoneLinkPanelProps & 
       setError(errorText(reason));
     } finally {
       setBusy(false);
+      setCreating(false);
     }
   };
   useEffect(() => setCopied(""), [offer?.id]);
@@ -283,11 +287,11 @@ function PhoneLinkManager({ api, onOpenNetwork, before }: PhoneLinkPanelProps & 
                         setOffer(await api.linkPhone(name));
                         setName("");
                         await load();
-                      })
+                      }, true)
                     }
                   >
                     <ScanFilled aria-hidden="true" />
-                    {busy ? "Creating Code…" : "Link a Phone"}
+                    {creating ? "Creating Code…" : "Link a Phone"}
                   </Button>
                 </div>
               ) : (

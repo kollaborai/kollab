@@ -305,6 +305,14 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
         return ScratchVoiceBridge()
 
 
+    # #3081: the engine's own PhoneLink and network Halt routes, so a linked phone's management
+    # calls run the real handlers behind the real relay gate.
+    from kollabor_engine.routes import panels as panel_routes
+    from kollabor_engine.routes import phonelink as phonelink_routes
+
+    engine.include_router(phonelink_routes.router)
+    engine.include_router(panel_routes.network_router)
+
     @engine.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     async def anything(path: str):
         return []
@@ -326,6 +334,7 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
         return response
 
     manager._phone_app = trace_phone_app
+    engine.state.phone_link = manager
     await manager.start()
 
     async def handle_phone_request(identifier, peer, method, payload):
