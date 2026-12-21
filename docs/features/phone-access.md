@@ -9,7 +9,8 @@ status: active
 PhoneLink opens this computer's Kollab app in a phone browser through the same
 signed discovery and outbound encrypted relay transport used by `/connect`.
 The normal flow is **Settings > PhoneLink > Link a Phone**, scan with the phone's
-camera, compare the pairing code and approve on the computer. No VPN app,
+camera, compare the pairing code and approve on the computer or on a phone
+already paired with it. No VPN app,
 router changes, API-key transfer, or personal server setup is required.
 
 Under the QR code, **Open on This Phone** opens the same invitation link in a new
@@ -53,21 +54,24 @@ cross-origin reads and is never cached.
   A link an older loader saved with its seed is sealed at
   the first launch that can save it, with no new pairing. Until then, and in
   a browser that cannot, the raw seed stays in browser storage, as before.
-- Scanning requests access. Only an explicit local approval pins that phone's
-  key. An invitation admits at most one phone and expires after five minutes.
+- Scanning requests access. Only an explicit approval, on the computer or on a
+  phone already paired with it, pins that phone's key. An invitation admits at
+  most one phone and expires after five minutes. The PhoneLink event log records
+  an approval or revocation made from a phone with the client kind `phone`.
 - A phone runs the app and reaches the engine roots that app calls:
   `sessions`, `agents`, `profiles`, `workspaces`, `mcp`, `hub`, `sidebar`,
   `rosters`, `teams`, `prompts`, `update`, `phone-app`, selected voice routes, and
-  the network root limited to the two Halt panels, where a phone may halt the
-  network and nothing else (`API_ROOTS` and `network_route_allowed` in
-  `kollabor_engine/phone_link.py`). A phone checks for updates, closes or puts off
-  the update notice, and runs Update Now on the computer. A plugin route allow-list
-  also permits plugin API calls, change events, settings, usage and redacted service
-  logs; plugin management routes remain local-only. Everything else is the computer's
-  only: resuming or joining a network, the setup and connect panels, and PhoneLink
-  management (inviting, approving and revoking phones) in browser sessions. The
-  store phone app exposes a local Computers screen so its owner can revoke that
-  phone from the paired computer.
+  the management roots `phonelink`, `setup` and `network` through the routes the
+  app calls (`API_ROOTS` and `management_route_allowed` in
+  `kollabor_engine/phone_link.py`). From a phone you check for updates, close or
+  put off the update notice, run Update Now, invite, approve and revoke phones,
+  open the setup and connect panels, join a network, and use the Halt and Resume
+  panels, the same as on the computer (#3081). A plugin route allow-list also
+  permits plugin API calls, change events, settings, usage and redacted service
+  logs; plugin management and voice settings remain computer-only for now (#3082).
+  The operator-only review invite (`POST /phonelink/review-invite`) stays on the
+  computer. The store phone app also shows its Paired Computer section, where its
+  owner unpairs that phone.
 - A phone is a trusted app viewer/controller, not an agent-network member.
   It is not enrolled for network configuration sync or given an agent identity.
   Provider calls and tools still run on the computer; no credential setup is

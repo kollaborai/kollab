@@ -132,12 +132,12 @@ _PHONE_FRAME_MAGIC = b"KLPZ1"
 _PHONE_FRAME_COMPRESSION_THRESHOLD = 512
 MAX_BODY = 8 * 1024 * 1024
 # The phone runs the full app (src/phonelink/app-main.tsx renders App): these are the
-# roots that app calls (#368). Everything else, PhoneLink management among it, is the
-# computer's only.
+# roots that app calls (#368). PhoneLink management, the setup panels and the network
+# Halt and Resume panels are reached through management_route_allowed (#3081).
 API_ROOTS = frozenset(
     {
         "sessions", "agents", "profiles", "workspaces", "mcp", "hub", "sidebar", "rosters", "teams",
-        "prompts", "voice", "phone-app", "update", "network",
+        "prompts", "voice", "phone-app", "update", "network", "phonelink", "setup",
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"
@@ -525,22 +525,32 @@ def voice_route_allowed(method: str, path: str) -> bool:
     )
 
 
-# The only network routes a phone may reach: the two Halt panels and their halt actions. Resume,
-# withdraw, revoke, bootstrap and join change which network this computer is in, so they stay here.
-_PHONE_NETWORK_ROUTES = (
+# The computer-management routes the app calls, open to a phone the same as to the computer
+# (#3081): PhoneLink invite, approve, revoke and status; the setup and connect panels with no
+# chat open; and the network Halt and Resume panels. The operator-only review invite
+# (docs/specs/review-computer-2642.md) is not part of the app, so it stays on the computer.
+_PHONE_MANAGEMENT_ROOTS = frozenset({"phonelink", "setup", "network"})
+_PHONE_MANAGEMENT_ROUTES = (
+    ("GET", re.compile(r"/phonelink")),
+    ("GET", re.compile(r"/phonelink/events")),
+    ("POST", re.compile(r"/phonelink/refresh")),
+    ("POST", re.compile(r"/phonelink/phones")),
+    ("POST", re.compile(r"/phonelink/phones/[^/]+/approve")),
+    ("DELETE", re.compile(r"/phonelink/phones/[^/]+")),
+    ("GET", re.compile(r"/setup/panels/(setup|connect)")),
+    ("POST", re.compile(r"/setup/panels/(setup|connect)/actions/[A-Za-z0-9_-]+")),
     ("GET", re.compile(r"/network/halt/(connect-halt|connect-halt-new)")),
-    ("POST", re.compile(r"/network/halt/connect-halt/actions/halt_new")),
-    ("POST", re.compile(r"/network/halt/connect-halt-new/actions/halt")),
+    ("POST", re.compile(r"/network/halt/(connect-halt|connect-halt-new)/actions/[A-Za-z0-9_-]+")),
 )
 
 
-def network_route_allowed(method: str, path: str) -> bool:
-    """True unless the path is a network route a phone may not reach."""
-    if path.split("/")[1:2] != ["network"]:
+def management_route_allowed(method: str, path: str) -> bool:
+    """True unless the path is a computer-management route the app does not call."""
+    if path.split("/")[1] not in _PHONE_MANAGEMENT_ROOTS:
         return True
     return any(
         method == route_method and pattern.fullmatch(path)
-        for route_method, pattern in _PHONE_NETWORK_ROUTES
+        for route_method, pattern in _PHONE_MANAGEMENT_ROUTES
     )
 
 
@@ -1986,7 +1996,7 @@ class PhoneLink:
             # Plugin routes use an additional, narrower remote policy below.
             or (decoded.split("/")[1] not in API_ROOTS and decoded.split("/")[1] != "plugins")
             or not voice_route_allowed(str(method), decoded)
-            or not network_route_allowed(str(method), decoded)
+            or not management_route_allowed(str(method), decoded)
             or not remote_plugin_route_allowed(str(method), decoded)
         ):
             raise PhoneLinkError("This action is available only on the computer.")
@@ -2000,7 +2010,9 @@ class PhoneLink:
                 or any(not isinstance(v, str) or len(v) > 2048 or "\r" in v or "\n" in v for v in entry)
             ):
                 raise PhoneLinkError("Invalid app headers.")
-            if entry[0].lower() in {"content-type", "accept"}:
+            # x-kollab-confirmation-shown only records, in the PhoneLink event log, that the person
+            # saw the approve or revoke confirmation (#3081); nothing grants access on it.
+            if entry[0].lower() in {"content-type", "accept", "x-kollab-confirmation-shown"}:
                 clean_headers.append(entry)
         return decoded, clean_headers
 

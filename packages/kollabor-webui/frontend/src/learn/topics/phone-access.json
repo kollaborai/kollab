@@ -23,10 +23,10 @@
           "action": "On the phone you are linking, scan the QR code with its camera, or use Open on This Phone in the same browser."
         },
         {
-          "action": "Compare the pairing code and host fingerprint shown on both screens; approve only on the computer if they match."
+          "action": "Compare the pairing code and host fingerprint shown on both screens; approve on the computer, or on a phone already paired with it, only if they match."
         },
         {
-          "action": "On the phone, let the app load, then bookmark it or add it to the Home Screen. Revoke a lost phone from Settings → PhoneLink on the computer."
+          "action": "On the phone, let the app load, then bookmark it or add it to the Home Screen. Revoke a lost phone from Settings → PhoneLink on the computer or another paired phone."
         }
       ],
       "media": {
