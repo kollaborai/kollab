@@ -504,6 +504,40 @@ export function PanelHost({
     };
   }, [api, open, tab, networkSection, sessionId, tabs.network, patchTab, patchTop]);
 
+  // Knocks ring for five minutes: keep the open Knocks view current (#3037).
+  const knocksOpen = open && tab === "network" &&
+    tabs.network.views[tabs.network.views.length - 1]?.panel.panel === "connect-knocks";
+  useEffect(() => {
+    if (!knocksOpen) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const refreshKnocks = async () => {
+      if (cancelled) return;
+      const mine = epoch.current;
+      try {
+        if (!busyRef.current) {
+          const panel = await api.getPanel(sessionId, "connect-knocks");
+          if (!cancelled && mine === epoch.current && panel.panel === "connect-knocks") {
+            patchTab("network", (state) => {
+              const top = state.views[state.views.length - 1];
+              if (top?.panel.panel !== "connect-knocks") return state;
+              return { ...state, views: [...state.views.slice(0, -1), { ...top, panel }] };
+            });
+          }
+        }
+      } catch {
+        // The refresh button shows the error; a missed tick just waits for the next.
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => void refreshKnocks(), 2000);
+      }
+    };
+    timer = window.setTimeout(() => void refreshKnocks(), 2000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [api, knocksOpen, sessionId, patchTab]);
+
   // A join code disappears when it expires.
   useEffect(() => {
     if (!reveal || reveal.expiresAt === null) return;

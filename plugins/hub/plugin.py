@@ -378,6 +378,8 @@ CONNECT_OWNED_ELSEWHERE = (
 )
 # What an attached window says when its daemon predates knocks as calls.
 CONNECT_NO_KNOCK_DAEMON = "connect: the kollab on this computer needs an update for knocks"
+# The engine asks network_status with a 3 s budget; the knock summary gets part of it.
+KNOCK_SUMMARY_TIMEOUT = 1.5
 _KNOCK_USAGE = 'connect: use /connect knock <route> "text"'
 # The @ menus' broadcast targets (TUI and web) and their reach: this project,
 # every project folder on this computer, and every computer on the network.
@@ -19420,7 +19422,30 @@ class HubPlugin(BasePlugin):
         except Exception as e:
             logger.debug("network_status: device/trust unavailable: %s", e)
 
-        return {"network": network, "device": device, "trust": trust, "agents": agents}
+        answer = {"network": network, "device": device, "trust": trust, "agents": agents}
+        knocks = await self._knock_summary()
+        if knocks:
+            answer["knocks"] = knocks
+        return answer
+
+    async def _knock_summary(self) -> Dict[str, Any]:
+        """Who is knocking on this device, for the web UI's notice (#3037).
+
+        Knock lines reach only the relay owner's terminal, so the engine reads
+        this with the network status it asks for every few seconds. Empty when
+        nothing waits or knocks are unavailable; it never holds up the status.
+        """
+        try:
+            result = await asyncio.wait_for(self._knocks("summary", {}), KNOCK_SUMMARY_TIMEOUT)
+        except Exception as e:
+            logger.debug("network_status: knock summary unavailable: %s", e)
+            return {}
+        summary = result.get("summary") if isinstance(result, dict) else None
+        if not isinstance(summary, dict) or not any(
+            summary.get(name) for name in ("ringing", "missed", "notices")
+        ):
+            return {}
+        return summary
 
     async def _handle_network_attach_request(self, to: str, *, quiet: bool = False) -> dict:
         """Answer a local `network_attach`: a one-shot socket to agent@device.

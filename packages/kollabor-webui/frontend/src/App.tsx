@@ -43,6 +43,7 @@ function ViewLoading() {
 import { AppsDialog } from "@/components/apps/AppsDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
+import { knockNotice } from "@/knock-notice";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
 import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
@@ -1066,6 +1067,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [agentRestart, setAgentRestart] = useState<{ sessionId: string; waiting: boolean; failure: string; tooOld: boolean } | null>(null);
   // Notices put away for this page load, by chat and agent process.
   const [dismissedVersionNotices, setDismissedVersionNotices] = useState<ReadonlySet<string>>(() => new Set());
+  // Knocks on this device (#3037): the notice put away for this page load, by what it said.
+  const [dismissedKnockNotice, setDismissedKnockNotice] = useState("");
+  const knock = knockNotice(network);
 
   useEffect(() => {
     if (__KOLLAB_STORE_BUILD__) return;
@@ -1926,6 +1930,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {welcomeGuideNotice ? (
             <NoticeBar onDismiss={() => setWelcomeGuideNotice(false)}>
               {WELCOME_GUIDE_DISMISSED_NOTICE}
+            </NoticeBar>
+          ) : null}
+          {knock && knock.key !== dismissedKnockNotice ? (
+            <NoticeBar
+              actions={
+                <NoticeAction onClick={() => openSettings({ tab: "network", intent: "knocks" })}>
+                  {knock.action}
+                </NoticeAction>
+              }
+              onDismiss={() => setDismissedKnockNotice(knock.key)}
+            >
+              {knock.text}
             </NoticeBar>
           ) : null}
           {versionMismatch ? (

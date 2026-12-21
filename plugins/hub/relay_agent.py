@@ -86,7 +86,7 @@ ARRIVAL_POLL_SECONDS = 3.0
 LINK_REFRESH_SECONDS = 6 * 60 * 60
 KNOCK_ACTIONS = frozenset(
     {
-        "list", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
+        "list", "summary", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
         "stop", "mode", "block_route", "unblock", "expect", "unexpect",
     }
 )
@@ -1576,8 +1576,9 @@ class RelayAgentBridge:
     ) -> dict:
         """One knock action from a human, in the process that owns the relay.
 
-        `list` answers {"snapshot": ...} (plugins/hub/knocks.py), every other
-        action {"text": the line to show}. Keys never cross this call.
+        `list` answers {"snapshot": ...} (plugins/hub/knocks.py), `summary`
+        {"summary": ...} (the web UI's notice, #3037), every other action
+        {"text": the line to show}. Keys never cross this call.
         """
         self._require_human_network_context("remote model turns cannot use knocks")
         await self._ensure_owner()
@@ -1592,9 +1593,10 @@ class RelayAgentBridge:
         )
         # The daemon may run a newer kollab than this window: only what this
         # version reads is kept.
-        if not isinstance(result, dict) or not ("text" in result or "snapshot" in result):
-            raise RelayError("knocks are unavailable")
-        return {"snapshot": result["snapshot"]} if "snapshot" in result else {"text": result["text"]}
+        for name in ("snapshot", "summary", "text"):
+            if isinstance(result, dict) and name in result:
+                return {name: result[name]}
+        raise RelayError("knocks are unavailable")
 
     async def _rpc_knocks(self, params):
         self._require_human_network_context("remote model turns cannot use knocks")
@@ -1611,6 +1613,8 @@ class RelayAgentBridge:
         service = self.commands.knocks
         if params["action"] == "list":
             return {"snapshot": service.snapshot()}
+        if params["action"] == "summary":
+            return {"summary": service.summary()}
         try:
             text = await service.act(params["action"], params["args"], agent=agent.name)
         except (ValueError, KeyError, TypeError):
