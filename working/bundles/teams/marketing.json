@@ -1,0 +1,14 @@
+{
+  "name": "marketing",
+  "description": "A small marketing crew: a campaign lead, a strategist, a copywriter, an analyst, an editor and a social lead.",
+  "roster": "marketing-crew",
+  "lead": "campaign-lead",
+  "members": [
+    {"persona": "campaign-lead", "reports_to": null},
+    {"persona": "brand-strategist", "reports_to": "campaign-lead"},
+    {"persona": "copywriter", "reports_to": "campaign-lead"},
+    {"persona": "growth-analyst", "reports_to": "campaign-lead"},
+    {"persona": "content-editor", "reports_to": "copywriter", "prompt": "Review the Copywriter's drafts before they reach the Campaign Lead."},
+    {"persona": "social-lead", "reports_to": "campaign-lead"}
+  ]
+}
