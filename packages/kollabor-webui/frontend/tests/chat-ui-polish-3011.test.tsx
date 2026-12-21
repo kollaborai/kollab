@@ -1,14 +1,25 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { humanizeToolName, summarizeToolCall } from "../src/utils/tool-summary";
-import { conciseStepLabel } from "../src/components/assistant-ui/tool-group";
+import { conciseStepLabel, toolGroupVariants } from "../src/components/assistant-ui/tool-group";
+import { reasoningVariants } from "../src/components/assistant-ui/reasoning";
 import { ToolFallback } from "../src/components/assistant-ui/tool-fallback";
 import { defaultComponents } from "../src/components/assistant-ui/markdown-text";
 import { PermissionPrompt } from "../src/components/PermissionTool";
 import { matchSlashCommand, searchCommandItems } from "../src/components/assistant-ui/composer-palette";
 import { resolveSessionSkills } from "../src/components/assistant-ui/thread";
 import type { Unstable_TriggerItem } from "@assistant-ui/core";
+
+const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
+const readSource = (file: string) => readFileSync(path.join(sourceRoot, file), "utf8");
+const threadSource = readSource("components/assistant-ui/thread.tsx");
+const toolGroupSource = readSource("components/assistant-ui/tool-group.tsx");
+const reasoningSource = readSource("components/assistant-ui/reasoning.tsx");
+const stylesSource = readSource("styles.css");
 
 describe("chat UI polish", () => {
   it("humanizes common shell and file tool variants cleanly", () => {
@@ -30,7 +41,7 @@ describe("chat UI polish", () => {
     );
   });
 
-  it("extracts concise collapsed group step labels from commands, files, and ACP titles", () => {
+  it("extracts concise labels and keeps expanded tool and reasoning cards aligned with one active indicator", () => {
     expect(conciseStepLabel("run_shell", JSON.stringify({ command: "ls -la" }))).toBe("List Files");
     expect(conciseStepLabel("run_shell", JSON.stringify({ command: "pwd" }))).toBe("Show Directory");
     expect(conciseStepLabel("shell", JSON.stringify({ command: "npm run typecheck" }))).toBe("npm run typecheck");
@@ -45,6 +56,24 @@ describe("chat UI polish", () => {
         metadata: { acp: { title: "mcp__kollab-hub__hub_msg" } },
       }),
     ).toBe("Hub Message");
+
+    for (const classes of [toolGroupVariants({ variant: "ghost" }), reasoningVariants({ variant: "ghost" })]) {
+      expect(classes).toContain("data-open:-mx-2.5");
+      expect(classes).toContain("data-open:w-[calc(100%+1.25rem)]");
+    }
+    expect(toolGroupSource).toContain("aui-tool-group-trigger");
+    expect(toolGroupSource).toContain('data-slot="tool-group-trigger"');
+    expect(toolGroupSource).toContain("group-data-[variant=ghost]/tool-group-root:group-data-open/tool-group-root:ms-0");
+    expect(toolGroupSource).toContain("group-data-[variant=ghost]/tool-group-root:group-data-open/tool-group-root:w-full");
+    expect(reasoningSource).toContain('data-slot="reasoning-content"');
+    expect(reasoningSource).toContain("group-data-open/reasoning-root:ms-0 group-data-[variant=ghost]/reasoning-root:group-data-open/reasoning-root:w-full");
+
+    expect(threadSource).toContain('data-has-active-activity={hasActiveActivityPart ? "true" : undefined}');
+    expect(threadSource).toContain('(part.type === "tool-call" &&');
+    expect(threadSource).toContain('(part.type === "reasoning" && part.status?.type === "running")');
+    expect(stylesSource).toContain('[data-has-active-activity="true"] .aui-md[data-status="running"]');
+    expect(stylesSource).toContain("--kollab-stream-dot: none;");
+    expect(stylesSource).toContain("kollab-stream-pulse");
   });
 
   it("falls back to summarizeToolCall on ACP diff cards without an explicit title and uses highlight/destructive diff colors", () => {
@@ -80,7 +109,7 @@ describe("chat UI polish", () => {
     expect(markup).not.toContain("emerald");
   });
 
-  it("wraps markdown tables in a keyboard-focusable horizontal scroll region", () => {
+  it("keeps tables keyboard-scrollable and honors reduced-motion preferences", () => {
     const Table = defaultComponents.table!;
     const markup = renderToStaticMarkup(
       <Table>
@@ -96,6 +125,9 @@ describe("chat UI polish", () => {
     expect(markup).toContain('aria-label="Table"');
     expect(markup).toContain('tabindex="0"');
     expect(markup).toContain("overflow-x-auto");
+    expect(stylesSource).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.animate-in,\s*\.animate-out\s*\{\s*animation-duration:\s*0\.01ms !important;/,
+    );
   });
 
   it("renders permission prompt cards left-aligned with light and dark surface contrast", () => {
