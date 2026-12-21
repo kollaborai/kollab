@@ -12,7 +12,7 @@ it("renders an underline on the selected tab without a capsule track or pill", (
   act(() => root.render(<Tabs defaultValue="shape"><TabsList><TabsTrigger value="shape">Shape</TabsTrigger><TabsTrigger value="eyes">Eyes</TabsTrigger></TabsList></Tabs>));
   const list = host.querySelector('[role="tablist"]')!;
   const selected = host.querySelector('[role="tab"][aria-selected="true"]')!;
-  expect(list.className).not.toMatch(/rounded-xl|bg-muted(?:\s|$)|p-1(?:\s|$)/);
+  expect(list.className).not.toMatch(/(?:^|\s)(?:rounded-xl|bg-muted|p-1)(?:\s|$)/);
   expect(selected.className).toContain("border-b-2");
   expect(selected.className).toContain("data-[state=active]:border-highlight");
   expect(selected.className).not.toMatch(/data-\[state=active\]:(?:bg-background|shadow-sm)/);
