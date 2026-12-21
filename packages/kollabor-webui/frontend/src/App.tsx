@@ -45,6 +45,7 @@ import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { knockNotice } from "@/knock-notice";
 import { KnockCard } from "@/components/shell/KnockCard";
+import { knockCounts, requestKnocksOpen } from "@/knocks-card";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
 import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
@@ -272,6 +273,7 @@ function RuntimeShell({
   onViewChange: setView,
   locked,
   composerNotice,
+  knocks,
 }: {
   session: Session;
   profiles: Profile[];
@@ -302,6 +304,8 @@ function RuntimeShell({
   locked: string;
   /** Shown just above the composer, or atop the pane when another view is open (#3037). */
   composerNotice?: ReactNode;
+  /** What rings and was missed on this chat's folder's device, for the session panel's Knocks row (#3075). */
+  knocks?: { ringing: number; missed: number } | null;
 }) {
   // The chat's store (ChatSession above this component): rows, inputs and the running state.
   const store = useChatStore();
@@ -540,6 +544,7 @@ function RuntimeShell({
           onViewChange={setView}
           sheetOpen={panelSheetOpen}
           onSheetOpenChange={setPanelSheetOpen}
+          knocks={knocks}
         />
         <MobileDrawerHandles sessionOpen={panelSheetOpen} onSessionOpenChange={setPanelSheetOpen} />
       </div>
@@ -1080,13 +1085,23 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     <KnockCard
       notice={knock}
       onOpen={() => {
-        // A knock rings on one folder's device: open Knocks on a chat there,
-        // not on whichever chat is open (or none) (#3037).
+        // A knock rings on one folder's device: open the Knocks card on a chat there,
+        // not on whichever chat is open (or none) (#3037, #3075).
         const there = activeSession?.workspace === knock.folder
           ? activeSession
           : sessions.find((item) => item.workspace === knock.folder && !item.device); // detached agents are external
-        openSettings({ tab: "network", intent: "knocks" });
-        if (there) setAppSettingsTarget(there);
+        if (!there) {
+          // No chat in that folder to open it on: Settings > Network > Knocks is the same list.
+          openSettings({ tab: "network", intent: "knocks" });
+          return;
+        }
+        if (there === activeSession) {
+          requestKnocksOpen(there.session_id);
+          return;
+        }
+        void selectSession(there.session_id).then((opened) => {
+          if (opened) requestKnocksOpen(there.session_id);
+        });
       }}
       onDismiss={() => setDismissedKnockNotice(knock.key)}
     />
@@ -2097,6 +2112,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   onViewChange={setSessionView}
                   locked={busy ? busyMessage || "Loading…" : ""}
                   composerNotice={knockCard}
+                  knocks={knockCounts(network, activeSession.workspace)}
                 />
               </ChatSession>
             </VoiceRoomProvider>
