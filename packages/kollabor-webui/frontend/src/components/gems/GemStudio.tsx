@@ -609,16 +609,19 @@ function StudioBody({
                         , so {name} wears the hat picked below. Pick another one.
                       </GoneNotice>
                     ) : null}
-                    <div className="flex flex-wrap gap-1.5">
-                      <Chip active={!gemHat && !target.hat} onClick={() => pickHat({ hat: undefined }, null)}>
-                        Born
-                      </Chip>
-                      <Chip active={!gemHat && target.hat === "auto"} onClick={() => pickHat({ hat: "auto" }, null)}>
-                        Auto
-                      </Chip>
+                    <div className="flex flex-col gap-1.5">
+                      <p className="text-muted-foreground text-[0.6875rem] font-medium">Hat selection</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Chip active={!gemHat && !target.hat} onClick={() => pickHat({ hat: undefined }, null)}>
+                          Born
+                        </Chip>
+                        <Chip active={!gemHat && target.hat === "auto"} onClick={() => pickHat({ hat: "auto" }, null)}>
+                          Auto
+                        </Chip>
+                      </div>
                     </div>
                     <p className="text-muted-foreground text-[0.6875rem]">
-                      Born hat: {bornHat ?? "None"}. Seasonal costumes cover it; Auto picks a hat for its caste.
+                      Born hat: {bornHat ?? "None"}. Seasonal costumes cover it; Auto picks a hat for its kind.
                     </p>
                     {HAT_GROUPS.map((group) => (
                       <div key={group} className="flex flex-col gap-1.5">
