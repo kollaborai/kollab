@@ -14,7 +14,7 @@ const tsxFiles = (dir: string): string[] =>
 describe("focus shade on text fields with no surface of their own (#3046)", () => {
   const css = read("src/styles.css");
   const globalShade = css.indexOf(":focus-visible:not(html, body, dialog");
-  const optOut = css.search(/:where\(input,\s*textarea\)\.bg-transparent:focus-visible\s*\{[^}]*box-shadow:\s*none\s*!important/);
+  const optOut = css.search(/:is\(input,\s*textarea\)\.bg-transparent:focus-visible\s*\{[^}]*box-shadow:\s*none\s*!important/);
 
   it("keeps the global focus shade for other controls", () => {
     expect(globalShade).toBeGreaterThan(-1);
@@ -28,18 +28,21 @@ describe("focus shade on text fields with no surface of their own (#3046)", () =
     expect(css).not.toMatch(/:focus-visible:not\([^)]*bg-transparent/);
   });
 
-  it("shades the composer's whole shell on focus instead", () => {
+  it("shades the composer's whole shell on focus with the shared focus strength", () => {
     const thread = read("src/components/assistant-ui/thread.tsx");
-    expect(thread).toMatch(/data-slot="aui_composer-shell"[\s\S]{0,400}focus-within:bg-/);
+    expect(thread).toMatch(/data-slot="aui_composer-shell"[\s\S]{0,400}focus-within:bg-\[color-mix\(in_oklab,var\(--foreground\)_var\(--focus-shade-strength\)/);
   });
 
-  // A transparent field inside a rounded wrapper must have that wrapper show focus, or focus is invisible.
-  it("every transparent text field's file gives its wrapper a focus-within shade", () => {
+  // A transparent field must show focus another way: its wrapper (`focus-within:`) or the field itself
+  // (`focus-visible:bg-`). Counted per file: each such field needs one of them.
+  it("every transparent text field has a focus shade on itself or its wrapper", () => {
     const transparent = /(?<![\w:-])bg-transparent(?![\w-])/;
     const offenders = tsxFiles("src").filter((file) => {
       const source = read(file);
       const fields = source.match(/<(?:input|textarea|ComposerPrimitive\.Input)\b[\s\S]*?\/>/g) ?? [];
-      return fields.some((field) => transparent.test(field)) && !/focus-within:/.test(source);
+      const needed = fields.filter((field) => transparent.test(field)).length;
+      const shades = (source.match(/focus-within:bg-|focus-visible:bg-\[/g) ?? []).length;
+      return needed > 0 && shades < needed;
     });
     expect(offenders).toEqual([]);
   });

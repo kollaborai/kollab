@@ -42,15 +42,20 @@ try {
         await view.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
         await view.page.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
         const input = view.page.getByRole("textbox", { name: "Message input" });
-        await input.waitFor({ state: "visible" });
+        await input.waitFor({ state: "visible", timeout: 120_000 });
         const shellColor = () => view.page.evaluate(
           () => getComputedStyle(document.querySelector('[data-slot="aui_composer-shell"]')).backgroundColor,
         );
+        // The input takes focus when the page loads; blurring before that lands would read a focused shell as unfocused.
+        await view.page.waitForFunction(() => document.activeElement?.matches?.(".aui-composer-input"), null, { timeout: 5000 }).catch(() => {});
         await view.page.evaluate(() => document.activeElement?.blur());
-        await view.page.waitForTimeout(400);
+        await view.page.waitForFunction(() => document.activeElement === document.body);
+        const settled = () => view.page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
+        await settled();
         const unfocused = await shellColor();
         await input.focus();
-        await view.page.waitForTimeout(400);
+        await view.page.waitForFunction(() => document.activeElement?.matches(".aui-composer-input"));
+        await settled();
         const focused = await input.evaluate((node) => ({
           focused: document.activeElement === node,
           boxShadow: getComputedStyle(node).boxShadow,
@@ -64,7 +69,11 @@ try {
         });
         assert.ok(focused.focused, `${where}: the input has focus`);
         assert.equal(focused.boxShadow, "none", `${where}: the focused input paints no shade of its own`);
-        assert.notEqual(shell, unfocused, `${where}: the composer shell shades on focus, so focus stays visible`);
+        const lightness = (color) => Number(/oklab\(([\d.]+)/.exec(color)?.[1]);
+        assert.ok(
+          Math.abs(lightness(shell) - lightness(unfocused)) >= 0.08,
+          `${where}: the composer shell shade changes by ${Math.abs(lightness(shell) - lightness(unfocused)).toFixed(3)} lightness, under the 0.08 that keeps focus visible (${unfocused} to ${shell})`,
+        );
         assert.deepEqual(view.pageErrors, []);
       } finally {
         await view.context.close();
