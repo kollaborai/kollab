@@ -4,7 +4,7 @@ The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app
 
 Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-unified-config.md).
 
-Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
+Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes. Network sections and profile jobs use underlined tabs; the active tab is marked with the theme highlight color.
 
 ## App Settings areas
 
@@ -86,3 +86,4 @@ The daemon polls the config files once a second and reloads when another process
 - Frontend summary, copy-metadata, and Knocks draft contracts: from `packages/kollabor-webui/frontend`, run `node --test tests/panel-summary.test.ts tests/option-label.test.ts tests/knocks-controls.test.ts`. Clipboard permission, typing and Apply, and the rendered Network sections need a browser check separately.
 - `tests/unit/test_fullscreen_unavailable.py`, `tests/unit/test_altview_unavailable.py`: web commands never open a fullscreen view.
 - `tests/tmux/specs/config_attach_daemon_opens.json`: default (daemon plus attached window) launch in a throwaway HOME; the attached `/config` opens and a Global slider save persists in the file. Run with `tests/tmux/lib/test_runner.sh tests/tmux/specs/config_attach_daemon_opens.json`.
+
