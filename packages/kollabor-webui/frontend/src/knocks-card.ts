@@ -20,10 +20,16 @@ export type KnocksCardData = {
   contacts: { key: string; device: string; route: string; agents: { name: string; allowed: boolean; online: boolean }[] }[];
 };
 
-/** What rings and what was missed on one folder's device, or null when that folder has no network. */
+/**
+ * What rings and what was missed on one folder's device, or null when that folder has no network. The hub leaves the
+ * knock summary out when nothing waits, so a networked folder without one counts zero: its row still copies the
+ * address and knocks.
+ */
 export function knockCounts(network: AgentNetwork | null | undefined, folder: string | null | undefined): { ringing: number; missed: number } | null {
-  const block = (network?.networks ?? []).find((item) => item.folder === folder && item.knocks);
-  if (!block?.knocks) return null;
+  const blocks = (network?.networks ?? []).filter((item) => item.folder === folder);
+  if (!blocks.length) return null;
+  const block = blocks.find((item) => item.knocks);
+  if (!block?.knocks) return { ringing: 0, missed: 0 };
   return {
     ringing: (block.knocks.ringing ?? []).filter((name) => typeof name === "string" && name).length,
     missed: typeof block.knocks.missed === "number" ? block.knocks.missed : 0,
