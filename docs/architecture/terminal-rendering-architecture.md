@@ -149,7 +149,8 @@ rely on (#3002):
   next region.
 - A double-cell character in a one-cell region is drawn as a replacement
   character rather than dropped. Tabs expand to 8-cell stops.
-- `TerminalRenderer` diffs by logical line only when nothing wrapped, the
+- `TerminalRenderer` skips a frame identical to the last one. It diffs by
+  logical line only when nothing wrapped, the
   line count is unchanged and no resize or cache reset is pending. It rewrites
   the whole area when the previous frame had a wrapped line, the painted row
   count differs from the line count, the line count changed, or a resize or

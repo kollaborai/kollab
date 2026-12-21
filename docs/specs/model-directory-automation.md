@@ -50,7 +50,8 @@ does not write the registry.
 - OpenRouter IDs that differ only by a `:free` or `:nitro` style tag share
   one registry key. The untagged row wins ties, other variants fill missing
   fields, and `context_window` and `max_output` take the lowest positive
-  value any variant reports, so the result does not depend on row order.
+  value any variant reports (a curated output-cap override counts as a
+  reported cap), so the result does not depend on row order.
 - `OPENROUTER_MAX_OUTPUT_OVERRIDES` in the generator holds output caps the
   source comments tie to the providers' own model specs (DeepSeek V4.1 Flash,
   GLM 5.2 to 5.4). An override applies to a model or to the alias target it points at,
