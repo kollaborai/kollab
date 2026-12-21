@@ -1,9 +1,10 @@
 # PhoneLink update and management controls
 
-Issue: #3048, #3081  
-Status: Implemented  
-Owner: Web UI and Engine  
-Priority score: N/A: this records the accepted behavior of already implemented issues; the issues' work was not ranked with this document. Blocks go-live: no
+- Issue: #3048, #3081
+- Status: Implemented
+- Owner: Web UI and Engine
+- Priority score: N/A; this records completed issue behavior rather than ranking planned work.
+- Blocks go-live: no
 
 ## Problem
 
