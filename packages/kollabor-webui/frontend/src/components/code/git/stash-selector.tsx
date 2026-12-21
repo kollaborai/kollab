@@ -180,7 +180,7 @@ function StashRow({
       className={stashRowVariants({ loading })}
     >
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[10px] text-foreground/70" title={stash.message}>
+        <div className="truncate text-[11px] text-foreground/80" title={stash.message}>
           {stash.message || `stash@{${stash.id}}`}
         </div>
         <div className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
@@ -195,7 +195,7 @@ function StashRow({
           title="Apply Stash"
           aria-label={`Apply ${stashLabel}`}
           className={cn(
-            "flex h-5 w-5 items-center justify-center rounded text-foreground/25 transition-colors hover:bg-foreground/5 hover:text-highlight",
+            "flex h-5 w-5 items-center justify-center rounded text-foreground/60 transition-colors hover:bg-foreground/5 hover:text-highlight pointer-coarse:size-11",
             FOCUS_RING
           )}
         >
@@ -207,7 +207,7 @@ function StashRow({
           title="Delete Stash"
           aria-label={`Delete ${stashLabel}`}
           className={cn(
-            "flex h-5 w-5 items-center justify-center rounded text-foreground/25 transition-colors hover:bg-foreground/5 hover:text-destructive",
+            "flex h-5 w-5 items-center justify-center rounded text-foreground/60 transition-colors hover:bg-foreground/5 hover:text-destructive pointer-coarse:size-11",
             FOCUS_RING
           )}
         >

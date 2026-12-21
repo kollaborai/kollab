@@ -63,7 +63,7 @@ export function StatusBar({ paneId, cursorLine, cursorColumn, selectionLength }:
         {dirty && (
           <span className="flex items-center gap-1 text-amber-500/70">
             <span className="w-1 h-1 rounded-full bg-amber-500/70 animate-pulse" />
-            modified
+            unsaved
           </span>
         )}
       </div>

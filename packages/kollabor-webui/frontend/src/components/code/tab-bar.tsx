@@ -1,6 +1,6 @@
 import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs";
 import { useState, useCallback, type DragEvent } from "react";
-import { ArrowRight2Filled, CloseCircleFilled, SaveAddFilled } from "@aliimam/icons";
+import { ArrowRight2Filled, CloseCircleFilled } from "@aliimam/icons";
 import { saveWorkspaceFile } from "@/components/code/file-save";
 import { useEditorStore, usePane, isDirty, setBufferSaveNotice } from "@/components/code/editor-store";
 import { getFileAccentColor } from "@/components/code/file-tree";
@@ -178,11 +178,11 @@ export function TabBar({ paneId, rootPath }: TabBarProps) {
                   e.stopPropagation();
                   handleSave(file.path, file.content);
                 }}
-                className="shrink-0 opacity-0 group-hover:opacity-80 hover:opacity-100 transition-all text-amber-500/70 hover:text-amber-500"
+                className="shrink-0 rounded px-1 font-mono text-[10px] text-highlight/80 transition-colors hover:text-highlight"
                 title="Save (Cmd+S)"
                 aria-label="Save file"
               >
-                <SaveAddFilled className="h-3 w-3" />
+                save
               </button>
             )}
             <button
