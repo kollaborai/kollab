@@ -1,6 +1,7 @@
+import { agentNameSlug } from "@/components/agents/agent-name";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefcaseFilled, LampChargeFilled } from "@aliimam/icons";
-import type { AgentDefinition, AgentType, AgentTypeEntry, AgentSettingsApi } from "@/api";
+import type { AgentDefinition, AgentPoolEntry, AgentType, AgentTypeEntry, AgentSettingsApi, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -32,7 +33,9 @@ function lastUpdated(iso: string | undefined) {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, readOnly = false }: { api: AgentSettingsApi; agent: string; agentName?: string; workspace: string; readOnly?: boolean }) {
+export function AgentTypeAssignment({ api, agent, agentName = agent, agentEntry, workspace, readOnly = false }: { api: AgentSettingsApi; agent: string; agentName?: string; agentEntry?: AgentPoolEntry; workspace: string; readOnly?: boolean }) {
+  const personal = Boolean(agentEntry && (!agentEntry.roster || agentEntry.roster === "my-agents"));
+  const [nextStart, setNextStart] = useState(false);
   const [types, setTypes] = useState<AgentTypeEntry[]>([]);
   const [definition, setDefinition] = useState<AgentDefinition | null>(null);
   const [assignedType, setAssignedType] = useState<AgentType | null>(null);
@@ -83,11 +86,13 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, 
       const [typeList, current] = await Promise.all([api.listAgentTypes(workspace), api.getAgentDefinition(agent, workspace)]);
       setTypes(typeList.types);
       setDefinition(current);
-      const initialSlug = current.type && !current.type_missing ? current.type : typeList.types[0]?.slug;
+      const actualType = agentEntry ? (agentEntry.agent_type || agentEntry.agent || "default") : (current.type && !current.type_missing ? current.type : null);
+      setNextStart(Boolean(personal && agentEntry?.agent && actualType !== agentEntry.agent));
+      const initialSlug = actualType || typeList.types[0]?.slug;
       let initiallyAssigned: AgentType | null = null;
       let initiallyViewed: AgentType | null = null;
-      if (current.type && !current.type_missing) {
-        const loaded = await api.getAgentType(current.type, workspace);
+      if (actualType) {
+        const loaded = await api.getAgentType(actualType, workspace);
         initiallyAssigned = loaded;
         if (loaded.slug === initialSlug) {
           initiallyViewed = loaded;
@@ -120,7 +125,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, 
     } finally {
       setLoading(false);
     }
-  }, [api, agent, workspace]);
+  }, [api, agent, workspace, agentEntry?.name, agentEntry?.agent, agentEntry?.agent_type, agentEntry?.roster]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -149,18 +154,29 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, 
     }
   };
 
+  const writeAssignment = async (slug: string | null) => {
+    if (personal && agentEntry) {
+      const saveMyAgent = (api as Partial<EngineApi>).saveMyAgent;
+      if (!slug || !saveMyAgent) throw new Error("Choose an agent type with a bundle.");
+      const name = agentNameSlug(agentEntry.name);
+      if (!name) throw new Error("Use at least one letter or digit.");
+      await saveMyAgent.call(api, name, { display_name: agentEntry.display_name || agentName, agent: slug }, workspace);
+      setNextStart(true);
+      return { type: slug };
+    }
+    return api.updateAgentDefinition(agent, { type: slug, scope: definition?.layer === "global" ? "global" : "project", workspace });
+  };
+
   const assign = async (slug: string | null, undoMessage?: string) => {
     setSaving(true);
     setError(null);
     try {
-      const saved = await api.updateAgentDefinition(agent, { type: slug, scope: definition?.layer === "global" ? "global" : "project", workspace });
+      const saved = await writeAssignment(slug);
       setDefinition((current) => current ? { ...current, type: saved.type ?? slug, type_missing: false } : current);
       await refreshTypes();
-      if (slug) {
-        const loaded = await api.getAgentType(slug, workspace);
-        setAssignedType(loaded);
-      } else setAssignedType(null);
-      if (undoMessage) {
+      if (slug) setAssignedType(await api.getAgentType(slug, workspace));
+      else if (!personal) setAssignedType(null);
+      if (undoMessage && !personal) {
         const selectedName = types.find((item) => item.slug === slug)?.name ?? viewedType?.name ?? "Agent Type";
         let ownToastRevision = 0;
         ownToastRevision = showToast({ message: undoMessage.replace("{type}", selectedName), undo: async () => { await assign(definition?.type ?? null); clearToast(ownToastRevision); } });
@@ -227,7 +243,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, 
         setSectionReset((current) => current + 1);
       }
       try {
-        const saved = await api.updateAgentDefinition(agent, { type: created.slug, scope: definition?.layer === "global" ? "global" : "project", workspace });
+        const saved = await writeAssignment(created.slug);
         setDefinition((current) => current ? { ...current, type: saved.type ?? created.slug, type_missing: false } : current);
         setAssignedType(created);
         await refreshTypes();
@@ -264,7 +280,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, 
       if (choice === "copy") {
         const created = await api.createAgentType({ ...draft, copy_from: viewedSlug ?? viewedType.slug });
         try {
-          await api.updateAgentDefinition(agent, { type: created.slug, scope: definition?.layer === "global" ? "global" : "project", workspace });
+          await writeAssignment(created.slug);
           setDefinition((current) => current ? { ...current, type: created.slug, type_missing: false } : current);
           await refreshTypes();
           setAssignedType(created);
@@ -360,7 +376,8 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, 
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       {error ? <div className="flex flex-col items-start gap-3"><p role="alert" className="text-destructive text-sm break-words">{error}</p>{loadFailed ? <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Try Again</Button> : null}</div> : null}
       {conflict ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm"><span>This type changed elsewhere.</span><Button type="button" size="xs" variant="secondary" onClick={() => void reload()}>Reload Type</Button></div> : null}
-      {definition?.type_missing ? <p role="status" className="text-sm">Type “{definition.type}” is missing. Choose an available type below.</p> : null}
+      {nextStart ? <p role="status" className="text-muted-foreground text-sm">Applies the next time {agentName} starts.</p> : null}
+      {definition?.type_missing && !agentEntry ? <p role="status" className="text-sm">Type “{definition.type}” is missing. Choose an available type below.</p> : null}
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(10rem,13rem)_minmax(0,1fr)]">
         <section className="-ml-2.5 flex flex-col gap-px">
           <div className="px-2.5 pb-2"><h2 className="text-sm font-semibold">Types</h2>{loadSucceeded && types.length > 0 ? <p className="text-muted-foreground mt-1 text-xs">{types.length} Shared {types.length === 1 ? "Type" : "Types"}</p> : null}</div>
@@ -372,8 +389,8 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, 
               <p className="text-muted-foreground text-xs">This role is read-only here. Its prompt can be copied into a shared type from Session.</p>
             </div> : null}
           </div> : null}
-          {types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => void chooseType(item.slug)} className={cn("rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]")}>
-            <span className="block text-sm font-medium">{item.name}</span><span className="text-muted-foreground mt-0.5 block text-xs">{item.agents} {item.agents === 1 ? "Agent" : "Agents"}{assignedType?.slug === item.slug ? ` · Assigned To ${agentName}` : ""}</span>
+          {types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => void chooseType(item.slug)} className={cn("relative min-h-11 rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]")}>
+            <span className="block pr-14 text-sm font-medium">{item.name}</span>{assignedType?.slug === item.slug ? <span className="text-muted-foreground absolute top-2 right-2 font-mono text-xs">Current</span> : null}<span className="text-muted-foreground mt-0.5 block text-xs">{item.agents} {item.agents === 1 ? "Agent" : "Agents"}{assignedType?.slug === item.slug ? ` · Assigned To ${agentName}` : ""}</span>
           </button>)}
           <Button type="button" variant="secondary" size="sm" className="mt-2 w-fit px-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving || readOnly} onClick={startCreateDraft}>New Agent Type</Button>
         </section>

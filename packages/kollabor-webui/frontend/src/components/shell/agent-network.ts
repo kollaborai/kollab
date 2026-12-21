@@ -46,7 +46,7 @@ export function targetsOn(
   return {
     agents: candidates
       .filter((agent) => agent.device === device)
-      .map((agent) => ({ name: agent.name, active: true, state: agent.state })),
+      .map((agent) => ({ name: agent.name, ...(agent.agent_type ? { agent: agent.agent_type, agent_type: agent.agent_type } : {}), active: true, state: agent.state })),
     remote: candidates.filter((agent) => agent.device !== device),
   };
 }

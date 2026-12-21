@@ -27,6 +27,10 @@ function fixture() {
     ...base,
     async respond(route) {
       const endpoint = new URL(route.request().url()).pathname.replace(/^\/api(?=\/)/, "");
+      if (endpoint.startsWith("/agents/mine/")) {
+        const name = decodeURIComponent(endpoint.slice("/agents/mine/".length));
+        return json(route, { name, ...route.request().postDataJSON(), ref: `my-agents/${name}` });
+      }
       if (endpoint === "/agents/bundles") return json(route, { bundles });
       if (endpoint === "/agent-types") return json(route, { types: [...types, custom], count: types.length + 1 });
       if (endpoint.startsWith("/agent-types/")) return json(route, types.find((type) => type.slug === decodeURIComponent(endpoint.slice(13))) || custom);
@@ -75,7 +79,7 @@ try {
     await view.dialog.getByRole("button", { name: "Start Agent" }).click();
     const body = await view.fixture.createRequest;
     assert.equal(body.agent, "coder");
-    if (name) assert.equal(body.identity, "Analytics Lead");
+    if (name) assert.equal(body.identity, "my-agents/analytics-lead");
     else assert.equal(Object.hasOwn(body, "identity"), false);
     await view.context.close();
   }

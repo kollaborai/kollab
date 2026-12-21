@@ -52,6 +52,8 @@ export function poolSeenBy(
     return agent
       ? {
           ...entry,
+          agent: agent.agent || entry.agent,
+          agent_type: agent.agent_type || agent.agent || entry.agent_type,
           available: false,
           active: true,
           state: agent.state,

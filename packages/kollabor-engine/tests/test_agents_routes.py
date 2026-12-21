@@ -326,6 +326,8 @@ class TestAgentPoolFolders:
         assert body["live"] == [
             {
                 "name": "koordinator",
+                "agent": "koordinator",
+                "agent_type": "koordinator",
                 "agent_id": "k1",
                 "state": "idle",
                 "current_task": "",
@@ -338,6 +340,8 @@ class TestAgentPoolFolders:
             },
             {
                 "name": "koordinator",
+                "agent": "koordinator",
+                "agent_type": "koordinator",
                 "agent_id": "k2",
                 "state": "working",
                 "current_task": "slow job",

@@ -64,6 +64,13 @@ async def test_list_sorted_counts_effective_bundles_and_handles_agent_layers(cli
     write_agent(project_root, "global-type", {"type": second.json()["slug"]})
     write_agent(project_root, "project-type", {"type": first.json()["slug"]})
     write_agent(project_root, "untyped", None)  # missing agent.json is empty metadata
+    roster = client.workspace / ".kollab/rosters/counts.json"
+    roster.parent.mkdir(parents=True)
+    roster.write_text(json.dumps({"name": "counts", "personas": [
+        {"name": "global-persona", "agent": "global-type"},
+        {"name": "project-persona", "agent": "project-type"},
+        {"name": "untyped-persona", "agent": "untyped"},
+    ]}))
     response = await client.get("/agent-types", params={"workspace": str(client.workspace)})
     assert response.status_code == 200
     body = response.json()
@@ -147,6 +154,9 @@ async def test_bad_workspace_malformed_metadata_and_auth_statuses(client, monkey
     created = await client.post("/agent-types", json=type_body())
     write_agent(client.workspace / ".kollab/agents", "malformed", None)
     (client.workspace / ".kollab/agents/malformed/agent.json").write_text("{", encoding="utf-8")
+    roster = client.workspace / ".kollab/rosters/malformed.json"
+    roster.parent.mkdir(parents=True)
+    roster.write_text(json.dumps({"name": "malformed", "personas": [{"name": "broken", "agent": "malformed"}]}))
     assert (await client.get("/agent-types", params={"workspace": str(client.workspace)})).status_code == 500
     monkeypatch.delenv("KOLLAB_ENGINE_BYPASS_AUTH", raising=False)
     response = await client.get(f"/agent-types/{created.json()['slug']}")

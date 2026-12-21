@@ -1,3 +1,4 @@
+import { agentTypeName, useAgentTypeNames } from "@/hooks/use-agent-type-names";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ElementType } from "react";
 import {
   ArrowCircleLeftFilled,
@@ -226,6 +227,7 @@ export function PanelHost({
   api: engineApi,
   session,
   displayName,
+  agentEntry,
   profiles,
   open,
   onOpenChange,
@@ -250,6 +252,7 @@ export function PanelHost({
   session: Session;
   /** The session's agent by its persona name, when it has one. */
   displayName?: string;
+  agentEntry?: AgentPoolEntry;
   profiles: Profile[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -274,6 +277,7 @@ export function PanelHost({
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const isMobile = useIsMobile();
+  const typeName = agentTypeName(useAgentTypeNames(), agentEntry?.agent || session.agent);
   const sessionId = session.session_id;
   const api = useMemo(() => mode === "app" && session.device
     ? engineApi.remoteDeviceSettings(sessionId) : engineApi, [engineApi, mode, session.device, sessionId]);
@@ -1036,7 +1040,7 @@ export function PanelHost({
     <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}{session.device ? ` on ${session.device}` : ""}</DialogDescription>}>
+      caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}{session.device ? ` on ${session.device}` : ""}{typeName ? ` · ${typeName}` : ""}</DialogDescription>}>
       {deviceAccessMessage
         ? <p role="status" className="text-muted-foreground px-4 pb-2 text-sm sm:px-6">{deviceAccessMessage}</p> : null}
       {shownAgentTab === "tools" && hasToolTarget ? (
@@ -1057,7 +1061,7 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "agent-type" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
-          <AgentTypeAssignment readOnly={remoteReadOnly} key={sessionId} api={settingsApi} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
+          <AgentTypeAssignment readOnly={remoteReadOnly} key={sessionId} api={settingsApi} agentEntry={session.device ? undefined : agentEntry} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">

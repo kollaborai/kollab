@@ -55,38 +55,58 @@ def _http_error(exc: Exception, *, invalid_status: int = 500) -> HTTPException:
 
 def _effective_type_counts(workspace: Path | None) -> dict[str, int]:
     from kollabor_agent.agent_manager import AgentManager
+    from plugins.hub.rosters import load_library, saved_agent_slug
 
-    manager = AgentManager(project_path=workspace)
-    names: set[str] = set()
-    for _tier, root in manager.agent_tiers():
-        if root is None or not root.exists():
-            continue
-        try:
-            names.update(
-                entry.name
-                for entry in root.iterdir()
-                if entry.is_dir() and not entry.name.startswith(".") and (entry / "system_prompt.md").is_file()
-            )
-        except OSError as exc:
-            raise HTTPException(status_code=500, detail="Could not read visible agents") from exc
+    from ..agent_presence import running_bundle, session_rows
+    from .agents import _bridge
+
+    folder = workspace or Path(folder_or_400(""))
+    manager = AgentManager(project_path=folder)
+    types = {item["slug"] for item in _store().list()}
+    lib = load_library(folder)
+    names: dict[str, str] = {}
+    for roster in lib.rosters.values():
+        for persona in roster.personas:
+            names.setdefault(persona.name, persona.agent or "default")
+    for name, persona in lib.inline.items():
+        names.setdefault(name, persona.agent or "default")
+    sessions = session_rows()
+    running = {
+        str(row["identity"]): row for row in _bridge.get_agents() if isinstance(row, dict) and row.get("identity")
+    }
+    for session in sessions:
+        running.setdefault(session["identity"], session)
+    saved = lib.rosters.get("my-agents")
+    saved_names = {persona.name for persona in saved.personas} if saved else set()
+    aliases: set[str] = set()
+    for saved_name in saved_names:
+        matches = [name for name in running if name != saved_name and saved_agent_slug(name) == saved_name]
+        if saved_name not in running and len(matches) == 1:
+            aliases.add(matches[0])
+    for name, row in running.items():
+        if name not in names and name not in aliases:
+            names[name] = running_bundle(row, sessions) or "default"
     counts: dict[str, int] = {}
-    for name in names:
-        resolved = manager.find_agent_dir(name)
-        if resolved is None:
-            continue
-        agent_dir, _tier = resolved
-        metadata_path = agent_dir / "agent.json"
-        try:
-            metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=500, detail="Could not read visible agent metadata") from exc
-        if not isinstance(metadata, dict):
-            raise HTTPException(status_code=500, detail="Visible agent metadata must be an object")
-        assigned = metadata.get("type")
-        if assigned is not None:
-            if not isinstance(assigned, str):
-                raise HTTPException(status_code=500, detail="Visible agent type must be a string or null")
-            counts[assigned] = counts.get(assigned, 0) + 1
+    bundle_types: dict[str, str] = {}
+    for bundle in names.values():
+        if bundle not in bundle_types:
+            resolved = manager.find_agent_dir(bundle)
+            assigned = None
+            if resolved is not None:
+                metadata_path = resolved[0] / "agent.json"
+                try:
+                    metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
+                except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                    raise HTTPException(status_code=500, detail="Could not read visible agent metadata") from exc
+                if not isinstance(metadata, dict):
+                    raise HTTPException(status_code=500, detail="Visible agent metadata must be an object")
+                assigned = metadata.get("type")
+                if assigned is not None and not isinstance(assigned, str):
+                    raise HTTPException(status_code=500, detail="Visible agent type must be a string or null")
+            bundle_types[bundle] = assigned or (bundle if bundle in types else "")
+        slug = bundle_types[bundle]
+        if slug:
+            counts[slug] = counts.get(slug, 0) + 1
     return counts
 
 

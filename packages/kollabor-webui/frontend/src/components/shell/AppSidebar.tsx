@@ -1,3 +1,4 @@
+import { agentTypeName, useAgentTypeNames } from "@/hooks/use-agent-type-names";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
@@ -137,6 +138,7 @@ export function AppSidebar({
   agents,
   liveAgents,
   builderBundles = [],
+  builderAgents = [],
   bundlesError = false,
   onRetryBundles,
   runningNames = [],
@@ -187,6 +189,7 @@ export function AppSidebar({
   liveAgents: LiveAgent[];
   /** Bundles available to the builder and running names in the selected folder. */
   builderBundles?: AgentBundleEntry[];
+  builderAgents?: AgentPoolEntry[];
   bundlesError?: boolean;
   onRetryBundles?: () => void;
   runningNames?: string[];
@@ -237,6 +240,7 @@ export function AppSidebar({
   onProperties: (id: string, tab?: "chat") => void;
 }) {
   const { setOpenMobile } = useSidebar();
+  const typeNames = useAgentTypeNames();
   const { hidden: hiddenList, error: hiddenError, hide, show, showAll } = hiddenAgents;
   const hiddenKeys = useMemo(() => new Set(hiddenList.map((agent) => agent.key)), [hiddenList]);
   // Deleting a session stops its daemon and is irreversible, so it goes behind
@@ -364,6 +368,7 @@ export function AppSidebar({
                   const agent = liveAgentOf(session, liveAgents);
                   const look = poolByName.get(session.identity || "");
                   const agentType = resolveSidebarAgentType(look, session.agent);
+                  const typeName = agentTypeName(typeNames, agent?.agent || session.agent || look?.agent);
                   const hubLive = Boolean(agent);
                   const live = hubLive || session.active !== false;
                   const task = agent?.state === "working" ? agent.current_task.trim() : "";
@@ -425,6 +430,8 @@ export function AppSidebar({
                               <AgentTypeGlyph type={agentType} displayName={session.device ? undefined : roleTitle(agentType, session.workspace)} />
                             </span>
                             <span className="text-muted-foreground flex min-w-0 items-center gap-1 truncate text-[0.8125rem] leading-snug">
+                              <span className="min-w-0 truncate">
+                              {typeName ? `${typeName} · ` : ""}
                               {note && !note.error ? (
                                 "Opening…"
                               ) : harness ? (
@@ -434,6 +441,7 @@ export function AppSidebar({
                               ) : (
                                 sessionSubtitle(session, Boolean(agent?.solo))
                               )}
+                              </span>
                             </span>
                             {task && harness ? (
                               <span className="text-muted-foreground truncate text-[0.8125rem] leading-snug" title={task}>{task}</span>
@@ -490,7 +498,7 @@ export function AppSidebar({
                           <AgentTypeGlyph type={resolveSidebarAgentType(poolByName.get(agent.identity))} displayName={roleTitle(resolveSidebarAgentType(poolByName.get(agent.identity)), agent.workspace)} />
                         </span>
                         <span className="text-muted-foreground truncate text-[0.8125rem] leading-snug">
-                          Offline · {lastRanLabel(agent.last_ran)}
+                          {agentTypeName(typeNames, poolByName.get(agent.identity)?.agent) ? `${agentTypeName(typeNames, poolByName.get(agent.identity)?.agent)} · ` : ""}Offline · {lastRanLabel(agent.last_ran)}
                         </span>
                       </div>
                     </SidebarMenuButton>
@@ -530,6 +538,7 @@ export function AppSidebar({
             bundlesError={bundlesError}
             onRetryBundles={onRetryBundles}
             runningNames={runningNames}
+            agents={builderAgents}
             workspacePath={workspacePath}
             onWorkspaceChange={onWorkspaceChange}
             profiles={profiles}
@@ -704,6 +713,7 @@ export function AppSidebar({
                                   <AgentTypeGlyph type={agent.agent_type} displayName={agent.display_name} />
                                 </span>
                                 <span className="text-muted-foreground truncate text-[0.8125rem] leading-snug">
+                                  {agentTypeName(typeNames, agent.agent_type) ? `${agentTypeName(typeNames, agent.agent_type)} · ` : ""}
                                   {note && !note.error
                                     ? "Opening…"
                                     : agent.state === "offline"

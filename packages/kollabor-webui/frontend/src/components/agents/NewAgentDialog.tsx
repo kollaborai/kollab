@@ -1,5 +1,6 @@
+import { agentNameSlug } from "@/components/agents/agent-name";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { AgentBundleEntry, AgentType, AgentTypeEntry, EngineApi, ModelChoice, Profile } from "@/api";
+import type { AgentBundleEntry, AgentPoolEntry, AgentType, AgentTypeEntry, EngineApi, ModelChoice, Profile } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ export type NewAgentPick = { agent: string; identity?: string };
 export function NewAgentDialog({
   api, open, onOpenChange, trigger, bundles, bundlesError, onRetryBundles, runningNames, workspacePath, onWorkspaceChange,
   profiles, selectedProfile, selectedModel, selectedEffort, onModelPick, busy, creationError,
-  onStart, onLaunchTeam, onManageProfiles,
+  onStart, onLaunchTeam, onManageProfiles, agents = [],
 }: {
   api: EngineApi;
   open: boolean;
@@ -25,6 +26,7 @@ export function NewAgentDialog({
   bundlesError?: boolean;
   onRetryBundles?: () => void;
   runningNames: readonly string[];
+  agents?: readonly AgentPoolEntry[];
   workspacePath: string;
   onWorkspaceChange: (path: string) => void;
   profiles: readonly Profile[];
@@ -47,6 +49,7 @@ export function NewAgentDialog({
   const [retry, setRetry] = useState(0);
   const [attempted, setAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const locked = busy || submitting;
   const folder = workspacePath.trim();
 
@@ -55,6 +58,7 @@ export function NewAgentDialog({
     setName("");
     setQuery("");
     setAttempted(false);
+    setSaveError("");
   }, [open]);
 
   useEffect(() => {
@@ -96,11 +100,14 @@ export function NewAgentDialog({
   }, [bundles, query, types]);
   const startable = (types ?? []).some((type) => bundles.some((bundle) => bundle.name === type.slug));
   const trimmedName = name.trim();
-  const nameError = trimmedName.includes("/")
-    ? "A name can't contain /."
-    : trimmedName && runningNames.includes(trimmedName)
+  const slug = agentNameSlug(trimmedName);
+  const nameError = trimmedName && !slug
+    ? "Use at least one letter or digit."
+    : slug && runningNames.some((running) => agentNameSlug(running) === slug)
       ? `An agent named ${trimmedName} is already running here.`
       : "";
+  const existing = agents.find((agent) => agent.name === slug && agent.roster === "my-agents" && !agent.active);
+  const selectedName = types?.find((type) => type.slug === selected)?.name;
   const canStart = Boolean(selected && bundles.some((bundle) => bundle.name === selected) && !nameError && !locked);
   const count = (items: string[], label: string) => items.includes("*") ? `All ${label}s` : `${items.length} ${label}${items.length === 1 ? "" : "s"}`;
 
@@ -109,8 +116,12 @@ export function NewAgentDialog({
     setAttempted(true);
     setSubmitting(true);
     try {
-      const pick: NewAgentPick = { agent: selected, ...(trimmedName ? { identity: trimmedName } : {}) };
+      setSaveError("");
+      const saved = trimmedName ? await api.saveMyAgent(slug, { display_name: trimmedName, agent: selected }, folder) : null;
+      const pick: NewAgentPick = { agent: selected, ...(saved ? { identity: saved.ref } : {}) };
       if (await onStart(pick)) onOpenChange(false);
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setSubmitting(false);
     }
@@ -140,6 +151,7 @@ export function NewAgentDialog({
               <Label htmlFor="new-agent-name">Name</Label>
               <Input id="new-agent-name" disabled={locked} placeholder="Next Free Name" value={name} onChange={(event) => setName(event.target.value)} aria-invalid={Boolean(nameError)} aria-describedby={nameError ? "new-agent-name-error" : undefined} className="max-sm:min-h-11" />
               {nameError ? <p id="new-agent-name-error" role="alert" className="text-destructive text-xs break-words">{nameError}</p> : null}
+              {existing && selectedName && existing.agent !== selected ? <p className="text-muted-foreground text-xs break-words">{trimmedName} exists; starting it changes its type to {selectedName}.</p> : null}
             </div>
             <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="new-agent-search">Type</Label>
@@ -183,6 +195,7 @@ export function NewAgentDialog({
             </div>
           </div>
         </fieldset>
+        {saveError ? <p role="alert" className="text-destructive px-5 pb-2 text-sm break-words">{saveError}</p> : null}
         {attempted && creationError ? <p role="alert" className="text-destructive px-5 pb-2 text-sm break-words whitespace-pre-wrap">{creationError}</p> : null}
         <DialogFooter className="shrink-0 border-t px-5 py-3 max-sm:flex-row max-sm:justify-end">
           <Button type="button" variant="outline" disabled={locked} className="max-sm:min-h-11" onClick={() => onOpenChange(false)}>Cancel</Button>

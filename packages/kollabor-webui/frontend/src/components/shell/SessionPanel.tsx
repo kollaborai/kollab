@@ -1,3 +1,4 @@
+import { agentTypeName, useAgentTypeNames } from "@/hooks/use-agent-type-names";
 import {
   useCallback,
   useEffect,
@@ -509,6 +510,8 @@ export function SessionPanel({
   const allServerNames = Array.from(
     new Set([...configuredServerNames, ...servers.map(([name]) => name)]),
   );
+  const typeNames = useAgentTypeNames();
+  const typeName = agentTypeName(typeNames, pool.find((agent) => agent.name === session.identity)?.agent || session.agent);
   const sessionLabel = sessionHeading(
     session,
     pool.find((agent) => agent.name === session.identity)?.display_name,
@@ -548,8 +551,8 @@ export function SessionPanel({
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-sm font-semibold">{sessionLabel}</h2>
           <TooltipProvider>
-            <HoverHelp text={session.session_id} className="text-muted-foreground min-w-0 truncate">
-              {formatSessionName(session.name, session.session_id)}
+            <HoverHelp text={session.session_id} className="text-muted-foreground max-w-full min-w-0">
+              <span className="min-w-0 truncate">{[typeName, formatSessionName(session.name, session.session_id)].filter(Boolean).join(" · ")}</span>
             </HoverHelp>
           </TooltipProvider>
         </div>

@@ -31,7 +31,7 @@ ROSTER_CONFIG_PATH = "plugins.hub.roster"
 AVATAR_KINDS = ("gem", "mascot", "image", "emoji", "initials")
 _MASCOT_ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
 
-_SLUG = re.compile(r"^[a-z][a-z0-9-]*$")
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 # A persona with no color of its own gets one of these, stable per name.
 _PALETTE = (
     (120, 200, 255),
@@ -127,7 +127,7 @@ def _text_list(entry: Dict[str, Any], key: str, where: str) -> List[str]:
 
 def _slug(value: Any, where: str) -> str:
     if not isinstance(value, str) or not _SLUG.match(value):
-        raise LibraryError(f"{where}: name must match [a-z][a-z0-9-]*, got {value!r}")
+        raise LibraryError(f"{where}: name must match [a-z0-9][a-z0-9-]*, got {value!r}")
     return value
 
 
@@ -420,6 +420,11 @@ def folder_roster_name(folder: Optional[Any] = None) -> str:
 # ---------------------------------------------------------------- lookups
 
 
+def saved_agent_slug(name: str) -> str:
+    """The roster name for a named agent."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].rstrip("-")
+
+
 def split_ref(ref: str) -> Tuple[str, str]:
     """``"roster/name"`` -> (roster, name); a bare name -> ("", name)."""
     roster, _, name = (ref or "").strip().rpartition("/")
@@ -445,6 +450,10 @@ def find_persona(ref: str, folder: Optional[Any] = None) -> Optional[Persona]:
             persona = _lookup(lib.rosters, base, prefer)
     if persona is None:
         persona = lib.inline.get(split_ref(ref)[1])
+    if persona is None and not split_ref(ref)[0]:
+        slug = saved_agent_slug(ref)
+        if slug and slug != ref:
+            persona = _lookup(lib.rosters, f"my-agents/{slug}", [])
     return persona
 
 

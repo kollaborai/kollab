@@ -1,3 +1,4 @@
+import { AgentTypeNamesProvider } from "@/hooks/use-agent-type-names";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { refreshesSessionData } from "./session-refresh-events";
@@ -1655,6 +1656,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     ? { ...activeSession, ...selectedSettingsSession, session_id: agentSettingsFor ?? selectedSettingsSession.session_id }
     : selectedSettingsSession || undefined;
   const settingsAgent = settingsSession ? liveAgentOf(settingsSession, liveAgents) : undefined;
+  const settingsPoolEntry = agents.find((agent) => agent.name === settingsSession?.identity);
+  const settingsAgentEntry = settingsSession?.identity && !settingsSession.device
+    ? { ...(settingsPoolEntry || { name: settingsSession.identity, roster: "", display_name: settingsSession.identity }), agent: settingsAgent?.agent || settingsPoolEntry?.agent || settingsSession.agent }
+    : undefined;
   const settingsAreas = settingsSession
     ? agentSettingsAreas(settingsSession, settingsAgent)
     : { appearance: false, hub: false };
@@ -1759,6 +1764,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   );
 
   return (
+    <AgentTypeNamesProvider api={api}>
     <PhoneAppSecurityBoundary>
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
       <AvatarImageProvider api={api}>
@@ -1778,6 +1784,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           bundlesError={bundlesWorkspace === workspacePath.trim() && bundlesError}
           onRetryBundles={() => setBundlesRetry((value) => value + 1)}
           runningNames={launchPoolWorkspace === workspacePath.trim() ? launchPool.filter((agent) => agent.active).map((agent) => agent.name) : []}
+          builderAgents={launchPoolWorkspace === workspacePath.trim() ? launchPool : []}
           network={network}
           offline={offline}
           hiddenAgents={hiddenAgents}
@@ -1882,6 +1889,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             // A live session, a halt waiter, or sessionless setup (#1114/#1115).
             session={(settingsMode === "agent" ? settingsSession ?? host.session : appSettingsTarget ?? localSettingsSession)
               ?? { session_id: "", workspace: "" }}
+            agentEntry={settingsMode === "agent" ? settingsAgentEntry : undefined}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
             profiles={settingsProfiles}
             onProfilesChanged={() => void loadProfiles()}
@@ -2156,5 +2164,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       </AvatarImageProvider>
     </GemAppearanceProvider>
     </PhoneAppSecurityBoundary>
+    </AgentTypeNamesProvider>
   );
 }

@@ -1797,7 +1797,8 @@ class EngineSession:
     # === serialization ===
 
     def to_dict(self) -> Dict[str, Any]:
-        identity = self.daemon.identity if self.daemon else ""
+        # A roster ref (``my-agents/rosa``) starts the hub agent ``rosa``: report the name the hub uses.
+        identity = (self.daemon.identity if self.daemon else "").rsplit("/", 1)[-1]
         agent_name = (
             self.agent or (self.daemon.agent_name if self.daemon else "") or "default"
         )

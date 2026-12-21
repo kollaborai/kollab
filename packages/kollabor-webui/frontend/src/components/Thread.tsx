@@ -1,3 +1,4 @@
+import { agentTypeName, useAgentTypeNames } from "@/hooks/use-agent-type-names";
 import { createContext, useContext, type FC, type ReactNode } from "react";
 import { ArrowDownFilled } from "@aliimam/icons";
 import {
@@ -46,9 +47,10 @@ const WhereContext = createContext("");
 // reasoning, composer) renders exactly as the kit ships it. A session with a
 // gem greets as that gem, live and watching the pointer; double-click it for
 // the session's Properties.
-const Welcome: FC = () => {
+export const AgentWelcome: FC = () => {
   const gem = useContext(WelcomeContext);
   const where = useContext(WhereContext);
+  const typeName = agentTypeName(useAgentTypeNames(), gem?.pool?.agent);
   return (
     <div className="mb-6 flex flex-col items-center gap-3 px-4 text-center">
       {gem ? (
@@ -74,6 +76,7 @@ const Welcome: FC = () => {
       <h1 className="fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-semibold duration-200">
         {gem ? agentName(gem.name, gem.pool?.display_name) : "kollab"}
       </h1>
+      {typeName ? <p className="text-muted-foreground text-sm">{typeName}</p> : null}
       <p className="text-muted-foreground fade-in slide-in-from-bottom-1 animate-in fill-mode-both max-w-sm text-sm text-balance duration-200">
         Everything has hooks. Send a message to begin.
       </p>
@@ -418,7 +421,7 @@ export const Thread: FC<{
         <ComposerLockContext.Provider value={locked}>
           <AssistantThread
             components={{
-              Welcome,
+              Welcome: AgentWelcome,
               ComposerLeading: ComposerGem,
               ToolGroup,
               UserMessage: HubNoteInputMessage,

@@ -521,6 +521,8 @@ export type TeamLaunchResult = {
 export type LiveAgent = {
   name: string;
   agent_id: string;
+  agent?: string;
+  agent_type?: string;
   state: string;
   current_task: string;
   /** The tool it runs now (bare name and type, no arguments); null between tools. */
@@ -1191,6 +1193,7 @@ export type AgentSettingsApi = Pick<EngineApi,
 >;
 
 export class EngineApi {
+  private agentTypeNamesCache?: Promise<Record<string, string>>;
   /** The folder the session-less halt panels ask about (the open chat's, else the sidebar's). */
   haltFolder = "";
   private baseUrl: string;
@@ -2145,6 +2148,22 @@ export class EngineApi {
     const query = new URLSearchParams({ refresh: "true" });
     if (workspace) query.set("workspace", workspace);
     return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
+  }
+
+  saveMyAgent(name: string, body: { display_name: string; agent: string }, workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<Persona & { ref: string }>(`/agents/mine/${encodeURIComponent(name)}${query}`, { method: "PUT", body: JSON.stringify(body) });
+  }
+
+  /** Type names are global; counts stay on the uncached list endpoint. */
+  listAgentTypeNames() {
+    if (!this.agentTypeNamesCache) {
+      this.agentTypeNamesCache = this.listAgentTypes().then(({ types }) => Object.fromEntries(types.map((type) => [type.slug, type.name]))).catch((error) => {
+        this.agentTypeNamesCache = undefined;
+        throw error;
+      });
+    }
+    return this.agentTypeNamesCache;
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */

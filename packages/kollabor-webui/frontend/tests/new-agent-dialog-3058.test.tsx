@@ -35,7 +35,7 @@ const fullType = (slug: string): AgentType => ({
 
 let root: Root;
 let host: HTMLDivElement;
-let api: { listAgentTypes: ReturnType<typeof vi.fn>; getAgentType: ReturnType<typeof vi.fn> };
+let api: { listAgentTypes: ReturnType<typeof vi.fn>; getAgentType: ReturnType<typeof vi.fn>; saveMyAgent: ReturnType<typeof vi.fn> };
 const click = async (element: Element | null | undefined) => {
   expect(element).toBeTruthy();
   await act(async () => (element as HTMLElement).click());
@@ -58,6 +58,7 @@ beforeEach(() => {
   api = {
     listAgentTypes: vi.fn().mockResolvedValue({ types, count: types.length }),
     getAgentType: vi.fn().mockImplementation(async (slug: string) => fullType(slug)),
+    saveMyAgent: vi.fn().mockImplementation(async (name: string) => ({ ref: `my-agents/${name}` })),
   };
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
@@ -100,7 +101,7 @@ describe("New Agent builder #3058", () => {
     await click(button("EngineerBuilds things"));
     await typeInto(nameInput(), "  Analytics Lead  ");
     await click(button("Start Agent"));
-    expect(props.onStart).toHaveBeenCalledWith({ agent: "engineer", identity: "Analytics Lead" });
+    expect(props.onStart).toHaveBeenCalledWith({ agent: "engineer", identity: "my-agents/analytics-lead" });
   });
 
   it("omits identity for an empty name", async () => {
@@ -111,23 +112,22 @@ describe("New Agent builder #3058", () => {
     expect(props.onStart).toHaveBeenCalledWith({ agent: "helper" });
   });
 
-  it("blocks an exact running name and a slash, without blocking a different case", async () => {
-    await render({ runningNames: ["Analytics Lead"] });
+  it("blocks a running slug and normalizes punctuation", async () => {
+    await render({ runningNames: ["analytics-lead"] });
     await click(button("EngineerBuilds things"));
     await typeInto(nameInput(), " Analytics Lead ");
     expect(document.body.textContent).toContain("An agent named Analytics Lead is already running here.");
     expect(button("Start Agent")?.disabled).toBe(true);
     await typeInto(nameInput(), "analytics lead");
-    expect(button("Start Agent")?.disabled).toBe(false);
-    await typeInto(nameInput(), "one/two");
-    expect(document.body.textContent).toContain("A name can't contain /.");
     expect(button("Start Agent")?.disabled).toBe(true);
+    await typeInto(nameInput(), "one/two");
+    expect(button("Start Agent")?.disabled).toBe(false);
   });
 
   it("checks a typed name against the newly selected folder", async () => {
     function Harness() {
       const [folder, setFolder] = useState("/work");
-      return <NewAgentDialog api={api as unknown as EngineApi} open onOpenChange={vi.fn()} bundles={bundles} runningNames={folder === "/work" ? ["Taken"] : []} workspacePath={folder} onWorkspaceChange={setFolder} profiles={[]} selectedProfile="default" selectedModel="" selectedEffort="" onModelPick={vi.fn()} busy={false} onStart={vi.fn().mockResolvedValue(true)} onLaunchTeam={vi.fn()} onManageProfiles={vi.fn()} />;
+      return <NewAgentDialog api={api as unknown as EngineApi} open onOpenChange={vi.fn()} bundles={bundles} runningNames={folder === "/work" ? ["taken"] : []} workspacePath={folder} onWorkspaceChange={setFolder} profiles={[]} selectedProfile="default" selectedModel="" selectedEffort="" onModelPick={vi.fn()} busy={false} onStart={vi.fn().mockResolvedValue(true)} onLaunchTeam={vi.fn()} onManageProfiles={vi.fn()} />;
     }
     await act(async () => root.render(<TooltipProvider><Harness /></TooltipProvider>));
     await click(button("EngineerBuilds things"));

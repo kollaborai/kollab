@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request, Response  # 
 from kollabor_agent.agent_types import AgentTypeStore
 from kollabor_config.file_lock import locked_file
 
+from ..agent_presence import running_bundle, session_rows
 from ..folders import agents_in_folder, hub_folder
 from ..gem_appearance import _KEY as _LOOK_KEY
 from ..gem_appearance import _SLUG as _SEASON
@@ -325,9 +326,12 @@ def ran_in(folder: str) -> Dict[str, float]:
 def pool_identities(folder: Optional[str] = None) -> List[Any]:
     """The personas of ``folder``'s roster (name, color, caste, ...); none if the hub is unavailable."""
     try:
-        from plugins.hub.rosters import roster_personas
+        from plugins.hub.rosters import load_library, roster_personas
 
-        return list(roster_personas(folder))
+        pool = list(roster_personas(folder))
+        saved = load_library(folder).rosters.get("my-agents")
+        names = {p.name for p in pool}
+        return pool + [p for p in (saved.personas if saved else []) if p.name not in names]
     except Exception:
         return []
 
@@ -381,15 +385,18 @@ def _pool_entry(
     }
 
 
-def _live_row(agent: Dict[str, Any]) -> Dict[str, Any]:
+def _live_row(agent: Dict[str, Any], sessions: list[dict[str, str]], fallback: str = "") -> Dict[str, Any]:
     """One running hub agent: a name can run in several folders at once, so only its ``agent_id`` tells two apart.
 
     ``current_tool`` is the tool it runs now ({name, type}; None between
     tools), so its sidebar gem acts the tool out with no chat open.
     """
     tool = agent.get("current_tool")
+    bundle = running_bundle(agent, sessions) or fallback
     return {
         "name": str(agent["identity"]),
+        "agent": bundle,
+        "agent_type": bundle,
         "agent_id": str(agent.get("agent_id") or ""),
         "state": str(agent.get("state") or ""),
         "current_task": str(agent.get("current_task") or ""),
@@ -454,6 +461,7 @@ async def list_agent_pool(
         for agent in live_agents
         if isinstance(agent, dict) and agent.get("identity")
     ]
+    sessions = await asyncio.to_thread(session_rows)
     in_folder = agents_in_folder(live, folder)
     live_by_identity = {str(agent["identity"]): agent for agent in in_folder}
     if scope == "computer":
@@ -468,8 +476,8 @@ async def list_agent_pool(
             COORDINATOR_IDENTITY,
             live_by_identity.get(COORDINATOR_IDENTITY),
             last_ran(COORDINATOR_IDENTITY),
-            agent_type=COORDINATOR_IDENTITY,
-            agent=COORDINATOR_IDENTITY,
+            agent_type=running_bundle(live_by_identity.get(COORDINATOR_IDENTITY), sessions) or COORDINATOR_IDENTITY,
+            agent=running_bundle(live_by_identity.get(COORDINATOR_IDENTITY), sessions) or COORDINATOR_IDENTITY,
             roster="",
             display_name="Koordinator",
             avatar={"kind": "gem"},
@@ -480,17 +488,29 @@ async def list_agent_pool(
             color=None,
         )
     ]
+    from plugins.hub.rosters import saved_agent_slug
+
+    saved_aliases: dict[str, str] = {}
     for identity in pool:
         name = str(getattr(identity, "name", "") or "")
         if not name:
             continue
+        persona_name = name
+        if getattr(identity, "roster", "") == "my-agents" and name not in live_by_identity:
+            aliases = [live_name for live_name in live_by_identity if saved_agent_slug(live_name) == name]
+            if len(aliases) == 1:
+                name = aliases[0]
+                saved_aliases[name] = persona_name
+        bundle = running_bundle(live_by_identity.get(name), sessions) or str(getattr(identity, "agent", "") or "")
+        # A saved agent's type is the one saved for it; a new one applies from its next start.
+        saved_type = str(getattr(identity, "agent", "") or "") if getattr(identity, "roster", "") == "my-agents" else ""
         agents.append(
             _pool_entry(
                 name,
                 live_by_identity.get(name),
                 last_ran(name),
-                agent_type=str(getattr(identity, "agent", "") or ""),
-                agent=str(getattr(identity, "agent", "") or ""),
+                agent_type=saved_type or bundle,
+                agent=bundle,
                 roster=str(getattr(identity, "roster", "") or ""),
                 display_name=str(getattr(identity, "display_name", "") or name),
                 avatar=avatar_descriptor(
@@ -515,20 +535,22 @@ async def list_agent_pool(
     # "pool": False keeps them out of the launch list; a numbered gem wears its
     # base's look, a persona of another roster its own.
     by_name = {agent["name"]: agent for agent in agents}
+    other_persona_bundles: dict[str, str] = {}
     for name, current in sorted(live_by_identity.items()):
         if name in by_name:
             continue
         base = by_name.get(name.rsplit("-", 1)[0], {})
         known = await asyncio.to_thread(persona_in, name, folder)
+        other_persona_bundles[name] = str(known.get("agent") or "")
         agents.append(
             {
                 "name": name,
                 "identity": name,
-                "agent_type": known.get("agent", ""),
-                "agent": known.get("agent", ""),
+                "agent_type": running_bundle(current, sessions) or known.get("agent", ""),
+                "agent": running_bundle(current, sessions) or known.get("agent", ""),
                 "roster": known.get("roster", ""),
                 "display_name": known.get("display_name") or base.get("display_name") or name,
-                "avatar": known.get("avatar") or base.get("avatar") or {"kind": "initials"},
+                "avatar": known.get("avatar") or base.get("avatar") or {"kind": "gem"},
                 "role_aliases": [],
                 "personality": "",
                 "caste": base.get("caste") or known.get("caste", ""),
@@ -547,8 +569,13 @@ async def list_agent_pool(
 
     # ``agents`` holds one entry per name (this folder's wins a name running in
     # several), so a row that must know *its* agent reads this: one per process.
+    persona_bundles = {str(getattr(persona, "name", "")): str(getattr(persona, "agent", "") or "") for persona in pool}
+    persona_bundles.update({alias: persona_bundles.get(name, "") for alias, name in saved_aliases.items()})
+    persona_bundles.update(other_persona_bundles)
+    persona_bundles.setdefault(COORDINATOR_IDENTITY, COORDINATOR_IDENTITY)
     running = sorted(
-        (_live_row(agent) for agent in (live if scope == "computer" else in_folder)),
+        (_live_row(agent, sessions, persona_bundles.get(str(agent["identity"]), ""))
+         for agent in (live if scope == "computer" else in_folder)),
         key=lambda row: (row["project"], row["name"], row["agent_id"]),
     )
     return {
@@ -560,6 +587,24 @@ async def list_agent_pool(
         # The configured preference; the user-requested restart route accepts clicks either way.
         "restart_agents": await asyncio.to_thread(restart_agents_enabled),
     }
+
+
+@router.put("/mine/{name}")
+async def put_my_agent(name: str, body: Any = Body(...), workspace: str = Query("")) -> Dict[str, Any]:
+    from ..saved_agents import AgentNameConflict, save_agent
+
+    folder = await asyncio.to_thread(folder_or_400, workspace)
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Request body must be an object.")
+    try:
+        persona = await asyncio.to_thread(save_agent, name, body.get("display_name"), body.get("agent"), Path(folder))
+    except AgentNameConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Could not save agent.") from exc
+    return {**persona_dict(persona), "ref": f"my-agents/{name}"}
 
 
 @router.get("/appearance")
