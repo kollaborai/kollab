@@ -104,6 +104,31 @@
       ]
     },
     {
+      "name": "Update notice and manual checks",
+      "controls": [
+        "update notice",
+        "Check Again",
+        "Try Again",
+        "close",
+        "Remind me later"
+      ],
+      "states": [
+        "passive current and failed checks stay quiet",
+        "available release appears",
+        "manual current, failed, disabled and rate-limited results",
+        "closed release stays closed after reload",
+        "reminder stays hidden until engine time passes",
+        "refused close and remind leave the notice open"
+      ],
+      "status": "automated",
+      "suites": [
+        "issue-944-update-check"
+      ],
+      "coverage": [
+        "tests/issue-944-update-check-browser-acceptance.mjs"
+      ]
+    },
+    {
       "name": "Learn retry and model guidance",
       "controls": [
         "retry guidance",
