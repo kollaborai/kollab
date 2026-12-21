@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import { launchAcceptanceBrowser, makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
 
-const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const screenshotDir = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), "kollab-prchain-hovercard-1671"));
 
 async function main() {
