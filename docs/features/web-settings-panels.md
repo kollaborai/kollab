@@ -89,8 +89,8 @@ than a ring (#2947). A global `:focus-visible` rule in
 rings on most controls (a few components still set their own ring) and paints an inset shadow in the control's own text color at
 `--focus-shade-strength` (10% in light, 16% in dark). It skips `html`, `body`
 and dialogs. Under forced colors the control uses the system `Highlight` and
-`HighlightText` colors instead. Selection, validation and hover styles stay
-separate from focus, so a control can be selected and focused at once.
+`HighlightText` colors instead. Selection and hover styles are separate from the focus rule. A ring that
+marks a validation error can be hidden while the control has focus.
 
 ## Testing
 
