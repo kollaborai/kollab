@@ -26,4 +26,8 @@ test("Gem Studio scroll proof stages a fallback gem and checks the selected Hat"
   assert.match(narrowScenario, /await choice\.click\(\)/, "the proof must apply the Hat choice");
   assert.match(narrowScenario, /scrolled preview is not visible/, "the proof must check that the preview stays visible");
   assert.match(narrowScenario, /hat choice was not applied/, "the proof must check the selected Hat state");
+  const screenshot = narrowScenario.indexOf("-scrolled.png");
+  const focusedExit = narrowScenario.indexOf("if (onlyCase === `${name}/${theme}/${pointer}/${surface}`) return;");
+  assert.ok(screenshot >= 0, "the proof must save the scrolled selection screenshot");
+  assert.ok(focusedExit > screenshot, "the filtered scroll proof must finish after its checked screenshot");
 });
