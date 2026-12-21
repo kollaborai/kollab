@@ -33,13 +33,13 @@ configured separately.
 ## Credentials in error messages
 
 Provider failures are masked before they are shown or logged. `ProviderError`
-messages, the safe message shown to the user, and the raw API log pass through
-`LoggingRedactor` (`kollabor_ai.providers.security`). It is pattern based: it
+messages, the safe message shown to the user, and the error text recorded in
+the raw API log pass through `LoggingRedactor` (`kollabor_ai.providers.security`). It is pattern based: it
 masks OpenAI, Anthropic and Google (`AIza...`) API keys, bearer tokens,
 `Authorization` headers and password or secret fields in the shapes it knows.
-A short or unrecognized credential format is not masked. A `ProviderError` is
-masked where it is built (`providers/errors.py`). Any other exception raised
-by a provider call is masked in `APICommunicationService`; when the masked
+A credential that matches no known shape or field name is not masked. A `ProviderError` is
+masked where it is built (`providers/errors.py`). Most other exceptions raised
+by a provider call are masked in `APICommunicationService`; when the masked
 message differs from the original text, or the traceback text holds a
 credential, the exception is replaced by a `ProviderError` with the masked
 text, so the key does not reach logs through the traceback chain (#835).

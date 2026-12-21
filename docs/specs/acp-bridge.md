@@ -107,8 +107,8 @@ least the bundled one, kollab sets the variable to the installed CLI. If none
 is found, `--version` fails, the installed one is older, or the bundled
 version cannot be read, the variable is left unset and the adapter keeps its
 bundled copy. A value for the variable already set in the profile's `env` or
-inherited from the environment wins and skips this check (`setdefault` in
-`acp_bridge.py`). Implementation: `kollabor/llm/adapter_cli.py`
+inherited from the environment wins over the one kollab found
+(`setdefault` in `acp_bridge.py`). Implementation: `kollabor/llm/adapter_cli.py`
 (`installed_cli_env`).
 
 Antigravity CLI is not a built-in profile. A user-defined ACP profile can run

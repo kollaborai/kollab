@@ -42,8 +42,9 @@ does not write the registry.
 - Limits and capabilities are taken only from well-formed source values (#3017):
   a context window or output cap must be a positive integer (booleans are
   rejected), and `supports_vision`, `supports_tools` and `supports_thinking`
-  are set only when the source states them with the right type. A missing or
-  malformed field leaves the existing registry value alone. A new entry gets
+  are set only when the source states them with the right type. A field the source
+  omits leaves the existing registry value alone; the generator's handling of
+  malformed retained values is in `update_model_directory.py`. A new entry gets
   `false` for a capability the source did not state, and is skipped without a
   valid context window.
 - OpenRouter IDs that differ only by a `:free` or `:nitro` style tag share

@@ -143,8 +143,9 @@ rely on (#3002):
 - `LayoutArea.get_content_height(width)` returns the painted rows at that
   width; with no width it returns the logical line count.
 - Each region is a style boundary: a wrapped row closes open SGR styles and
-  the next row reopens them. A region whose text contains an escape sequence
-  ends with a reset, so its styling cannot spill into the next region.
+  the next row reopens them. A region whose text contains a CSI escape
+  sequence (`ESC [`) ends with a reset, so its styling cannot spill into the
+  next region.
 - A double-cell character in a one-cell region is drawn as a replacement
   character rather than dropped. Tabs expand to 8-cell stops.
 - `TerminalRenderer` still diffs by logical line when nothing wrapped and the

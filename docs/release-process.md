@@ -135,7 +135,8 @@ existing package, artifact, tag, and publication gates below.
 - [ ] The network end-to-end check passes on a real model when networking,
       the relay, joins or knocks changed:
       `OPENROUTER_API_KEY=... tests/docker/network_e2e/run.sh` (three Docker
-      machines join by code, message each other and knock across networks; see
+      machines: one joins the first's network by code, they message each other,
+      and the third knocks in from its own network; see
       `tests/docker/network_e2e/README.md`, #2142).
 - [ ] tmux/raw-JSONL smoke evidence is captured for user-visible CLI/TUI/runtime
       behavior.

@@ -83,10 +83,10 @@ The daemon polls the config files once a second and reloads when another process
 
 ## Keyboard focus
 
-The web UI shows keyboard focus as a change in surface shade, not a ring
-(#2947). A global `:focus-visible` rule in
-`packages/kollabor-webui/frontend/src/styles.css` removes outlines and Tailwind
-rings and paints an inset shadow in the control's own text color at
+The web UI shows keyboard focus mainly as a change in surface shade rather
+than a ring (#2947). A global `:focus-visible` rule in
+`packages/kollabor-webui/frontend/src/styles.css` replaces the outline and Tailwind
+rings on most controls (a few components still set their own ring) and paints an inset shadow in the control's own text color at
 `--focus-shade-strength` (10% in light, 16% in dark). It skips `html`, `body`
 and dialogs. Under forced colors the control uses the system `Highlight` and
 `HighlightText` colors instead. Selection, validation and hover styles stay
