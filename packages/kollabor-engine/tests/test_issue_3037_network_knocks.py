@@ -25,6 +25,19 @@ async def test_the_answering_agents_knock_summary_rides_its_network(registry, lo
 
 
 @pytest.mark.asyncio
+async def test_a_later_same_network_owner_keeps_its_knock_summary(registry, local_agents):  # noqa: F811
+    local_agents.answers["/s/home.sock"] = _status("mac-net", "mac-box")
+    local_agents.answers["/s/chat.sock"] = {
+        **_status("mac-net", "mac-box"),
+        "knocks": RINGING,
+    }
+
+    network = await sessions_route._network_snapshot(registry)
+
+    assert network["networks"][0]["knocks"] == RINGING
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "knocks, kept",
     [
