@@ -37,6 +37,7 @@ from .device_names import (
 )
 from .device_record import computer_keys
 from .local_directory import LocalAgentDirectory
+from .login_sync_service import LoginSync
 from .membership_runtime import MembershipContext, Memberships
 from .models import HubMessage, MessageScope
 from .network_attach import ATTACH_METHODS, AttachRefused, NetworkAttach
@@ -305,6 +306,7 @@ class RelayAgentBridge:
         self.config_sync: ConfigSyncService | None = None
         self.membership_sync: MembershipSync | None = None
         self.halt_sync: HaltSync | None = None
+        self.login_sync: LoginSync | None = None
         self.network_attach: NetworkAttach | None = None
         self.peer_mesh = None
         self._next_peer_refresh = 0.0
@@ -1194,6 +1196,7 @@ class RelayAgentBridge:
             # before any sealed config (spec "Reaching Offline Devices").
             self.make_halt_sync().start()
             self.make_config_sync().start()
+            self.make_login_sync().start()
             self.make_membership_sync().start()
             self.network_attach = NetworkAttach(
                 request=self.secure_transport.request,
@@ -1385,6 +1388,7 @@ class RelayAgentBridge:
         for attr, name in (
             ("peer_mesh", "peer mesh"),
             ("config_sync", "configuration sync"),
+            ("login_sync", "login sync"),
             ("membership_sync", "membership sync"),
             ("halt_sync", "halt sync"),
             ("network_attach", "network attach"),
@@ -2362,6 +2366,10 @@ class RelayAgentBridge:
             if self.peer_mesh is None:
                 raise RelayError("peer exchange is unavailable")
             return await self.peer_mesh.handle_exchange(peer, payload)
+        if method == "login_sync":
+            if stranger or self.login_sync is None:
+                return {"none": True}
+            return await self.login_sync.receive(peer, payload)
         if method == "config_sync":
             if self.config_sync is None:
                 raise RelayError("config sync is unavailable")
@@ -2509,7 +2517,7 @@ class RelayAgentBridge:
 
     async def _receive_secure_application(self, peer, method, payload):
         if method not in {
-            "message", "status", "cancel", "directory", "peer.exchange", "config_sync", MEMBERS_METHOD,
+            "message", "status", "cancel", "directory", "peer.exchange", "config_sync", "login_sync", MEMBERS_METHOD,
             HALT_METHOD, "agent_settings",
         } and method not in ATTACH_METHODS:
             raise RelayError("unsupported secure conversation operation")
@@ -3403,6 +3411,22 @@ class RelayAgentBridge:
             online=self._members_online,
         )
         return self.membership_sync
+
+    def make_login_sync(self) -> LoginSync:
+        from kollabor_ai.oauth.token_storage import OAuthTokenStorage
+
+        client = self.commands.client
+        config = getattr(self.plugin, "config", None)
+        async def applied():
+            await self._config_applied(Applied(profiles_changed=True))
+
+        self.login_sync = LoginSync(
+            client=client, transport=self.secure_transport, online=self._members_online,
+            storage=OAuthTokenStorage(),
+            enabled=lambda: config.get("plugins.hub.login_sync_enabled", True) if config else True,
+            device_name=self._peer_name, notice=self._config_notice, after_apply=applied,
+        )
+        return self.login_sync
 
     def make_halt_sync(self) -> HaltSync:
         """Trades halt books with every member online (``network_halt``)."""

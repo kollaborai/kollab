@@ -98,7 +98,7 @@ MAX_AGE_SECONDS = 24 * 60 * 60
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _DOMAIN = b"kollab-config-sync/1\0"
 _MAGIC = b"KCS1"
-_KINDS = frozenset({"core", "sync", "put", "schedules", "schedule_edit"})
+_KINDS = frozenset({"core", "sync", "put", "schedules", "schedule_edit", "login"})
 
 
 class ConfigSyncError(ValueError):

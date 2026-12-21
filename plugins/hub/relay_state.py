@@ -199,6 +199,11 @@ class RelayState:
     # none) and whether the "settings sync is off here" refusal was said.
     config_told_skipped: str = ""
     config_told_refused: bool = False
+    login_recipients: list[str] = field(default_factory=list)
+    login_from: str = ""
+    login_holders: dict[str, str] = field(default_factory=dict)
+    login_told_other_identity: bool = False
+    login_told_other_network: bool = False
 
     def is_alone(self) -> bool:
         """True when no other device is on this network: none approved, no inviter, no
@@ -479,6 +484,25 @@ class RelayStateStore:
             or type(value.config_told_refused) is not bool
         ):
             raise RelayError("invalid config sync notices")
+        if (not isinstance(value.login_recipients, list)
+                or len(value.login_recipients) > MAX_APPROVALS
+                or len(set(value.login_recipients)) != len(value.login_recipients)):
+            raise RelayError("invalid login recipients")
+        for key in value.login_recipients:
+            validate_public_key(key)
+        if not isinstance(value.login_holders, dict) or len(value.login_holders) > MAX_APPROVALS:
+            raise RelayError("invalid login holders")
+        if (type(value.login_told_other_identity) is not bool
+                or type(value.login_told_other_network) is not bool):
+            raise RelayError("invalid login notices")
+        for key, identity in value.login_holders.items():
+            validate_public_key(key)
+            if not isinstance(identity, str) or not identity or len(identity) > 512:
+                raise RelayError("invalid login holder identity")
+        if value.login_from:
+            validate_public_key(value.login_from)
+        elif not isinstance(value.login_from, str):
+            raise RelayError("invalid login source")
         try:
             if value.device_name:
                 validate_device_name(value.device_name)
