@@ -911,9 +911,9 @@ class GemEngine {
     return { r: ROUTINES[mode][rt.index] ?? ROUTINES[mode][0], c: { u: t - rt.since, t, seed: avatar.seed, desk: avatar.desk }, mode };
   }
 
-  /** The activity being shown: the short dance takes over idle after a long stretch of work. */
+  /** The activity being shown: a celebration finishes even if work resumes. */
   private shownActivity(avatar: Avatar, t: number): Activity {
-    return avatar.activity === "idle" && t - avatar.danceAt < DANCE ? "dance" : avatar.activity;
+    return (avatar.activity === "idle" || BUSY.has(avatar.activity)) && t - avatar.danceAt < DANCE ? "dance" : avatar.activity;
   }
 
   /** Seconds into the dance on show: the one after a long turn, or the Dance state's loop. */
