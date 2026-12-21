@@ -103,6 +103,10 @@ Kollab uses a layered configuration system. Settings are loaded and merged in th
 ```
 
 Default location for user-wide settings. Created automatically on first run.
+Set `KOLLAB_CONFIG_DIR` to select another global state directory, including for
+the engine token. A nonempty value takes precedence in both stable and dev
+channels; surrounding whitespace is removed and `~` is expanded. An unset or
+blank value uses the channel's default directory.
 Creating a missing config file writes to that requested path, even when the current project already has a local config.
 
 Config files are written whole (a temporary file renamed over the old one, mode
