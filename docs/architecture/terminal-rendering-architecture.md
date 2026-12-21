@@ -142,7 +142,8 @@ rely on (#3002):
 
 - `LayoutArea.get_content_height(width)` returns the painted rows at that
   width; with no width it returns the logical line count.
-- Each region is a style boundary: a wrapped row closes open SGR styles and
+- Each region is an SGR style boundary (OSC sequences such as hyperlinks are
+  not reset): a wrapped row closes open SGR styles and
   the next row reopens them. A region whose text contains a CSI escape
   sequence (`ESC [`) ends with a reset, so its styling cannot spill into the
   next region.

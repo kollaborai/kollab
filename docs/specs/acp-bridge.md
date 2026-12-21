@@ -101,7 +101,7 @@ kollab can set one environment variable that names the CLI to run
 (`CLAUDE_CODE_EXECUTABLE`, `CODEX_PATH`). Before a session starts, kollab looks for the `claude` or `codex`
 you already have: on `PATH`, then the login shell's `PATH` (a Dock launch gets
 a bare one), then `~/.local/bin`, `~/.claude/local`, the Node version-manager
-folders kollab knows (nvm, mise, fnm), and `/opt/homebrew/bin` and `/usr/local/bin`. It runs `--version` on the one
+folders kollab knows (such as nvm, mise, fnm and Volta), and `/opt/homebrew/bin` and `/usr/local/bin`. It runs `--version` on the one
 it finds. If the adapter has no bundled copy, or the installed version is at
 least the bundled one, kollab sets the variable to the installed CLI. If none
 is found, `--version` fails, the installed one is older, or the bundled

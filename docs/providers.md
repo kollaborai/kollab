@@ -32,7 +32,9 @@ configured separately.
 
 ## Credentials in error messages
 
-Provider failures are masked before they are shown or logged. `ProviderError`
+Common provider failure paths are masked before they are shown or logged. An
+exception that is re-raised unchanged, such as one that exceeds the retry delay
+limit, is not rewritten. `ProviderError`
 messages, the safe message shown to the user, and the error text recorded in
 the raw API log pass through `LoggingRedactor` (`kollabor_ai.providers.security`). It is pattern based: it
 masks OpenAI, Anthropic and Google (`AIza...`) API keys, bearer tokens,
