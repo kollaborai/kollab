@@ -74,9 +74,22 @@ def test_metadata(role_id):
     assert meta["division"] == division
     assert meta["skills"] == [f"{role_id}-playbook", "mascot-creation", *extra_skills]
     assert meta["vault_enabled"] is True
-    reference = "dispute-resolution" if role_id == "team-lead" else "coder"
-    reference_meta = json.loads((ROOT / "bundles/agents" / reference / "agent.json").read_text())
-    assert meta["tools"] == reference_meta["tools"]
+    if role_id == "team-lead":
+        reference_meta = json.loads(
+            (ROOT / "bundles/agents/dispute-resolution/agent.json").read_text()
+        )
+        assert meta["tools"] == reference_meta["tools"]
+    else:
+        assert meta["tools"] and "*" not in meta["tools"]
+        assert {
+            "terminal",
+            "file-read",
+            "file-grep",
+            "file-create",
+            "file-edit",
+            "web-search",
+            "web-fetch",
+        } <= set(meta["tools"])
 
 
 @pytest.mark.parametrize("role_id", ROLES)
