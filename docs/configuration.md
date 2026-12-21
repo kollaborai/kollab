@@ -110,6 +110,9 @@ blank value uses the channel's default directory. The plugin store is the
 exception: installed plugins and `plugins.json` stay under `~/.kollab/plugins/`
 and `~/.kollab/plugins.json` whatever `KOLLAB_CONFIG_DIR` says, and the engine's
 plugin install, update and remove jobs read that same location (#3005).
+Agent file tools deny access to plugin code and plugin data under both the
+default and custom configuration roots, as well as their engine tokens. This
+does not prevent shell commands from accessing files as the user.
 Creating a missing config file writes to that requested path, even when the current project already has a local config.
 
 Config files are written whole (a temporary file renamed over the old one, mode
