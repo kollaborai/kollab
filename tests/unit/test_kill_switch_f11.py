@@ -215,7 +215,15 @@ def test_tool_shells_are_recorded_pruned_capped_and_published(monkeypatch):
     monkeypatch.setattr(se, "TOOL_SHELLS", [])
     monkeypatch.setattr(se, "TOOL_SHELL_LISTENERS", [lambda: calls.append(1)])
     dead_pid, live_pid, started = 101, 102, 1000.0
-    monkeypatch.setattr(se, "_group_alive", lambda pid: pid == live_pid)
+    external_group_alive = se._group_alive
+
+    def group_alive(pid):
+        if pid == dead_pid:
+            # Observe the external probe for the dead fake row; modeled liveness below stays deterministic.
+            external_group_alive(pid)
+        return pid == live_pid
+
+    monkeypatch.setattr(se, "_group_alive", group_alive)
     monkeypatch.setattr(se, "_pid_starts", lambda _pids: {live_pid: started})
     se.record_tool_shell(dead_pid, started)
     se.record_tool_shell(live_pid, started)
