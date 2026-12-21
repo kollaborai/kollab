@@ -394,6 +394,17 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
   box-shadow: inset 0 0 0 100vmax color-mix(in oklab, currentColor var(--focus-shade-strength), transparent) !important;
 }
 
+/* #3046: a text field that declares `bg-transparent` has no surface of its own: it sits
+   inside a rounded wrapper (the composer shell, a filter box) that owns the look, so a
+   shade on the field itself shows as a square patch inside that wrapper. Such a field
+   paints no shade; its wrapper shows focus with `focus-within:` (or the field itself with
+   `focus-visible:bg-`) using the same --focus-shade-strength. `:is` keeps this rule above the
+   global one by specificity, not just by order.
+   tests/composer-focus-shade-3046.test.ts checks every such field for one of those classes on itself or on the wrapper right above it. */
+:is(input, textarea).bg-transparent:focus-visible {
+  box-shadow: none !important;
+}
+
 @media (forced-colors: active) {
   :focus-visible:not(html, body, dialog, [role="dialog"], [role="alertdialog"]) {
     background: Highlight !important;
