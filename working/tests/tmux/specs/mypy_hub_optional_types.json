@@ -1,0 +1,20 @@
+{
+  "name": "mypy-hub-optional-types",
+  "description": "Check that Hub type changes still allow the terminal to reach an interactive prompt.",
+  "config": {
+    "command": "python main.py --no-daemon",
+    "app_init_sleep": 0,
+    "show_captures": false
+  },
+  "steps": [
+    {
+      "action": "start_app"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "[0-9]+ msg \\| [0-9]+ tok",
+      "timeout": 20,
+      "description": "Session counters are visible"
+    }
+  ]
+}
