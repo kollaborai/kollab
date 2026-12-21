@@ -1,0 +1,12 @@
+{
+  "name": "pipe-max-turns",
+  "description": "Pipe mode stops after one scripted provider request, prints that reply, and returns the turn-limit status (#988).",
+  "steps": [
+    {
+      "action": "shell",
+      "description": "Run pipe mode against a local provider that keeps asking for a tool",
+      "command": "set -euo pipefail\nR=$(pwd)\nH=$HOME\nmkdir -p \"$H/.kollab\" \"$H/ws\"\ntouch \"$H/.kollab/connect-guide-seen\"\n( HOME=\"$H\" KOLLAB_NO_KEYRING=1 \"$R/.venv/bin/python\" \"$R/tests/tmux/lib/fake_llm.py\" \"$H/fake.port\" >/dev/null 2>&1 & echo $! > \"$H/fake.pid\" )\ntrap 'kill \"$(cat \"$H/fake.pid\")\" 2>/dev/null || true' EXIT\nfor _ in 1 2 3 4 5 6 7 8 9 10; do [ -s \"$H/fake.port\" ] && break; sleep 0.3; done\ntest -s \"$H/fake.port\"\nprintf '{\"application\":{\"setup_completed\":true},\"kollabor\":{\"llm\":{\"active_profile\":\"fake\",\"profiles\":{\"fake\":{\"provider\":\"custom\",\"model\":\"fake-echo\",\"base_url\":\"http://127.0.0.1:%s/v1\",\"api_key\":\"not-a-real-key\"}}}}}' \"$(cat \"$H/fake.port\")\" > \"$H/.kollab/config.json\"\ncd \"$H/ws\"\nset +e\nprintf 'looptool\\n' | HOME=\"$H\" KOLLAB_NO_KEYRING=1 \"$R/.venv/bin/python\" \"$R/main.py\" --simple -p --max-turns 1 --approval trust_all >\"$H/stdout\" 2>\"$H/stderr\"\ncode=$?\nset -e\nkill \"$(cat \"$H/fake.pid\")\" 2>/dev/null || true\ntest \"$code\" -eq 125\ngrep -F 'This is the last reply.' \"$H/stdout\"\ngrep -F 'stopped at the turn limit (1)' \"$H/stderr\"\ntest \"$(wc -l < \"$H/fake.port.requests\")\" -eq 1\necho 'max-turn exit verified'",
+      "assert_contains": "max-turn exit verified"
+    }
+  ]
+}
