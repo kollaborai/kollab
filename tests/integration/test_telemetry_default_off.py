@@ -172,8 +172,9 @@ def test_default_off_ignores_hostile_config_keys_and_keeps_log_observation(tmp_p
     assert not any(name.startswith("opentelemetry") for name in hostile["modules_added"])
 
 
-def test_default_off_sigterm_cleanup_during_runtime_activity(tmp_path: Path) -> None:
+def test_default_off_sigterm_idle_exit_matches_stub(tmp_path: Path) -> None:
     import select
+    from statistics import median
 
     import pytest
 
@@ -182,20 +183,16 @@ def test_default_off_sigterm_cleanup_during_runtime_activity(tmp_path: Path) -> 
 
     # The real detached CLI signal runner enters a controlled async workload.
     # Its readiness is observed after the handler is installed and the task runs.
-    script = r'''import asyncio, json, os, signal, sys, threading, time
+    script = r'''import asyncio, json, signal, threading, time
 from kollabor import cli
 before = signal.getsignal(signal.SIGTERM)
 threads = {t.ident for t in threading.enumerate()}
 async def workload():
     assert signal.getsignal(signal.SIGTERM) is not before
-    loop = asyncio.get_running_loop()
-    fd = sys.stdin.fileno()
-    loop.add_reader(fd, lambda: os.read(fd, 1))
     print('__W0_READY__', flush=True)
     try:
         await asyncio.Event().wait()
     finally:
-        loop.remove_reader(fd)
         print('__W0_CLEANUP__', flush=True)
 cli.async_main = workload
 cli._run_async_main_with_sigterm_cleanup(True)
@@ -206,8 +203,8 @@ print('__W0_EXIT__' + json.dumps({
 }), flush=True)
 '''
 
-    def run(stub: bool) -> tuple[float, dict]:
-        home = tmp_path / ("sigterm-stub" if stub else "sigterm-normal")
+    def run(stub: bool, attempt: int) -> tuple[float, float, dict]:
+        home = tmp_path / f"sigterm-{attempt}-{'stub' if stub else 'normal'}"
         home.mkdir()
         env = os.environ.copy()
         env.update({
@@ -222,7 +219,7 @@ print('__W0_EXIT__' + json.dumps({
         proc = subprocess.Popen(
             [sys.executable, "-c", prelude + script],
             cwd=Path.cwd(), env=env, text=True,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         )
         try:
             assert proc.stdout is not None
@@ -230,9 +227,7 @@ print('__W0_EXIT__' + json.dumps({
             assert proc.stdout.readline() == "__W0_READY__\n"
             started = time.monotonic()
             proc.send_signal(signal.SIGTERM)
-            # Exercise shutdown while a real I/O readiness event wakes the
-            # selector. Idle-loop signal wakeup is a distinct pre-existing gap.
-            stdout, stderr = proc.communicate(input="x", timeout=5)
+            stdout, stderr = proc.communicate(timeout=5)
             elapsed = time.monotonic() - started
         except BaseException:
             if proc.poll() is None:
@@ -246,11 +241,15 @@ print('__W0_EXIT__' + json.dumps({
         observation = json.loads(lines[1].removeprefix("__W0_EXIT__"))
         cleanup_elapsed = observation.pop("cleanup_finished") - started
         assert elapsed < 5
-        return cleanup_elapsed, observation
+        return elapsed, cleanup_elapsed, observation
 
-    normal_elapsed, normal = run(False)
-    stub_elapsed, stubbed = run(True)
-    assert normal == stubbed == {"handler_restored": True, "threads_added": []}
-    # Measure handler restoration and cleanup before interpreter finalization.
-    # Full process-exit timing remains a separate W0 acceptance gate.
-    assert abs(normal_elapsed - stub_elapsed) < 0.1
+    timings = {False: [], True: []}
+    # Alternate order so interpreter finalization and scheduler noise do not
+    # distort a single pair; compare median full process-exit and cleanup timing.
+    for attempt in range(3):
+        for stub in (False, True) if attempt % 2 == 0 else (True, False):
+            elapsed, cleanup_elapsed, observation = run(stub, attempt)
+            assert observation == {"handler_restored": True, "threads_added": []}
+            timings[stub].append((elapsed, cleanup_elapsed))
+    for field in range(2):
+        assert abs(median(v[field] for v in timings[False]) - median(v[field] for v in timings[True])) < 0.1
