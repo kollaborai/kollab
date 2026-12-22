@@ -148,7 +148,7 @@ def test_the_hub_folder_is_outside_the_stack_folder_and_down_removes_it(
     hub = ui_stack.hub_dir(stack)
     assert not hub.is_relative_to(stack)
     hub.mkdir(parents=True)
-    monkeypatch.setattr(ui_stack, "sweep", lambda folder: [])
+    monkeypatch.setattr(ui_stack, "stack_pids", lambda folder: [])
     ui_stack.down(argparse.Namespace(dir=str(stack)))
     assert not hub.exists()
 

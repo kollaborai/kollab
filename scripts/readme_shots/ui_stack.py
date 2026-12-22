@@ -29,6 +29,7 @@ from pathlib import Path
 HUB_ROOT = "/private/tmp/kollabor-hub"  # /tmp is a symlink; sandbox rules match the real path
 FORBIDDEN = {7433, 8080, 7434, 8081, 5173}
 STAMPED = "packages/kollabor-webui/frontend/package.json"
+PROC = Path("/proc")
 
 
 def sandbox_cmd(root=HUB_ROOT):
@@ -95,15 +96,18 @@ def keep_mise_home(env, original):
         env.setdefault(name, value)
 
 
+KEEP_ENV = {"PATH", "LANG", "TERM", "TZ", "TMPDIR", "USER", "LOGNAME", "SHELL", "LD_LIBRARY_PATH", "SSL_CERT_FILE",
+            "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"}
+
+
 def stack_env(home, wt):
     shim = Path(home).parent / "shim"
     shim.mkdir(exist_ok=True)
     # Screenshots go into public PR comments: the UI shows socket.gethostname(), so report a neutral name.
     (shim / "sitecustomize.py").write_text("import socket\nsocket.gethostname = lambda: 'devbox'\n")
     srcs = [str(shim)] + [str(p) for p in sorted(Path(wt).glob("packages/*/src"))] + [str(wt)]
-    # Neutral env: no Kollab or Mentiko setting and no token from the caller reaches the stack.
-    env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("KOLLAB_", "MENTIKO_", "SCIE", "PEX_")) and k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    # Only what programs need to start. Everything else stays out: provider keys, tokens, Kollab settings, real folders.
+    env = {k: v for k, v in os.environ.items() if k in KEEP_ENV or k.startswith("LC_")}
     proj = Path(home).parent / "project"
     proj.mkdir(exist_ok=True)
     keep_mise_home(env, os.environ)
@@ -269,20 +273,20 @@ def up(a):
     return 3
 
 
-def sweep(d):
-    """Stop anything still running from inside the stack folder. The engine starts its MCP servers in sessions of their
-    own, so killing the stack's process groups misses them. Its kollab daemons (one per web session) detach and name the
-    stack only in their environment, so HOME=<stack>/home counts too (`ps -E` on macOS, /proc on Linux).
-    Returns the pids it signalled."""
-    root = str(Path(d).resolve()) + "/"
+def stack_pids(d):
+    """Every process that runs from the stack's own home. The engine starts its MCP servers in sessions of their own.
+    Its kollab daemons (one per web session) detach and name the stack only in their environment, so HOME=<stack>/home
+    counts too (`ps -E` on macOS, /proc on Linux). Other files under <stack> do not count: a wrong --dir must not match
+    the programs of the person who runs this."""
+    own = str(Path(d).resolve() / "home")
     # Dev-channel agents run with HOME=<stack>/home/.kollab-dev.
-    home = re.compile(r"(?:^|\s)HOME=" + re.escape(root) + r"home(?:/\S*)?(?:\s|$)")
+    home = re.compile(r"(?:^|\s)HOME=" + re.escape(own) + r"(?:/\S*)?(?:\s|$)")
     me = {os.getpid(), os.getppid()}
     pids = []
-    linux = Path("/proc/self/environ").exists()
-    for flags, hit in ((["-axww"], lambda s: root in s), (None if linux else ["-axww", "-E"], home.search)):
+    linux = (PROC / "self" / "environ").exists()
+    for flags, hit in ((["-axww"], lambda s: own + "/" in s), (None if linux else ["-axww", "-E"], home.search)):
         if flags is None:
-            for env in Path("/proc").glob("[0-9]*/environ"):
+            for env in PROC.glob("[0-9]*/environ"):
                 try:
                     text = " " + env.read_bytes().replace(b"\0", b" ").decode(errors="replace")
                 except OSError:
@@ -296,33 +300,29 @@ def sweep(d):
             head, _, rest = ln.strip().partition(" ")
             if head.isdigit() and int(head) not in me | set(pids) and hit(rest):
                 pids.append(int(head))
+    return pids
+
+
+def signal_all(send, pids, wait):
+    """Ask every process to stop, then stop the ones that did not."""
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for pid in pids:
             try:
-                os.kill(pid, sig)
+                send(pid, sig)
             except OSError:
                 pass
         if sig == signal.SIGTERM and pids:
-            time.sleep(1)
-    return pids
+            time.sleep(wait)
 
 
 def down(a):
     f = Path(a.dir) / "stack.json"
     if f.exists():
-        for pid in json.loads(f.read_text()).get("pids", []):
-            try:
-                os.killpg(os.getpgid(pid), signal.SIGTERM)
-            except (OSError, ProcessLookupError):
-                pass
-        time.sleep(2)
-        for pid in json.loads(f.read_text()).get("pids", []):
-            try:
-                os.killpg(os.getpgid(pid), signal.SIGKILL)
-            except (OSError, ProcessLookupError):
-                pass
+        ours = stack_pids(a.dir)  # after a crash or a reboot, a saved number can belong to another program
+        saved = [pid for pid in json.loads(f.read_text()).get("pids", []) if pid in ours]
+        signal_all(lambda pid, sig: os.killpg(os.getpgid(pid), sig), saved, 2)
         f.unlink()
-    sweep(a.dir)
+    signal_all(os.kill, stack_pids(a.dir), 1)
     shutil.rmtree(hub_dir(a.dir), ignore_errors=True)
     return 0
 

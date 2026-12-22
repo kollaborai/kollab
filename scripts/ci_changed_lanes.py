@@ -24,14 +24,10 @@ def webui_path_is_safe(path: str) -> bool:
     )
 
 
-UI_STACK_PREFIXES = (
-    "packages/kollabor-engine/",
-    "packages/kollabor-webui/",
-    "packages/kollabor-config/",
-    "scripts/readme_shots/",
-)
-UI_STACK_FILES = {
-    ".github/workflows/ci.yml",
+# The stack starts the engine, the web UI and one real kollab session, so any of the app's code can break it.
+UI_STACK_PREFIXES = ("kollabor/", "packages/", "plugins/", "scripts/readme_shots/")
+UI_STACK_FILES = SHARED_FILES | {
+    "kollabor_cli_main.py",
     "scripts/ci_changed_lanes.py",
     "tests/integration/test_issue_3160_ui_stack_e2e.py",
 }
