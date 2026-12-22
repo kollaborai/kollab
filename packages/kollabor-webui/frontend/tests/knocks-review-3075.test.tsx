@@ -50,7 +50,10 @@ describe("what the vision review found on the Knocks card (#3075)", () => {
     show(contact, false);
     expect(button("Knock Back")!.parentElement).not.toBe(button("Block Knocks")!.parentElement);
     expect(button("Knock Back")!.dataset.variant).toBe("secondary");
-    expect(button("Block Knocks")!.dataset.variant).toBe("ghost");
+    // Filled, so it reads as a button and not a heading; narrower than Knock Back, so it is not its equal.
+    expect(button("Block Knocks")!.dataset.variant).toBe("outline");
+    expect(button("Knock Back")!.className).toContain("w-full");
+    expect(button("Block Knocks")!.className).not.toContain("w-full");
     expect(host.textContent).toContain("Unblock it under Blocked in Knocks.");
     expect(host.textContent).not.toContain("remove it there");
   });
