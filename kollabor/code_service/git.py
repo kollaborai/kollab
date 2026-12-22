@@ -24,7 +24,7 @@ from .settings import DEFAULTS, PREFIX, CodeSettings
 MAX_PATH = 4096  # characters in a file path
 
 # An action handler: (root, body, settings). The settings are None when the caller has none (= DEFAULTS).
-Handler = Callable[[str, dict[str, Any], CodeSettings | None], Awaitable[dict[str, Any]]]
+Handler = Callable[[str, dict[str, Any], CodeSettings | None], Awaitable[dict[str, Any] | Reply]]
 
 GIT_TIMEOUT = 30  # seconds for one git call
 MAX_GIT_OUTPUT_BYTES = 512 * 1024  # per stream; leave room for JSON and RPC framing
@@ -430,6 +430,8 @@ async def serve(root: str, body: dict[str, Any], settings: CodeSettings | None =
         if not isinstance(action, str) or action not in ACTIONS:
             raise GitRequestError(400, "unknown_action", "That git action is not available here.")
         data = await ACTIONS[action](root, body, DEFAULTS if settings is None else settings)
+        if isinstance(data, Reply):
+            return data
     except GitRequestError as exc:
         return _fail(exc.status, exc.code, exc.message, tip=exc.tip)
     return Reply({"success": True, "data": data})
@@ -636,7 +638,9 @@ async def _switch_branch(root: str, body: dict[str, Any], settings: CodeSettings
     }
 
 
-async def _delete_branch(root: str, body: dict[str, Any], settings: CodeSettings | None = None) -> dict[str, Any]:
+async def _delete_branch(
+    root: str, body: dict[str, Any], settings: CodeSettings | None = None,
+) -> dict[str, Any] | Reply:
     """Delete a local branch, comparing the confirmed tip for force deletion."""
     name = _branch_name(body)
     if name == await _head_name(root):
@@ -653,31 +657,17 @@ async def _delete_branch(root: str, body: dict[str, Any], settings: CodeSettings
             raise GitRequestError(409, "git_failed", "Could not check worktrees; branch was not deleted.")
         if f"branch {ref}" in worktrees.stdout.splitlines():
             raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
+        checked_out = await _git(root, ["for-each-ref", "--format=%(worktreepath)", ref])
+        if checked_out.returncode != 0:
+            raise GitRequestError(409, "git_failed", "Could not verify the branch worktree; branch was not deleted.")
+        if checked_out.stdout.strip():
+            return _fail(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
         proc = await _git(root, ["update-ref", "-d", ref, tip], read=False)
         if proc.returncode != 0:
             current = await _git(root, ["rev-parse", "--verify", ref])
             if current.returncode != 0 or current.stdout.strip().lower() != tip.lower():
                 raise GitRequestError(409, "branch_moved", "Branch moved or was deleted; refresh before deleting it.")
             raise GitRequestError(409, "git_failed", _reason(proc))
-        worktrees_after_delete = await _git(root, ["worktree", "list", "--porcelain"])
-        if worktrees_after_delete.returncode != 0:
-            restore = await _git(root, ["update-ref", ref, tip, "0" * len(tip)], read=False)
-            if restore.returncode != 0:
-                current = await _git(root, ["rev-parse", "--verify", ref])
-                if current.returncode != 0:
-                    raise GitRequestError(
-                        502, "branch_restore_failed", "Could not verify worktrees or restore the deleted branch tip.",
-                    )
-            raise GitRequestError(409, "git_failed", "Could not verify worktrees after deleting the branch.")
-        if f"branch {ref}" in worktrees_after_delete.stdout.splitlines():
-            restore = await _git(root, ["update-ref", ref, tip, "0" * len(tip)], read=False)
-            if restore.returncode != 0:
-                current = await _git(root, ["rev-parse", "--verify", ref])
-                if current.returncode != 0:
-                    raise GitRequestError(
-                        502, "branch_restore_failed", "Could not restore the branch tip after a worktree checkout.",
-                    )
-            raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
     else:
         proc = await _git(root, ["branch", "-d", name], read=False, stable_messages=True)
         if proc.returncode != 0:
