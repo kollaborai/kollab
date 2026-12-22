@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from kollabor.daemon import restart_env
+from kollabor.config_hooks import ConfigHookLoader
 from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
 from kollabor_agent.mcp_integration import MCPServerConnection
 from kollabor_agent.process_manager import SubprocessStrategy
@@ -92,3 +93,34 @@ def test_daemon_restart_environment_only_adds_its_documented_markers(telemetry):
 
     assert actual == {**env, DETACHED_CHILD_ENV: "1", RESUME_SESSION_ENV: "session-inventory"}
     assert set(actual) - set(env) == {DETACHED_CHILD_ENV, RESUME_SESSION_ENV}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("telemetry", [None, "0"], ids=["default-off", "explicit-off"])
+async def test_config_hook_subprocess_inherits_only_the_synthetic_ambient_environment(
+    monkeypatch, telemetry
+):
+    """Config hooks currently rely on asyncio's inherited env (no env kwarg)."""
+    env = {**AMBIENT, **({"KOLLAB_TELEMETRY": telemetry} if telemetry is not None else {})}
+    monkeypatch.setattr(os, "environ", env)
+    captured = {}
+
+    class Proc:
+        returncode = 0
+
+        async def communicate(self, _payload):
+            return b"ok", b""
+
+    async def spawn(*args, **kwargs):
+        captured.update(args=args, kwargs=kwargs)
+        return Proc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    runner = ConfigHookLoader.__new__(ConfigHookLoader)
+    result = await runner._run_command("/bin/true", "{}", 1)
+
+    assert result == (0, "ok", "")
+    assert captured["args"] == ("/bin/true",)
+    # asyncio inherits os.environ when env is omitted; this path has no custom
+    # environment builder to capture. Keeping the env omitted is the current contract.
+    assert "env" not in captured["kwargs"]
