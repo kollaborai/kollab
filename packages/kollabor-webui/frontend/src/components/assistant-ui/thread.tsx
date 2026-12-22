@@ -970,6 +970,8 @@ const Composer: FC<{
       event.preventDefault();
       const pendingSubmission = pendingPluginSubmitRef.current;
       if (!pendingSubmission) {
+        const form = composerFormRef.current ?? document.getElementById(composerFormId);
+        if (!(form instanceof HTMLFormElement)) return true;
         const timer = window.setTimeout(
           () => replayPendingPluginSubmit(true),
           PLUGIN_COMMAND_SUBMISSION_WAIT_MS,
