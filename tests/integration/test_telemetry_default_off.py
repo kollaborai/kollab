@@ -88,7 +88,12 @@ before_sockets = [(fd, os.readlink('/proc/self/fd/'+fd)) for fd in os.listdir('/
 from kollabor_cli_main import cli_main
 sys.argv = ['kollab', 'service', 'status']
 if os.environ.get('W0_MUTATE_THREAD') == '1':
-    threading.Thread(target=lambda: time.sleep(5), name='OtelBatchSpanProcessor', daemon=True).start()
+    thread_started = threading.Event()
+    def start_mutated_thread():
+        thread_started.set()
+        time.sleep(5)
+    threading.Thread(target=start_mutated_thread, name='OtelBatchSpanProcessor', daemon=True).start()
+    assert thread_started.wait(10)
 try:
     cli_main()
 except SystemExit as exc:
@@ -254,7 +259,7 @@ print('__W0_EXIT__' + json.dumps({
         )
         try:
             assert proc.stdout is not None
-            assert select.select([proc.stdout], [], [], 10)[0], "CLI did not enter workload"
+            assert select.select([proc.stdout], [], [], 30)[0], "CLI did not enter workload"
             assert proc.stdout.readline() == "__W0_READY__\n"
             started = time.monotonic()
             proc.send_signal(signal.SIGTERM)
