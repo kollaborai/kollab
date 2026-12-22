@@ -25,6 +25,7 @@ import { HaltedLine } from "@/components/shell/HaltedLine";
 import { buildLocalOrderRows, groupByFolder, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName, groupCount, isPluginGroup } from "@/components/shell/sidebar-order";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { MENU_CARDS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
+import { KNOCK_CARDS } from "@/components/shell/SessionKnocks";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { lastRanLabel, since } from "@/last-ran";
 import { Button } from "@/components/ui/button";
@@ -868,31 +869,32 @@ export function AppSidebar({
               <SidebarMenu>
                 {network.contacts?.map((contact) => (
                   <SidebarMenuItem key={contact.key}>
-                    <SidebarMenuButton
-                      className={`${ROW_CLASS} text-muted-foreground`}
-                      onClick={() => onOpenContact(contact)}
-                      title="Open Knocks to choose which agents this contact may message"
-                    >
-                      <MascotAvatar
-                        spot="sidebar"
-                        maxScale={2}
-                        gem={contact.key}
-                        where={contact.device || ""}
-                        state="offline"
-                        live={false}
-                        season="auto"
-                        follow
-                        size={AVATAR_SIZE}
-                      />
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="truncate text-sm leading-snug font-medium">
-                          {contact.label}
-                        </span>
-                        <span className="truncate text-[0.8125rem] leading-snug">
-                          Choose Agents
-                        </span>
-                      </div>
-                    </SidebarMenuButton>
+                    <MenuHoverCard card={KNOCK_CARDS.contact} side="right">
+                      <SidebarMenuButton
+                        className={`${ROW_CLASS} text-muted-foreground`}
+                        onClick={() => onOpenContact(contact)}
+                      >
+                        <MascotAvatar
+                          spot="sidebar"
+                          maxScale={2}
+                          gem={contact.key}
+                          where={contact.device || ""}
+                          state="offline"
+                          live={false}
+                          season="auto"
+                          follow
+                          size={AVATAR_SIZE}
+                        />
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="truncate text-sm leading-snug font-medium">
+                            {contact.label}
+                          </span>
+                          <span className="truncate text-[0.8125rem] leading-snug">
+                            Choose Agents
+                          </span>
+                        </div>
+                      </SidebarMenuButton>
+                    </MenuHoverCard>
                   </SidebarMenuItem>
                 ))}
               </SidebarMenu>

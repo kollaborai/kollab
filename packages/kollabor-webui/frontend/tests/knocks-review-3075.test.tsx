@@ -110,7 +110,7 @@ describe("what the vision review found on the Knocks card (#3075)", () => {
 
   it("draws Block Knocks as a plain button with an icon, since blocking can be undone", () => {
     show(contact, false);
-    expect(button("Block Knocks")!.className).not.toContain("destructive");
+    expect(button("Block Knocks")!.className).not.toMatch(/(^| )text-destructive/);
     expect(button("Block Knocks")!.querySelector("svg")).toBeTruthy();
   });
 

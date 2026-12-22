@@ -7,6 +7,7 @@ import {
   CopyFilled,
   CopySuccessFilled,
   Profile2userFilled,
+  ForbiddenFilled,
 } from "@aliimam/icons";
 
 import type { EngineApi } from "@/api";
@@ -37,6 +38,7 @@ export const KNOCK_CARDS = {
   decline: card("Decline", "Turns the knock away. Knocks from this device stay muted for an hour."),
   block: card("Block", "Refuses this device's knocks from now on. Unblock it under Blocked on this card."),
   knockBack: card("Knock Back", "Knocks on this device. Its screen rings for 5 minutes."),
+  contact: card("Accepted Contact", "Open Knocks to choose which of your agents this contact may message."),
   mayMessage: card("May Message", "Which of your agents this device can message. Allow one at a time; their own tool permissions still apply."),
 } as const;
 
@@ -162,7 +164,7 @@ export function KnocksCardBody({
     body = (
       <>
         {head()}
-        <Note>Knocks are unavailable right now.</Note>
+        <Note>Knocks are unavailable right now. Trying again every few seconds.</Note>
       </>
     );
   } else if (view.name === "ring") {
@@ -254,7 +256,8 @@ export function KnocksCardBody({
         )}
         <div className="flex flex-col gap-1">
           <MenuHoverCard card={KNOCK_CARDS.block}>
-            <Button type="button" variant="ghost" size="xs" className="text-destructive hover:text-destructive -ml-2 self-start pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("block_route", { block_route: contact.route })}>
+            <Button type="button" variant="ghost" size="xs" className="-ml-2 self-start pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("block_route", { block_route: contact.route })}>
+              <ForbiddenFilled className="size-3.5" />
               Block Knocks
             </Button>
           </MenuHoverCard>
