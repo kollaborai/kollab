@@ -1,0 +1,27 @@
+"""Shared paths for local Hub endpoints."""
+
+import hashlib
+import os
+from os import environ
+from pathlib import Path
+
+from .config_utils import get_config_directory, is_dev_runtime
+
+
+def hub_socket_root() -> Path:
+    """Return the common local endpoint root without creating it."""
+    override = environ.get("KOLLAB_HUB_SOCKET_ROOT")
+    if override:
+        return Path(override)
+    if os.name == "nt":
+        return get_config_directory() / "hub-sockets"
+    # Keep Unix socket paths short enough for macOS.
+    return Path("/tmp/kollabor-hub-dev" if is_dev_runtime() else "/tmp/kollabor-hub")
+
+
+def hub_project_socket_key(project_path: str | Path) -> str:
+    """Return the short stable key used to scope local Hub runtime files."""
+    from .config_utils import encode_project_path
+
+    project_id = encode_project_path(Path(project_path))
+    return hashlib.sha256(project_id.encode()).hexdigest()[:12]
