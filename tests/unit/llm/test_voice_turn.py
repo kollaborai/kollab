@@ -19,6 +19,10 @@ from tests.unit.llm.voice_admission_helpers import make_voice_origin_context, re
 @dataclass
 class Config:
     effort: str | None = "high"
+    model: str | None = None
+
+    def model_copy(self, update):
+        return Config(self.effort, update.get("model", self.model))
 
 
 class FakeApi:
@@ -48,8 +52,8 @@ class FakeApi:
         return "ok"
 
 
-def handler(api, origin):
-    profiles = SimpleNamespace(get_profile=lambda name: SimpleNamespace(name=name))
+def handler(api, origin, profiles=None):
+    profiles = profiles or SimpleNamespace(get_profile=lambda name: SimpleNamespace(name=name))
     return StreamingHandler(
         api,
         SimpleNamespace(is_streaming_active=lambda: False),
@@ -211,6 +215,47 @@ async def test_request_identity_is_captured_inside_voice_provider_and_survives_r
     assert captured == ("fast-voice", "fast-voice")
     assert api._profile is chat
     assert api.effective_provider_type == "chat"
+
+
+@pytest.mark.asyncio
+async def test_streaming_quick_model_snapshot_survives_restore_and_prices_that_model(
+    tmp_path, monkeypatch
+):
+    """A Quick Model request keeps its identity after StreamingHandler restores chat."""
+    from unittest.mock import AsyncMock
+
+    from kollabor_ai.cost_calculator import calculate_cost
+
+    chat, quick_profile = stored_profile("chat"), stored_profile("quick-provider")
+    api = real_api_service(tmp_path, chat, monkeypatch)
+    api.config.get = lambda key, default=None: (
+        {"quick": {"provider_profile": "quick-provider", "model": "gpt-4o-mini"}}
+        if key == "kollabor.llm.loadouts"
+        else {"voice": {"use": "quick"}, "default": {"use": ""}}
+        if key == "kollabor.llm.jobs"
+        else default
+    )
+    api._call_llm = AsyncMock(return_value="ok")
+    quick_profile.get_provider.return_value = "openai"
+    profiles = SimpleNamespace(
+        get_profile=lambda name: {"quick-provider": quick_profile}.get(name),
+        list_profiles=lambda: [quick_profile],
+    )
+    origin = make_voice_origin_context()
+    try:
+        await call(handler(api, origin, profiles), history())
+        captured = api.last_call_identity
+    finally:
+        revoke_voice_admission_context(origin)
+
+    assert captured == ("quick-provider", "gpt-4o-mini")
+    assert api._profile is chat
+    assert api.effective_model == "chat"
+    # QueueProcessor prices from the captured call identity after restoration.
+    captured_cost = calculate_cost(captured[0], captured[1], 1000, 500, 0)
+    chat_cost = calculate_cost("openai", api.effective_model, 1000, 500, 0)
+    assert captured_cost > 0
+    assert captured_cost != chat_cost
 
 
 def test_ordinary_and_spoken_user_messages_are_never_hidden(published):
