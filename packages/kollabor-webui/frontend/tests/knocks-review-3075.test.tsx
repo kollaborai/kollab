@@ -114,6 +114,17 @@ describe("what the vision review found on the Knocks card (#3075)", () => {
     expect(button("Block Knocks")!.querySelector("svg")).toBeTruthy();
   });
 
+  it("gives its buttons a fill of their own on the phone sheet, whose card is the buttons' color", () => {
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <KnocksCardBody data={data(false)} view={contact} busy="" message="" surface="sheet" onView={() => {}} onAct={() => {}} onClose={() => {}} onCopy={() => {}} copied={false} />
+        </TooltipProvider>,
+      ),
+    );
+    expect(host.querySelector("#session-knocks-card")!.className).toContain("[&_[data-variant=secondary]]:bg-foreground/10");
+  });
+
   it("says what to do when knocks cannot load", () => {
     act(() =>
       root.render(
