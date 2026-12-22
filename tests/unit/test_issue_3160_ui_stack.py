@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import re
 import subprocess
@@ -75,3 +76,16 @@ def test_private_hub_refuses_when_bubblewrap_cannot_start(tmp_path, monkeypatch)
     monkeypatch.setattr(ui_stack.subprocess, "run", lambda *args, **kwargs: failed)
     with pytest.raises(SystemExit, match="cannot start"):
         ui_stack.private_hub_cmd(tmp_path)
+
+
+def test_the_hub_folder_is_outside_the_stack_folder_and_down_removes_it(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    stack = tmp_path / "stack"
+    hub = ui_stack.hub_dir(stack)
+    assert not hub.is_relative_to(stack)
+    hub.mkdir(parents=True)
+    monkeypatch.setattr(ui_stack, "sweep", lambda folder: [])
+    ui_stack.down(argparse.Namespace(dir=str(stack)))
+    assert not hub.exists()

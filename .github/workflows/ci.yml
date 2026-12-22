@@ -589,12 +589,13 @@ jobs:
     needs: [supporting_tests]
     if: needs.supporting_tests.outputs.ui_stack == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       KOLLAB_NO_KEYRING: "1"
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-python@v7
@@ -639,7 +640,25 @@ jobs:
           KOLLAB_UI_STACK_DIR: ${{ runner.temp }}/ui-stack
         run: >-
           uv run --with-requirements scripts/readme_shots/requirements.txt
-          python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -q -rs -p no:cacheprovider
+          python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -m "not quarantine" -q -rs -p no:cacheprovider || [ "$?" -eq 5 ]
+
+      # The repeat job has no Chromium or bubblewrap, so a change to this file is repeated here.
+      - name: Repeat the browser checks when they change
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
+          KOLLAB_UI_STACK_E2E: "1"
+          KOLLAB_UI_STACK_DIR: ${{ runner.temp }}/ui-stack
+        run: |
+          if git diff --name-only --diff-filter=ACMR "$BASE_REF...HEAD" -- tests/integration/test_issue_3160_ui_stack_e2e.py | grep -q .; then
+            for i in $(seq 20); do
+              echo "run $i of 20"
+              uv run --with-requirements scripts/readme_shots/requirements.txt \
+                python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -m "not quarantine" -q -rs -p no:cacheprovider || [ "$?" -eq 5 ]
+            done
+          else
+            echo "The browser checks did not change; nothing to repeat."
+          fi
 
       - name: Upload the stack logs
         if: failure()

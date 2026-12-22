@@ -10,6 +10,7 @@ On macOS the hub folder is hidden with sandbox-exec. On Linux it needs bubblewra
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -34,9 +35,15 @@ def sandbox_cmd(root=HUB_ROOT):
     return ["/usr/bin/sandbox-exec", "-p", f'(version 1)(allow default)(deny file-read-data (literal "{root}"))']
 
 
+def hub_dir(d):
+    """The stack's private hub folder, outside <d>: agents open sockets in it, and the review chain copies <d> for its
+    reviewer, which fails on a socket."""
+    return Path.home() / ".rv" / f"ui-{hashlib.sha256(str(Path(d).resolve()).encode()).hexdigest()[:12]}"
+
+
 def private_hub_cmd(d):
     """Linux: give the stack its own empty hub folders. The real ones hold live agents, which a stack that can log in
-    would list and could message. Engine and web share <d>/hub, and the daemons they start inherit the mounts."""
+    would list and could message. Engine and web share hub_dir(d), and the daemons they start inherit the mounts."""
     if not shutil.which("bwrap"):
         raise SystemExit("bwrap is missing: the stack would show this computer's real agents; install bubblewrap")
     probe = subprocess.run(["bwrap", "--dev-bind", "/", "/", "true"], capture_output=True, text=True, timeout=30)
@@ -48,7 +55,7 @@ def private_hub_cmd(d):
         )
     cmd = ["bwrap", "--dev-bind", "/", "/"]
     for name in ("kollabor-hub", "kollabor-hub-dev"):
-        real, own = Path("/tmp") / name, Path(d) / "hub" / name
+        real, own = Path("/tmp") / name, hub_dir(d) / name
         real.mkdir(mode=0o700, exist_ok=True)
         own.mkdir(mode=0o700, parents=True, exist_ok=True)
         cmd += ["--bind", str(own), str(real)]
@@ -259,7 +266,8 @@ def sweep(d):
     stack only in their environment, so HOME=<stack>/home counts too (`ps -E` on macOS, /proc on Linux).
     Returns the pids it signalled."""
     root = str(Path(d).resolve()) + "/"
-    home = re.compile(r"(?:^|\s)HOME=" + re.escape(root) + r"home(?:\s|$)")
+    # Dev-channel agents run with HOME=<stack>/home/.kollab-dev.
+    home = re.compile(r"(?:^|\s)HOME=" + re.escape(root) + r"home(?:/\S*)?(?:\s|$)")
     me = {os.getpid(), os.getppid()}
     pids = []
     linux = Path("/proc/self/environ").exists()
@@ -306,6 +314,7 @@ def down(a):
                 pass
         f.unlink()
     sweep(a.dir)
+    shutil.rmtree(hub_dir(a.dir), ignore_errors=True)
     return 0
 
 

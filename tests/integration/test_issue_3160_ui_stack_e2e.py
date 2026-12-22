@@ -68,6 +68,18 @@ def _alive(pid):
         return False
 
 
+def _processes_of(root):
+    """Command lines of every process whose environment names the stack folder, the detached demo agent included."""
+    found = []
+    for process in psutil.process_iter():
+        try:
+            if str(root) in "\0".join(process.environ().values()):
+                found.append(" ".join(process.cmdline())[:120])
+        except psutil.Error:
+            continue
+    return found
+
+
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory):
     base = Path(os.environ.get("KOLLAB_UI_STACK_DIR") or tmp_path_factory.getbasetemp())
@@ -173,7 +185,21 @@ def test_narrow_widths_load_without_a_covering_dialog(page, width):
     page.set_viewport_size({"width": 1280, "height": 900})
 
 
+def test_the_stack_folder_holds_only_files_a_reviewer_can_be_given(stack):
+    # The review chain copies this folder for its reviewer and stops on a socket, such as an agent's hub socket.
+    special = [
+        str(path.relative_to(stack["root"]))
+        for path in stack["root"].rglob("*")
+        if not (path.is_symlink() or path.is_dir() or path.is_file())
+    ]
+    assert special == []
+
+
 def test_down_stops_every_process_the_stack_started(stack):
+    assert _processes_of(
+        stack["root"]
+    ), "the running stack must be visible to this check"
     result = _stack_cli("down", "--dir", str(stack["root"]))
     assert result.returncode == 0, result.stderr
     assert [pid for pid in stack["pids"] if _alive(pid)] == []
+    assert _processes_of(stack["root"]) == []
