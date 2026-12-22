@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 class ModernInputPlugin:
     """Plugin that renders input box using design system with customization."""
 
+    plugin_description = "Styles the terminal input box, cursor and text as you type."
+    plugin_surface = "terminal"
+
     @staticmethod
     def get_default_config() -> Dict[str, Any]:
         """Get default configuration."""
