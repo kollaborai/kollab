@@ -1,4 +1,5 @@
-// Screenshots of local setup and remote 403 management in Settings > PhoneLink.
+// Screenshots of Settings > PhoneLink: local setup, the remote 403 note, and the paired phone
+// app (#3081), both the browser phone app and the store app with its Paired Computer section.
 // The engine is a fixture; the UI is the built app.
 //   node tests/phonelink-panel-shots.mjs <screenshot-directory>
 import fs from "node:fs";
@@ -19,7 +20,8 @@ const types = {
 };
 const server = http
   .createServer((req, res) => {
-    const file = path.join(root, new URL(req.url, "http://x").pathname);
+    // The phone app path serves the same build (#3081).
+    const file = path.join(root, new URL(req.url, "http://x").pathname.replace(/^\/relay\/v1\/phone(?=\/)/, ""));
     const target =
       file.startsWith(root) && fs.existsSync(file) && fs.statSync(file).isFile()
         ? file
@@ -70,7 +72,7 @@ const state = {
   ],
 };
 const answer = (url, method) => {
-  const pathname = url.pathname.replace(/^\/api(?=\/)/, "");
+  const pathname = url.pathname.replace(/^\/relay\/v1\/phone(?=\/)/, "").replace(/^\/api(?=\/)/, "");
   if (pathname === "/phonelink" || pathname === "/phonelink/refresh") return state;
   if (pathname === "/phonelink/phones" && method === "POST") {
     return {
@@ -135,13 +137,24 @@ try {
     ["820", 820, 1180],
     ["1280", 1280, 860],
   ]) {
-    for (const remote of [false, true]) {
-      const label = `${remote ? "remote " : ""}${name}px`;
+    for (const mode of ["local", "remote", "phone", "store"]) {
+      const remote = mode === "remote";
+      const onPhone = mode === "phone" || mode === "store";
+      const label = `${mode === "local" ? "" : `${mode} `}${name}px`;
       const context = await browser.newContext({ viewport: { width, height } });
-      await context.addInitScript(() => {
+      await context.addInitScript((store) => {
         localStorage.setItem("kollab.setup-guide.v1", JSON.stringify({ step: "done", dismissed: true }));
         localStorage.setItem("kollab.whats-new.v1", JSON.stringify({ seenVersion: "999.999.999" }));
-      });
+        if (store) {
+          globalThis.__KOLLAB_APP__ = {
+            phoneLink: {
+              getState: () => ({ online: true, computer: { name: "Studio Mac", lastSeen: null } }),
+              unpair: async () => {},
+              closeTransport: () => {},
+            },
+          };
+        }
+      }, mode === "store");
       const page = await context.newPage();
       let remoteStateRequests = 0;
       page.on("console", (message) => {
@@ -195,15 +208,16 @@ try {
         }
         return url.origin === base ? route.continue() : route.abort();
       });
-      await page.goto(base);
+      await page.goto(onPhone ? `${base}/relay/v1/phone/` : base);
       if (width < 1024) {
         await page.getByRole("button", { name: /sidebar/i }).first().click().catch(() => {});
       }
       await page.getByText("Demo", { exact: false }).first().click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(800);
       await page.getByRole("button", { name: "Settings" }).first().click();
-      await page.getByRole("button", { name: "PhoneLink" }).click();
-      await page.getByRole("tabpanel", { name: "PhoneLink" }).waitFor({ state: "visible" });
+      const area = mode === "store" ? "Computers" : "PhoneLink";
+      await page.getByRole("button", { name: area }).click();
+      await page.getByRole("tabpanel", { name: area }).waitFor({ state: "visible" });
       if (remote) {
         const heading = page.getByRole("heading", { name: "Manage PhoneLink on Your Computer" });
         await heading.waitFor();
@@ -223,10 +237,19 @@ try {
         if (/wireguard|advanced connection settings|manual peer/i.test(panelText)) {
           failures.push(`${label}: retired WireGuard settings are visible`);
         }
+        if (onPhone && /Manage PhoneLink on Your Computer/.test(panelText)) {
+          failures.push(`${label}: the phone shows the computer-only note instead of the manager`);
+        }
+        if (onPhone && !/Approve Phone/.test(panelText)) {
+          failures.push(`${label}: the phone cannot approve the waiting phone`);
+        }
+        if (mode === "store" && !/Paired Computer[\s\S]*Studio Mac[\s\S]*Create a QR Code/.test(panelText)) {
+          failures.push(`${label}: the store app lost its Paired Computer section above the manager`);
+        }
         await page.getByRole("button", { name: "Link a Phone" }).click();
         await page.getByText("Computer fingerprint:").waitFor();
       }
-      const screenshot = `phonelink-panel-${remote ? "remote-" : ""}${name}.png`;
+      const screenshot = `phonelink-panel-${mode === "local" ? "" : `${mode}-`}${name}.png`;
       await page.screenshot({ path: path.join(out, screenshot) });
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth,

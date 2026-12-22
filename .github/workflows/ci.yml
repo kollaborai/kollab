@@ -403,7 +403,7 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,first-run-whats-new-2750
+            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,issue-944-update-check,first-run-whats-new-2750
           - lane: learn
             suites: learn,learn-loadouts,agent-model-restore-2312
           - lane: topics
