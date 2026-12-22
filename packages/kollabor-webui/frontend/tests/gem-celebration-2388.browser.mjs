@@ -17,6 +17,7 @@ try {
   }));
   await page.goto(`${baseUrl}/gem-celebration-proof.html`);
   await page.waitForFunction(() => typeof window.startCelebration === "function");
+  await page.waitForFunction(() => window.celebration?.().ready);
   await page.evaluate(() => window.startCelebration());
   await page.waitForFunction(() => window.celebration?.().play === "victory-jump");
   const started = await page.evaluate(() => window.celebration());
@@ -27,6 +28,7 @@ try {
   assert.equal(state.shown, "dance");
   assert.equal(state.play, "victory-jump");
   assert.ok(state.elapsed >= 0.65, "screenshot captures Victory Jump after it is underway");
+  assert.ok(state.elapsed < state.duration, "screenshot captures Victory Jump before it ends");
   await page.screenshot({ path: path.join(output, "gem-celebration-2388.png") });
   console.log("gem celebration browser proof: PASS");
 } finally {

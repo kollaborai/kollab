@@ -1,3 +1,4 @@
+import { DANCE } from "../src/components/gems/gem-animation";
 import { gemEngine } from "../src/components/gems/gem-engine";
 
 const canvas = document.querySelector("canvas")!;
@@ -12,5 +13,12 @@ const avatar = engine.byCanvas.get(canvas);
 };
 (window as any).celebration = () => {
   const t = performance.now() / 1000;
-  return { activity: avatar.activity, shown: engine.shownActivity(avatar, t), play: avatar.play?.r.id, elapsed: t - avatar.danceAt };
+  return {
+    activity: avatar.activity,
+    shown: engine.shownActivity(avatar, t),
+    play: avatar.play?.r.id,
+    elapsed: t - avatar.danceAt,
+    duration: DANCE,
+    ready: avatar.lastRender > 0,
+  };
 };
