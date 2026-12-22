@@ -3959,7 +3959,7 @@ def _run_async_main_with_sigterm_cleanup(detached_runtime: bool) -> None:
             event_loop = asyncio.get_running_loop()
             main_task = asyncio.current_task()
             if sigterm_received and main_task is not None:
-                event_loop.call_soon(main_task.cancel)
+                event_loop.call_soon_threadsafe(main_task.cancel)
             await async_main()
 
         def _on_detached_sigterm(signum, frame) -> None:
@@ -3973,7 +3973,7 @@ def _run_async_main_with_sigterm_cleanup(detached_runtime: bool) -> None:
                 return
             # Defer cancellation to the top-level task. Raising KeyboardInterrupt
             # here can inject it into an unrelated child task's cleanup.
-            event_loop.call_soon(main_task.cancel)
+            event_loop.call_soon_threadsafe(main_task.cancel)
 
         previous_sigterm = signal_module.signal(
             signal_module.SIGTERM, _on_detached_sigterm

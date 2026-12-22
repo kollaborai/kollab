@@ -115,6 +115,7 @@ class AttachPermissionBridge:
         # (shown or queued) that another window answered first.
         self._prompt_lock = asyncio.Lock()
         self._showing: Optional[tuple[str, str]] = None
+        self._showing_task: Optional[asyncio.Task[Any]] = None
         self._queued: set[tuple[str, str]] = set()
         self._answered_elsewhere: set[tuple[str, str]] = set()
 
@@ -268,7 +269,8 @@ class AttachPermissionBridge:
                         logger.exception("local ACP permission prompt failed for %s", tool_id)
                         self.try_settle_response(tool_id, permission_id, ConfirmationResponse.CANCEL)
                         return
-                    self.try_settle_response(tool_id, permission_id, candidate)
+                    if not (details.get("parked") and candidate is ConfirmationResponse.CANCEL):
+                        self.try_settle_response(tool_id, permission_id, candidate)
                 local_task = asyncio.create_task(local_answer())
             display_tap.publish({"type": "permission_request", "details": details})
             if details.get("parked"):  # asked while its turn stopped
@@ -291,7 +293,6 @@ class AttachPermissionBridge:
                 display_tap.publish(resolution_event(tool_id, response, details))
             if local_task is not None:
                 if not local_task.done():
-                    local_layout_manager.cancel_permission_prompt()
                     local_task.cancel()
                 await asyncio.gather(local_task, return_exceptions=True)
         return response
@@ -337,14 +338,25 @@ class AttachPermissionBridge:
                     return
                 self._showing = key
                 try:
-                    response = await layout_manager.show_permission_prompt(details)
+                    self._showing_task = asyncio.current_task()
+                    try:
+                        response = await layout_manager.show_permission_prompt(details)
+                    except asyncio.CancelledError:
+                        task = asyncio.current_task()
+                        if key not in self._answered_elsewhere or task.cancelling() != 1:
+                            raise
+                        task.uncancel()
+                        self._answered_elsewhere.discard(key)
+                        return
                 finally:
+                    self._showing_task = None
                     self._showing = None
                 if key in self._answered_elsewhere:
                     self._answered_elsewhere.discard(key)
                     return
         finally:
             self._queued.discard(key)
+            self._answered_elsewhere.discard(key)
         response_name = getattr(response, "name", None)
         response_params = {"tool_id": tool_id, "permission_id": permission_id}
         if response_name is not None:
@@ -408,7 +420,8 @@ class AttachPermissionBridge:
         key = (tool_id, permission_id)
         if key == self._showing:
             self._answered_elsewhere.add(key)
-            layout_manager.cancel_permission_prompt()
+            if self._showing_task is not None:
+                self._showing_task.cancel()
         elif key in self._queued:
             self._answered_elsewhere.add(key)
 

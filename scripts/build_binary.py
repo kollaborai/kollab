@@ -65,9 +65,17 @@ UVX_PEX = ["uvx", "--python", PYTHON.rsplit(".", 1)[0], "--from", PEX]
 # (win_amd64) carry no OS floor; the portable CPython sets it.
 FLOORS = {"macosx": (11, 0), "manylinux": (2, 28)}
 IMPORTS = (
-    "import kollabor.application, kollabor_cli_main, kollabor_engine, kollabor_webui, "
-    "kollabor_voice, kollabor_voice.module_runtime, plugins"
+    "import kollabor.application, kollabor_cli_main, kollabor_engine, "
+    "kollabor_engine.server, kollabor_webui, kollabor_voice, "
+    "kollabor_voice.module_runtime, plugins; "
+    "from cryptography.hazmat.bindings import _rust; "
+    "from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PublicKey"
 )
+MACHO_MAGICS = frozenset(
+    bytes.fromhex(magic)
+    for magic in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca")
+)
+MACOS_SYSTEM_DYLIB_PREFIXES = ("/usr/lib/", "/System/Library/")
 TLS_URL = "https://pypi.org/simple/kollab/"
 # Workspace members with no wheel of their own: the kollab wheel carries their code.
 BUNDLED = ("kollabor_voice-",)
@@ -240,6 +248,10 @@ def build(wheels: list[Path], out: Path, scratch: Path) -> Path:
     # relative to that folder, which Windows refuses across drives, so the scie is
     # written there and then moved to out.
     folder = wheels[0].parent
+    env = dict(os.environ)
+    if platform.system() == "Darwin":
+        floor = FLOORS["macosx"]
+        env.setdefault("MACOSX_DEPLOYMENT_TARGET", f"{floor[0]}.{floor[1]}")
     run_with_retry(
         [
             *UVX_PEX, "pex",
@@ -257,6 +269,7 @@ def build(wheels: list[Path], out: Path, scratch: Path) -> Path:
             "--output-file", str(folder / "kollab"),
         ],
         cwd=folder,
+        env=env,
     )
     for path in (binary, checksum):
         built = folder / path.name
@@ -300,6 +313,240 @@ def smoke(binary: Path, version: str, expected_build_line: str) -> None:
         )
         if probe.returncode != 0:
             raise SystemExit(f"{binary.name} cannot import kollab or verify HTTPS:\n{probe.stderr[-2000:]}")
+    if platform.system() == "Darwin":
+        try:
+            check_macos_binary_portability(binary)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+
+
+def _is_macho(path: Path) -> bool:
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(8)
+    except OSError:
+        return False
+    if len(header) < 4 or header[:4] not in MACHO_MAGICS:
+        return False
+    # Fat Mach-O and Java class files share 0xcafebabe; fat archives store nfat_arch (small uint32).
+    if header[:4] == b"\xca\xfe\xba\xbe":
+        return len(header) >= 8 and 1 <= int.from_bytes(header[4:8], "big") <= 32
+    return True
+
+
+def find_macos_machos(root: Path) -> list[Path]:
+    """Return every non-symlink Mach-O file under `root` in sorted order."""
+    if root.is_symlink():
+        return []
+    if root.is_file():
+        return [root] if _is_macho(root) else []
+    found: list[Path] = []
+    for current, dirs, names in os.walk(root):
+        dirs.sort()
+        for name in sorted(names):
+            candidate = Path(current, name)
+            if not candidate.is_symlink() and candidate.is_file() and _is_macho(candidate):
+                found.append(candidate)
+    return found
+
+
+def _parse_otool_ids(output: str) -> set[str]:
+    """Return any LC_ID_DYLIB install names reported by `otool -D`."""
+    ids: set[str] = set()
+    for line in output.splitlines():
+        entry = line.strip()
+        if entry and not entry.endswith(":"):
+            ids.add(entry)
+    return ids
+
+
+def _parse_otool_deps(output: str) -> list[str]:
+    """Return linked library paths reported by `otool -L` (all slices)."""
+    deps: list[str] = []
+    for line in output.splitlines():
+        if not line.startswith(("\t", " ")):
+            continue
+        entry = line.strip()
+        if not entry:
+            continue
+        dep = entry.rsplit(" (", 1)[0] if " (" in entry else entry
+        deps.append(dep)
+    return deps
+
+
+def _parse_otool_minos(output: str) -> list[tuple[int, int, str]]:
+    """Return `(major, minor, raw)` deployment targets from `otool -l`."""
+    found: list[tuple[int, int, str]] = []
+    current_cmd = ""
+    for line in output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("cmd "):
+            current_cmd = stripped.split(None, 1)[1].strip()
+            continue
+        if current_cmd == "LC_BUILD_VERSION":
+            match = re.fullmatch(r"minos\s+(\d+)\.(\d+)(?:\.\d+)?", stripped)
+        elif current_cmd == "LC_VERSION_MIN_MACOSX":
+            match = re.fullmatch(r"version\s+(\d+)\.(\d+)(?:\.\d+)?", stripped)
+        else:
+            match = None
+        if match:
+            raw = stripped.split(None, 1)[1].strip()
+            found.append((int(match[1]), int(match[2]), raw))
+    return found
+
+
+def _parse_otool_rpaths(output: str) -> list[str]:
+    """Return `LC_RPATH` entries reported by `otool -l`."""
+    found: list[str] = []
+    current_cmd = ""
+    for line in output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("cmd "):
+            current_cmd = stripped.split(None, 1)[1].strip()
+            continue
+        if current_cmd == "LC_RPATH":
+            match = re.fullmatch(r"path\s+(.+?)(?:\s+\(offset\s+\d+\))?", stripped)
+            if match:
+                found.append(match[1].strip())
+    return found
+
+
+def _resolve_relative_macos_path(
+    reference: str, *, macho: Path, boundary: Path
+) -> list[Path]:
+    """Expand `@loader_path` / `@executable_path` into candidate paths inside `boundary`."""
+    if reference == "@loader_path" or reference.startswith("@loader_path/"):
+        rel = reference.removeprefix("@loader_path").lstrip("/")
+        return [(macho.parent / rel).resolve()]
+    if reference == "@executable_path" or reference.startswith("@executable_path/"):
+        rel = reference.removeprefix("@executable_path").lstrip("/")
+        return [
+            (exe_dir / rel).resolve()
+            for exe_dir in (
+                boundary / "Contents/MacOS",
+                boundary / "Contents/Resources/runtime/bin",
+                boundary / "bin",
+                macho.parent,
+            )
+        ]
+    return []
+
+
+def _is_portable_macos_dep(
+    dep: str, *, macho: Path, root: Path, own_ids: set[str], rpaths: list[str]
+) -> bool:
+    """True when `dep` resolves to a macOS system library or a bundled file inside `root`."""
+    if dep in own_ids or dep.startswith(MACOS_SYSTEM_DYLIB_PREFIXES):
+        return True
+    boundary = root.parent if root.is_file() else root
+    if dep.startswith(("@loader_path/", "@executable_path/")):
+        return any(
+            target.is_file() and target.is_relative_to(boundary)
+            for target in _resolve_relative_macos_path(dep, macho=macho, boundary=boundary)
+        )
+    if dep.startswith("@rpath/"):
+        rel = dep.removeprefix("@rpath/")
+        for rpath in rpaths:
+            for base in _resolve_relative_macos_path(rpath, macho=macho, boundary=boundary):
+                target = (base / rel).resolve()
+                if target.is_file() and target.is_relative_to(boundary):
+                    return True
+    return False
+
+
+def check_macos_portability(
+    root: Path,
+    *,
+    max_minos: tuple[int, int] = FLOORS["macosx"],
+    require_machos: bool = True,
+) -> int:
+    """Verify macOS Mach-Os under `root` have no runner-local dylibs and honor `max_minos`."""
+    resolved = root.resolve()
+    machos = find_macos_machos(resolved)
+    if require_machos and not machos:
+        raise ValueError(f"found no Mach-O binaries under {root}")
+    problems: list[str] = []
+    for macho in machos:
+        label = str(macho.relative_to(resolved)) if resolved.is_dir() else macho.name
+        outputs: dict[str, str] = {}
+        failed = False
+        for flag in ("-D", "-L", "-l"):
+            result = subprocess.run(
+                ["otool", flag, str(macho)],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+                problems.append(f"{label}: otool {flag} failed ({detail})")
+                failed = True
+                break
+            outputs[flag] = result.stdout
+        if failed:
+            continue
+        own_ids = _parse_otool_ids(outputs["-D"])
+        rpaths = _parse_otool_rpaths(outputs["-l"])
+        for dep in _parse_otool_deps(outputs["-L"]):
+            if not _is_portable_macos_dep(
+                dep, macho=macho, root=resolved, own_ids=own_ids, rpaths=rpaths
+            ):
+                problems.append(f"{label}: non-portable dylib dependency {dep}")
+        for major, minor, raw in _parse_otool_minos(outputs["-l"]):
+            if (major, minor) > max_minos:
+                problems.append(
+                    f"{label}: minos {raw} exceeds macOS {max_minos[0]}.{max_minos[1]} floor"
+                )
+    if problems:
+        raise ValueError(
+            "macOS Mach-O portability check failed:\n  " + "\n  ".join(problems)
+        )
+    return len(machos)
+
+
+def check_macos_binary_portability(binary: Path) -> int:
+    """Audit every Mach-O inside a macOS scie's extracted CPython and installed wheels."""
+    env = {**smoke_env(), "PEX_INTERPRETER": "1"}
+    probe_code = "\n".join(
+        (
+            "import json, os, pathlib, sys, sysconfig",
+            "roots = {os.path.realpath(sys.base_prefix), os.path.realpath(sys.prefix)}",
+            "for site_dir in {sysconfig.get_path('platlib'), sysconfig.get_path('purelib')}:",
+            "    sp = pathlib.Path(site_dir) if site_dir else None",
+            "    if not sp or not sp.is_dir(): continue",
+            "    for entry in sp.iterdir():",
+            "        if not entry.is_symlink(): continue",
+            "        real = pathlib.Path(os.path.realpath(entry))",
+            "        wheel_root = next((p for p in (real, *real.parents) if p.name.endswith('.whl')), None)",
+            "        roots.add(str(wheel_root or real))",
+            "print(json.dumps(sorted(roots)))",
+        )
+    )
+    with tempfile.TemporaryDirectory() as cwd:
+        probe = subprocess.run(
+            [str(binary), "-c", probe_code],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    if probe.returncode != 0:
+        raise ValueError(f"{binary.name} could not report runtime prefixes:\n{probe.stderr[-2000:]}")
+    try:
+        prefixes = json.loads(probe.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError) as error:
+        raise ValueError(f"{binary.name} printed invalid runtime prefixes: {probe.stdout!r}") from error
+    if not isinstance(prefixes, list) or not prefixes:
+        raise ValueError(f"{binary.name} reported no runtime prefixes")
+    total = 0
+    for entry in prefixes:
+        prefix = Path(entry)
+        if not prefix.exists():
+            raise ValueError(f"{binary.name} runtime path does not exist: {prefix}")
+        total += check_macos_portability(prefix, require_machos=False)
+    if total == 0:
+        raise ValueError(f"{binary.name} contained no Mach-O binaries across {len(prefixes)} runtime paths")
+    return total
 
 
 AGENT_ONLINE = re.compile(r"^\s+(?P<name>\S+).*\bpid=(?P<pid>\d+)", re.MULTILINE)
@@ -413,10 +660,29 @@ def main() -> int:
     parser.add_argument(
         "--agent-smoke", type=Path, metavar="BINARY", help="build nothing: start and stop a detached agent of BINARY"
     )
+    parser.add_argument(
+        "--check-macos-portability",
+        type=Path,
+        metavar="PATH",
+        help="build nothing: verify macOS Mach-Os under PATH link only system/bundled dylibs within the macOS floor",
+    )
     args = parser.parse_args()
     if args.agent_smoke:
         agent_smoke(args.agent_smoke.resolve())
         print(f"{args.agent_smoke.name} started a detached agent, saw it online and stopped it")
+        return 0
+    if args.check_macos_portability:
+        try:
+            checked = check_macos_portability(
+                args.check_macos_portability.resolve(), require_machos=True
+            )
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+        floor = FLOORS["macosx"]
+        print(
+            f"verified {checked} Mach-O files under {args.check_macos_portability} "
+            f"(portable dylibs, minos <= {floor[0]}.{floor[1]})"
+        )
         return 0
     selected = os.environ.get("KOLLAB_FRONTEND_DIST")
     if args.frontend_dist is None and selected is not None:

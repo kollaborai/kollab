@@ -30,6 +30,22 @@ Provider command line tools that honor `HOME` get separate sessions under
 `HOME`; those credentials are outside Kollab's isolation boundary and must be
 configured separately.
 
+## Credentials in error messages
+
+Common provider failure paths are masked before they are shown or logged. An
+exception that is re-raised unchanged, such as one that exceeds the retry delay
+limit, is not rewritten. `ProviderError`
+messages, the safe message shown to the user, and the error text recorded in
+the raw API log pass through `LoggingRedactor` (`kollabor_ai.providers.security`). It is pattern based: it
+masks OpenAI, Anthropic and Google (`AIza...`) API keys, bearer tokens,
+`Authorization` headers and password or secret fields in the shapes it knows.
+A credential that matches no known shape or field name is not masked. A `ProviderError` is
+masked where it is built (`providers/errors.py`). Most other exceptions raised
+by a provider call are masked in `APICommunicationService`; when the masked
+message differs from the original text, or the traceback text holds a
+credential, the exception is replaced by a `ProviderError` with the masked
+text, so the key does not reach logs through the traceback chain (#835).
+
 For adding provider connections and choosing model Profiles for app jobs, see
 [Providers and Profiles](features/providers.md). This page describes the
 provider-specific endpoints and configuration fields.

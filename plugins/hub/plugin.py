@@ -6005,22 +6005,13 @@ class HubPlugin(BasePlugin):
             )
             if state_service is not None and hasattr(state_service, "set_agent"):
                 await state_service.set_agent(bundle)
-                # Keep the hub identity's cached bundle name in sync so the
-                # presence record / dashboards report the real bundle, not the
-                # one loaded at startup.
-                if self._identity:
-                    self._identity.name = bundle
-                logger.info(
-                    f"Reconciled agent bundle to '{bundle}' for hub role "
-                    f"(identity={identity})"
+            else:
+                # Fallback: no state service (e.g. attach mode). Apply directly.
+                agent_mgr = (
+                    self.event_bus.get_service("agent_manager") if self.event_bus else None
                 )
-                return
-
-            # Fallback: no state service (e.g. attach mode). Apply directly.
-            agent_mgr = (
-                self.event_bus.get_service("agent_manager") if self.event_bus else None
-            )
-            if agent_mgr and agent_mgr.set_active_agent(bundle):
+                if not agent_mgr or not agent_mgr.set_active_agent(bundle):
+                    return
                 llm = (
                     self.event_bus.get_service("llm_service")
                     if self.event_bus
@@ -6032,12 +6023,20 @@ class HubPlugin(BasePlugin):
                     result = llm.rebuild_system_prompt()
                     if _inspect.iscoroutine(result):
                         await result
-                if self._identity:
-                    self._identity.name = bundle
-                logger.info(
-                    f"Reconciled agent bundle to '{bundle}' via fallback "
-                    f"(identity={identity})"
-                )
+            agent_mgr = (
+                self.event_bus.get_service("agent_manager") if self.event_bus else None
+            )
+            active_agent = agent_mgr.get_agent(bundle) if agent_mgr else None
+            if self._identity:
+                self._identity.name = bundle
+                self._identity.display_name = getattr(active_agent, "display_name", "")
+                self._identity.division = getattr(active_agent, "division", "")
+                if self._presence:
+                    self._presence.publish()
+            logger.info(
+                f"Reconciled agent bundle to '{bundle}' for hub role "
+                f"(identity={identity})"
+            )
         except Exception as e:
             logger.warning(
                 f"Failed to reconcile agent bundle to '{bundle}' "
@@ -6233,6 +6232,63 @@ class HubPlugin(BasePlugin):
                         )
                         _os._exit(1)
 
+            if is_coordinator and not explicit_as and not explicit_agent:
+                # The previous coordinator may have released the election lock
+                # before its process and presence record finish shutting down.
+                # Wait for that owner to disappear, without displacing a live
+                # holder or silently giving the elected coordinator a gem name.
+                for _ in range(20):
+                    if preferred not in taken:
+                        break
+                    await asyncio.sleep(0.25)
+                    existing = self._presence.discover_agents(
+                        include_solo=True, include_busy=True
+                    )
+                    remaining = []
+                    for agent in existing:
+                        if agent.identity == preferred:
+                            from .presence import _owner_gone
+
+                            if _owner_gone(agent) and self._presence.cleanup_agent(agent):
+                                continue
+                        remaining.append(agent)
+                    existing = remaining
+                    taken = [a.identity for a in remaining]
+                if preferred in taken:
+                    holder = next(
+                        (agent for agent in existing if agent.identity == preferred),
+                        None,
+                    )
+                    holder_responds = bool(
+                        holder
+                        and await AgentMessenger.ping_agent(
+                            holder.socket_path, timeout=2.0
+                        )
+                    )
+                    from .presence import _owner_gone
+
+                    if not holder_responds and holder and _owner_gone(holder):
+                        # A previous coordinator can release the election lock
+                        # before its process and presence record finish shutting down.
+                        # Only claim its identity after the process is proven gone;
+                        # a silent socket alone can belong to a busy live agent.
+                        logger.warning(
+                            "Claiming coordinator identity '%s' after its "
+                            "previous holder exited",
+                            preferred,
+                        )
+                        taken = [
+                            identity for identity in taken if identity != preferred
+                        ]
+                    else:
+                        self._election.release()
+                        self._identity.is_coordinator = False
+                        from kollabor.daemon import report_detached_startup
+
+                        reason = f"{preferred} is still held by another agent"
+                        report_detached_startup(ready=False, reason=reason)
+                        raise RuntimeError(reason)
+
             self._identity.identity = self._designator.assign(taken, preferred)
             self._identity.state = AgentState.IDLE.value
 
@@ -6269,7 +6325,6 @@ class HubPlugin(BasePlugin):
                 )
                 if desired_bundle and desired_bundle != current_bundle:
                     await self._reconcile_agent_bundle(desired_bundle)
-                    self._presence.publish()
 
             # --- Attach the persona's skills ---
             # Whatever bundle ended up running (reconciled or pinned with

@@ -6,6 +6,6 @@ const source = readFileSync(resolve(__dirname, "../src/components/prompts/Prompt
 
 describe("Prompts empty section pane follows the design (#2038)", () => {
   it("shows the pick-a-section hint as plain text, not inside the editor box", () => {
-    expect(source).toContain('!selected && "bg-transparent px-0 font-sans text-sm md:text-sm"');
+    expect(source).toContain('!selected && "bg-transparent px-0 font-sans text-sm focus-visible:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)] md:text-sm"');
   });
 });

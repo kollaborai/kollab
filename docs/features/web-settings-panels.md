@@ -5,6 +5,7 @@ The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app
 Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-unified-config.md).
 
 Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
+Successful panel actions and the Session connected indicator use the theme highlight; failed actions show an error color.
 
 ## App Settings areas
 
@@ -30,6 +31,7 @@ The scope switch is at the top of the Settings menu. **Agent Settings** has Appe
 | Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
 
 The built-in gem hats include outlines on pale details so their shapes remain visible against light backgrounds.
+Within Gem Studio, the Hat tab lists holiday groups in the same order as the Season choices.
 
 ## Version and build identity
 
@@ -82,6 +84,17 @@ One process per workspace runs the network. When that is another chat in the sam
 ## Config reloads
 
 The daemon polls the config files once a second and reloads when another process saved, so a terminal `/config` Global save reaches a running daemon (and its web UI) within a second or two.
+
+## Keyboard focus
+
+The web UI shows keyboard focus mainly as a change in surface shade rather
+than a ring (#2947). A global `:focus-visible` rule in
+`packages/kollabor-webui/frontend/src/styles.css` replaces the outline and Tailwind
+rings on most controls (a few components still set their own ring) and paints an inset shadow in the control's own text color at
+`--focus-shade-strength` (10% in light, 16% in dark). It skips `html`, `body`
+and dialogs. Under forced colors the control uses the system `Highlight` and
+`HighlightText` colors instead. Selection and hover styles are separate from the focus rule. A ring that
+marks a validation error can be hidden while the control has focus.
 
 ## Testing
 

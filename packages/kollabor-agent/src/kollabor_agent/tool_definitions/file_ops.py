@@ -32,13 +32,13 @@ file_read = ToolDefinition(
         ToolParameter(
             name="offset",
             type="integer",
-            description="Line offset to start reading from (0-indexed, optional)",
+            description="Non-negative line offset to start reading from (0-indexed, optional)",
             required=False,
         ),
         ToolParameter(
             name="limit",
             type="integer",
-            description="Number of lines to read (optional)",
+            description="Non-negative number of lines to read (optional)",
             required=False,
         ),
     ],

@@ -293,6 +293,12 @@ the UI calls them Background Processes.
 | `net:<hosts>` | talk to these hosts | no |
 | `files:<paths>` | read or write outside its data folder | no |
 
+Saving a granted secret from the web UI uses two engine routes (#2590). `GET /plugins/<id>/secrets`
+returns `[{"name", "saved"}]` for each secret the plugin was granted and never a value; it answers 409
+when the plugin is not approved. `PUT /plugins/<id>/secrets/<name>` with `{"value": "<text>"}` stores the
+value in that plugin's own slot and replies `{"name", "saved": true}`; it answers 422 for a body without a text
+`value`, an empty value, a name the plugin was not granted, or a secret store that cannot take it. The route publishes the plugin change event, and Settings > Plugins reloads the secret list after a save.
+
 The sheet's lines come from `uses`, `contributes` and each process's `secrets`; a process secret with no
 matching `secret:` entry is refused at add. Once agent-run support exists, requests through kollab without
 the required entry will fail with 403. That refusal covers only implemented requests through kollab's
