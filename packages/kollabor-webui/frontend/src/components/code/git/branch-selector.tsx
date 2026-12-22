@@ -391,7 +391,7 @@ export function BranchSelector({ sessionId, workspace, active = true, onBranchSw
               </div>
             )}
             {error && showDeleteConfirm && (
-              <p className="text-sm text-destructive">{error}</p>
+              <p className="break-all text-sm text-destructive">{error}</p>
             )}
           </AlertDialogHeader>
           <AlertDialogFooter>
