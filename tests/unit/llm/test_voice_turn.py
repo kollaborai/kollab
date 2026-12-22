@@ -221,13 +221,19 @@ async def test_request_identity_is_captured_inside_voice_provider_and_survives_r
 async def test_streaming_quick_model_snapshot_survives_restore_and_prices_that_model(
     tmp_path, monkeypatch
 ):
-    """A Quick Model request keeps its identity after StreamingHandler restores chat."""
+    """The real queue bills a Quick Model call after StreamingHandler restores chat."""
     from unittest.mock import AsyncMock
 
     from kollabor_ai.cost_calculator import calculate_cost
+    from tests.unit.llm.test_queue_processor import TestQueueProcessor
 
     chat, quick_profile = stored_profile("chat"), stored_profile("quick-provider")
-    api = real_api_service(tmp_path, chat, monkeypatch)
+    chat.get_model.return_value = "chat-model"
+    quick_profile.get_model.return_value = "gpt-4o-mini"
+    quick_profile.auth_type = "oauth"
+    api = real_api_service(
+        tmp_path, chat, monkeypatch, provider_names={"quick-provider": "openai"}
+    )
     api.config.get = lambda key, default=None: (
         {"quick": {"provider_profile": "quick-provider", "model": "gpt-4o-mini"}}
         if key == "kollabor.llm.loadouts"
@@ -235,27 +241,65 @@ async def test_streaming_quick_model_snapshot_survives_restore_and_prices_that_m
         if key == "kollabor.llm.jobs"
         else default
     )
-    api._call_llm = AsyncMock(return_value="ok")
+
+    async def provider_call(**_kwargs):
+        api.last_token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
+        api.last_token_usage_is_estimated = False
+        api.last_stop_reason = "stop"
+        return "Quick Model response"
+
+    api._call_llm = AsyncMock(side_effect=provider_call)
     quick_profile.get_provider.return_value = "openai"
     profiles = SimpleNamespace(
         get_profile=lambda name: {"quick-provider": quick_profile}.get(name),
         list_profiles=lambda: [quick_profile],
     )
     origin = make_voice_origin_context()
+    queue = TestQueueProcessor()
+    queue.setUp()
     try:
-        await call(handler(api, origin, profiles), history())
-        captured = api.last_call_identity
+        queue.conversation_history.extend(history())
+        queue.api_service = api
+        queue.streaming_handler = handler(api, origin, profiles)
+        queue.processor.api_service = api
+        queue.processor._streaming_handler = queue.streaming_handler
+        queue.processor.turn_completed = True
+        queue.response_parser.parse_response.side_effect = lambda text: {
+            "content": text,
+            "components": {},
+            "turn_completed": True,
+        }
+        queue.response_parser.get_all_tools.return_value = []
+        queue.tool_executor.take_executed_count.return_value = 0
+        queue.conversation_logger.log_assistant_message = AsyncMock(return_value="a-uuid")
+        queue.conversation_logger.log_system_message = AsyncMock()
+        queue.event_bus.emit_with_hooks = AsyncMock(return_value={})
+        queue.processor._drain_env_block = lambda: None
+        queue.processor._emit_llm_response_and_handle = AsyncMock(
+            side_effect=lambda raw, clean, *a, **k: (clean, False, False)
+        )
+
+        await queue.processor._execute_llm_turn_inner(
+            user_message_provided=True,
+            current_parent_uuid="parent-uuid",
+        )
     finally:
         revoke_voice_admission_context(origin)
+        queue.tearDown()
 
-    assert captured == ("quick-provider", "gpt-4o-mini")
     assert api._profile is chat
     assert api.effective_model == "chat"
-    # QueueProcessor prices from the captured call identity after restoration.
-    captured_cost = calculate_cost(captured[0], captured[1], 1000, 500, 0)
-    chat_cost = calculate_cost("openai", api.effective_model, 1000, 500, 0)
-    assert captured_cost > 0
-    assert captured_cost != chat_cost
+    # This is an OAuth OpenAI profile. Billing must retain its provider/model
+    # identity after restoring chat; auth method does not change pricing inputs.
+    assert quick_profile.auth_type == "oauth"
+    assert api.last_call_identity == (quick_profile.get_provider(), "gpt-4o-mini")
+    expected = calculate_cost(
+        quick_profile.get_provider(), quick_profile.get_model(), 1000, 500, 0
+    )
+    assert expected > 0
+    assert queue.session_stats["cost_usd"] == expected
+    assert queue.session_stats["total_cost_usd"] == expected
+    assert queue.session_stats["last_cost_model"] == "openai/gpt-4o-mini"
 
 
 def test_ordinary_and_spoken_user_messages_are_never_hidden(published):
@@ -364,7 +408,7 @@ async def test_voice_cleanup_still_restores_chat_when_nothing_changed_mid_turn()
     assert api._provider.model == "original"
 
 
-def real_api_service(tmp_path, chat, monkeypatch):
+def real_api_service(tmp_path, chat, monkeypatch, provider_names=None):
     """The real APICommunicationService; only the provider registry is faked, and it
     caches one provider per profile, as ProviderRegistry.get_provider does per config."""
     from unittest.mock import MagicMock
@@ -379,7 +423,9 @@ def real_api_service(tmp_path, chat, monkeypatch):
         name = provider_config["name"]
         if name not in cache:
             cache[name] = SimpleNamespace(
-                provider_name=name, model=name, config=Config("high")
+                provider_name=(provider_names or {}).get(name, name),
+                model=name,
+                config=Config("high"),
             )
         return cache[name]
 
