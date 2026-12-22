@@ -72,12 +72,9 @@ def _alive(pid):
         return False
 
 
-def _agent_pids(root):
+def _agent_pids(hub):
     """The demo agents' processes, from their own hub files: they detach, so stack.json has no pid for them."""
-    return [
-        json.loads(path.read_text())["pid"]
-        for path in ui_stack.hub_dir(root).glob("*/*/*.json")
-    ]
+    return [json.loads(path.read_text())["pid"] for path in hub.glob("*/*/*.json")]
 
 
 @pytest.fixture(scope="module")
@@ -102,6 +99,9 @@ def stack(tmp_path_factory):
             "url": state["url"],
             "pids": state["pids"],
             "session": match.group(1),
+            # tests/conftest.py gives each test its own HOME; the stack was started with this one.
+            "home": os.environ["HOME"],
+            "hub": ui_stack.hub_dir(root),
         }
     finally:
         _stack_cli("down", "--dir", str(root))
@@ -195,8 +195,9 @@ def test_the_stack_folder_holds_only_files_a_reviewer_can_be_given(stack):
     assert special == []
 
 
-def test_down_stops_every_process_the_stack_started(stack):
-    agents = _agent_pids(stack["root"])
+def test_down_stops_every_process_the_stack_started(stack, monkeypatch):
+    monkeypatch.setenv("HOME", stack["home"])
+    agents = _agent_pids(stack["hub"])
     if (
         sys.platform == "linux"
     ):  # macOS hides the hub folder instead of giving the stack its own
@@ -204,3 +205,4 @@ def test_down_stops_every_process_the_stack_started(stack):
     result = _stack_cli("down", "--dir", str(stack["root"]))
     assert result.returncode == 0, result.stderr
     assert [pid for pid in [*stack["pids"], *agents] if _alive(pid)] == []
+    assert not stack["hub"].exists()
