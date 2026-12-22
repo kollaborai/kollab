@@ -187,12 +187,18 @@ jobs:
 
   agent_shell_sandbox_macos:
     name: ci/agent-shell-sandbox-macos
+    outputs:
+      runner_acquired: ${{ steps.mark_runner_acquired.outputs.acquired }}
     runs-on: macos-15
     timeout-minutes: 15
     defaults:
       run:
         shell: zsh {0}
     steps:
+      - name: Record runner acquisition
+        id: mark_runner_acquired
+        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -616,6 +622,7 @@ jobs:
           REPEAT_RESULT: ${{ needs.repeat_changed_tests.result }}
           SANDBOX_LINUX_RESULT: ${{ needs.agent_shell_sandbox_linux.result }}
           SANDBOX_MACOS_RESULT: ${{ needs.agent_shell_sandbox_macos.result }}
+          SANDBOX_MACOS_RUNNER_ACQUIRED: ${{ needs.agent_shell_sandbox_macos.outputs.runner_acquired }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           # A support lane passes when it succeeded, or when the change skipped it.
@@ -632,8 +639,8 @@ jobs:
             success:pull_request|skipped:*) repeat_ok=yes ;;
           esac
           macos_sandbox_ok=no
-          case "$SANDBOX_MACOS_RESULT" in
-            success|cancelled) macos_sandbox_ok=yes ;;
+          case "$SANDBOX_MACOS_RESULT:$SANDBOX_MACOS_RUNNER_ACQUIRED" in
+            success:*|cancelled:|cancelled:false) macos_sandbox_ok=yes ;;
           esac
           if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$macos_sandbox_ok" = yes ]; then
             echo "ci/tests: all required test jobs succeeded"
