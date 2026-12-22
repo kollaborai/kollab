@@ -128,6 +128,9 @@ class TmuxPlugin:
     with output captured into RingBuffer.
     """
 
+    plugin_description = "Starts and manages background terminal sessions for running commands."
+    plugin_surface = "both"
+
     def __init__(self, name: str = "tmux", event_bus=None, renderer=None, config=None):
         self.name = name
         self.version = "2.0.0"

@@ -22,6 +22,9 @@ _OFF = {"", "off", "none"}
 class ModelFallbackPlugin(BasePlugin):
     """Suggests an explicit loadout selection when a model cannot serve."""
 
+    plugin_description = "Lets you choose a backup model to suggest when your current model cannot serve a request."
+    plugin_surface = "both"
+
     def __init__(self, name: str, event_bus: Any, renderer: Any, config: Any) -> None:
         self.name = name
         self.event_bus = event_bus

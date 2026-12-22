@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 class ResumeConversationPlugin:
     """Plugin for resuming previous conversations."""
 
+    plugin_description = "Lets you reopen, browse or branch from a previous conversation."
+    plugin_surface = "terminal"
+
     def __init__(self, **kwargs) -> None:
         """Initialize the resume conversation plugin."""
         self.name = "resume_conversation"
