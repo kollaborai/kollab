@@ -48,7 +48,10 @@ try {
   const errors = [];
   const actions = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(() => document.documentElement.classList.add("dark"));
+  await page.addInitScript(() => {
+    if (document.documentElement) document.documentElement.classList.add("dark");
+    else document.addEventListener("DOMContentLoaded", () => document.documentElement.classList.add("dark"), { once: true });
+  });
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -93,7 +96,8 @@ try {
     return route.fulfill({ json: { success: true, data } });
   });
 
-  await page.goto(`${origin}/tests/acceptance/commit-view.html`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/tests/acceptance/commit-view.html`, { waitUntil: "commit" });
+  await page.getByRole("button", { name: "Stashes", exact: true }).waitFor({ state: "visible", timeout: 90_000 });
   const panel = page.locator("#root > div > div").first();
   const panelBox = await panel.boundingBox();
   assert.ok(panelBox, "the Git panel should be visible");
