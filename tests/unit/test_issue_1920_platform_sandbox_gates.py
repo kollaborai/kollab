@@ -9,9 +9,9 @@ def test_ci_runs_sandbox_tests_on_macos_and_installs_linux_sandbox_dependencies(
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
     assert "agent_shell_sandbox:" in workflow
-    assert "runs-on: macos-15" in workflow
     assert "tests/unit/test_issue_1037_agent_shell_os_sandbox.py" in workflow
     macos_job = workflow.split("  agent_shell_sandbox_macos:", 1)[1].split("\n  #", 1)[0]
+    assert "runs-on: macos-15-intel" in macos_job
     assert "tests/unit/test_issue_1915_agent_shell_zsh_macos.py" in macos_job
     assert "bubblewrap" in workflow
     assert "zsh" in workflow
