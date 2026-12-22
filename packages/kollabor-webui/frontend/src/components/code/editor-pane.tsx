@@ -210,6 +210,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   const [selectionLength, setSelectionLength] = useState(0);
   const [mdPreview, setMdPreview] = useState(true);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const patchDecorationIdsRef = useRef<string[]>([]);
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const pendingFragment = useRef<{ path: string; fragment: string } | null>(null);
@@ -319,9 +320,38 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
     return () => window.removeEventListener("keydown", handler);
   }, [handleSave, file, closeFileAction, setActiveFileAction, pane, paneId]);
 
+  const updatePatchLineColors = useCallback(
+    (editorInstance: editor.IStandaloneCodeEditor, currentFile: typeof file) => {
+      const model = editorInstance.getModel();
+      if (!model) return;
+
+      const decorations: editor.IModelDeltaDecoration[] = [];
+      if (currentFile?.virtual === true && (currentFile.ext === "diff" || currentFile.ext === ".diff")) {
+        model.getLinesContent().forEach((line, index) => {
+          if (line.startsWith("+++ ") || line.startsWith("--- ")) return;
+          const lineNumber = index + 1;
+          const range = {
+            startLineNumber: lineNumber,
+            startColumn: 1,
+            endLineNumber: lineNumber,
+            endColumn: model.getLineMaxColumn(lineNumber),
+          };
+          if (line.startsWith("+")) {
+            decorations.push({ range, options: { inlineClassName: "kollab-diff-added" } });
+          } else if (line.startsWith("-")) {
+            decorations.push({ range, options: { inlineClassName: "kollab-diff-removed" } });
+          }
+        });
+      }
+      patchDecorationIdsRef.current = editorInstance.deltaDecorations(patchDecorationIdsRef.current, decorations);
+    },
+    [],
+  );
+
   const handleEditorMount = useCallback(
     (editorInstance: editor.IStandaloneCodeEditor) => {
       editorRef.current = editorInstance;
+      updatePatchLineColors(editorInstance, file);
       editorInstance.onDidChangeCursorPosition((e) => {
         setCursorLine(e.position.lineNumber);
         setCursorColumn(e.position.column);
@@ -344,8 +374,12 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
         setPendingReveal(null);
       }
     },
-    [file, pendingReveal, setPendingReveal]
+    [file, pendingReveal, setPendingReveal, updatePatchLineColors]
   );
+
+  useEffect(() => {
+    if (editorRef.current) updatePatchLineColors(editorRef.current, file);
+  }, [file?.content, file?.ext, file?.path, file?.virtual, updatePatchLineColors]);
 
   // handle pending reveal when switching tabs (file path changes)
   useEffect(() => {
