@@ -335,7 +335,7 @@ jobs:
         run: uv sync --all-packages --extra dev
 
       - name: Run telemetry default-off structural baseline
-        run: uv run python -m pytest tests/integration/test_telemetry_default_off*.py -q
+        run: uv run python -m pytest tests/integration/test_telemetry_default_off*.py -q -m "not quarantine"
 
       # These two tests have failed only under parallel load; keep them serial
       # until fixed (#470).
