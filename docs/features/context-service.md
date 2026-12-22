@@ -1467,6 +1467,10 @@ think i have it").
 First time read: ContextService returns the full file, creates a
 ledger entry, records hash.
 
+Reads with `offset`, `limit`, or `lines` return the requested range without
+whole-file deduplication. Partial and capped results may enter the ledger, but
+do not establish a whole-file version for stale markers or diffs.
+
 Second time read (content unchanged): ContextService returns a
 **stale marker** instead of the file content:
 
@@ -2610,7 +2614,7 @@ tool message (msg 12) added to history:
   {
     "role": "tool",
     "tool_call_id": "call_fr2",
-    "content": "[context service: stale hit]\nplugins/hub/plugin.py is already in your context as ctx-4 (read 4 turns ago, hash abc123de unchanged, 48 KB). The full content is in the tool result at message 8. Reference it there instead of re-reading.\n\nIf you need to force a fresh read (e.g., you suspect a silent write):\n  set \"force\": true in the file_read arguments\n\nIf you need to inspect a specific range:\n  set \"lines\": \"N-M\" in the file_read arguments (will still hit the cached version if the hash is unchanged)"
+    "content": "[context service: stale hit]\nplugins/hub/plugin.py is already in your context as ctx-4 (read 4 turns ago, hash abc123de unchanged, 48 KB). The full content is in the tool result at message 8. Reference it there instead of re-reading.\n\nIf you need to force a fresh read (e.g., you suspect a silent write):\n  set \"force\": true in the file_read arguments\n\nIf you need to inspect a specific range:\n  set \"lines\": \"N-M\" in the file_read arguments"
   }
 
 The tool message is ~350 bytes instead of 48 KB. The agent's

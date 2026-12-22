@@ -1791,7 +1791,7 @@ class FileOperationsExecutor:
         # Consult ContextService for dedup before returning content
         context_svc = self._get_context_service()
         force = operation.get("force", False)
-        if context_svc is not None:
+        if context_svc is not None and offset is None and limit is None and not lines_spec:
             hook_result = context_svc.file_read_hook(
                 path=filepath,
                 disk_content=disk_content_bytes,
@@ -1851,6 +1851,7 @@ class FileOperationsExecutor:
             )
             result = {
                 "success": True,
+                "file_read_complete": False,
                 "output": (
                     f"✓ Read {line_count} lines from {filepath} "
                     f"(lines {display_start}-{display_end}):\n\n{content}{note}"
@@ -1885,6 +1886,7 @@ class FileOperationsExecutor:
                 )
                 result = {
                     "success": True,
+                    "file_read_complete": False,
                     "output": f"✓ Read {line_count} lines from {filepath} (lines {lines_spec}):\n\n{content}{note}",
                 }
                 if self._last_tool_output_path:
@@ -1916,6 +1918,7 @@ class FileOperationsExecutor:
             header = f"✓ Read {total_lines} lines from {filepath}:"
         result = {
             "success": True,
+            "file_read_complete": not bool(note),
             "output": f"{header}\n\n{content}{note}",
         }
         if self._last_tool_output_path:
