@@ -16,7 +16,11 @@ def test_select_test_files_keeps_only_nested_python_test_files() -> None:
             "tests/unit/test_gamma.txt",
             "packages/tests/test_delta.py",
         ]
-    ) == ["tests/integration/test_beta.py", "tests/unit/test_alpha.py"]
+    ) == [
+        "tests/integration/test_beta.py",
+        "tests/unit/test_alpha.py",
+        "tests/visual/test_visual.py",
+    ]
 
 
 def test_repeat_file_stops_at_first_failure_and_names_the_run(capsys) -> None:
