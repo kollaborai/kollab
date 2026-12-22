@@ -46,14 +46,19 @@ def private_hub_cmd(d):
     would list and could message. Engine and web share hub_dir(d), and the daemons they start inherit the mounts."""
     if not shutil.which("bwrap"):
         raise SystemExit("bwrap is missing: the stack would show this computer's real agents; install bubblewrap")
-    probe = subprocess.run(["bwrap", "--dev-bind", "/", "/", "true"], capture_output=True, text=True, timeout=30)
+    probe = subprocess.run(
+        ["bwrap", "--unshare-user", "--dev-bind", "/", "/", "true"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
     if probe.returncode:
         raise SystemExit(
             f"bwrap is installed but cannot start: {probe.stderr.strip() or 'no error text'}. "
             "Unprivileged user namespaces may be blocked "
             "(on Ubuntu 24.04: kernel.apparmor_restrict_unprivileged_userns)."
         )
-    cmd = ["bwrap", "--dev-bind", "/", "/"]
+    cmd = ["bwrap", "--unshare-user", "--dev-bind", "/", "/"]
     for name in ("kollabor-hub", "kollabor-hub-dev"):
         real, own = Path("/tmp") / name, hub_dir(d) / name
         real.mkdir(mode=0o700, exist_ok=True)
@@ -131,6 +136,16 @@ def match_bundle_version(wt):
         sha = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=wt, capture_output=True, text=True,
                              timeout=5, check=True).stdout.strip().lower()
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+            return None
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--", STAMPED],
+            cwd=wt,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout
+        if dirty:
             return None
         pj = wt / STAMPED
         data = json.loads(pj.read_text())
