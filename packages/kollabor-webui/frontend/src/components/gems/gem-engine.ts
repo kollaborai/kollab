@@ -847,7 +847,7 @@ class GemEngine {
     const was = avatar.activity;
     if (BUSY.has(activity) && !BUSY.has(was)) avatar.busySince = now;
     // A real stretch of work that lands earns a short dance; a quick reply does not.
-    if (!this.still && BUSY.has(was) && activity === "idle" && now - avatar.busySince >= CELEBRATE_AFTER) {
+    if (!this.still && BUSY.has(was) && activity === "idle" && now - avatar.busySince >= CELEBRATE_AFTER && now - avatar.danceAt >= DANCE) {
       avatar.danceAt = now;
       avatar.burst = 0.6;
       avatar.glintCarry += 3;
