@@ -148,3 +148,38 @@ def test_the_stack_engine_gives_a_new_agent_three_minutes_to_start(monkeypatch):
     exec(ui_stack.START_ENGINE, {})
     assert daemon_pool.SPAWN_TIMEOUT_SECONDS == 180.0
     assert started == ["kollabor_engine"]
+
+
+def test_bundle_stamp_does_not_overwrite_a_dirty_frontend_manifest(tmp_path):
+    manifest = tmp_path / ui_stack.STAMPED
+    engine = tmp_path / "packages/kollabor-engine/pyproject.toml"
+    manifest.parent.mkdir(parents=True)
+    engine.parent.mkdir(parents=True)
+    manifest.write_text('{"version":"1.0.0"}\n')
+    engine.write_text('version = "1.0.0"\n')
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "config", "user.name", "Probe"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "config", "user.email", "probe@example.invalid"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "add", ui_stack.STAMPED, str(engine.relative_to(tmp_path))], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "initial"], check=True)
+    manifest.write_text('{"version":"1.0.0","user_setting":true}\n')
+
+    assert ui_stack.match_bundle_version(tmp_path) is None
+    assert '"user_setting":true' in manifest.read_text()
+
+
+def test_private_hub_command_unshares_user_namespace(tmp_path, monkeypatch):
+    calls = []
+
+    def successful_probe(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(ui_stack.shutil, "which", lambda name: "/usr/bin/bwrap")
+    monkeypatch.setattr(ui_stack.subprocess, "run", successful_probe)
+    monkeypatch.setattr(Path, "mkdir", lambda *args, **kwargs: None)
+
+    command = ui_stack.private_hub_cmd(tmp_path)
+
+    assert calls[0][1] == "--unshare-user"
+    assert command[1] == "--unshare-user"
