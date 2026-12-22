@@ -157,6 +157,11 @@ def skip_welcome(dist):
     index.write_text(index.read_text().replace("<head>", '<head><script src="/assets/ui-stack-seed.js"></script>', 1))
 
 
+# Kollab gives a new agent 45 seconds to start. A busy host needed longer, and the page then had no session to show.
+START_ENGINE = ("import runpy, kollabor_engine.daemon_pool as pool; pool.SPAWN_TIMEOUT_SECONDS = 180.0; "
+                "runpy.run_module('kollabor_engine', run_name='__main__')")
+
+
 def demo_session(home, ep, env):
     """Open one session in a small git repository, so Chat, Code and Git have something to show.
 
@@ -190,7 +195,7 @@ def demo_session(home, ep, env):
     body = json.dumps({"workspace": str(repo)}).encode()
     request = urllib.request.Request(f"http://127.0.0.1:{ep}/sessions", body,
                                      {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=60) as reply:
+    with urllib.request.urlopen(request, timeout=240) as reply:
         return f"session {json.load(reply)['name']} open in {repo}"
 
 
@@ -226,7 +231,7 @@ def up(a):
     web_env = {"KOLLAB_WEBUI_PORT": str(wp), "KOLLAB_ENGINE_URL": f"http://127.0.0.1:{ep}",
                "KOLLAB_FRONTEND_DIST": str(dist)}
     for name, cmd, extra in (
-        ("engine", [a.python, "-m", "kollabor_engine", "serve", "--port", str(ep)], {}),
+        ("engine", [a.python, "-c", START_ENGINE, "serve", "--port", str(ep)], {}),
         ("web", [a.python, "-c", "from kollabor_webui import main; main()"], web_env),
     ):
         log = open(d / f"{name}.log", "w")
@@ -250,8 +255,12 @@ def up(a):
     if url:
         try:
             note = demo_session(home, ep, env)
-        except Exception as error:  # the page still comes up, and this log says why the demo session is missing
-            note = f"no demo session: {error!r}"
+        except Exception as error:  # without a session most screens stay closed, and a review would blame the PR for it
+            reason = error.read().decode(errors="replace")[:300] if hasattr(error, "read") else ""
+            (d / "demo.log").write_text(f"no demo session: {error!r} {reason}\n")
+            print(f"STACK DID NOT COME UP: no demo session; see {d}/demo.log")
+            down(a)
+            return 3
         (d / "demo.log").write_text(note + "\n")
         print(url)
         return 0
