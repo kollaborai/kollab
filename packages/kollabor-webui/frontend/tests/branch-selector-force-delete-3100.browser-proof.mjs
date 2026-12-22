@@ -30,11 +30,28 @@ async function recordLayout(page, viewportWidth, stage) {
   const layout = await page.evaluate(() => ({
     viewportWidth: document.documentElement.clientWidth,
     documentWidth: document.documentElement.scrollWidth,
-    openPanels: [...document.querySelectorAll('[role="menu"], [role="alertdialog"]')].map((element) => ({
-      role: element.getAttribute("role"),
-      width: element.clientWidth,
-      scrollWidth: element.scrollWidth,
-    })),
+    openPanels: [...document.querySelectorAll('[role="menu"], [role="alertdialog"]')].map((element) => {
+      const bounds = element.getBoundingClientRect();
+      return {
+        role: element.getAttribute("role"),
+        width: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        overflowingChildren: [...element.querySelectorAll("*")]
+          .map((child) => ({ child, rect: child.getBoundingClientRect() }))
+          .filter(({ rect }) => rect.left < bounds.left - 1 || rect.right > bounds.right + 1)
+          .map(({ child, rect }) => ({
+            tag: child.tagName,
+            className: typeof child.className === "string" ? child.className : "",
+            left: rect.left - bounds.left,
+            right: rect.right - bounds.left,
+            width: child.clientWidth,
+            scrollWidth: child.scrollWidth,
+            overflowWrap: getComputedStyle(child).overflowWrap,
+            wordBreak: getComputedStyle(child).wordBreak,
+            text: child.textContent?.trim().slice(0, 120),
+          })),
+      };
+    }),
   }));
   assert.ok(
     layout.documentWidth <= layout.viewportWidth + 1,
@@ -122,7 +139,13 @@ async function makePage(browser, baseUrl, scenario, width, height) {
   await page.goto(`${baseUrl}/tests/branch-selector-force-delete-3100.fixture.html?scenario=${scenario}`, {
     waitUntil: "domcontentloaded",
   });
-  await page.getByRole("button", { name: "Switch git branch" }).waitFor({ state: "visible" });
+  try {
+    await page.getByRole("button", { name: "Switch git branch" }).waitFor({ state: "visible" });
+  } catch (error) {
+    throw new Error(
+      `branch selector did not mount for ${scenario}: ${error}; page errors ${JSON.stringify(pageErrors)}; console errors ${JSON.stringify(consoleErrors)}; requests ${JSON.stringify(requests)}`,
+    );
+  }
   await page.waitForFunction(() => document.querySelector('[data-testid="branch-selector-trigger"]')?.textContent?.includes("main"));
   return { context, page, pageErrors, consoleErrors, requests };
 }
@@ -182,7 +205,11 @@ async function run() {
         await filled.page.getByRole("menuitem", { name: "Branch topic", exact: true }).waitFor();
         await recordLayout(filled.page, width, "branch retained after moved response");
         assert.deepEqual(filled.pageErrors, [], "the branch selector proof must not raise browser errors");
-        assert.deepEqual(filled.consoleErrors, [], "the branch selector proof must not log browser errors");
+        assert.equal(filled.consoleErrors.length, 2, "only the two staged conflict responses should be logged by fetch");
+        assert.ok(
+          filled.consoleErrors.every((message) => message.includes("status of 409")),
+          `unexpected browser console errors: ${JSON.stringify(filled.consoleErrors)}`,
+        );
       } finally {
         await filled.context.close();
       }
