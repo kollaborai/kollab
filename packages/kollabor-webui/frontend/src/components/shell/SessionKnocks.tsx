@@ -256,7 +256,7 @@ export function KnocksCardBody({
         )}
         <div className="flex flex-col gap-1">
           <MenuHoverCard card={KNOCK_CARDS.block}>
-            <Button type="button" variant="ghost" size="xs" className="-ml-2 self-start pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("block_route", { block_route: contact.route })}>
+            <Button type="button" variant="outline" size="xs" className="self-start pointer-coarse:px-3 pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("block_route", { block_route: contact.route })}>
               <ForbiddenFilled className="size-3.5" />
               Block Knocks
             </Button>
@@ -398,6 +398,7 @@ export function KnocksCardBody({
                     <div className="mt-1 flex gap-1">
                       <MenuHoverCard card={KNOCK_CARDS.knockBack}>
                         <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("knock_back", { id: `missed:${row.id}` })}>
+                          <KnockFilled className="size-3.5" />
                           Knock Back
                         </Button>
                       </MenuHoverCard>
