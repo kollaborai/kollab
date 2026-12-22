@@ -1,5 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
+import { shouldShowUpdateNotice } from "./update-notice";
 import { refreshesSessionData } from "./session-refresh-events";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
@@ -1060,6 +1061,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [updateCheckError, setUpdateCheckError] = useState(false);
   const [updateRetryFailed, setUpdateRetryFailed] = useState(false);
   const [updateRetryWaiting, setUpdateRetryWaiting] = useState(false);
+  // A manual Check Again asked for the newest result; only then may a current or failed result show.
+  const [updateCheckRequested, setUpdateCheckRequested] = useState(false);
+  // Bumped whenever the notice is closed, so a manual check still in flight cannot bring it back.
+  const updateGeneration = useRef(0);
+  // Set when closing a release could not be recorded: the notice stays open and says so.
+  const [updateDismissFailure, setUpdateDismissFailure] = useState<string | null>(null);
   // The engine's own version (GET /version): what a chat's agent is compared with.
   const [engineVersion, setEngineVersion] = useState("");
   // One restart asked for from a chat's notice, until that agent publishes the engine's version.
@@ -1070,14 +1077,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     if (__KOLLAB_STORE_BUILD__) return;
     let active = true;
+    // A failed passive check on page load stays quiet: nothing the user can act on.
     void api.checkForUpdate().then((result) => {
       if (active) setUpdateInfo(result);
-    }).catch(() => {
-      if (active) {
-        setUpdateCheckError(true);
-        setUpdateInfo((previous) => previous ? { ...previous, status: "failed", available: false } : previous);
-      }
-    });
+    }).catch(() => undefined);
     return () => { active = false; };
   }, []);
 
@@ -1098,6 +1101,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [updateInfo?.retry_at]);
 
   useEffect(() => {
+    const snoozedUntil = updateInfo?.snoozed_until;
+    if (!snoozedUntil) return;
+    const delay = snoozedUntil * 1000 - Date.now();
+    const timer = window.setTimeout(() => {
+      setUpdateInfo((previous) => previous
+        ? { ...previous, snoozed_version: null, snoozed_until: null }
+        : previous);
+    }, Math.max(0, delay));
+    return () => window.clearTimeout(timer);
+  }, [updateInfo?.snoozed_until]);
+
+  useEffect(() => {
     const onDesktopUpdateProgress = (event: Event) => {
       const detail = (event as CustomEvent<DesktopUpdateProgress>).detail;
       if (detail?.stage === "cancelled") {
@@ -1112,15 +1127,40 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     return () => window.removeEventListener("kollab-update-progress", onDesktopUpdateProgress);
   }, []);
 
+  const hideUpdateNotice = () => {
+    updateGeneration.current += 1;
+    setUpdateDismissFailure(null);
+    setUpdateInfo(null);
+    setUpdateCheckError(false);
+    setUpdateRetryFailed(false);
+    setUpdateCheckRequested(false);
+    setUpdateCheckBusy(false);
+    setDesktopUpdateProgress(null);
+  };
+
+  // Hides the release for a day on this computer's engine; the notice returns after that.
+  const remindUpdateNoticeLater = () => {
+    const version = updateInfo?.release?.version;
+    if (!version) return;
+    setUpdateDismissFailure(null);
+    void api.remindUpdateLater(version).then(hideUpdateNotice, () => {
+      setUpdateDismissFailure("Couldn’t save that. Try Remind me later again.");
+    });
+  };
+
   const retryUpdateCheck = async () => {
+    const generation = updateGeneration.current;
+    setUpdateCheckRequested(true);
     setUpdateCheckBusy(true);
     setUpdateRetryFailed(false);
     try {
       const result = await api.checkForUpdate(true);
+      if (generation !== updateGeneration.current) return;
       setUpdateInfo(result);
       setUpdateCheckError(false);
       setUpdateRetryFailed(result.status === "failed");
     } catch {
+      if (generation !== updateGeneration.current) return;
       setUpdateCheckError(true);
       setUpdateInfo((previous) => previous ? { ...previous, status: "failed", available: false } : previous);
       setUpdateRetryFailed(true);
@@ -1961,7 +2001,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {!__KOLLAB_STORE_BUILD__ && (updateStatus || desktopUpdateProgress) ? (
+          {!__KOLLAB_STORE_BUILD__ && (shouldShowUpdateNotice({
+            status: updateStatus,
+            releaseVersion: updateInfo?.release?.version ?? null,
+            dismissedVersion: updateInfo?.dismissed_version ?? null,
+            snoozedVersion: updateInfo?.snoozed_version ?? null,
+            snoozedUntil: updateInfo?.snoozed_until ?? null,
+            checkRequested: updateCheckRequested,
+            checking: updateCheckBusy,
+          }) || desktopUpdateProgress) ? (
             <NoticeBar
               urgent={desktopUpdateProgress?.stage === "failed"}
               detail={
@@ -1985,7 +2033,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   </NoticeAction>
                 </>
               ) : updateStatus === "disabled" ? undefined : (
-                <>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 max-sm:basis-full">
                   <NoticeAction disabled={updateRetryBlocked || desktopUpdateActive} onClick={() => void retryUpdateCheck()}>
                     {updateCheckBusy ? "Checking…" : updateStatus === "failed" ? "Try Again" : "Check Again"}
                   </NoticeAction>
@@ -1997,18 +2045,28 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                       <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={() => void applyAvailableUpdate()}>
                         {updateBusy || desktopUpdateActive ? "Updating…" : "Update Now"}
                       </NoticeAction>
+                      <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={remindUpdateNoticeLater}>
+                        Remind me later
+                      </NoticeAction>
                     </>
                   ) : null}
-                </>
+                </div>
               )}
               onDismiss={desktopUpdateActive ? undefined : () => {
-                setUpdateInfo(null);
-                setUpdateCheckError(false);
-                setUpdateRetryFailed(false);
-                setDesktopUpdateProgress(null);
+                const version = updateInfo?.release?.version;
+                // Only a release the passive check reported is closed for good. A failed desktop install
+                // stays open to the next load, so Update Now is still there.
+                if (updateStatus === "available" && version && !desktopUpdateProgress) {
+                  setUpdateDismissFailure(null);
+                  void api.dismissUpdate(version).then(hideUpdateNotice, () => {
+                    setUpdateDismissFailure("Couldn’t save that this update is closed. Try again.");
+                  });
+                  return;
+                }
+                hideUpdateNotice();
               }}
             >
-              {desktopUpdateProgress?.stage === "failed"
+              {updateDismissFailure ? updateDismissFailure : desktopUpdateProgress?.stage === "failed"
                 ? `Couldn’t update Kollab. ${desktopUpdateProgress.error ?? "Check the release page and try again."}`
                   : desktopUpdateProgress?.stage
                   ? desktopUpdateStageText[desktopUpdateProgress.stage]
