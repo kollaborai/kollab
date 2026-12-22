@@ -9,7 +9,6 @@ from kollabor.state.local import LocalStateService
 from kollabor.state.refresher import WidgetStateRefresher
 from kollabor_tui.status.core_widgets import render_stats
 
-
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
