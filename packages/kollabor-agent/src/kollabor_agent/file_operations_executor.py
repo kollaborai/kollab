@@ -1762,6 +1762,10 @@ class FileOperationsExecutor:
         if not filepath:
             return {"success": False, "error": "Missing file path"}
 
+        for name, value in (("offset", offset), ("limit", limit)):
+            if value is not None and value < 0:
+                return {"success": False, "error": f"{name} must be non-negative"}
+
         # Allow reading from ~/.kollab/ (agent/skill files)
         is_valid, error, filepath = self.validate_file_path(
             filepath, allow_kollabor_config=True
