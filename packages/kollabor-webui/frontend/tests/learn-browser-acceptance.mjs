@@ -689,8 +689,13 @@ async function main() {
     // Learn lives in the footer's Help menu; contextual help stays in its related controls.
     await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
-    assert.equal(await shell.page.getByRole("button", { name: "Help", exact: true }).getAttribute("aria-current"), "page");
+    // Learn is a lazily loaded modal dialog: once it mounts, Radix sets aria-hidden on the app root, so a plain
+    // role query for the footer Help button matches nothing. Wait for the dialog, then read the hidden button (#3006).
     await waitForLesson(shell.page, "Connect");
+    assert.equal(
+      await shell.page.getByRole("button", { name: "Help", exact: true, includeHidden: true }).getAttribute("aria-current"),
+      "page",
+    );
     await shell.page.keyboard.press("Escape");
     await shell.page.waitForFunction(() => location.pathname === "/" && document.activeElement?.id === "app-main-pane");
 
