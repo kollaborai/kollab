@@ -108,6 +108,29 @@ describe("what the vision review found on the Knocks card (#3075)", () => {
     expect(host.querySelector('[role="status"]')).toBeNull();
   });
 
+  it("draws Block Knocks as a plain button with an icon, since blocking can be undone", () => {
+    show(contact, false);
+    expect(button("Block Knocks")!.className).not.toContain("destructive");
+    expect(button("Block Knocks")!.querySelector("svg")).toBeTruthy();
+  });
+
+  it("says what to do when knocks cannot load", () => {
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <KnocksCardBody data={null} view={{ name: "list" }} busy="" message="" surface="panel" onView={() => {}} onAct={() => {}} onClose={() => {}} onCopy={() => {}} copied={false} />
+        </TooltipProvider>,
+      ),
+    );
+    expect(host.textContent).toContain("Knocks are unavailable right now. Trying again every few seconds.");
+  });
+
+  it("explains a sidebar contact with the shared hover card, not a browser tooltip", () => {
+    const source = readFileSync(path.join(process.cwd(), "src/components/shell/AppSidebar.tsx"), "utf8");
+    expect(source).not.toContain('title="Open Knocks');
+    expect(source).toContain("card={KNOCK_CARDS.contact}");
+  });
+
   it("shows a sidebar contact's whole action, with no trust word in front of it", () => {
     const source = readFileSync(path.join(process.cwd(), "src/components/shell/AppSidebar.tsx"), "utf8");
     expect(source).toContain("Choose Agents");
