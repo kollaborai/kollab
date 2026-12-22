@@ -333,4 +333,3 @@ def test_roster_update_is_receiver_only_and_dispatcher_builds_real_message() -> 
     assert "content=json.dumps(msg_data.get(\"agents\", []))" in branch_source
     assert 'from_identity="hub"' in branch_source
     assert "await self._on_message(" in branch_source
-

@@ -237,12 +237,13 @@ print('__W0_EXIT__' + json.dumps({
     def run(stub: bool, attempt: int) -> tuple[float, float, dict]:
         home = tmp_path / f"sigterm-{attempt}-{'stub' if stub else 'normal'}"
         home.mkdir()
-        env = os.environ.copy()
+        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL") if key in os.environ}
         env.update({
             "HOME": str(home),
             "USERPROFILE": str(home),
             "PYTHONPATH": os.pathsep.join([str(Path.cwd()), *sys.path]),
-            "PYTHONNOUSERSITE": "1",
+            "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
+            "KOLLAB_NO_KEYRING": "1",
         })
         for key in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"):
             env.pop(key, None)

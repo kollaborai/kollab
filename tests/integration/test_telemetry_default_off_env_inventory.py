@@ -16,7 +16,6 @@ import pytest
 from unittest.mock import AsyncMock
 
 from kollabor.daemon import restart_env
-from kollabor.config_hooks import ConfigHookLoader
 from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
 from kollabor_agent.mcp_integration import MCPServerConnection
 from kollabor_agent.process_manager import SubprocessStrategy
@@ -170,36 +169,36 @@ def test_daemon_restart_environment_only_adds_its_documented_markers(telemetry):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("telemetry", [None, "0"], ids=["default-off", "explicit-off"])
-async def test_config_hook_subprocess_inherits_only_the_synthetic_ambient_environment(
-    monkeypatch, telemetry
-):
-    """Config hooks currently rely on asyncio's inherited env (no env kwarg)."""
+async def test_config_hook_subprocess_inherits_only_the_synthetic_ambient_environment(telemetry):
+    """Config hooks inherit the actual OS environment of an isolated parent."""
     env = {**AMBIENT, **({"KOLLAB_TELEMETRY": telemetry} if telemetry is not None else {})}
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    captured = {}
-    real_spawn = asyncio.create_subprocess_exec
-
+    env.update({"PYTHONPATH": os.pathsep.join(sys.path), "PYTHONNOUSERSITE": "1", "KOLLAB_NO_KEYRING": "1"})
+    names = sorted(set(AMBIENT) | {"KOLLAB_TELEMETRY"})
+    child_source = "import json,os; print(json.dumps({'keys':sorted(os.environ),'synthetic':{k:os.environ.get(k) for k in " + repr(names) + "}}))"
+    parent_source = """import asyncio, json, os, shlex, sys
+from kollabor.config_hooks import ConfigHookLoader
+async def main():
+    observed = {}
+    original_spawn = asyncio.create_subprocess_exec
     async def spawn(*args, **kwargs):
-        captured.update(args=args, kwargs=kwargs)
-        return await real_spawn(*args, **kwargs)
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    runner = ConfigHookLoader.__new__(ConfigHookLoader)
-    import shlex
-    script = "import json,os; print(json.dumps({'keys':sorted(os.environ),'synthetic':{k:os.environ[k] for k in " + repr(list(AMBIENT) + ["KOLLAB_TELEMETRY"]) + " if k in os.environ}}))"
-    command = " ".join(shlex.quote(arg) for arg in (sys.executable, "-c", script))
-    result = await runner._run_command(command, "{}", 5)
-
-    assert result[0] == 0
-    import json
-    inherited = json.loads(result[1])
-    assert set(inherited["keys"]) >= set(AMBIENT)
-    assert "KOLLAB_TELEMETRY" in inherited["keys"] if telemetry is not None else "KOLLAB_TELEMETRY" not in inherited["keys"]
-    expected = {key: os.environ[key] for key in set(AMBIENT) | {"KOLLAB_TELEMETRY"} if key in os.environ}
-    assert inherited["synthetic"] == expected
-    assert captured["args"] == (sys.executable, "-c", script)
-    assert "env" not in captured["kwargs"]
+        observed['explicit_env'] = 'env' in kwargs
+        return await original_spawn(*args, **kwargs)
+    asyncio.create_subprocess_exec = spawn
+    command = ' '.join(shlex.quote(arg) for arg in (sys.executable, '-c', CHILD_SOURCE))
+    parent_keys = sorted(os.environ)
+    result = await ConfigHookLoader.__new__(ConfigHookLoader)._run_command(command, '{}', 5)
+    assert result[0] == 0, result[2]
+    print(json.dumps({'child':json.loads(result[1]), 'parent_keys':parent_keys, **observed}))
+asyncio.run(main())
+"""
+    source = "CHILD_SOURCE = " + repr(child_source) + "\n" + parent_source
+    proc = await asyncio.create_subprocess_exec(sys.executable, "-c", source, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+    assert proc.returncode == 0, stderr.decode(errors="replace")
+    observation = json.loads(stdout)
+    assert observation["explicit_env"] is False
+    assert observation["child"]["keys"] == observation["parent_keys"]
+    assert observation["child"]["synthetic"] == {name: env.get(name) for name in names}
 
 
 @pytest.mark.asyncio

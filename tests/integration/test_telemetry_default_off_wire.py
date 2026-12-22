@@ -242,4 +242,3 @@ def test_recursive_no_otel_assertion_catches_injected_nested_mutation() -> None:
     wire = {"outer": [{"payload": {"OTelTraceId": "injected"}}]}
     with pytest.raises(AssertionError, match="OTelTraceId"):
         _assert_no_otel_keys(wire)
-
