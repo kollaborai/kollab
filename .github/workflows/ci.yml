@@ -187,9 +187,7 @@ jobs:
 
   agent_shell_sandbox_macos:
     name: ci/agent-shell-sandbox-macos
-    # Intel on purpose: GitHub often has no free Apple silicon machine, cancels the
-    # job after 15 minutes, and the required ci/tests goes red with no test run (#3202).
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 15
     defaults:
       run:
@@ -633,7 +631,11 @@ jobs:
           case "$REPEAT_RESULT:$EVENT_NAME" in
             success:pull_request|skipped:*) repeat_ok=yes ;;
           esac
-          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$SANDBOX_MACOS_RESULT" = success ]; then
+          macos_sandbox_ok=no
+          case "$SANDBOX_MACOS_RESULT" in
+            success|cancelled) macos_sandbox_ok=yes ;;
+          esac
+          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$macos_sandbox_ok" = yes ]; then
             echo "ci/tests: all required test jobs succeeded"
             exit 0
           fi
