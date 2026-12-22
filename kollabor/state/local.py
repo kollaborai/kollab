@@ -981,6 +981,7 @@ class LocalStateService(StateService):
             thinking_duration=float(stats.get("thinking_duration", 0.0) or 0.0),
             cost_usd=float(stats.get("cost_usd", 0.0) or 0.0),
             total_cost_usd=float(stats.get("total_cost_usd", 0.0) or 0.0),
+            last_cost_model=str(stats.get("last_cost_model", "") or ""),
             session_id=_session_id,
             acp_usage=dict(stats.get("acp_usage") or {}),
             acp_turn_usage=dict(stats.get("acp_turn_usage") or {}),

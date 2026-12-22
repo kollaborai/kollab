@@ -435,6 +435,8 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
         tokens = 0
         cache_read = 0
         cost = 0.0
+        round_cost = 0.0
+        round_model = ""
         tokens_estimated = False
         acp_usage = {}
         acp_turn_usage = {}
@@ -450,6 +452,8 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
                 "output_tokens",
                 "cache_read_tokens",
                 "total_cost_usd",
+                "cost_usd",
+                "last_cost_model",
             )
         ):
             rs = ctx.remote_state
@@ -465,6 +469,8 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
                     tokens_estimated = True
             cache_read = rs.get("cache_read_tokens", 0)
             cost = rs.get("total_cost_usd", 0.0)
+            round_cost = rs.get("cost_usd", 0.0)
+            round_model = rs.get("last_cost_model", "")
 
         elif ctx and ctx.llm_service and hasattr(ctx.llm_service, "session_stats"):
             stats = ctx.llm_service.session_stats
@@ -475,6 +481,8 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
             tokens_estimated = bool(stats.get("input_tokens_estimated", False))
             cache_read = stats.get("cache_read_tokens", 0)
             cost = stats.get("total_cost_usd", 0.0)
+            round_cost = stats.get("cost_usd", 0.0)
+            round_model = stats.get("last_cost_model", "")
 
         def _fmt(n: int) -> str:
             if n < 1000:
@@ -551,12 +559,19 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
         cache_full = _fmt(cache_read)
         cost_full = _fmt_cost(cost)
         cost_short = _fmt_cost_short(cost)
+        round_label = f"last {_fmt_cost(float(round_cost or 0.0))} {round_model}" if round_model else ""
 
         cost_color = T().warning[0] if cost > 1 else T().text_dim
 
         # Build format strings and pick the best fit
-        extended = f"{msgs} msg | {token_full} tok | {cost_full} | \u27f3 {cache_full}"
-        full = f"{msgs} msg | {token_full} tok | {cost_full}"
+        extended_base = f"{msgs} msg | {token_full} tok | {cost_full} | \u27f3 {cache_full}"
+        extended_with_round = bool(
+            round_label and len(extended_base) + len(round_label) + 3 <= width
+        )
+        extended = extended_base + (" | " + round_label if extended_with_round else "")
+        full_base = f"{msgs} msg | {token_full} tok | {cost_full}"
+        full_with_round = bool(round_label and len(full_base) + len(round_label) + 3 <= width)
+        full = full_base + (" | " + round_label if full_with_round else "")
         compact = f"{msgs}m|{token_short}t|{cost_short}"
         minimal = cost_full
 
@@ -572,6 +587,7 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
                     f"\u27f3 {cache_full}",
                     T().success[0] if hasattr(T(), "success") else T().text_dim,
                 )
+                + (_fg(" | " + round_label, T().text_dim) if extended_with_round else "")
             )
         elif width >= len(full):
             text = (
@@ -580,6 +596,7 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
                 + _fg(f"{token_full} tok", T().text_dim)
                 + _fg(" | ", T().text_dim)
                 + _fg(cost_full, cost_color)
+                + (_fg(" | " + round_label, T().text_dim) if full_with_round else "")
             )
         elif width >= len(compact):
             text = (

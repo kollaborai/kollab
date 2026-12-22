@@ -3439,11 +3439,19 @@ class QueueProcessor:
                         in accumulated_tokens["cost_by_model"].items()
                     )
                     self.session_stats["cost_usd"] = turn_cost
+                    priced_models = sorted(
+                        f"{provider}/{model}"
+                        for provider, model in accumulated_tokens["cost_by_model"]
+                    )
+                    self.session_stats["last_cost_model"] = (
+                        priced_models[0] if len(priced_models) == 1 else "mixed"
+                    )
                     self.session_stats["total_cost_usd"] = (
                         self.session_stats.get("total_cost_usd", 0.0) + turn_cost
                     )
                 else:
                     self.session_stats["cost_usd"] = 0.0
+                    self.session_stats["last_cost_model"] = ""
 
                 logger.debug(
                     f"Token usage{' (estimated)' if usage_is_estimated else ''}: "

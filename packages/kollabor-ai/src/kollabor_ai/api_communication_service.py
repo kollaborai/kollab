@@ -542,18 +542,21 @@ class APICommunicationService:
     @property
     def effective_provider_type(self) -> str:
         """Provider that will receive the next request, including voice swaps."""
+        provider = getattr(self, "_provider", None)
         return str(
-            getattr(self._provider, "provider_name", None) or self.provider_type
+            getattr(provider, "provider_name", None)
+            or getattr(self, "provider_type", "")
         )
 
     @property
     def effective_model(self) -> str:
         """Model configured on the provider that will receive the next request."""
-        config = getattr(self._provider, "config", None)
+        provider = getattr(self, "_provider", None)
+        config = getattr(provider, "config", None)
         return str(
             getattr(config, "model", None)
-            or getattr(self._provider, "model", None)
-            or self.model
+            or getattr(provider, "model", None)
+            or getattr(self, "model", "")
         )
 
     def cancel_current_request(self):

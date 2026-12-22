@@ -2312,6 +2312,22 @@ class TestQueueProcessor(unittest.TestCase):
         expected += calculate_cost("anthropic", "claude-sonnet-4-6", 1200, 100, 0)
         self.assertEqual(self.session_stats["cost_usd"], expected)
 
+    def test_round_cost_uses_last_call_identity_when_continuation_has_no_usage(self):
+        """A no-usage final call cannot erase authoritative prior-call billing."""
+        from kollabor_ai.cost_calculator import calculate_cost
+
+        cut = {"prompt_tokens": 1000, "completion_tokens": 500}
+        self._truncated_turn(
+            "venteen",
+            "stop",
+            usages=[cut, None],
+            effective_models=[("openai", "gpt-4o-mini")],
+        )
+        expected = calculate_cost("openai", "gpt-4o-mini", 1000, 500, 0)
+        self.assertEqual(self.session_stats["cost_usd"], expected)
+        self.assertEqual(self.session_stats["total_cost_usd"], expected)
+        self.assertEqual(self.session_stats["last_cost_model"], "openai/gpt-4o-mini")
+
     def test_empty_continuation_of_a_cut_reply_is_announced(self):
         """Live 2026-10-02: a local model answered the continue request with
         nothing, and the reply silently ended mid-word."""
