@@ -154,6 +154,48 @@ jobs:
           name: frontend-dist
           path: ${{ runner.temp }}/kollab-frontend
 
+      # cryptography >= 49 dropped prebuilt macOS x86_64 wheels, so pex compiles
+      # it from sdist on macos-15-intel. Without a static OpenSSL built at our
+      # macOS 11 floor, openssl-sys dynamically links Homebrew's libssl.3.dylib /
+      # libcrypto.3.dylib, which fails on Intel Macs (missing or rejected by
+      # Hardened Runtime library validation, #3090).
+      - name: Build static OpenSSL for macOS x86_64
+        if: matrix.platform == 'macos-x86_64'
+        env:
+          OPENSSL_VERSION: "openssl-4.1.1"
+          OPENSSL_SHA256: "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62"
+        run: |
+          work="$RUNNER_TEMP/kollab-openssl-build"
+          prefix="$RUNNER_TEMP/kollab-openssl"
+          rm -rf "$work" "$prefix"
+          mkdir -p "$work"
+          curl -fsSL --retry 4 --retry-delay 2 \
+            -o "$work/${OPENSSL_VERSION}.tar.gz" \
+            "https://github.com/openssl/openssl/releases/download/${OPENSSL_VERSION}/${OPENSSL_VERSION}.tar.gz"
+          printf '%s  %s\n' "$OPENSSL_SHA256" "$work/${OPENSSL_VERSION}.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$work/${OPENSSL_VERSION}.tar.gz" -C "$work"
+          (
+            cd "$work/${OPENSSL_VERSION}"
+            perl ./Configure \
+              --prefix="$prefix" \
+              --openssldir=/usr/local/etc/openssl@3 \
+              darwin64-x86_64-cc \
+              no-zlib no-shared no-module no-comp no-apps no-docs no-tests no-sm2-precomp no-atexit \
+              enable-ec_nistp_64_gcc_128 \
+              -mmacosx-version-min=11.0 -march=core2
+            make -j"$(sysctl -n hw.logicalcpu)" build_libs
+            make install_dev
+          )
+          test -f "$prefix/lib/libssl.a"
+          test -f "$prefix/lib/libcrypto.a"
+          test ! -e "$prefix/lib/libssl.dylib"
+          test ! -e "$prefix/lib/libcrypto.dylib"
+          {
+            printf 'OPENSSL_DIR=%s\n' "$prefix"
+            printf 'OPENSSL_STATIC=1\n'
+            printf 'MACOSX_DEPLOYMENT_TARGET=11.0\n'
+          } >> "$GITHUB_ENV"
+
       # Builds the wheels from this commit, packs them with a portable CPython,
       # then runs the binary: --version, kollab's imports and an HTTPS request.
       - name: Build the binary and check that it runs
@@ -321,7 +363,8 @@ jobs:
           # runtime/bin holds only the app's CPython (python3.N, desktop_release.py RUNTIME_PYTHON).
           interpreter=("$APP"/Contents/Resources/runtime/bin/python3.*)
           "${interpreter[0]}" -I -c \
-            "import kollabor.application, kollabor_cli_main, kollabor_engine, kollabor_webui, kollabor_voice, plugins"
+            "import kollabor.application, kollabor_cli_main, kollabor_engine, kollabor_engine.server, kollabor_webui, kollabor_voice, plugins; from cryptography.hazmat.bindings import _rust; from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PublicKey"
+          python scripts/build_binary.py --check-macos-portability "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$TAURI_VERSION"
           mkdir -p dist/desktop
