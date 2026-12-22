@@ -126,8 +126,9 @@ repair it as a JSON object or restore a valid backup, then reload before saving.
 If another process changes a config file after it was loaded, saving is refused;
 reload before retrying so the other writer's changes are preserved. Backups keep
 the original bytes and file mode, and a new backup does not overwrite an older
-one. Reloading a valid empty object (`{}`) or a missing config file clears that
-layer's in-memory settings.
+one. Reloading a valid empty object (`{}`), a missing file, or a file that
+cannot be read or parsed clears that layer's in-memory settings. A JSON value
+that is not an object also clears the layer.
 
 ### Project Config
 
