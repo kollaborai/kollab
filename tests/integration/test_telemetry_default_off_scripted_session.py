@@ -15,6 +15,7 @@ from ._telemetry_default_off_helpers import NOOP_FACADE_SOURCE
 
 FIXTURE = Path(__file__).with_name("_telemetry_default_off_scripted_session_fixture.py")
 MARKER = "__W0_OBSERVATION__"
+SOCKET_SKIP_ENV = "KOLLAB_W0_ALLOW_SANDBOX_SOCKET_SKIP"
 AMBIENT = {
     "TRACEPARENT": "00-11111111111111111111111111111111-2222222222222222-01",
     "TRACESTATE": "vendor=value",
@@ -53,6 +54,12 @@ def _run(tmp_path: Path, *, stub: bool, ambient: bool) -> dict:
         f"stdout={process.stdout[-2000:]}; stderr={process.stderr[-3000:]}"
     )
     result = json.loads(payload)
+    if "socket_bind_blocked" in result:
+        assert os.environ.get(SOCKET_SKIP_ENV) == "1", (
+            "the scripted session must bind its Unix socket; set "
+            f"{SOCKET_SKIP_ENV}=1 only for a locally sandbox-blocked run"
+        )
+        pytest.skip(f"local sandbox denied Unix socket bind: {result['socket_bind_blocked']}")
     return result
 
 
@@ -72,15 +79,23 @@ def test_integrated_scripted_session_matches_noop_facade(tmp_path: Path, ambient
     stub = _run(tmp_path, stub=True, ambient=ambient)
 
     assert normal == stub
-    assert len(normal["socket"]) == 2
+    assert len(normal["socket"]) == 3
+    assert [frame["action"] for frame in normal["socket"]] == ["message", "message", "turn_end"]
+    assert set(normal["socket"][0]) == {
+        "id", "type", "action", "from_agent", "from_identity", "to", "content",
+        "scope", "timestamp", "metadata", "force", "thread_id", "reply_to",
+    }
+    assert set(normal["socket"][2]) == {
+        "action", "thread_id", "reply_to", "from_identity", "turn_end",
+    }
     assert len(normal["mailbox"]) == 2
     assert len(normal["provider"]) == 1
     assert normal["provider"][0]["body"]["messages"][0]["content"] == "agent-alpha asks agent-beta"
     assert normal["provider"][0]["headers"] == {}
     assert normal["rpc"]["method"] == "session.complete"
     assert len(normal["relay"]) == 1
-    for capture in normal.values():
-        _assert_no_otel_keys(capture)
+    for name in ("socket", "mailbox", "provider", "rpc", "relay", "mcp_tools", "mcp_result"):
+        _assert_no_otel_keys(normal[name])
     assert normal["mcp_tools"] == [{
         "name": "synthetic_echo", "description": "Return the supplied fixture payload",
         "inputSchema": {"type": "object", "properties": {"nested": {"type": "object"}},
@@ -89,7 +104,14 @@ def test_integrated_scripted_session_matches_noop_facade(tmp_path: Path, ambient
     assert normal["mcp_result"] == {"content": [{
         "type": "text", "text": '{"count": 7, "label": "mcp-child-payload"}',
     }], "isError": False}
+    expected_child_env = {name: None for name in (
+        "TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_HEADERS", "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
+    )}
+    expected_child_env["W0_CHILD_VALUE"] = "synthetic-child-value"
+    if ambient:
+        expected_child_env.update(AMBIENT)
     assert normal["child"] == {
         "success": True, "exit_code": 0,
-        "stdout": "child-output:synthetic-child-value\n", "stderr": "",
+        "stdout": expected_child_env, "stderr": "",
     }

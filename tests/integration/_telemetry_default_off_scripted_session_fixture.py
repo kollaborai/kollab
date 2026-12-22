@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -65,8 +66,12 @@ async def main():
 
         async def receive(reader, writer):
             line = await reader.readline()
-            observations["socket"].append(json.loads(line))
-            writer.write(json.dumps({"type": "ack", "id": json.loads(line)["id"]}).encode() + b"\n")
+            frame = json.loads(line)
+            observations["socket"].append(frame)
+            ack = {"type": "ack"}
+            if "id" in frame:
+                ack["id"] = frame["id"]
+            writer.write(json.dumps(ack).encode() + b"\n")
             await writer.drain()
             writer.close()
             await writer.wait_closed()
@@ -82,6 +87,11 @@ async def main():
                                  content=f"{sender} scripted turn")
                 assert await AgentMessenger.send_to_agent(str(socket_path), msg)
                 assert await AgentMessenger.send_to_file(recipient, msg)
+            assert await AgentMessenger.send_turn_end(
+                str(socket_path), thread_id="e" * 32, reply_to="f" * 32,
+                replies=1, failed=False, outcome="end_turn", text="synthetic done",
+                from_identity="agent-alpha",
+            )
             await asyncio.sleep(0)
         finally:
             server.close()
@@ -104,15 +114,15 @@ async def main():
         finally:
             await mcp.close()
 
+        os.environ["W0_CHILD_VALUE"] = "synthetic-child-value"
         child = await ShellExecutor().run_argv(
-            [sys.executable, "-c", "import os; print('child-output:' + os.environ['W0_CHILD_VALUE'])"],
+            [sys.executable, "-c", "import json, os; print(json.dumps({k: os.environ.get(k) for k in ('TRACEPARENT', 'TRACESTATE', 'BAGGAGE', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'W0_CHILD_VALUE')}))"],
             cwd=root,
-            env={"HOME": str(root), "W0_CHILD_VALUE": "synthetic-child-value"},
             timeout=5,
         )
         observations["child"] = {
             "success": child.success, "exit_code": child.exit_code,
-            "stdout": child.stdout, "stderr": child.stderr,
+            "stdout": json.loads(child.stdout), "stderr": child.stderr,
         }
 
         def provider_capture(request):

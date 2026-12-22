@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -17,16 +18,18 @@ from kollabor_rpc.client import RpcClient
 from plugins.hub.messenger import AgentMessenger
 from plugins.hub.models import HubMessage
 from plugins.hub.relay_client import RelayClient
+from plugins.hub.relay_conversations import validate_message
 from ._telemetry_default_off_helpers import run_paired_observation
 
 
-_WIRE_OBSERVER = r'''import asyncio, json, tempfile
+_WIRE_OBSERVER = r'''import asyncio, json, tempfile, time
 from pathlib import Path
 from types import SimpleNamespace
 from kollabor_rpc.client import RpcClient
 from plugins.hub.messenger import AgentMessenger
 from plugins.hub.models import HubMessage
 from plugins.hub.relay_client import RelayClient
+from plugins.hub.relay_conversations import validate_message
 class Writer:
     def __init__(self): self.data = bytearray()
     def write(self, value): self.data.extend(value)
@@ -68,8 +71,12 @@ async def main():
     relay._state="online"; relay._binding=lambda _:"room-binding"
     async def send_frame(*args, **kwargs): pass
     relay._send_frame=send_frame
-    await relay._send_encrypted(peer,"message",{"nested":[{"value":7}]},"a"*32)
-    print("__W0_OBSERVATION__"+json.dumps({"socket":normalize(socket_line),"mailbox":normalize(mailbox),"rpc":normalize(rpc),"relay":normalize(json.loads(plaintext[0]))},sort_keys=True))
+    workspace="d"*32
+    payload={"id":"b"*32,"thread_id":"c"*32,"reply_to":"","from":f"relay:{peer}:{workspace}:wire-source","to":f"relay:{local.verify_key.encode().hex()}:{workspace}:wire-target","from_identity":"wire-source","from_coordinator":False,"to_identity":"wire-target","to_coordinator":False,"content":"probe","kind":"message","expires_at":int(time.time())+300}
+    await relay._send_encrypted(peer,"message",payload,"a"*32)
+    relay_envelope=json.loads(plaintext[0])
+    validate_message(relay_envelope["payload"],peer_key=peer,workspace_id=workspace,local_key=local.verify_key.encode().hex())
+    print("__W0_OBSERVATION__"+json.dumps({"socket":normalize(socket_line),"mailbox":normalize(mailbox),"rpc":normalize(rpc),"relay":normalize(relay_envelope)},sort_keys=True))
 asyncio.run(main())
 '''
 
@@ -83,7 +90,7 @@ def test_wire_producers_match_stub_subprocess(tmp_path, ambient):
     assert normal["socket"]["content"] == "probe"
     assert normal["mailbox"]["content"] == "probe"
     assert normal["rpc"]["params"] == {"value": 7}
-    assert normal["relay"]["payload"] == {"nested": [{"value": 7}]}
+    assert normal["relay"]["payload"]["content"] == "probe"
 
 
 class _Writer:
@@ -204,11 +211,26 @@ async def test_relay_captures_production_plaintext_before_encryption(monkeypatch
         sent.append((frame, kwargs))
 
     client._send_frame = send_frame
-    payload = {"nested": [{"value": 7}]}
+    payload = {
+        "id": "b" * 32, "thread_id": "c" * 32, "reply_to": "",
+        "from": f"relay:{peer}:{'d' * 32}:wire-source",
+        "to": f"relay:{local.verify_key.encode().hex()}:{'d' * 32}:wire-target",
+        "from_identity": "wire-source", "from_coordinator": False,
+        "to_identity": "wire-target", "to_coordinator": False,
+        "content": "probe", "kind": "message", "expires_at": int(time.time()) + 300,
+    }
     await client._send_encrypted(peer, "message", payload, "a" * 32)
 
     assert len(captured) == 1 and len(sent) == 1
     observed = json.loads(captured[0])
+    from plugins.hub.relay_conversations import validate_message
+
+    validated = validate_message(
+        observed["payload"], peer_key=peer, workspace_id="d" * 32,
+        local_key=local.verify_key.encode().hex(),
+    )
+    assert validated == observed["payload"]
+    assert set(observed) == {"v", "from", "to", "from_session", "to_session", "room", "id", "sent_at", "expires_at", "kind", "payload"}
     assert observed["kind"] == "message"
     assert observed["payload"] == payload
     assert observed["room"] == "room-binding"
