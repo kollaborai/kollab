@@ -1319,6 +1319,7 @@
       "src/components/assistant-ui/thread.tsx:ArrowUpFilled:1",
       "src/components/assistant-ui/thread.tsx:ArrowUpFilled:2",
       "src/components/assistant-ui/thread.tsx:AssistantActionBar:1",
+      "src/components/assistant-ui/thread.tsx:AssistantActivityIndicator:1",
       "src/components/assistant-ui/thread.tsx:AssistantMessageComponent:1",
       "src/components/assistant-ui/thread.tsx:AuiIf:1",
       "src/components/assistant-ui/thread.tsx:AuiIf:2",
