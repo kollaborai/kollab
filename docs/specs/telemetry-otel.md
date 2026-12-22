@@ -604,7 +604,7 @@ symbols are the anchor.
 
 ### 4.10 Dependencies already present
 
-* `uv.lock` already resolves `opentelemetry-api` 1.45.0 transitively through
+* `uv.lock` already resolves `opentelemetry-api` 1.45.3 transitively through
   `google-api-core`, which comes from the optional `a2a` extra
   (`a2a-sdk`). So "OTel importable" must never be used as an enablement
   signal, and the SDK we add moves that api pin within 1.45.x (called out in
