@@ -32,13 +32,13 @@ class Writer:
     def write(self, value): self.data.extend(value)
     async def drain(self): pass
     def close(self): pass
-def normalize(value):
+def normalize(value, path=()):
     if isinstance(value, dict):
-        nondeterministic = {"id", "thread_id", "timestamp", "sent_at", "expires_at", "nonce", "request_id",
-                            "direct_authorization", "proof", "proofs", "session_id", "from_session",
-                            "to_session", "room"}
-        return {k: "<normalized>" if k in nondeterministic else normalize(v) for k, v in value.items()}
-    if isinstance(value, list): return [normalize(v) for v in value]
+        volatile = {"id", "thread_id", "timestamp", "sent_at", "expires_at", "nonce", "request_id",
+                    "direct_authorization", "proof", "proofs", "session_id", "from_session",
+                    "to_session", "room"}
+        return {k: "<normalized>" if len(path) <= 1 and k in volatile else normalize(v, path + (k,)) for k, v in value.items()}
+    if isinstance(value, list): return [normalize(v, path) for v in value]
     return value
 async def main():
     message = HubMessage(action="message", from_identity="wire-source", to="wire-target", content="probe")
@@ -78,8 +78,8 @@ asyncio.run(main())
 def test_wire_producers_match_stub_subprocess(tmp_path, ambient):
     normal, stub = run_paired_observation(tmp_path, _WIRE_OBSERVER, ambient=ambient)
     assert normal == stub
-    for value in normal.values():
-        _assert_no_otel_keys(value)
+    for item in normal.values():
+        _assert_no_otel_keys(item)
     assert normal["socket"]["content"] == "probe"
     assert normal["mailbox"]["content"] == "probe"
     assert normal["rpc"]["params"] == {"value": 7}

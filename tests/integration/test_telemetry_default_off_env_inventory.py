@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -68,8 +69,9 @@ async def test_mcp_stdio_builder_passes_ambient_environment_exactly(monkeypatch,
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     conn = MCPServerConnection("inventory", "server", extra_env={"EXTRA": "yes"})
     assert await conn.connect()
-    assert captured == {**env, "EXTRA": "yes"}
     assert set(captured) == set(env) | {"EXTRA"}
+    assert {key: captured[key] for key in env} == env
+    assert captured["EXTRA"] == "yes"
 
 
 @pytest.mark.parametrize("telemetry", [None, "0"], ids=["default-off", "explicit-off"])
@@ -102,25 +104,28 @@ async def test_config_hook_subprocess_inherits_only_the_synthetic_ambient_enviro
 ):
     """Config hooks currently rely on asyncio's inherited env (no env kwarg)."""
     env = {**AMBIENT, **({"KOLLAB_TELEMETRY": telemetry} if telemetry is not None else {})}
-    monkeypatch.setattr(os, "environ", env)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
     captured = {}
-
-    class Proc:
-        returncode = 0
-
-        async def communicate(self, _payload):
-            return b"ok", b""
+    real_spawn = asyncio.create_subprocess_exec
 
     async def spawn(*args, **kwargs):
         captured.update(args=args, kwargs=kwargs)
-        return Proc()
+        return await real_spawn(*args, **kwargs)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     runner = ConfigHookLoader.__new__(ConfigHookLoader)
-    result = await runner._run_command("/bin/true", "{}", 1)
+    import shlex
+    script = "import json,os; print(json.dumps({'keys':sorted(os.environ),'synthetic':{k:os.environ[k] for k in " + repr(list(AMBIENT) + ["KOLLAB_TELEMETRY"]) + " if k in os.environ}}))"
+    command = " ".join(shlex.quote(arg) for arg in (sys.executable, "-c", script))
+    result = await runner._run_command(command, "{}", 5)
 
-    assert result == (0, "ok", "")
-    assert captured["args"] == ("/bin/true",)
-    # asyncio inherits os.environ when env is omitted; this path has no custom
-    # environment builder to capture. Keeping the env omitted is the current contract.
+    assert result[0] == 0
+    import json
+    inherited = json.loads(result[1])
+    assert set(inherited["keys"]) >= set(AMBIENT)
+    assert "KOLLAB_TELEMETRY" in inherited["keys"] if telemetry is not None else "KOLLAB_TELEMETRY" not in inherited["keys"]
+    expected = {key: os.environ[key] for key in set(AMBIENT) | {"KOLLAB_TELEMETRY"} if key in os.environ}
+    assert inherited["synthetic"] == expected
+    assert captured["args"] == (sys.executable, "-c", script)
     assert "env" not in captured["kwargs"]

@@ -16,6 +16,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from ._telemetry_default_off_helpers import NOOP_FACADE_SOURCE
 
 
@@ -97,9 +99,14 @@ print('__W0_CAPTURE__' + json.dumps({
 '''
 
 
-def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = False) -> dict:
-    home = tmp_path / f"{'ambient' if ambient else 'clean'}-{'b' if stub else 'a'}"
+def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = False, config_variant: dict | None = None) -> dict:
+    suffix = "hostile" if config_variant is not None else "plain"
+    home = tmp_path / f"{'ambient' if ambient else 'clean'}-{'b' if stub else 'a'}-{suffix}"
     home.mkdir(parents=True)
+    if config_variant is not None:
+        config_dir = home / ".kollab"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(json.dumps(config_variant), encoding="utf-8")
     prelude = NOOP_FACADE_SOURCE if stub else ""
     env = os.environ.copy()
     env.update({"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": os.pathsep.join([str(Path.cwd()), *sys.path]), "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
@@ -120,6 +127,9 @@ def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = Fal
     capture["stderr"] = result.stderr.replace(str(home), "<HOME>")
     capture["returncode"] = result.returncode
     capture["home_paths"] = sorted(str(p.relative_to(home)) for p in home.rglob("*") if p.is_file())
+    config_path = home / ".kollab/config.json"
+    capture["config_keys"] = sorted(json.loads(config_path.read_text(encoding="utf-8"))) if config_path.exists() else []
+    capture["text_log_lines"] = sum(len(p.read_text(errors="replace").splitlines()) for p in home.rglob("*.log") if p.is_file())
     return capture
 
 
@@ -145,6 +155,21 @@ def test_default_off_paired_real_cli_baseline(tmp_path: Path) -> None:
 def test_default_off_harness_detects_extra_thread_mutation(tmp_path: Path) -> None:
     mutated = _run(tmp_path, stub=False, ambient=False, mutate_thread=True)
     assert mutated["threads_added"] == ["OtelBatchSpanProcessor"]
+
+
+@pytest.mark.parametrize("variant", [
+    {"kollabor.telemetry.enabled": True},
+    {"telemetry": {"enabled": True, "endpoint": "http://127.0.0.1:4318"}},
+    {"kollabor.telemetry.content": "true", "telemetry.disabled": False},
+], ids=["legacy-flat", "nested-hostile", "mixed-types"])
+def test_default_off_ignores_hostile_config_keys_and_keeps_log_observation(tmp_path: Path, variant: dict) -> None:
+    baseline = _run(tmp_path, stub=False, ambient=False)
+    hostile = _run(tmp_path, stub=False, ambient=False, config_variant=variant)
+    assert hostile["config_keys"] == sorted(variant)
+    assert hostile["text_log_lines"] == baseline["text_log_lines"]
+    assert not hostile["telemetry_logs"]
+    assert not hostile["connections"]
+    assert not any(name.startswith("opentelemetry") for name in hostile["modules_added"])
 
 
 def test_default_off_sigterm_cleanup_during_runtime_activity(tmp_path: Path) -> None:

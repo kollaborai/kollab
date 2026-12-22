@@ -20,9 +20,10 @@ from kollabor_ai.providers.models import OpenAIConfig
 from kollabor_ai.providers.openai_provider import OpenAIProvider
 seen = []
 def capture(request):
-    seen.append({"method": request.method, "path": request.url.path,
-                 "headers": {k.lower(): v for k, v in request.headers.items()
-                             if k.lower() in ("traceparent", "tracestate", "baggage", "user-agent")},
+    headers = {k.lower(): v for k, v in request.headers.items() if k.lower() != "authorization"}
+    if "user-agent" in headers: headers["user-agent"] = headers["user-agent"].split(" ", 1)[0]
+    headers.pop("x-request-id", None)
+    seen.append({"method": request.method, "path": request.url.path, "headers": headers,
                  "body": json.loads(request.content)})
     return httpx.Response(200, json={"id":"chatcmpl-test", "object":"chat.completion", "created":1,
       "model":"gpt-test", "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
@@ -48,6 +49,7 @@ asyncio.run(main())
 def test_provider_actual_request_matches_stub_subprocess(tmp_path, ambient):
     normal, stub = run_paired_observation(tmp_path, _PROVIDER_OBSERVER, ambient=ambient)
     assert normal == stub
+    assert not {"traceparent", "tracestate", "baggage"}.intersection(normal[0]["headers"])
     assert len(normal) == 1
     assert normal[0]["method"] == "POST"
     assert normal[0]["path"].endswith("/chat/completions")
@@ -134,9 +136,9 @@ def test_detached_child_builder_passes_observed_environment(monkeypatch, ambient
     monkeypatch.setattr(proc_ctl, "start_child", capture)
     parent = dict(os.environ)
     assert daemon.spawn_detached_child(["kollab", "--help"]) == 4321
-    assert observed["env"] == {**parent, daemon.DETACHED_CHILD_ENV: "1"}
-    for name in TRACE_ENV:
-        assert observed["env"].get(name) == parent.get(name)
+    assert set(observed["env"]) == set(parent) | {daemon.DETACHED_CHILD_ENV}
+    assert observed["env"][daemon.DETACHED_CHILD_ENV] == "1"
+    assert {name: observed["env"].get(name) for name in TRACE_ENV} == {name: parent.get(name) for name in TRACE_ENV}
 
 
 def _set_ambient(monkeypatch, ambient):
@@ -198,6 +200,6 @@ def test_org_launcher_builder_passes_observed_environment(monkeypatch, tmp_path,
     launcher.project_dir = tmp_path
     launcher._launch_agent("synthetic-agent", "synthetic brief")
     parent = dict(os.environ)
-    assert observed["env"] == {**parent, "KOLLAB_LAUNCH_BRIEF": "synthetic brief"}
-    for name in TRACE_ENV:
-        assert observed["env"].get(name) == parent.get(name)
+    assert set(observed["env"]) == set(parent) | {"KOLLAB_LAUNCH_BRIEF"}
+    assert observed["env"]["KOLLAB_LAUNCH_BRIEF"] == "synthetic brief"
+    assert {name: observed["env"].get(name) for name in TRACE_ENV} == {name: parent.get(name) for name in TRACE_ENV}
