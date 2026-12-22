@@ -5,6 +5,7 @@ The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app
 Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-unified-config.md).
 
 Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
+Successful panel actions and the Session connected indicator use the theme highlight; failed actions show an error color.
 
 ## App Settings areas
 

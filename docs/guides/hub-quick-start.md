@@ -36,6 +36,11 @@ offline inbox delivery. The `--agent` value is a separate agent bundle that
 defines behavior. The first process to start becomes the coordinator (marked
 with `*` in status).
 
+On restart, an elected coordinator waits briefly for its previous presence
+record to clear before reclaiming `koordinator`. If another live agent still
+holds that identity, hub startup reports the conflict instead of choosing a
+different name; stop the holder and restart the hub.
+
 For a stable identity and an explicit bundle, use both flags:
 
 ```bash
