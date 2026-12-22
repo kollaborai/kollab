@@ -231,7 +231,7 @@ export function SessionSettings({
           ) : settings ? (
             <div className="grid gap-1.5">
               <div className="flex items-center gap-2 font-medium">
-                <TickCircleFilled className="size-3.5 text-emerald-500" />
+                <TickCircleFilled className="size-3.5 text-highlight" />
                 Connected
               </div>
               <span className="text-muted-foreground break-words">
@@ -269,7 +269,7 @@ export function SessionSettings({
             role="status"
             className={
               message.ok
-                ? "text-xs text-emerald-700 break-words dark:text-emerald-300"
+                ? "text-xs text-highlight break-words"
                 : "text-destructive text-xs break-words"
             }
           >
