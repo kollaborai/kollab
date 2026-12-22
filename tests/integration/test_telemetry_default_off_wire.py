@@ -17,6 +17,73 @@ from kollabor_rpc.client import RpcClient
 from plugins.hub.messenger import AgentMessenger
 from plugins.hub.models import HubMessage
 from plugins.hub.relay_client import RelayClient
+from ._telemetry_default_off_helpers import run_paired_observation
+
+
+_WIRE_OBSERVER = r'''import asyncio, json, tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from kollabor_rpc.client import RpcClient
+from plugins.hub.messenger import AgentMessenger
+from plugins.hub.models import HubMessage
+from plugins.hub.relay_client import RelayClient
+class Writer:
+    def __init__(self): self.data = bytearray()
+    def write(self, value): self.data.extend(value)
+    async def drain(self): pass
+    def close(self): pass
+def normalize(value):
+    if isinstance(value, dict):
+        nondeterministic = {"id", "thread_id", "timestamp", "sent_at", "expires_at", "nonce", "request_id",
+                            "direct_authorization", "proof", "proofs", "session_id", "from_session",
+                            "to_session", "room"}
+        return {k: "<normalized>" if k in nondeterministic else normalize(v) for k, v in value.items()}
+    if isinstance(value, list): return [normalize(v) for v in value]
+    return value
+async def main():
+    message = HubMessage(action="message", from_identity="wire-source", to="wire-target", content="probe")
+    reader=asyncio.StreamReader(); writer=Writer()
+    reader.feed_data(json.dumps({"type":"ack","id":message.id}).encode()+b"\n"); reader.feed_eof()
+    async def stream(*args, **kwargs): return reader, writer
+    AgentMessenger._open = staticmethod(stream)
+    assert await AgentMessenger.send_to_agent("/tmp/w0-socket", message)
+    socket_line=json.loads(bytes(writer.data).decode())
+    with tempfile.TemporaryDirectory() as directory:
+        import plugins.hub.messenger as messenger
+        messenger.get_messages_dir = lambda: Path(directory)
+        assert await AgentMessenger.send_to_file("wire-target", message)
+        mailbox=json.loads(next((Path(directory)/"wire-target").glob("*.json")).read_text())
+    rpc_writer=Writer(); client=RpcClient(rpc_writer, default_timeout=1)
+    task=asyncio.create_task(client.call("wire.probe", {"value":7}, timeout=1))
+    while not rpc_writer.data: await asyncio.sleep(0)
+    rpc=json.loads(bytes(rpc_writer.data).partition(b"\n")[0]); client.close(); await asyncio.gather(task, return_exceptions=True)
+    from nacl.public import Box
+    from nacl.signing import SigningKey
+    plaintext=[]; original=Box.encrypt
+    def capture(box, value, *args, **kwargs): plaintext.append(bytes(value)); return original(box,value,*args,**kwargs)
+    Box.encrypt=capture
+    local=SigningKey(bytes(range(32))); remote=SigningKey(bytes(range(32,64))); peer=remote.verify_key.encode().hex()
+    relay=RelayClient.__new__(RelayClient); relay.public_key=local.verify_key.encode().hex(); relay._store=SimpleNamespace(key=local)
+    relay._session_id="local-session"; relay._peers={peer:"peer-session"}; relay.state=SimpleNamespace(approvals={peer})
+    relay._state="online"; relay._binding=lambda _:"room-binding"
+    async def send_frame(*args, **kwargs): pass
+    relay._send_frame=send_frame
+    await relay._send_encrypted(peer,"message",{"nested":[{"value":7}]},"a"*32)
+    print("__W0_OBSERVATION__"+json.dumps({"socket":normalize(socket_line),"mailbox":normalize(mailbox),"rpc":normalize(rpc),"relay":normalize(json.loads(plaintext[0]))},sort_keys=True))
+asyncio.run(main())
+'''
+
+
+@pytest.mark.parametrize("ambient", [False, True], ids=["clean-env", "ambient-env"])
+def test_wire_producers_match_stub_subprocess(tmp_path, ambient):
+    normal, stub = run_paired_observation(tmp_path, _WIRE_OBSERVER, ambient=ambient)
+    assert normal == stub
+    for value in normal.values():
+        _assert_no_otel_keys(value)
+    assert normal["socket"]["content"] == "probe"
+    assert normal["mailbox"]["content"] == "probe"
+    assert normal["rpc"]["params"] == {"value": 7}
+    assert normal["relay"]["payload"] == {"nested": [{"value": 7}]}
 
 
 class _Writer:

@@ -10,6 +10,49 @@ import pytest
 
 from kollabor_ai.providers.models import OpenAIConfig
 from kollabor_ai.providers.openai_provider import OpenAIProvider
+from ._telemetry_default_off_helpers import run_paired_observation
+
+
+_PROVIDER_OBSERVER = r'''import asyncio, json
+import httpx
+import openai
+from kollabor_ai.providers.models import OpenAIConfig
+from kollabor_ai.providers.openai_provider import OpenAIProvider
+seen = []
+def capture(request):
+    seen.append({"method": request.method, "path": request.url.path,
+                 "headers": {k.lower(): v for k, v in request.headers.items()
+                             if k.lower() in ("traceparent", "tracestate", "baggage", "user-agent")},
+                 "body": json.loads(request.content)})
+    return httpx.Response(200, json={"id":"chatcmpl-test", "object":"chat.completion", "created":1,
+      "model":"gpt-test", "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+      "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
+original = openai.AsyncOpenAI
+def factory(**kwargs):
+    kwargs["http_client"] = httpx.AsyncClient(transport=httpx.MockTransport(capture))
+    return original(**kwargs)
+openai.AsyncOpenAI = factory
+async def main():
+    provider = OpenAIProvider(OpenAIConfig(api_key="sk-test-only", model="gpt-test", base_url="https://provider.invalid/v1"))
+    await provider.initialize()
+    try:
+        result = await provider.call([{"role":"user","content":"hello"}])
+        assert result.content[0].text == "ok" and len(seen) == 1
+    finally: await provider.shutdown()
+    print("__W0_OBSERVATION__" + json.dumps(seen, sort_keys=True))
+asyncio.run(main())
+'''
+
+
+@pytest.mark.parametrize("ambient", [False, True], ids=["clean-env", "ambient-env"])
+def test_provider_actual_request_matches_stub_subprocess(tmp_path, ambient):
+    normal, stub = run_paired_observation(tmp_path, _PROVIDER_OBSERVER, ambient=ambient)
+    assert normal == stub
+    assert len(normal) == 1
+    assert normal[0]["method"] == "POST"
+    assert normal[0]["path"].endswith("/chat/completions")
+    assert normal[0]["body"]["messages"] == [{"role": "user", "content": "hello"}]
+    assert not {"traceparent", "tracestate", "baggage"}.intersection(normal[0]["headers"])
 
 
 AMBIENT_ENV = {
