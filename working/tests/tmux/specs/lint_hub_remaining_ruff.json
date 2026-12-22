@@ -1,0 +1,10 @@
+{
+  "name": "lint-hub-remaining-ruff",
+  "description": "Run Ruff on plugins/hub/org_launcher.py and require a clean exit.",
+  "steps": [
+    {
+      "action": "shell",
+      "command": "python -m ruff check plugins/hub/org_launcher.py"
+    }
+  ]
+}
