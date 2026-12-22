@@ -22,13 +22,14 @@ from ._telemetry_default_off_helpers import NOOP_FACADE_SOURCE
 
 
 _CHILD = r'''
-import json, os, signal, socket, sys, threading, time, logging
+import json, os, re, signal, socket, sys, threading, time, logging
 from pathlib import Path
 
 home = Path.home().resolve()
 project = Path.cwd().resolve()
 audited = []
 connections = []
+socket_events = []
 telemetry_logs = []
 
 class CaptureLogs(logging.Handler):
@@ -49,16 +50,28 @@ def record_path(event, value):
         return
     for directory, label in ((home, '<HOME>'), (project, '<PROJECT>')):
         if p == directory or directory in p.parents:
-            audited.append((event, label + '/' + p.relative_to(directory).as_posix()))
+            relative = p.relative_to(directory).as_posix()
+            if label == '<HOME>':
+                relative = re.sub(r'(^\.kollab-dev/Library/LaunchAgents/ai\.kollabor\.kollab-project-)[0-9a-f]{8}(-dev\.plist$)', r'\1<PROJECT_ID>\2', relative)
+            audited.append((event, label + '/' + relative))
             return
 
 def audit(event, args):
     if event in ('open', 'os.listdir') and args:
         record_path(event, args[0])
     elif event == 'socket.connect':
-        connections.append(str(args[1]))
+        address = args[1]
+        connections.append(str(address))
+        socket_events.append(('connect', str(address)))
+    elif event == 'socket.bind':
+        socket_events.append(('bind', str(args[1])))
 
 original_stat = os.stat
+original_listen = socket.socket.listen
+
+def observed_listen(sock, *args, **kwargs):
+    socket_events.append(('listen', str(sock.getsockname())))
+    return original_listen(sock, *args, **kwargs)
 
 def observed_stat(path, *args, **kwargs):
     record_path('os.stat', path)
@@ -66,6 +79,7 @@ def observed_stat(path, *args, **kwargs):
 
 sys.addaudithook(audit)
 os.stat = observed_stat
+socket.socket.listen = observed_listen
 before_modules = set(sys.modules)
 before_threads = {t.ident: t.name for t in threading.enumerate()}
 before_signals = {int(s): signal.getsignal(s).__name__ if callable(signal.getsignal(s)) else str(signal.getsignal(s)) for s in signal.valid_signals()}
@@ -95,20 +109,26 @@ print('__W0_CAPTURE__' + json.dumps({
     'audited': sorted(set(tuple(x) for x in audited)),
     'telemetry_logs': telemetry_logs,
     'connections': connections,
+    'socket_events': socket_events,
 }, sort_keys=True))
 '''
 
 
 def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = False, config_variant: dict | None = None) -> dict:
     suffix = "hostile" if config_variant is not None else "plain"
-    home = tmp_path / f"{'ambient' if ambient else 'clean'}-{'b' if stub else 'a'}-{suffix}"
+    root = tmp_path / f"{'ambient' if ambient else 'clean'}-{'b' if stub else 'a'}-{suffix}"
+    home = root / "home"
+    project = root / "project"
     home.mkdir(parents=True)
+    project.mkdir()
     if config_variant is not None:
         config_dir = home / ".kollab"
         config_dir.mkdir()
         (config_dir / "config.json").write_text(json.dumps(config_variant), encoding="utf-8")
     prelude = NOOP_FACADE_SOURCE if stub else ""
-    env = os.environ.copy()
+    # Keep the child detached from real user configuration, secrets, and any
+    # inherited Kollab telemetry switch. Only synthetic values enter the probe.
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL") if key in os.environ}
     env.update({"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": os.pathsep.join([str(Path.cwd()), *sys.path]), "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
     if ambient:
         env.update({"TRACEPARENT":"00-11111111111111111111111111111111-2222222222222222-01", "TRACESTATE":"vendor=value", "BAGGAGE":"tenant=fixture", "OTEL_EXPORTER_OTLP_HEADERS":"x-fixture=value"})
@@ -119,16 +139,18 @@ def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = Fal
         env["W0_MUTATE_THREAD"] = "1"
     else:
         env.pop("W0_MUTATE_THREAD", None)
-    result = subprocess.run([sys.executable, "-c", prelude + _CHILD, "--help"], cwd=Path.cwd(), env=env, text=True, capture_output=True, timeout=20)
+    result = subprocess.run([sys.executable, "-c", prelude + _CHILD, "--help"], cwd=project, env=env, text=True, capture_output=True, timeout=20)
     marker = next((line[len("__W0_CAPTURE__"):] for line in result.stdout.splitlines() if line.startswith("__W0_CAPTURE__")), None)
     assert marker is not None, f"real CLI entrypoint emitted no capture; rc={result.returncode}; stderr={result.stderr[-2000:]}"
     capture = json.loads(marker)
-    capture["stdout"] = "\n".join(line for line in result.stdout.replace(str(home), "<HOME>").splitlines() if not line.startswith("__W0_CAPTURE__"))
-    capture["stderr"] = result.stderr.replace(str(home), "<HOME>")
+    capture["stdout"] = "\n".join(line for line in result.stdout.replace(str(home), "<HOME>").replace(str(project), "<PROJECT>").splitlines() if not line.startswith("__W0_CAPTURE__"))
+    capture["stderr"] = result.stderr.replace(str(home), "<HOME>").replace(str(project), "<PROJECT>")
     capture["returncode"] = result.returncode
     capture["home_paths"] = sorted(str(p.relative_to(home)) for p in home.rglob("*") if p.is_file())
-    config_path = home / ".kollab/config.json"
-    capture["config_keys"] = sorted(json.loads(config_path.read_text(encoding="utf-8"))) if config_path.exists() else []
+    configs = {}
+    for label, config_path in (("global", home / ".kollab/config.json"), ("project", project / ".kollab/config.json")):
+        configs[label] = sorted(json.loads(config_path.read_text(encoding="utf-8"))) if config_path.exists() else []
+    capture["config_keys"] = configs
     capture["text_log_lines"] = sum(len(p.read_text(errors="replace").splitlines()) for p in home.rglob("*.log") if p.is_file())
     return capture
 
@@ -147,9 +169,17 @@ def test_default_off_paired_real_cli_baseline(tmp_path: Path) -> None:
         assert normal["sockets_after"] == normal["sockets_before"]
         assert not normal["telemetry_logs"]
         assert not normal["connections"]
-        telemetry_paths = {"telemetry", "telemetry.json", "install_key"}
-        assert not any(telemetry_paths.intersection(Path(path).parts) for _, path in normal["audited"] if path.startswith("<HOME>"))
-        assert not any(telemetry_paths.intersection(Path(path).parts) for path in normal["home_paths"])
+        assert not normal["socket_events"]
+        telemetry_probes = [
+            (event, path)
+            for event, path in normal["audited"]
+            if Path(path).name in {"telemetry.disabled", "telemetry.json"}
+        ]
+        assert all(path in {"<HOME>/.kollab/telemetry.disabled", "<HOME>/.kollab/telemetry.json"} for _, path in telemetry_probes)
+        assert all(event == "os.stat" for event, _ in telemetry_probes)
+        assert len(telemetry_probes) <= 2
+        assert not any(Path(path).name == "install_key" for _, path in normal["audited"])
+        assert not any(Path(path).name in {"telemetry", "telemetry.json", "install_key"} for path in normal["home_paths"])
 
 
 def test_default_off_harness_detects_extra_thread_mutation(tmp_path: Path) -> None:
@@ -165,10 +195,11 @@ def test_default_off_harness_detects_extra_thread_mutation(tmp_path: Path) -> No
 def test_default_off_ignores_hostile_config_keys_and_keeps_log_observation(tmp_path: Path, variant: dict) -> None:
     baseline = _run(tmp_path, stub=False, ambient=False)
     hostile = _run(tmp_path, stub=False, ambient=False, config_variant=variant)
-    assert hostile["config_keys"] == sorted(variant)
+    assert hostile["config_keys"] == {"global": sorted(variant), "project": []}
     assert hostile["text_log_lines"] == baseline["text_log_lines"]
     assert not hostile["telemetry_logs"]
     assert not hostile["connections"]
+    assert not hostile["socket_events"]
     assert not any(name.startswith("opentelemetry") for name in hostile["modules_added"])
 
 
@@ -246,7 +277,7 @@ print('__W0_EXIT__' + json.dumps({
     timings = {False: [], True: []}
     # Alternate order so interpreter finalization and scheduler noise do not
     # distort a single pair; compare median full process-exit and cleanup timing.
-    for attempt in range(3):
+    for attempt in range(5):
         for stub in (False, True) if attempt % 2 == 0 else (True, False):
             elapsed, cleanup_elapsed, observation = run(stub, attempt)
             assert observation == {"handler_restored": True, "threads_added": []}
