@@ -601,12 +601,14 @@ jobs:
         with:
           python-version: "3.14"
 
-      # The stack isolates its hub folders with bubblewrap. Install it and prove it starts on this runner. If Ubuntu
-      # blocks unprivileged user namespaces, this step fails, and the stack never runs without isolation.
+      # The stack isolates its hub folders with bubblewrap. Ubuntu 24.04 blocks the user namespaces bubblewrap needs, so
+      # allow them on this throwaway runner, then prove it starts. If it cannot start, this step fails, and the stack
+      # never runs without isolation.
       - name: Install bubblewrap and check that it starts
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --dev-bind / / true
 
       - uses: astral-sh/setup-uv@v10.4.2

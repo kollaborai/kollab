@@ -117,6 +117,15 @@ def test_login_config_answers_200(stack):
         assert reply.status == 200
 
 
+def test_first_load_has_the_welcome_screens_marked_as_seen(page):
+    # The open demo session also keeps the setup guide closed, so the dialog checks alone miss a lost seed.
+    seen = page.evaluate(
+        "['kollab.setup-guide.v1', 'kollab.whats-new.v1']"
+        ".map((key) => JSON.parse(localStorage.getItem(key)))"
+    )
+    assert seen == [{"step": "done", "dismissed": True}, {"seenVersion": "9999.0.0"}]
+
+
 def test_first_load_has_no_covering_dialog_and_the_demo_session_is_open(page, stack):
     assert _visible_dialogs(page) == []
     expect(page.get_by_role("group", name="Session view")).to_be_visible(timeout=30_000)

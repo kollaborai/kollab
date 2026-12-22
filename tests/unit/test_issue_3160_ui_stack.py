@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -45,6 +46,19 @@ def test_skip_welcome_seeds_setup_guide_and_whats_new_before_the_app_loads(tmp_p
         '<head><script src="/assets/ui-stack-seed.js"></script>'
         in (dist / "index.html").read_text()
     )
+
+
+@pytest.mark.parametrize(
+    "model", ["setup/guide-model.ts", "whats-new/whats-new-model.ts"]
+)
+def test_the_seed_uses_the_storage_key_the_app_reads(tmp_path, model):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<head></head>")
+    ui_stack.skip_welcome(dist)
+    source = (REPO / "packages/kollabor-webui/frontend/src" / model).read_text()
+    key = re.search(r'STORAGE_KEY = "([^"]+)"', source).group(1)
+    assert f"'{key}'" in (dist / "assets" / "ui-stack-seed.js").read_text()
 
 
 def test_private_hub_refuses_to_run_without_bubblewrap(tmp_path, monkeypatch):
