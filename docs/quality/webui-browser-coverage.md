@@ -121,10 +121,12 @@ that change's checkout on ports of their own: `python -m kollabor_engine serve
 --port <n>` with `KOLLAB_CONFIG_DIR` naming a folder for its token, and the web
 UI with `KOLLAB_ENGINE_URL`, `KOLLAB_WEBUI_PORT` and `KOLLAB_FRONTEND_DIST`
 naming the built bundle. Pass them with `--engine`, `--web` and `--token-file`.
-Give the side stack its own `KOLLAB_PROJECT_ROOT` as well: without it the
-agent's hub socket and presence land in the shared hub folder that live agents
-use. Run the recorder itself with the real `HOME`, since Playwright finds its
-browser there; only the stack runs under a scratch `HOME`.
+Give the side engine, web UI, and every scratch agent the same short private
+`KOLLAB_HUB_SOCKET_ROOT` (for example `/tmp/kollab-proof-123/hs`) and a
+scratch `HOME` and `KOLLAB_PROJECT_ROOT`. The private socket root prevents
+discovery from listing agents in the shared hub; the scratch HOME also isolates
+older presence records. Run the recorder itself with the real `HOME`, since
+Playwright finds its browser there; only the stack runs under a scratch `HOME`.
 
 Each fresh browser context marks the setup guide and what's-new as seen, so a
 first-run dialog cannot cover the sidebar. Each flow sends its own marked

@@ -122,6 +122,7 @@ async def test_force_ready_keeps_the_active_area_drawn_before_it():
     """
     renderer = TerminalRenderer()
     renderer.terminal_state = MagicMock()
+    renderer.terminal_state.get_size.return_value = (80, 24)
     screen = _Screen(["▌ hello", "◆ pong: hello", ""])
     renderer.terminal_state.write_raw = screen.write
     working = [
