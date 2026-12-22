@@ -441,7 +441,7 @@ export function KnocksCardBody({
       aria-label="Knocks"
       className={
         surface === "sheet"
-          ? "bg-sidebar-accent text-sidebar-accent-foreground mt-3 flex min-w-0 flex-col gap-2 rounded-xl p-3"
+          ? "bg-sidebar-accent text-sidebar-accent-foreground [&_[data-variant=secondary]]:bg-foreground/10 mt-3 flex min-w-0 flex-col gap-2 rounded-xl p-3"
           : surface === "peek"
             ? "mt-3 flex min-w-0 flex-col gap-2"
             : "bg-sidebar text-sidebar-foreground flex min-w-0 flex-col gap-2 rounded-xl p-3 shadow-lg"
