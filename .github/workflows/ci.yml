@@ -187,7 +187,9 @@ jobs:
 
   agent_shell_sandbox_macos:
     name: ci/agent-shell-sandbox-macos
-    runs-on: macos-15
+    # Intel on purpose: GitHub often has no free Apple silicon machine, cancels the
+    # job after 15 minutes, and the required ci/tests goes red with no test run (#3202).
+    runs-on: macos-15-intel
     timeout-minutes: 15
     defaults:
       run:
