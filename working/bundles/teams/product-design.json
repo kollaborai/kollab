@@ -1,0 +1,28 @@
+{
+  "name": "product-design",
+  "description": "Product and design group: head of product, product manager, UX researcher, product designer and product analyst. Turns problems into evidence-backed specs and designs, and hands build work to engineering through koordinator.",
+  "roster": "product-crew",
+  "lead": "head-of-product",
+  "members": [
+    {
+      "persona": "head-of-product",
+      "reports_to": null
+    },
+    {
+      "persona": "product-manager",
+      "reports_to": "head-of-product"
+    },
+    {
+      "persona": "ux-researcher",
+      "reports_to": "head-of-product"
+    },
+    {
+      "persona": "product-designer",
+      "reports_to": "head-of-product"
+    },
+    {
+      "persona": "product-analyst",
+      "reports_to": "head-of-product"
+    }
+  ]
+}
