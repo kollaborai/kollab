@@ -1,6 +1,7 @@
 """Tests for QueueProcessor."""
 
 import asyncio
+import struct
 import time
 import unittest
 from dataclasses import dataclass, field
@@ -2327,6 +2328,30 @@ class TestQueueProcessor(unittest.TestCase):
         self.assertEqual(self.session_stats["cost_usd"], expected)
         self.assertEqual(self.session_stats["total_cost_usd"], expected)
         self.assertEqual(self.session_stats["last_cost_model"], "openai/gpt-4o-mini")
+
+    def test_single_model_round_cost_is_bitwise_equal_to_historical_formula(self):
+        """Preserve the 460d2e3 QueueProcessor one-call billing formula."""
+        from kollabor_ai.cost_calculator import calculate_cost
+        from kollabor_ai.pricing_registry import PricingRegistry
+
+        # Two authoritative Responses usage records across the cut and its
+        # continuation, including cached input. The registry is current, so
+        # this pins the historical formula without pinning historical rates.
+        usages = [
+            {"prompt_tokens": 1000, "completion_tokens": 500, "cache_read_tokens": 200},
+            {"prompt_tokens": 1200, "completion_tokens": 100, "cache_read_tokens": 300},
+        ]
+        self._truncated_turn("continued", "stop", usages=usages)
+        pricing = PricingRegistry().get_pricing("openai", "gpt-4o")
+        self.assertIsNotNone(pricing)
+        prompt, completion, cached = 2200, 600, 500
+        expected = (
+            max(0, prompt - cached) * pricing.prompt_per_token
+            + completion * pricing.completion_per_token
+            + cached * pricing.prompt_per_token * pricing.cache_discount
+        )
+        actual = self.session_stats["total_cost_usd"]
+        self.assertEqual(struct.pack("!d", actual), struct.pack("!d", expected))
 
     def test_empty_continuation_of_a_cut_reply_is_announced(self):
         """Live 2026-10-02: a local model answered the continue request with

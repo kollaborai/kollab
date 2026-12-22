@@ -8,6 +8,7 @@ chunks that end in a token-cap stop and reads the stop reason the same way.
 
 import json
 
+import httpx
 import pytest
 
 from kollabor_ai.providers.custom_provider import CustomConfig, CustomProvider
@@ -196,6 +197,56 @@ async def test_responses_stream_max_output_tokens_is_length(event):
 async def test_responses_stream_normal_completion_is_not_length():
     chunks = await _responses_chunks("response.completed", _DONE)
     assert last_stop_reason(chunks) == "stop"
+
+
+@pytest.mark.asyncio
+async def test_oauth_responses_transport_preserves_model_and_usage():
+    """Exercise OAuth headers and real Responses usage parsing without internet."""
+    seen = []
+
+    def respond(request):
+        seen.append(request)
+        return httpx.Response(
+            200,
+            text=(
+                'event: response.completed\ndata: '
+                '{"response":{"status":"completed","output":[],"usage":'
+                '{"input_tokens":1500,"input_tokens_details":{"cached_tokens":250},'
+                '"output_tokens":75}}}\n\n'
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    provider = OpenAIResponsesProvider(
+        OpenAIResponsesConfig(
+            api_key="synthetic-oauth-token",
+            auth_type="oauth",
+            model="gpt-5.4",
+            base_url="https://chatgpt.com/backend-api/codex",
+            extra_headers={"ChatGPT-Account-Id": "synthetic-account"},
+        )
+    )
+    provider._client = httpx.AsyncClient(
+        base_url="https://chatgpt.com/backend-api/codex",
+        headers={
+            "Authorization": "Bearer synthetic-oauth-token",
+            "ChatGPT-Account-Id": "synthetic-account",
+        },
+        transport=httpx.MockTransport(respond),
+    )
+    provider._initialized = True
+    try:
+        response = await provider.call([{"role": "user", "content": "hello"}])
+    finally:
+        await provider.shutdown()
+
+    assert len(seen) == 1
+    assert seen[0].headers["authorization"] == "Bearer synthetic-oauth-token"
+    assert seen[0].headers["chatgpt-account-id"] == "synthetic-account"
+    assert response.model == "gpt-5.4"
+    assert response.usage.prompt_tokens == 1500
+    assert response.usage.completion_tokens == 75
+    assert response.usage.cache_read_tokens == 250
 
 
 _MESSAGE = {
