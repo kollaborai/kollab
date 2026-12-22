@@ -58,6 +58,23 @@ consumers or the maintainer, rather than inventing them.
 5. For DNS, `/connect`, relay, A2A, or deployment work, read
    [relay-change-guide.md](references/relay-change-guide.md) before editing.
 
+## Filing and unblocking issues
+
+- Follow the fields in `.github/ISSUE_TEMPLATE/bug_report.yml` or
+  `feature_request.yml`. Include `docs/specs/FIX_BRIEF.md` for bug fixes or a
+  concrete spec link and acceptance criteria for a feature. Record a priority.
+- When the issue is ready to be built by PR Chain, apply
+  `status/ready-for-agent` when creating it. Confirm the issue's requirements,
+  dependencies, and required approvals are satisfied. A stale
+  `status/blocked` label excludes it even if it is otherwise eligible.
+- For dependent work, record each unresolved prerequisite in the issue and as
+  a native GitHub blocked-by dependency, use `status/blocked`, and replace
+  that label with `status/ready-for-agent` when the prerequisites clear.
+  Use `status/ready-for-human` only for an actual outstanding human gate.
+- Verify the issue's final GitHub labels and dependency links after creation or
+  transition. Check existing PR/worktree ownership before handing a ready
+  issue to another builder so a manual lane and PR Chain do not duplicate work.
+
 ## Writer worktrees and releases
 
 Follow `SOFTWARE_DEVELOPMENT_LIFECYCLE.md` for the canonical Kollab workflow.
