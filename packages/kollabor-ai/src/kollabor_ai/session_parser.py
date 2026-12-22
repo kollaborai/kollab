@@ -90,8 +90,15 @@ def parse_session_jsonl(file_path: Path) -> Optional[Dict[str, Any]]:
 
                 if len(session_info["preview_messages"]) < 3:
                     content = data.get("message", {}).get("content", "")
-                    if isinstance(content, list) and content:
-                        content = content[0].get("text", "")
+                    if isinstance(content, list):
+                        content = "\n".join(
+                            block["text"]
+                            for block in content
+                            if isinstance(block, dict)
+                            and block.get("type", "text") == "text"
+                            and isinstance(block.get("text"), str)
+                            and block["text"]
+                        )
                     preview = content[:100] + "..." if len(content) > 100 else content
                     session_info["preview_messages"].append(
                         {
