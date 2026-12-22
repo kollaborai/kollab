@@ -35,3 +35,17 @@ it("finishes the selected celebration when work resumes", () => {
   expect(frame(10 + DANCE).activity).toBe("typing");
   engine.byCanvas.delete(canvas);
 });
+
+it("does not restart a celebration when another work burst ends during it", () => {
+  const engine = gemEngine as any;
+  const avatar = {
+    activity: "typing", activitySince: 10.5, prev: "typing", queued: null, queuedAt: 0,
+    danceAt: 10, busySince: 0, desk: 0, blinkAt: 100, blinked: 10,
+    moves: {}, carry: {}, seed: 1, props: { size: 80, routine: 1 },
+    routine: { mode: "done", index: 2, since: 10, until: 11.8 },
+  };
+
+  engine.changeActivity(avatar, "idle", 11);
+
+  expect(avatar.danceAt).toBe(10);
+});
