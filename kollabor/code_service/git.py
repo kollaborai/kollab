@@ -659,6 +659,25 @@ async def _delete_branch(root: str, body: dict[str, Any], settings: CodeSettings
             if current.returncode != 0 or current.stdout.strip().lower() != tip.lower():
                 raise GitRequestError(409, "branch_moved", "Branch moved or was deleted; refresh before deleting it.")
             raise GitRequestError(409, "git_failed", _reason(proc))
+        worktrees_after_delete = await _git(root, ["worktree", "list", "--porcelain"])
+        if worktrees_after_delete.returncode != 0:
+            restore = await _git(root, ["update-ref", ref, tip, "0" * len(tip)], read=False)
+            if restore.returncode != 0:
+                current = await _git(root, ["rev-parse", "--verify", ref])
+                if current.returncode != 0:
+                    raise GitRequestError(
+                        502, "branch_restore_failed", "Could not verify worktrees or restore the deleted branch tip.",
+                    )
+            raise GitRequestError(409, "git_failed", "Could not verify worktrees after deleting the branch.")
+        if f"branch {ref}" in worktrees_after_delete.stdout.splitlines():
+            restore = await _git(root, ["update-ref", ref, tip, "0" * len(tip)], read=False)
+            if restore.returncode != 0:
+                current = await _git(root, ["rev-parse", "--verify", ref])
+                if current.returncode != 0:
+                    raise GitRequestError(
+                        502, "branch_restore_failed", "Could not restore the branch tip after a worktree checkout.",
+                    )
+            raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
     else:
         proc = await _git(root, ["branch", "-d", name], read=False, stable_messages=True)
         if proc.returncode != 0:
