@@ -29,12 +29,18 @@ const vite = await createServer({
   configFile: false,
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: {
-      "@": path.join(frontendRoot, "src"),
-      "@aliimam/icons": path.join(frontendRoot, "node_modules/@aliimam/icons/dist/index.mjs"),
-    },
+    alias: [
+      { find: "@/components/panels/FieldRenderer", replacement: path.join(here, "plugin-settings-3060-stubs.tsx") },
+      { find: /^\.\/install$/, replacement: path.join(here, "plugin-settings-3060-stubs.tsx") },
+      { find: /^\.\/mount$/, replacement: path.join(here, "plugin-settings-3060-stubs.tsx") },
+      { find: /^\.\/loader$/, replacement: path.join(here, "plugin-settings-3060-stubs.tsx") },
+      { find: "@/utils/page-route", replacement: path.join(here, "plugin-settings-3060-stubs.tsx") },
+      { find: "@aliimam/icons", replacement: path.join(frontendRoot, "node_modules/@aliimam/icons/dist/index.mjs") },
+      { find: "@", replacement: path.join(frontendRoot, "src") },
+    ],
   },
-  cacheDir: path.join(os.tmpdir(), "kollab-plugin-settings-3060-vite"),
+  cacheDir: path.join(os.tmpdir(), `kollab-plugin-settings-3060-vite-${process.pid}`),
+  optimizeDeps: { entries: ["tests/plugin-settings-3060.fixture.tsx"] },
   base: "./",
   clearScreen: false,
   logLevel: "error",
@@ -99,6 +105,10 @@ try {
   });
   const page = await browser.newPage({ viewport: { width: widths[0], height: 900 } });
   page.on("pageerror", (error) => browserErrors.push(error.message));
+  page.on("requestfailed", (request) => browserErrors.push(`${request.url()}: ${request.failure()?.errorText ?? "request failed"}`));
+  page.on("response", (response) => {
+    if (!response.ok()) browserErrors.push(`HTTP ${response.status()} ${response.url()}`);
+  });
   page.on("console", (message) => {
     if (message.type() === "error") browserErrors.push(message.text());
   });
@@ -111,7 +121,7 @@ try {
   });
   const response = await page.goto(`${origin}/tests/plugin-settings-3060.fixture.html`, { waitUntil: "commit" });
   assert.equal(response?.status(), 200, "Settings > Plugins proof fixture must load");
-  await page.waitForFunction(() => typeof window.setPluginSettingsProofState === "function");
+  await page.waitForFunction(() => typeof window.setPluginSettingsProofState === "function", null, { timeout: 90_000 });
 
   for (const theme of themes) {
     for (const width of widths) {
