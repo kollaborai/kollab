@@ -78,24 +78,13 @@ def free_port(start):
     raise SystemExit("no free port")
 
 
-def keep_mise_home(env, original):
-    """Set MISE_* in env from the original environment (the one before HOME changed). A value already set is kept.
-    Without this, mise reads the real config as an untrusted project file and every shim exits."""
-    home = Path(original.get("HOME") or Path.home())
-
-    def folder(name, xdg, default):
-        return original.get(name) or str(Path(original.get(xdg) or home / default) / "mise")
-
-    config_dir = folder("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")
-    values = {
-        "MISE_GLOBAL_CONFIG_FILE": original.get("MISE_GLOBAL_CONFIG_FILE") or str(Path(config_dir) / "config.toml"),
-        "MISE_CONFIG_DIR": config_dir,
-        "MISE_DATA_DIR": folder("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
-        "MISE_STATE_DIR": folder("MISE_STATE_DIR", "XDG_STATE_HOME", ".local/state"),
-        "MISE_CACHE_DIR": folder("MISE_CACHE_DIR", "XDG_CACHE_HOME", ".cache"),
-    }
-    for name, value in values.items():
-        env.setdefault(name, value)
+def node_folder():
+    """The folder of the real `node`. With a version manager such as mise, the `node` on PATH is a small starter that
+    reads the caller's configuration, and that may hold keys. So ask it once, here, and give the stack the program."""
+    found = subprocess.run(["node", "-p", "process.execPath"], capture_output=True, text=True, timeout=60)
+    if found.returncode:
+        raise SystemExit(f"node does not start: {found.stderr.strip()[-300:] or 'no error text'}")
+    return str(Path(found.stdout.strip()).parent)
 
 
 KEEP_ENV = {"PATH", "LANG", "TERM", "TZ", "TMPDIR", "USER", "LOGNAME", "SHELL", "LD_LIBRARY_PATH", "SSL_CERT_FILE",
@@ -112,18 +101,11 @@ def stack_env(home, wt):
     env = {k: v for k, v in os.environ.items() if k in KEEP_ENV or k.startswith("LC_")}
     proj = Path(home).parent / "project"
     proj.mkdir(exist_ok=True)
-    keep_mise_home(env, os.environ)
     # An engine run from source keeps its state, login token included, in .kollab-dev/.kollab (#2733). Name the
     # channel so the web UI reads the same folder; without it every page says "authentication is not ready".
     env.update(KOLLAB_RUNTIME_CHANNEL="dev", KOLLAB_PROJECT_ROOT=str(proj), HOME=str(home), KOLLAB_NO_KEYRING="1",
                KOLLAB_HUB_SOLO="1", BROWSER="true", PYTHONSAFEPATH="1", PYTHONPATH=os.pathsep.join(srcs))
     return env
-
-
-def restore_stamp(wt):
-    """Put package.json back to its committed text once the build is done. The stamp only feeds the build, and a
-    worktree with a modified tracked file is one `git worktree remove` refuses to drop."""
-    subprocess.run(["git", "-C", str(wt), "checkout", "--", STAMPED], capture_output=True, timeout=30)
 
 
 def match_bundle_version(wt):
@@ -217,8 +199,11 @@ def up(a):
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         (state / "config.json").write_text(json.dumps({"application": {"setup_completed": True}}))
     env = stack_env(home, wt)
+    env["PATH"] = node_folder() + os.pathsep + env["PATH"]
     fe = wt / "packages" / "kollabor-webui" / "frontend"
     dist = d / "dist"
+    manifest = wt / STAMPED
+    before_build = manifest.read_bytes()  # put back exactly this after the build: it can hold edits nobody saved in git
     stamped = match_bundle_version(wt)
     (d / "bundle-version.txt").write_text(str(stamped))
     try:
@@ -226,7 +211,7 @@ def up(a):
                            capture_output=True, text=True, timeout=900)
     finally:
         if stamped:
-            restore_stamp(wt)
+            manifest.write_bytes(before_build)
     (d / "build.log").write_text((b.stdout + b.stderr)[-6000:])
     if b.returncode or not (dist / "index.html").exists():
         print("BUILD FAILED; tail of build.log:\n" + (b.stdout + b.stderr)[-800:])
@@ -276,33 +261,25 @@ def up(a):
 
 
 def stack_pids(d):
-    """Every process that runs from the stack's own home. The engine starts its MCP servers in sessions of their own.
-    Its kollab daemons (one per web session) detach and name the stack only in their environment, so HOME=<stack>/home
-    counts too (`ps -E` on macOS, /proc on Linux). Other files under <stack> do not count: a wrong --dir must not match
-    the programs of the person who runs this."""
-    own = str(Path(d).resolve() / "home")
+    """Every process that runs with the stack's own home. Its kollab daemons (one per web session) and the engine's MCP
+    servers run in sessions of their own, so the stack's process groups miss them. Only HOME counts, not a path in a
+    command: the person who runs this may have a file of the stack open in another program."""
     # Dev-channel agents run with HOME=<stack>/home/.kollab-dev.
-    home = re.compile(r"(?:^|\s)HOME=" + re.escape(own) + r"(?:/\S*)?(?:\s|$)")
-    me = {os.getpid(), os.getppid()}
-    pids = []
-    linux = (PROC / "self" / "environ").exists()
-    for flags, hit in ((["-axww"], lambda s: own + "/" in s), (None if linux else ["-axww", "-E"], home.search)):
-        if flags is None:
-            for env in PROC.glob("[0-9]*/environ"):
-                try:
-                    text = " " + env.read_bytes().replace(b"\0", b" ").decode(errors="replace")
-                except OSError:
-                    continue
-                pid = int(env.parent.name)
-                if pid not in me | set(pids) and hit(text):
-                    pids.append(pid)
-            continue
-        listing = subprocess.run(["ps", *flags, "-o", "pid=,command="], capture_output=True, text=True).stdout
-        for ln in listing.splitlines():
-            head, _, rest = ln.strip().partition(" ")
-            if head.isdigit() and int(head) not in me | set(pids) and hit(rest):
-                pids.append(int(head))
-    return pids
+    home = re.compile(r"(?:^|\s)HOME=" + re.escape(str(Path(d).resolve() / "home")) + r"(?:/\S*)?(?:\s|$)")
+    found = {}
+    if (PROC / "self" / "environ").exists():
+        for env in PROC.glob("[0-9]*/environ"):
+            try:
+                found[int(env.parent.name)] = env.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            except OSError:
+                continue
+    else:  # macOS: `ps -E` prints the environment after the command
+        listing = subprocess.run(["ps", "-axww", "-E", "-o", "pid=,command="], capture_output=True, text=True).stdout
+        for line in listing.splitlines():
+            pid, _, rest = line.strip().partition(" ")
+            if pid.isdigit():
+                found[int(pid)] = rest
+    return [pid for pid, text in found.items() if pid not in (os.getpid(), os.getppid()) and home.search(text)]
 
 
 def signal_all(send, pids, wait):
