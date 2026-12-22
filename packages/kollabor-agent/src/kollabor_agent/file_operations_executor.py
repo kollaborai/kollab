@@ -300,8 +300,10 @@ class FileOperationsExecutor:
             home_root = Path.home() / ".kollab"
             roots = {Path(os.path.abspath(home_root)), home_root.resolve()}
             override = os.environ.get("KOLLAB_CONFIG_DIR", "").strip()
-            token_roots = roots | ({Path(override).expanduser().resolve()} if override else set())
-            token_paths = {root / "engine.token" for root in token_roots}
+            if override:
+                override_root = Path(override).expanduser()
+                roots.update({Path(os.path.abspath(override_root)), override_root.resolve()})
+            token_paths = {root / "engine.token" for root in roots}
             token_paths |= {token.resolve() for token in token_paths}
             if any(
                 same_or_case_aliased_prefix(candidate, token)
@@ -1759,6 +1761,10 @@ class FileOperationsExecutor:
         # Validation
         if not filepath:
             return {"success": False, "error": "Missing file path"}
+
+        for name, value in (("offset", offset), ("limit", limit)):
+            if value is not None and value < 0:
+                return {"success": False, "error": f"{name} must be non-negative"}
 
         # Allow reading from ~/.kollab/ (agent/skill files)
         is_valid, error, filepath = self.validate_file_path(

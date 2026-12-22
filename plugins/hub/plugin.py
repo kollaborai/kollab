@@ -6005,22 +6005,13 @@ class HubPlugin(BasePlugin):
             )
             if state_service is not None and hasattr(state_service, "set_agent"):
                 await state_service.set_agent(bundle)
-                # Keep the hub identity's cached bundle name in sync so the
-                # presence record / dashboards report the real bundle, not the
-                # one loaded at startup.
-                if self._identity:
-                    self._identity.name = bundle
-                logger.info(
-                    f"Reconciled agent bundle to '{bundle}' for hub role "
-                    f"(identity={identity})"
+            else:
+                # Fallback: no state service (e.g. attach mode). Apply directly.
+                agent_mgr = (
+                    self.event_bus.get_service("agent_manager") if self.event_bus else None
                 )
-                return
-
-            # Fallback: no state service (e.g. attach mode). Apply directly.
-            agent_mgr = (
-                self.event_bus.get_service("agent_manager") if self.event_bus else None
-            )
-            if agent_mgr and agent_mgr.set_active_agent(bundle):
+                if not agent_mgr or not agent_mgr.set_active_agent(bundle):
+                    return
                 llm = (
                     self.event_bus.get_service("llm_service")
                     if self.event_bus
@@ -6032,12 +6023,20 @@ class HubPlugin(BasePlugin):
                     result = llm.rebuild_system_prompt()
                     if _inspect.iscoroutine(result):
                         await result
-                if self._identity:
-                    self._identity.name = bundle
-                logger.info(
-                    f"Reconciled agent bundle to '{bundle}' via fallback "
-                    f"(identity={identity})"
-                )
+            agent_mgr = (
+                self.event_bus.get_service("agent_manager") if self.event_bus else None
+            )
+            active_agent = agent_mgr.get_agent(bundle) if agent_mgr else None
+            if self._identity:
+                self._identity.name = bundle
+                self._identity.display_name = getattr(active_agent, "display_name", "")
+                self._identity.division = getattr(active_agent, "division", "")
+                if self._presence:
+                    self._presence.publish()
+            logger.info(
+                f"Reconciled agent bundle to '{bundle}' for hub role "
+                f"(identity={identity})"
+            )
         except Exception as e:
             logger.warning(
                 f"Failed to reconcile agent bundle to '{bundle}' "
@@ -6326,7 +6325,6 @@ class HubPlugin(BasePlugin):
                 )
                 if desired_bundle and desired_bundle != current_bundle:
                     await self._reconcile_agent_bundle(desired_bundle)
-                    self._presence.publish()
 
             # --- Attach the persona's skills ---
             # Whatever bundle ended up running (reconciled or pinned with

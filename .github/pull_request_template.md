@@ -2,7 +2,14 @@
 
 <!-- Briefly explain what this PR changes and why. -->
 
-## How to try it
+## Fix brief
+
+<!-- Required on every PR: review fails without it. Write two lines below this comment:
+Root cause: where the wrong behavior is produced and why (for a new feature, what is missing)
+Regression test: the test file and what it asserts
+-->
+
+## How to see it
 
 <!-- Give reproducible steps or commands. State if behavior is mocked/simulated. -->
 
@@ -82,7 +89,7 @@ in `docs/product-ready-checklist.md`.
 ### PR hygiene
 
 - [ ] The PR title and commit messages follow Conventional Commits.
-- [ ] The PR body says what changed, why, and how to try it, and includes
+- [ ] The PR body says what changed, why, and how to see it, and includes
   `Fixes #<issue-number>` when an issue tracks the work.
 - [ ] Feature PRs add or link a feature spec; fix PRs include a Fix brief in
   this body or the linked issue; other types are N/A.
@@ -156,4 +163,4 @@ canonical policy, checklist, and #711-#730 surface mapping are in
 
 ## Linked issues
 
-<!-- Use Fixes #123 when this PR resolves an issue. -->
+<!-- Use Fixes #<issue-number> when this PR resolves an issue. -->
