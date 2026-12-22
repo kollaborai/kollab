@@ -1796,8 +1796,9 @@ validated strictly (section 4.4). Each frame has a decision:
 * link only: no carrier; correlation by IDs both ends already hold;
 * not traced: no carrier and no handoff span.
 
-Local socket actions (`AgentSocketServer._handle_connection`, every action at
-460d2e3):
+Local socket actions (`AgentSocketServer._handle_connection`; the original
+reviewed inventory was at 460d2e3, with current control-plane additions checked
+against 4ead09ff4b27cc44f595e85f46c8d9d6c3a609f2):
 
 | Action | Validator | Strict? | Decision | Placement and trust |
 | --- | --- | --- | --- | --- |
@@ -1806,7 +1807,7 @@ Local socket actions (`AgentSocketServer._handle_connection`, every action at
 | `peer_forward`, `peer_secure` | exact key sets `{action, frame}`, `{action, method, payload}` | yes | not traced (carrier) | relay plumbing; the relay request span (12.3) covers it |
 | `rpc_request` (the authenticated branch and attached connections via `_rpc_server.handle_wire`) | `RpcRequest.from_wire` | no | carried | top-level `"otel"` beside `request_id`, `method`, `params`, `timeout`; trust `local` |
 | `acp_hub_call`, `acp_hub_status` | per-handler dict reads | no | carried for `acp_hub_call` (top-level `"otel"`), not traced for status | trust `local` (hub token checked first) |
-| `ping`, `get_context`, `roster_update`, `get_output`, `subscribe`, `attach`, `get_status`, `shutdown`, `network_status`, `health_status`, `connect_proxy`, `network_send`, `network_attach` | per handler | mixed | not traced | control plane; counted by `kollab.hub.messages{kollab.hub.action}` only |
+| `ping`, `get_context`, `roster_update`, `get_output`, `subscribe`, `attach`, `get_status`, `cron_jobs`, `schedules_save`, `shutdown_generation_check`, `shutdown`, `network_status`, `health_status`, `connect_proxy`, `network_send`, `network_attach` | per handler | mixed | not traced | control plane; counted by `kollab.hub.messages{kollab.hub.action}` only |
 
 Other transports:
 
