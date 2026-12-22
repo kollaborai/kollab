@@ -82,7 +82,7 @@ describe("chat UI polish", () => {
       "group-data-[variant=ghost]/reasoning-root:group-data-open/reasoning-root:w-full",
     );
 
-    expect(threadSource).toContain('data-has-active-activity={hasActiveActivityPart ? "true" : undefined}');
+    expect(threadSource).toContain('data-has-active-activity={hasActiveActivity ? "true" : undefined}');
     expect(threadSource).toContain('(part.type === "tool-call" &&');
     expect(threadSource).toContain('(part.type === "reasoning" && part.status?.type === "running")');
     expect(stylesSource).toContain('[data-has-active-activity="true"] .aui-md[data-status="running"]');
