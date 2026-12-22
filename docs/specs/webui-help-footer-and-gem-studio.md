@@ -50,6 +50,8 @@ Priority score = 3 x 2 x 2 / (1 + 0) = 12.
   If a selected local session's agent is stopped,
   Agent Settings > Session also offers Open Gem Studio because Appearance is
   unavailable for that session.
+- In the Hat tab, Hat selection groups Born and Auto. Born uses the gem's
+  original hat; Auto chooses a hat for its kind. Seasonal costumes cover it.
 - The Help menu has no loading, empty, or error state because it uses static
   labels and does not fetch data. Destination pages and Gem Studio retain their
   existing loading, empty, and error behavior.

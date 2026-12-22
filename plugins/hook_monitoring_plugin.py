@@ -46,6 +46,9 @@ logger = logging.getLogger(__name__)
 class HookMonitoringPlugin:
     """[SHOWCASE] SHOWCASE: A comprehensive hook monitoring system demonstrating ALL plugin ecosystem features!"""
 
+    plugin_description = "Monitors plugin health, performance and failures during agent activity."
+    plugin_surface = "both"
+
     def __init__(self, name: str, event_bus, renderer, config) -> None:
         """Initialize the hook monitoring plugin with full ecosystem integration.
 

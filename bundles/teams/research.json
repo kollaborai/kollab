@@ -6,6 +6,7 @@
   "members": [
     {
       "persona": "research-director",
+      "agent": "team-lead",
       "reports_to": null
     },
     {

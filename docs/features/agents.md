@@ -162,6 +162,8 @@ another:
 When a hub agent comes online, its announcement includes the active model,
 provider, profile, and configured reasoning effort. The effort is shown as
 `default` when no explicit effort is configured.
+When the hub selects a bundle for an agent's role, its presence record also
+reflects that bundle's display name and division.
 
 For example:
 

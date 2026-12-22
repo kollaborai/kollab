@@ -242,7 +242,8 @@ async def preview_prompt(bundle: str, variant: Optional[str] = None) -> Dict[str
 
             text = get_system_prompt_content()
             base_dir = get_system_prompt_path().parent
-        rendered = render_system_prompt(
+        rendered = await asyncio.to_thread(
+            render_system_prompt,
             text,
             base_path=base_dir,
             agent_manager=walker.agent_manager,

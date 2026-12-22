@@ -899,7 +899,7 @@ export function PanelHost({
             className={cn(
               "mx-4 mt-3 flex min-w-0 items-start gap-2 rounded-md px-3 py-2 text-sm sm:mx-6",
               message.ok
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                ? "bg-highlight/10 text-highlight"
                 : "bg-destructive/10 text-destructive",
             )}
           >
