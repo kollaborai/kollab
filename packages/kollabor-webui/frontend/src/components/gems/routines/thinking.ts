@@ -259,8 +259,8 @@ export const THINKING_ROUTINES: readonly Routine[] = [
       if (f.box.s < 40) return;
       const p = loop(c, 3);
       const a = smooth(p / 0.3) * (1 - smooth((p - 1.6) / 0.5));
-      const [x, y] = at(f, 0.92, 0.04 - 0.06 * smooth(p / 2));
-      glyph(f, "hmm", x, y, 0.13, a * enter(c.u, 0.4));
+      const [x, y] = at(f, 0.92, 0.50 - 0.06 * smooth(p / 2));
+      glyph(f, "hmm", x, y, Math.max(12 / f.box.s, 0.17), a * enter(c.u, 0.4));
     },
   },
   {
