@@ -2331,7 +2331,6 @@ class TestQueueProcessor(unittest.TestCase):
 
     def test_single_model_round_cost_is_bitwise_equal_to_historical_formula(self):
         """Preserve the 460d2e3 QueueProcessor one-call billing formula."""
-        from kollabor_ai.cost_calculator import calculate_cost
         from kollabor_ai.pricing_registry import PricingRegistry
 
         # Two authoritative Responses usage records across the cut and its

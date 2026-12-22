@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+from kollabor_tui.cell_wrap import cell_width
 from kollabor_tui.design_system import T
 
 from .altview_widget import register_altview_widget
@@ -566,16 +567,19 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
         # Build format strings and pick the best fit
         extended_base = f"{msgs} msg | {token_full} tok | {cost_full} | \u27f3 {cache_full}"
         extended_with_round = bool(
-            round_label and len(extended_base) + len(round_label) + 3 <= width
+            round_label
+            and cell_width(extended_base) + cell_width(round_label) + 3 <= width
         )
         extended = extended_base + (" | " + round_label if extended_with_round else "")
         full_base = f"{msgs} msg | {token_full} tok | {cost_full}"
-        full_with_round = bool(round_label and len(full_base) + len(round_label) + 3 <= width)
+        full_with_round = bool(
+            round_label and cell_width(full_base) + cell_width(round_label) + 3 <= width
+        )
         full = full_base + (" | " + round_label if full_with_round else "")
         compact = f"{msgs}m|{token_short}t|{cost_short}"
         minimal = cost_full
 
-        if cache_read > 0 and width >= len(extended):
+        if cache_read > 0 and width >= cell_width(extended):
             text = (
                 _fg(f"{msgs} msg", T().text_dim)
                 + _fg(" | ", T().text_dim)
@@ -589,7 +593,7 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
                 )
                 + (_fg(" | " + round_label, T().text_dim) if extended_with_round else "")
             )
-        elif width >= len(full):
+        elif width >= cell_width(full):
             text = (
                 _fg(f"{msgs} msg", T().text_dim)
                 + _fg(" | ", T().text_dim)
@@ -598,7 +602,7 @@ def render_stats(width: int, ctx: Optional[WidgetContext]) -> str:
                 + _fg(cost_full, cost_color)
                 + (_fg(" | " + round_label, T().text_dim) if full_with_round else "")
             )
-        elif width >= len(compact):
+        elif width >= cell_width(compact):
             text = (
                 _fg(f"{msgs}m", T().text_dim)
                 + _fg("|", T().text_dim)
