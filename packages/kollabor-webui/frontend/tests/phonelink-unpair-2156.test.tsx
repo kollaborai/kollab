@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineApi } from "@/api";
 import { PhoneLinkPanel } from "@/components/panels/PhoneLinkPanel";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { PhoneTransport, phoneIdentity } from "../src/phonelink/phone-transport";
 
 const IDENTITY = "kollab.phonelink.identity.v1";
@@ -74,9 +75,15 @@ async function mountPhonePanel(bridgeState: BridgeState) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  // The phone also manages PhoneLink below its Paired Computer section (#3081).
+  const api = {
+    phoneLinkState: vi.fn(async () => ({ state: "ready", message: "", network: "", device: "", phones: [] })),
+  } as unknown as EngineApi;
   await act(async () => {
     root.render(
-      <PhoneLinkPanel api={{} as EngineApi} onOpenNetwork={() => undefined} />,
+      <TooltipProvider>
+        <PhoneLinkPanel api={api} onOpenNetwork={() => undefined} />
+      </TooltipProvider>,
     );
   });
   return { host, root, bridgeState };

@@ -120,6 +120,12 @@ export type UpdateCheckResponse = {
   retry_after_seconds: number | null;
   retry_at: number | null;
   retry_reason: "retry" | "rate_limit" | null;
+  /** The release whose update notice the user closed on this computer, or null. */
+  dismissed_version: string | null;
+  /** The release the user put off for a day, while that time has not passed; otherwise null. */
+  snoozed_version: string | null;
+  /** The epoch second when the put-off release should show again, or null. */
+  snoozed_until: number | null;
   notes: Array<{ version: string; date: string; sections: Array<{ title: string; items: string[] }> }>;
 };
 export type UpdateApplyResponse = { success: boolean; changed: boolean; message: string; method: string };
@@ -1493,17 +1499,27 @@ export class EngineApi {
   }
 
 
-  async checkForUpdate(refresh = false) {
-    const query = refresh ? "?refresh=true" : "";
-    const response = await fetch(`/api/update/check${query}`, { cache: "no-store" });
-    if (!response.ok) throw new ApiError(`Update check failed: ${response.status}`, response.status, undefined);
-    return (await response.json()) as UpdateCheckResponse;
+  // Update routes are engine routes, so a paired phone reaches them through the relay (#3048).
+  checkForUpdate(refresh = false) {
+    return this.json<UpdateCheckResponse>(`/update/check${refresh ? "?refresh=true" : ""}`, { cache: "no-store" });
   }
 
-  async applyUpdate() {
-    const response = await fetch("/api/update/apply", { method: "POST" });
-    if (!response.ok) throw new ApiError(`Update failed: ${response.status}`, response.status, undefined);
-    return (await response.json()) as UpdateApplyResponse;
+  dismissUpdate(version: string) {
+    return this.json<{ dismissed_version: string }>("/update/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    });
+  }
+
+  remindUpdateLater(version: string) {
+    return this.json<{ snoozed_version: string }>("/update/remind-later", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    });
+  }
+
+  applyUpdate() {
+    return this.json<UpdateApplyResponse>("/update/apply", { method: "POST" });
   }
 
   getSession(sessionId: string) {

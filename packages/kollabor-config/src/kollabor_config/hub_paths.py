@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+from os import environ
 from pathlib import Path
 
 from .config_utils import get_config_directory, is_dev_runtime
@@ -9,6 +10,9 @@ from .config_utils import get_config_directory, is_dev_runtime
 
 def hub_socket_root() -> Path:
     """Return the common local endpoint root without creating it."""
+    override = environ.get("KOLLAB_HUB_SOCKET_ROOT")
+    if override:
+        return Path(override)
     if os.name == "nt":
         return get_config_directory() / "hub-sockets"
     # Keep Unix socket paths short enough for macOS.

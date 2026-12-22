@@ -67,7 +67,9 @@ sensitive: true means:
   - value is stored in keyring/encrypted file, NOT config.json
   - config.json stores a sentinel: "secret:keyring:<key_id>"
   - /config modal masks the value (shows ************)
-  - value is redacted in logs (already handled by LoggingRedactor)
+  - known key and token shapes are masked in logs and in provider error
+    messages by LoggingRedactor, which is pattern based; see "Credentials in
+    error messages" in docs/providers.md
   - /config modal shows env var hint when field is empty
 
 ### sentinel format in config.json
