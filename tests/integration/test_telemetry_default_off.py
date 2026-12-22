@@ -89,9 +89,10 @@ from kollabor_cli_main import cli_main
 sys.argv = ['kollab', 'service', 'status']
 if os.environ.get('W0_MUTATE_THREAD') == '1':
     thread_started = threading.Event()
+    thread_hold = threading.Event()
     def start_mutated_thread():
         thread_started.set()
-        time.sleep(5)
+        thread_hold.wait()
     threading.Thread(target=start_mutated_thread, name='OtelBatchSpanProcessor', daemon=True).start()
     assert thread_started.wait(10)
 try:
