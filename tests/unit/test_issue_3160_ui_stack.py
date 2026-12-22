@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -33,6 +35,66 @@ def test_stack_env_runs_engine_and_web_in_the_dev_channel_with_a_scratch_home(
     assert env["KOLLAB_NO_KEYRING"] == "1"
     assert env["KOLLAB_HUB_SOLO"] == "1"
     assert "GH_TOKEN" not in env
+
+
+def test_no_key_or_real_folder_of_the_caller_reaches_the_stack(tmp_path, monkeypatch):
+    for name in (
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "MISE_GITHUB_TOKEN",
+        "A_NEW_KEY",
+    ):
+        monkeypatch.setenv(name, "caller-secret")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "real-data"))
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    env = ui_stack.stack_env(home, REPO)
+    assert "caller-secret" not in env.values()
+    assert "XDG_DATA_HOME" not in env
+    assert env["LC_ALL"] == "C.UTF-8"
+    assert env["PATH"]
+
+
+def test_down_leaves_a_process_alone_that_got_a_saved_number(tmp_path, monkeypatch):
+    (tmp_path / "stack.json").write_text(json.dumps({"pids": [4242, 4343]}))
+    listing = f"4242 vim /srv/notes.txt\n4343 python -c serve HOME={tmp_path}/home\n"
+    signals = _fake_processes(monkeypatch, listing)
+    ui_stack.down(argparse.Namespace(dir=str(tmp_path)))
+    assert (4343, signal.SIGTERM) in signals and (4343, signal.SIGKILL) in signals
+    assert [pid for pid, _ in signals if pid != 4343] == []
+
+
+def test_down_stops_only_processes_of_the_stacks_own_home(tmp_path, monkeypatch):
+    """A wrong --dir, such as the caller's home, must not stop every program that has a file open there."""
+    listing = (
+        f"51 vim {tmp_path}/notes.txt\n52 python x HOME={tmp_path}\n"
+        f"53 node {tmp_path}/home/.kollab-dev/server.js\n54 kollab HOME={tmp_path}/home/.kollab-dev\n"
+    )
+    signals = _fake_processes(monkeypatch, listing)
+    ui_stack.down(argparse.Namespace(dir=str(tmp_path)))
+    assert {pid for pid, _ in signals} == {53, 54}
+
+
+def _fake_processes(monkeypatch, listing):
+    """Stand in for `ps`, and record every signal instead of sending it."""
+    signals = []
+    monkeypatch.setenv("HOME", "/nonexistent")
+    monkeypatch.setattr(
+        ui_stack.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, listing, ""),
+    )
+    monkeypatch.setattr(ui_stack, "PROC", Path("/nonexistent"), raising=False)
+    monkeypatch.setattr(ui_stack.time, "sleep", lambda _: None)
+    monkeypatch.setattr(ui_stack.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(
+        ui_stack.os, "killpg", lambda pid, sig: signals.append((pid, sig))
+    )
+    monkeypatch.setattr(
+        ui_stack.os, "kill", lambda pid, sig: signals.append((pid, sig))
+    )
+    return signals
 
 
 def test_skip_welcome_seeds_setup_guide_and_whats_new_before_the_app_loads(tmp_path):
@@ -112,6 +174,7 @@ def test_the_stack_fails_when_its_demo_session_does_not_open(
     )
     monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda _: [])
     monkeypatch.setattr(ui_stack, "match_bundle_version", lambda _: None)
+    monkeypatch.setattr(ui_stack, "free_port", lambda start: start)
     monkeypatch.setattr(ui_stack.time, "sleep", lambda _: None)
     monkeypatch.setattr(
         ui_stack.socket,

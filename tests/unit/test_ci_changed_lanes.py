@@ -61,7 +61,9 @@ def test_webui_unit_test_turns_on_webui():
     }
 
 
-@pytest.mark.parametrize("path", [".github/workflows/ci.yml", "uv.lock", "pyproject.toml"])
+@pytest.mark.parametrize(
+    "path", [".github/workflows/ci.yml", "uv.lock", "pyproject.toml"]
+)
 def test_shared_files_turn_on_both_lanes(path):
     assert ci_changed_lanes.lanes_for([path]) == BOTH
 
@@ -77,6 +79,12 @@ def test_github_actions_directory_turns_on_both_lanes():
         "packages/kollabor-engine/src/kollabor_engine/auth.py",
         "packages/kollabor-webui/frontend/src/App.tsx",
         "packages/kollabor-config/src/kollabor_paths/__init__.py",
+        "packages/kollabor-agent/src/kollabor_agent/agent_manager.py",
+        "packages/kollabor-ai/src/kollabor_ai/__init__.py",
+        "kollabor/application.py",
+        "plugins/hub/plugin.py",
+        "kollabor_cli_main.py",
+        "uv.lock",
         "scripts/readme_shots/ui_stack.py",
         ".github/workflows/ci.yml",
         "tests/integration/test_issue_3160_ui_stack_e2e.py",
@@ -101,7 +109,9 @@ def test_unclassified_paths_turn_on_webui():
 
 
 def test_support_job_pick_step_uses_fail_closed_shell():
-    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    )
     pick_step = next(
         step
         for step in workflow["jobs"]["supporting_tests"]["steps"]
@@ -110,22 +120,31 @@ def test_support_job_pick_step_uses_fail_closed_shell():
 
     assert pick_step.get("shell") == "bash"
     assert "set -euo pipefail" in pick_step["run"]
-    assert 'git diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA"' in pick_step["run"]
-    assert '| python scripts/ci_changed_lanes.py >> "$GITHUB_OUTPUT"' not in pick_step["run"]
+    assert (
+        'git diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA"' in pick_step["run"]
+    )
+    assert (
+        '| python scripts/ci_changed_lanes.py >> "$GITHUB_OUTPUT"'
+        not in pick_step["run"]
+    )
 
 
 def test_python_only_pull_request_runs_fourteen_ci_jobs():
-    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    )
     jobs = workflow["jobs"]
     lanes = ci_changed_lanes.lanes_for(["tests/unit/test_agent_manager.py"])
     stack_lane = ci_changed_lanes.ui_stack_needed(["tests/unit/test_agent_manager.py"])
     active_jobs = sum(
-        1
-        if not job.get("strategy")
-        else prod(
-            len(values)
-            for key, values in job["strategy"]["matrix"].items()
-            if key not in {"include", "exclude"} and isinstance(values, list)
+        (
+            1
+            if not job.get("strategy")
+            else prod(
+                len(values)
+                for key, values in job["strategy"]["matrix"].items()
+                if key not in {"include", "exclude"} and isinstance(values, list)
+            )
         )
         for name, job in jobs.items()
         if not (name == "support_voice_tests" and not lanes["voice"])
