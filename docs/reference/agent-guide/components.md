@@ -86,7 +86,8 @@ and launcher reaping uses bounded waits with terminate/kill escalation.
 
 - `terminal_renderer.py` - Main terminal rendering with status areas
 - `input_handler.py` - Raw mode input handling with key parsing
-- `render_layout.py` - Terminal layout management
+- `render_layout.py` - Terminal layout management; region heights count painted rows at the region's width
+- `cell_wrap.py` - Terminal-cell-aware wrapping (`wrap_cells`, `cell_width`); uses `wcwidth` (a `kollabor-tui` dependency) so wide and combining characters and ANSI codes are measured as display cells, not `len()`
 - `visual_effects.py` - Color palettes, visual effects, terminal color detection
 - `status_renderer.py` - Multi-area status display
 - `message_coordinator.py` - **CRITICAL** - Message flow AND render state coordination
@@ -159,6 +160,10 @@ Both web UI pages set `viewport-fit=cover`, so iOS draws them under the status b
 ### Web UI trajectory history
 
 `TrajectoryView` owns the selected record ID shared by the Table and Waterfall layouts. Each selectable row exposes `aria-expanded`; `TrajectoryRecordDetail` opens directly below it and bounds long content in a scrolling text area. Escape closes the current row in either layout.
+
+### Web UI focus shade
+
+Keyboard focus in the Web UI is a shade, not a ring: the global `:focus-visible` rule in `frontend/src/styles.css` paints `--focus-shade-strength` (10% light, 16% dark) of the foreground over the focused element. An `input` or `textarea` that declares `bg-transparent` has no surface of its own, so the rule skips it and the field must show focus another way: its rounded wrapper takes `focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]` (the composer shell mixes into `--composer-bg` instead), or the field itself takes `focus-visible:bg-[...]` with the same value. `tests/composer-focus-shade-3046.test.ts` fails when a transparent text field has neither on itself nor on the wrapper right above it.
 
 ### Web UI Learn
 

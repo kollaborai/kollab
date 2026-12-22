@@ -76,6 +76,10 @@ When confirmation is needed, an inline prompt appears:
 approve? [o]nce/[s]ession/[p]roject/[d]eny/[ESC] cancel
 ```
 
+Terminal permission prompts appear one at a time, including prompts from ACP and attached clients.
+Each answer applies only to the prompt shown; a prompt answered elsewhere or cancelled
+closes without answering another queued request.
+
 In the Web UI, an unanswered approval stays available above the composer. A message
 submitted while it is pending waits in the composer; it is sent when the approval is
 answered. On a phone, the pinned card offers **Deny** and **Deny and Send** so the

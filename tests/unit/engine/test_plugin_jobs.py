@@ -560,6 +560,37 @@ def _install_hello(client):
     return ready
 
 
+def test_update_uses_installed_plugin_store_when_config_override_is_set(monkeypatch, tmp_path):
+    from kollabor_engine.plugin_jobs import PluginJobs
+
+    home = tmp_path / "home"
+    plugin_home = home / ".kollab"
+    (plugin_home / "plugins" / "hello").mkdir(parents=True)
+    record = {"source": "https://example.invalid/repo", "ref": "main"}
+    (plugin_home / "plugins.json").write_text(
+        json.dumps({"plugins": {"hello": record}, "dev": {}})
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(tmp_path / "engine-config"))
+
+    jobs = PluginJobs.__new__(PluginJobs)
+    started = {}
+    monkeypatch.setattr(
+        jobs,
+        "_start",
+        lambda action, source, **extra: started.update(
+            action=action, source=source, extra=extra
+        ) or {"job_id": "job"},
+    )
+
+    assert jobs.start_update("hello") == {"job_id": "job"}
+    assert started == {
+        "action": "update",
+        "source": "https://example.invalid/repo#main",
+        "extra": {"expected_record": record, "target_id": "hello"},
+    }
+
+
 def _publish_update(managed_repo):
     source, bare = managed_repo
     (source / "content.txt").write_text("two")

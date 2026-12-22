@@ -144,7 +144,7 @@ class PluginJobs:
 
         if not _ID.fullmatch(plugin_id):
             raise HTTPException(status_code=404, detail="Installed plugin not found")
-        home = get_config_directory()
+        home = Path.home() / ".kollab"
         try:
             record = _read_registry(home / "plugins.json")["plugins"].get(plugin_id)
             if not isinstance(record, dict):
@@ -210,7 +210,7 @@ class PluginJobs:
     def _update_preview(cls, job: dict, staged: dict) -> dict:
         from kollabor_plugins.packages import ManifestReviewLimitError, _read_registry, files_sha256
 
-        home = get_config_directory()
+        home = Path.home() / ".kollab"
         plugin_id = job["target_id"]
         if staged["manifest"]["id"] != plugin_id:
             raise ValueError("Updated plugin id does not match the installed plugin")
@@ -255,7 +255,10 @@ class PluginJobs:
             else {"start_new_session": True}
         )
         creation = asyncio.create_task(asyncio.create_subprocess_exec(
-            sys.executable, "-m", "kollabor_engine.plugin_stage",
+            # Kollab.app's engine runs isolated (-I -B); without the same flags
+            # this helper imports ~/.local user-site packages and dies (#3052).
+            sys.executable, *(["-I", "-B"] if sys.flags.isolated else []),
+            "-m", "kollabor_engine.plugin_stage",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, env=env, **process_group,
         ))
@@ -415,7 +418,7 @@ class PluginJobs:
 
         from .routes.plugins import _package_context, _with_inactive_runs
 
-        home = get_config_directory()
+        home = Path.home() / ".kollab"
         plugin_id = job["target_id"]
         root = home / "plugins" / plugin_id
         expected = job["expected_record"]

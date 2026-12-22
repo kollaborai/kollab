@@ -198,6 +198,7 @@ class ContextService:
         file_lines: Optional[tuple] = None,
         file_version: Optional[int] = None,
         content_hash: Optional[str] = None,
+        file_read_complete: bool = True,
     ) -> Optional[LedgerEntry]:
         """Add a heavy item to the ledger.
 
@@ -214,6 +215,7 @@ class ContextService:
             file_lines: For partial file reads, (start, end).
             file_version: For file reads, the monotonic version.
             content_hash: Optional producer-supplied hash of the raw content.
+            file_read_complete: Whether a file read returned the whole file.
 
         Returns:
             The new LedgerEntry, or None if the item is under the
@@ -243,7 +245,7 @@ class ContextService:
 
         self._ledger.add(entry)
 
-        if file_path:
+        if file_path and file_read_complete and file_lines is None:
             self._file_tracker.record_read(file_path, entry)
 
         logger.info(

@@ -96,6 +96,19 @@ KOLLAB_PROJECT_ROOT=/path/to/project kollab
 
 Path is encoded the same way as `~/.kollab/projects/<encoded-path>/`.
 
+### KOLLAB_HUB_SOCKET_ROOT
+
+Override the directory used for Hub sockets and POSIX live presence. Use the
+same short absolute path for every process in a stack. An unset or empty value
+uses the normal platform and runtime-channel default. On Windows, presence stays
+in per-user state, so use a separate scratch HOME as well. On all platforms,
+keep the stack's HOME and configuration isolated when testing: discovery also
+reads older presence records from the configuration tree.
+
+```bash
+KOLLAB_HUB_SOCKET_ROOT=/tmp/my-test-hub kollab
+```
+
 ### KOLLAB_HUB_PROJECT_SCOPED
 
 Silo hub metadata and vaults under the current project instead of the

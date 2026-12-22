@@ -13,6 +13,7 @@ import random
 import re
 import tempfile
 import time
+import traceback
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -59,6 +60,7 @@ from kollabor_ai.providers.openai_responses_transformer import (
     OpenAIResponsesTransformer,
 )
 from kollabor_ai.providers.registry import ProviderRegistry, create_config_from_profile
+from kollabor_ai.providers.security import LoggingRedactor
 from kollabor_ai.providers.transformers import ToolCallAccumulator
 from kollabor_ai.raw_log import (
     LocalMessage,
@@ -979,7 +981,7 @@ class APICommunicationService:
                 # carries provider names, login hints, and redactions — none of
                 # it is classification signal (#549, #720).
                 info = structured_error_info(e)
-                error_str = redact_error_media(str(e))
+                error_str = LoggingRedactor.redact(redact_error_media(str(e)))
                 error_code = getattr(e, "error_code", "") or info.error_code or ""
                 is_rate_limit = info.error_class == "rate_limit"
                 is_empty_response = info.error_class == "empty_response"
@@ -1133,7 +1135,12 @@ class APICommunicationService:
                 # boundary constructors already sanitize and redact them.
                 if isinstance(e, ProviderError):
                     raise e from None
-                if goal_image_diagnostics_active() or error_str != str(e):
+                rendered_chain = "".join(traceback.format_exception(e))
+                if (
+                    goal_image_diagnostics_active()
+                    or error_str != str(e)
+                    or LoggingRedactor.redact(rendered_chain) != rendered_chain
+                ):
                     raise ProviderError(
                         error_str, provider_name, error_code=error_code or None
                     ) from None

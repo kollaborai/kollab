@@ -126,11 +126,8 @@ STARTED = False
 # applied as `env HOME=... <command>`, so a spec that sets its own HOME inside
 # its command (the throwaway-HOME specs) keeps it: the inner assignment wins.
 #
-# Stable and dev hub sockets live beneath /tmp/kollabor-hub/<hash> and
-# /tmp/kollabor-hub-dev/<hash>, outside HOME. Agents delete socket files they
-# have no presence record for. A spec running in the owner's live folder would
-# share that directory with live agents, so it gets its own project root
-# (KOLLAB_PROJECT_ROOT, the knob behind `--project`).
+# Give the stack a private socket root as well as a project root. Discovery
+# scans every project in the socket root, regardless of HOME.
 #
 # Opt-outs, in config: "real_home": true runs against the real HOME (loud
 # warning; only for a spec that needs the developer's providers or data),
@@ -166,7 +163,7 @@ def _setup_home() -> None:
     global TEST_HOME
     if REAL_HOME:
         return
-    TEST_HOME = Path(tempfile.mkdtemp(prefix="kollab-tmux-home-"))
+    TEST_HOME = Path(tempfile.mkdtemp(prefix="kollab-tmux-home-")).resolve()
     (TEST_HOME / "project").mkdir()
     if not FIRST_RUN:
         # Source-mode `python main.py` switches HOME to `.kollab-dev`, then
@@ -183,6 +180,7 @@ def _setup_home() -> None:
             )
             (kollab_dir / "connect-guide-seen").touch()
     RUN_ENV["HOME"] = str(TEST_HOME)
+    RUN_ENV["KOLLAB_HUB_SOCKET_ROOT"] = str(TEST_HOME / "hs")
     if not any(HOME_ENV.search(command) for command in _start_commands()):
         RUN_ENV["KOLLAB_PROJECT_ROOT"] = str(TEST_HOME / "project")
 
@@ -279,8 +277,8 @@ def _remove_home() -> None:
         return
     _stop_home_processes()
     # Shutdown owns socket removal. The read-only check preserves leftover state.
-    socket_root = Path("/tmp").resolve() / "kollabor-hub"
-    if cleanup_test_hub(TEST_HOME, TEST_HOME / "project", socket_root):
+    socket_root = TEST_HOME / "hs"
+    if cleanup_test_hub(TEST_HOME, TEST_HOME / "project", socket_root, private=True):
         shutil.rmtree(TEST_HOME, ignore_errors=True)
     else:
         print(f"[WARN] Hub state remains or path is uncertain; preserving isolated HOME for inspection: {TEST_HOME}")

@@ -300,8 +300,10 @@ class FileOperationsExecutor:
             home_root = Path.home() / ".kollab"
             roots = {Path(os.path.abspath(home_root)), home_root.resolve()}
             override = os.environ.get("KOLLAB_CONFIG_DIR", "").strip()
-            token_roots = roots | ({Path(override).expanduser().resolve()} if override else set())
-            token_paths = {root / "engine.token" for root in token_roots}
+            if override:
+                override_root = Path(override).expanduser()
+                roots.update({Path(os.path.abspath(override_root)), override_root.resolve()})
+            token_paths = {root / "engine.token" for root in roots}
             token_paths |= {token.resolve() for token in token_paths}
             if any(
                 same_or_case_aliased_prefix(candidate, token)
@@ -1760,6 +1762,10 @@ class FileOperationsExecutor:
         if not filepath:
             return {"success": False, "error": "Missing file path"}
 
+        for name, value in (("offset", offset), ("limit", limit)):
+            if value is not None and value < 0:
+                return {"success": False, "error": f"{name} must be non-negative"}
+
         # Allow reading from ~/.kollab/ (agent/skill files)
         is_valid, error, filepath = self.validate_file_path(
             filepath, allow_kollabor_config=True
@@ -1785,7 +1791,7 @@ class FileOperationsExecutor:
         # Consult ContextService for dedup before returning content
         context_svc = self._get_context_service()
         force = operation.get("force", False)
-        if context_svc is not None:
+        if context_svc is not None and offset is None and limit is None and not lines_spec:
             hook_result = context_svc.file_read_hook(
                 path=filepath,
                 disk_content=disk_content_bytes,
@@ -1845,6 +1851,7 @@ class FileOperationsExecutor:
             )
             result = {
                 "success": True,
+                "file_read_complete": False,
                 "output": (
                     f"✓ Read {line_count} lines from {filepath} "
                     f"(lines {display_start}-{display_end}):\n\n{content}{note}"
@@ -1879,6 +1886,7 @@ class FileOperationsExecutor:
                 )
                 result = {
                     "success": True,
+                    "file_read_complete": False,
                     "output": f"✓ Read {line_count} lines from {filepath} (lines {lines_spec}):\n\n{content}{note}",
                 }
                 if self._last_tool_output_path:
@@ -1910,6 +1918,7 @@ class FileOperationsExecutor:
             header = f"✓ Read {total_lines} lines from {filepath}:"
         result = {
             "success": True,
+            "file_read_complete": not bool(note),
             "output": f"{header}\n\n{content}{note}",
         }
         if self._last_tool_output_path:

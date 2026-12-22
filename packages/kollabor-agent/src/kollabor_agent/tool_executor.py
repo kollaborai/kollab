@@ -3411,6 +3411,8 @@ class ToolExecutor:
                 metadata["tool_output_path"] = result_dict["tool_output_path"]
             if "file_content_hash" in result_dict:
                 metadata["file_content_hash"] = result_dict["file_content_hash"]
+            if "file_read_complete" in result_dict:
+                metadata["file_read_complete"] = result_dict["file_read_complete"]
             # Propagate file path for context-service ledger ingestion
             file_path = (
                 tool_data.get("file")
