@@ -30,6 +30,7 @@ from plugins.hub.device_names import (
     validate_device_name,
     validate_trust,
 )
+from plugins.hub.knocks import without_command
 from plugins.hub.network_control import ONE_COUNTING_LINE
 from plugins.hub.network_halt import CONFIRM_REFUSAL, CONFIRMED_ACTIONS, panel_error_message
 from plugins.hub.relay_commands import NO_NETWORK, network_label
@@ -211,7 +212,7 @@ class ConnectPanel:
                 "level", "dropdown", "Trust", action="trust",
                 value=snap["trust"], options=list(TRUST_LEVELS),
                 help="open: every device on this network can message and open your agents, and approve "
-                "their tools. agents: only the agents you allow. manual: nothing without /connect authorize.",
+                "their tools. agents: only the agents you allow. manual: a person approves every request.",
             ),
             make_field(
                 "name", "text_input", "This Device's Name", action="rename", value=snap["device"],
@@ -610,6 +611,8 @@ class ConnectKnocksPanel:
         result = await ctx.hub_knocks(action, args)
         text = result.get("text") if isinstance(result, dict) else None
         fresh = await self.describe(ctx, {})
+        if isinstance(text, str):
+            text = without_command(text)  # the panel has a button for it
         if not isinstance(text, str) or text.startswith("connect:"):
             reason = (text or "").removeprefix("connect:").strip() or "Try again."
             return error_result(reason[:1].upper() + reason[1:], panel=fresh)
@@ -626,8 +629,8 @@ HALT_UNAVAILABLE = "The halt screen is unavailable right now."
 ONE_MACHINE_NOTE = "Halt needs a second machine that can confirm a resume."
 NOT_COUNTING_NOTE = "This machine does not count yet, so it cannot confirm a resume or a revocation."
 PROPOSED_LINE = (
-    "Resume proposed. A person on another machine confirms it: "
-    "/connect resume there, or Settings → Network → Confirm Resume."
+    "Resume proposed. A person on another machine confirms it "
+    "in Settings → Network → Confirm Resume."
 )
 
 

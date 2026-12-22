@@ -15,7 +15,7 @@ import { KnockFilled } from "@/components/shell/KnockIcon";
 import { MENU_COLORS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { KNOCKS_OPEN_EVENT, type KnocksCardData, takeKnocksOpen } from "@/knocks-card";
+import { callCovers, KNOCKS_OPEN_EVENT, type KnocksCardData, takeKnocksOpen } from "@/knocks-card";
 import { cn } from "@/lib/utils";
 
 /**
@@ -72,6 +72,27 @@ function Back({ onClick, children }: { onClick: () => void; children: ReactNode 
       <ArrowLeft2Filled className="size-3" />
       {children}
     </Button>
+  );
+}
+
+/** A knock this device placed: what it is doing now, and the button that ends it. */
+function CallRow({ call, name, busy, onAct }: { call: KnocksCardData["calls"][number]; name?: string; busy: string; onAct: Act }) {
+  const ringing = call.state === "ringing";
+  return (
+    <div className="flex flex-col gap-1.5 text-xs">
+      <div className="flex gap-2">
+        <Dot tone="live" ping={ringing} />
+        <div className="min-w-0 flex-1">
+          {name ? <div className="truncate font-medium">{name}</div> : null}
+          <div className={cn("tabular-nums", name && "text-muted-foreground text-[11px]")}>
+            {ringing ? `Ringing, ${clock(call.left)} left` : `No answer yet. Redialing in ${clock(call.left)}`}
+          </div>
+        </div>
+      </div>
+      <Button type="button" variant="outline" size="xs" className="w-full pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("stop", { id: `call:${call.route}` })}>
+        {ringing ? "Stop Knocking" : "Stop Redialing"}
+      </Button>
+    </div>
   );
 }
 
@@ -211,6 +232,7 @@ export function KnocksCardBody({
     }
   } else if (view.name === "contact") {
     const contact = data.contacts.find((row) => row.key === view.key);
+    const call = data.calls.find((row) => row.route === contact?.route);
     body = contact ? (
       <>
         <Back onClick={() => onView({ name: "list" })}>Knock List</Back>
@@ -221,9 +243,10 @@ export function KnocksCardBody({
           </div>
         </MenuHoverCard>
         <AgentRows contact={contact} busy={busy} onAct={onAct} />
+        {call ? <CallRow call={call} busy={busy} onAct={onAct} /> : null}
         <div className="flex gap-2">
           <MenuHoverCard card={KNOCK_CARDS.knockBack}>
-            <Button type="button" variant="secondary" size="xs" className="flex-1 pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("knock", { address: `${data.domain}/c/${contact.route}` })}>
+            <Button type="button" variant="secondary" size="xs" className="flex-1 pointer-coarse:min-h-11" disabled={Boolean(busy || call)} onClick={() => onAct("knock", { address: `${data.domain}/c/${contact.route}` })}>
               <KnockFilled className="size-3.5" />
               Knock Back
             </Button>
@@ -307,18 +330,7 @@ export function KnocksCardBody({
         </form>
         {status}
         {data.calls.map((call) => (
-          <div key={call.route} className="flex gap-2 text-xs">
-            <Dot tone="live" ping={call.state === "ringing"} />
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium">{call.target}</div>
-              <div className="text-muted-foreground text-[11px]">
-                {call.state === "ringing" ? `Ringing, ${clock(call.left)} left` : `Redialing in ${clock(call.left)}`}
-              </div>
-            </div>
-            <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("stop", { id: `call:${call.route}` })}>
-              Stop
-            </Button>
-          </div>
+          <CallRow key={call.route} call={call} name={data.contacts.find((row) => row.route === call.route)?.device || call.target} busy={busy} onAct={onAct} />
         ))}
         {data.ringing.length ? (
           <>
@@ -565,7 +577,8 @@ export function SessionKnocks({
         }
         if ((action === "reject" || action === "block") && view.name === "ring") setView({ name: "list" });
         if (action === "block_route" && view.name === "contact") setView({ name: "list" });
-        setMessage(result.message ?? "");
+        const line = result.message ?? "";
+        setMessage(callCovers(fresh, line) ? "" : line);
       })
       .catch((error: unknown) => {
         if (current.current === requested) setMessage(error instanceof Error ? error.message : "That did not work. Try again.");

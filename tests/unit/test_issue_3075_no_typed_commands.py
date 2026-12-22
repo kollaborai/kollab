@@ -37,7 +37,10 @@ def test_a_knock_result_drops_the_typed_command(line, shown):
 
 
 def test_a_taken_name_error_drops_the_typed_command():
-    line = "connect: a device named box is already on this network; it must pick another name (/connect name) and knock again"
+    line = (
+        "connect: a device named box is already on this network; "
+        "it must pick another name (/connect name) and knock again"
+    )
     result = asyncio.run(KNOCKS.act(Hub(knocks=KNOCKS_SNAPSHOT, line=line), "accept", {"id": "ringing:" + "1" * 32}))
     assert result["ok"] is False
     assert result["message"].endswith("it must pick another name and knock again")

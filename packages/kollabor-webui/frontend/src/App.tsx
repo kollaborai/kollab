@@ -1081,28 +1081,29 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // Knocks on this device (#3037): the notice put away for this page load, by what it said.
   const [dismissedKnockNotice, setDismissedKnockNotice] = useState("");
   const knock = knockNotice(network);
+  // Knocks belong to one folder's device: open the card on a chat there, not on
+  // whichever chat is open (or none) (#3037, #3075).
+  const openKnocksIn = (folder?: string) => {
+    const there = activeSession?.workspace === folder
+      ? activeSession
+      : sessions.find((item) => item.workspace === folder && !item.device); // detached agents are external
+    if (!there) {
+      // No chat in that folder to open it on: Settings > Network > Knocks is the same list.
+      openSettings({ tab: "network", intent: "knocks" });
+      return;
+    }
+    if (there === activeSession) {
+      requestKnocksOpen(there.session_id);
+      return;
+    }
+    void selectSession(there.session_id).then((opened) => {
+      if (opened) requestKnocksOpen(there.session_id);
+    });
+  };
   const knockCard = knock && knock.key !== dismissedKnockNotice ? (
     <KnockCard
       notice={knock}
-      onOpen={() => {
-        // A knock rings on one folder's device: open the Knocks card on a chat there,
-        // not on whichever chat is open (or none) (#3037, #3075).
-        const there = activeSession?.workspace === knock.folder
-          ? activeSession
-          : sessions.find((item) => item.workspace === knock.folder && !item.device); // detached agents are external
-        if (!there) {
-          // No chat in that folder to open it on: Settings > Network > Knocks is the same list.
-          openSettings({ tab: "network", intent: "knocks" });
-          return;
-        }
-        if (there === activeSession) {
-          requestKnocksOpen(there.session_id);
-          return;
-        }
-        void selectSession(there.session_id).then((opened) => {
-          if (opened) requestKnocksOpen(there.session_id);
-        });
-      }}
+      onOpen={() => openKnocksIn(knock.folder)}
       onDismiss={() => setDismissedKnockNotice(knock.key)}
     />
   ) : null;
@@ -1847,6 +1848,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           }}
           onSettings={() => openSettings()}
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
+          onOpenKnocks={openKnocksIn}
           onLearn={() => navigateToLearn()}
           onWhatsNew={navigateToWhatsNew}
           onManageProfiles={() => openSettings({ tab: "providers" })}

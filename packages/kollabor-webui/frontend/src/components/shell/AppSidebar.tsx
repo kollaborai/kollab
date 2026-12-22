@@ -1,7 +1,7 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
-import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
+import type { EngineApi, AgentBundleEntry, AgentNetwork, ContactPeer, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
 import { AgentPicker, choiceLabel } from "@/components/agents/AgentPicker";
@@ -173,6 +173,7 @@ export function AppSidebar({
   onLaunchTeam,
   onSettings,
   onHalt,
+  onOpenKnocks,
   onLearn,
   learnActive,
   onWhatsNew,
@@ -233,6 +234,8 @@ export function AppSidebar({
   onSettings: () => void;
   /** Open Settings on the Halt and Resume screen (works with no chat open). */
   onHalt: () => void;
+  /** Open the Knocks card in this folder, where a contact is allowed to message agents. */
+  onOpenKnocks: (folder?: string) => void;
   onLearn: () => void;
   learnActive: boolean;
   onWhatsNew: () => void;
@@ -250,6 +253,10 @@ export function AppSidebar({
   onProperties: (id: string, tab?: "chat") => void;
 }) {
   const { setOpenMobile } = useSidebar();
+  const onOpenContact = (contact: ContactPeer) => {
+    setOpenMobile(false);
+    onOpenKnocks(contact.folder);
+  };
   const { hidden: hiddenList, error: hiddenError, hide, show, showAll } = hiddenAgents;
   const hiddenKeys = useMemo(() => new Set(hiddenList.map((agent) => agent.key)), [hiddenList]);
   // Deleting a session stops its daemon and is irreversible, so it goes behind
@@ -862,9 +869,9 @@ export function AppSidebar({
                 {network.contacts?.map((contact) => (
                   <SidebarMenuItem key={contact.key}>
                     <SidebarMenuButton
-                      disabled
-                      className={`${ROW_CLASS} text-muted-foreground cursor-default`}
-                      title={`Accepted contact (${contact.trust || "no trust"}): nothing is permitted until /connect allow`}
+                      className={`${ROW_CLASS} text-muted-foreground`}
+                      onClick={() => onOpenContact(contact)}
+                      title="Open Knocks to choose which agents this contact may message"
                     >
                       <MascotAvatar
                         spot="sidebar"
@@ -883,7 +890,7 @@ export function AppSidebar({
                         </span>
                         <span className="truncate text-[0.8125rem] leading-snug">
                           {contact.trust ? `${titleCase(contact.trust)} trust · ` : ""}
-                          {"Ask /connect allow to work together"}
+                          Choose Agents
                         </span>
                       </div>
                     </SidebarMenuButton>

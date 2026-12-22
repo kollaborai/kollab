@@ -36,6 +36,11 @@ export function knockCounts(network: AgentNetwork | null | undefined, folder: st
   };
 }
 
+/** Whether a result line is about a call the card already shows live, with its countdown and Stop button. */
+export function callCovers(data: KnocksCardData | null | undefined, message: string): boolean {
+  return Boolean(data?.calls.some((call) => message.toLowerCase().includes(call.route)));
+}
+
 export const KNOCKS_OPEN_EVENT = "kollab:knocks-open";
 let pendingOpen: string | null = null;
 
