@@ -6,6 +6,7 @@
   "members": [
     {
       "persona": "legal-ops-lead",
+      "agent": "team-lead",
       "reports_to": null
     },
     {

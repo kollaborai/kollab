@@ -4,7 +4,7 @@
   "roster": "marketing-crew",
   "lead": "campaign-lead",
   "members": [
-    {"persona": "campaign-lead", "reports_to": null},
+    {"persona": "campaign-lead", "agent": "team-lead", "reports_to": null},
     {"persona": "brand-strategist", "reports_to": "campaign-lead"},
     {"persona": "copywriter", "reports_to": "campaign-lead"},
     {"persona": "growth-analyst", "reports_to": "campaign-lead"},
