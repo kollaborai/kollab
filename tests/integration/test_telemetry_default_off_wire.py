@@ -38,8 +38,7 @@ class Writer:
 def normalize(value, path=()):
     if isinstance(value, dict):
         volatile = {"id", "thread_id", "timestamp", "sent_at", "expires_at", "nonce", "request_id",
-                    "direct_authorization", "proof", "proofs", "session_id", "from_session",
-                    "to_session", "room"}
+                    "session_id", "from_session", "to_session"}
         return {k: "<normalized>" if len(path) <= 1 and k in volatile else normalize(v, path + (k,)) for k, v in value.items()}
     if isinstance(value, list): return [normalize(v, path) for v in value]
     return value

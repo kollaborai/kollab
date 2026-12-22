@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,6 +28,7 @@ from nacl.signing import SigningKey
 from plugins.hub.messenger import AgentMessenger
 from plugins.hub.models import HubMessage
 from plugins.hub.relay_client import RelayClient
+from plugins.hub.relay_conversations import validate_message
 
 
 class Writer:
@@ -46,8 +48,7 @@ class Writer:
 def normalize(value, *, envelope=False):
     if isinstance(value, dict):
         random_fields = {"id", "thread_id", "timestamp", "sent_at", "expires_at", "nonce",
-                         "request_id", "direct_authorization", "proof", "proofs", "room",
-                         "session_id", "from_session", "to_session"} if envelope else set()
+                         "request_id", "session_id", "from_session", "to_session"} if envelope else set()
         return {key: "<normalized>" if key in random_fields else normalize(item)
                 for key, item in value.items()}
     if isinstance(value, list):
@@ -187,8 +188,21 @@ async def main():
 
         Box.encrypt = capture
         try:
-            await relay._send_encrypted(peer, "message", {"from": "agent-alpha", "to": "agent-beta",
-                "content": "handoff"}, "a" * 32)
+            workspace = "d" * 32
+            local_key = local.verify_key.encode().hex()
+            payload = {
+                "id": "b" * 32, "thread_id": "c" * 32, "reply_to": "",
+                "from": f"relay:{peer}:{workspace}:agent-alpha",
+                "to": f"relay:{local_key}:{workspace}:agent-beta",
+                "from_identity": "agent-alpha", "from_coordinator": False,
+                "to_identity": "agent-beta", "to_coordinator": False,
+                "content": "handoff", "kind": "message", "expires_at": int(time.time()) + 300,
+            }
+            await relay._send_encrypted(peer, "message", payload, "a" * 32)
+            for envelope in observations["relay"]:
+                validate_message(envelope["payload"], peer_key=peer, workspace_id=workspace, local_key=local_key)
+                # Only the validated payload's real expiry varies across runs.
+                envelope["payload"]["expires_at"] = "<normalized>"
         finally:
             Box.encrypt = encrypt
 

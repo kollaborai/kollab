@@ -28,11 +28,16 @@ def run_paired_observation(tmp_path, source: str, *, ambient: bool) -> tuple[Any
     for label, stub in (("normal", False), ("stub", True)):
         home = tmp_path / f"{label}-{'ambient' if ambient else 'clean'}"
         home.mkdir()
-        env = os.environ.copy()
+        env = {
+            key: os.environ[key]
+            for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL")
+            if key in os.environ
+        }
         env.update({
             "HOME": str(home), "USERPROFILE": str(home),
             "PYTHONPATH": os.pathsep.join([str(Path.cwd()), *sys.path]),
             "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
+            "KOLLAB_NO_KEYRING": "1",
         })
         ambient_values = {
             "TRACEPARENT": "00-11111111111111111111111111111111-2222222222222222-01",
@@ -43,6 +48,7 @@ def run_paired_observation(tmp_path, source: str, *, ambient: bool) -> tuple[Any
             env.pop(key, None)
         if ambient:
             env.update(ambient_values)
+        assert not set(env).intersection({"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "KOLLAB_TELEMETRY", "OTEL_EXPORTER_OTLP_ENDPOINT"})
         prelude = NOOP_FACADE_SOURCE if stub else ""
         proc = subprocess.run(
             [sys.executable, "-c", prelude + source], cwd=Path.cwd(), env=env,
