@@ -24,6 +24,15 @@ it("colors added and removed lines from the theme palette in both modes", () => 
   }
 });
 
+it("applies design-token colors to added and removed patch lines", () => {
+  const editor = readFileSync("src/components/code/editor-pane.tsx", "utf8");
+  const styles = readFileSync("src/styles.css", "utf8");
+  expect(editor).toContain('inlineClassName: "kollab-diff-added"');
+  expect(editor).toContain('inlineClassName: "kollab-diff-removed"');
+  expect(styles).toContain(".monaco-editor .kollab-diff-added { color: var(--highlight) !important; }");
+  expect(styles).toContain(".monaco-editor .kollab-diff-removed { color: var(--destructive) !important; }");
+});
+
 it("opens virtual commit patches as diff with wrapping on", () => {
   const editor = readFileSync("src/components/code/editor-pane.tsx", "utf8");
   expect(editor).toContain(String.raw`"diff": "diff"`);
