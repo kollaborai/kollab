@@ -689,6 +689,52 @@ function visibleSinkCallHits(source, bindings) {
   return hits;
 }
 
+const domTextCallees = new Set([
+  "Text", "append", "appendChild", "createElement", "createTextNode", "h", "insertAdjacentHTML",
+  "insertAdjacentText", "jsx", "jsxs", "_jsx", "_jsxs", "prepend", "replaceChildren", "setAttribute",
+]);
+
+function isInternalLoadoutValue(node) {
+  if (node.type === "StringLiteral") return /^loadouts?$/.test(node.value);
+  return node.type === "TemplateLiteral"
+    && node.expressions.length === 0
+    && /^loadouts?$/.test(node.quasis[0].value.cooked);
+}
+
+function javaScriptLiterals(source) {
+  // The quote-pairing regex mis-pairs quotes inside regular expressions and nested templates, which hides
+  // whole stretches of a bundle. The parse tree gives the real literals. A lowercase loadout value passed
+  // to a plain function call is an internal value, not label text, unless the callee writes DOM text.
+  const ast = parse(source, { sourceType: "unambiguous", allowReturnOutsideFunction: true, errorRecovery: true });
+  const literals = [];
+  const internalArguments = new Set();
+  const visit = (node) => {
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    if (!node || typeof node.type !== "string") return;
+    if (node.type === "CallExpression" || node.type === "NewExpression") {
+      const name = node.callee.type === "Identifier" ? node.callee.name : node.callee.property?.name;
+      if (!domTextCallees.has(name)) {
+        for (const argument of node.arguments) {
+          if (isInternalLoadoutValue(argument)) internalArguments.add(argument.start);
+        }
+      }
+    }
+    if (node.type === "StringLiteral" || node.type === "TemplateLiteral") {
+      literals.push({ 0: source.slice(node.start, node.end), index: node.start });
+    }
+    for (const key of Object.keys(node)) {
+      if (key !== "loc") visit(node[key]);
+    }
+  };
+  visit(ast.program);
+  return literals
+    .map((literal) => ({ ...literal, internal: internalArguments.has(literal.index) }))
+    .sort((left, right) => left.index - right.index);
+}
+
 export function findBundleHits(directory) {
   const hits = [];
   const visit = (current) => {
@@ -736,7 +782,9 @@ export function findBundleHits(directory) {
         const name = match[1] ?? match[2];
         if (name) visibleVariableSinks.add(name);
       }
-      const literals = [...scanSource.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs)];
+      const literals = /\.js$/i.test(entry.name)
+        ? javaScriptLiterals(scanSource)
+        : [...scanSource.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs)];
       const values = literals.map((literal) => decodeJavaScriptEscapes(literal[0].slice(1, -1)));
       for (let index = 0; index < literals.length; index += 1) {
         const literal = literals[index];
@@ -759,7 +807,7 @@ export function findBundleHits(directory) {
             literal[0], expressionBindings, "document.body.textContent = ",
           );
         }
-        if ((hasVisibleLoadoutText(text) || templateHit) && !isComparedValue) {
+        if ((hasVisibleLoadoutText(text) || templateHit) && !isComparedValue && !literal.internal) {
           const visibleText = typeof templateHit === "string" ? templateHit : text;
           const term = /loadouts?/i.exec(visibleText);
           const index = term?.index ?? -1;
