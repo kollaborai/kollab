@@ -153,6 +153,37 @@ type PendingPluginSubmission = {
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
+type AssistantActivityPart = {
+  type: string;
+  status?: { type?: string };
+  result?: unknown;
+};
+
+export function hasActiveActivityPart(parts: readonly AssistantActivityPart[]): boolean {
+  return parts.some(
+    (part) =>
+      (part.type === "tool-call" &&
+        (part.status?.type === "running" || part.result === undefined)) ||
+      (part.type === "reasoning" && part.status?.type === "running"),
+  );
+}
+
+export const AssistantActivityIndicator: FC<{ hasActiveActivityPart: boolean }> = ({
+  hasActiveActivityPart,
+}) => {
+  if (hasActiveActivityPart) return null;
+  return (
+    <span
+      data-slot="aui_assistant-message-indicator"
+      role="status"
+      className="text-muted-foreground inline-flex items-center gap-2 py-1 text-xs"
+      aria-label="Assistant is working"
+    >
+      <MetaballLoader size={14} aria-hidden="true" />
+    </span>
+  );
+};
+
 /**
  * Optional component overrides for the thread. `AssistantMessage` and
  * `Welcome` replace whole sections; the remaining slots override how the
@@ -2088,14 +2119,7 @@ const AssistantMessage: FC = () => {
   const partsPreview = chatStreamPartsPreviewFromCustom(
     useAuiState((s) => s.message.metadata.custom),
   );
-  const hasActiveActivityPart = useAuiState((s) =>
-    s.message.parts.some(
-      (part) =>
-        (part.type === "tool-call" &&
-          (part.status?.type === "running" || part.result === undefined)) ||
-        (part.type === "reasoning" && part.status?.type === "running"),
-    ),
-  );
+  const hasActiveActivity = useAuiState((s) => hasActiveActivityPart(s.message.parts));
 
   const ACTION_BAR_PT = "pt-1.5";
   // Keep the action bar inside the contained root's paint box, then cancel its reserved space in flow.
@@ -2113,7 +2137,7 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
-        data-has-active-activity={hasActiveActivityPart ? "true" : undefined}
+        data-has-active-activity={hasActiveActivity ? "true" : undefined}
         className="text-foreground px-2 leading-relaxed wrap-break-word pointer-fine:text-sm"
       >
         {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
@@ -2239,17 +2263,7 @@ const AssistantMessage: FC = () => {
               case "data":
                 return part.dataRendererUI;
               case "indicator":
-                if (hasActiveActivityPart) return null;
-                return (
-                  <span
-                    data-slot="aui_assistant-message-indicator"
-                    role="status"
-                    className="text-muted-foreground inline-flex items-center gap-2 py-1 text-xs"
-                    aria-label="Assistant is working"
-                  >
-                    <MetaballLoader size={14} aria-hidden="true" />
-                  </span>
-                );
+                return <AssistantActivityIndicator hasActiveActivityPart={hasActiveActivity} />;
               default:
                 return null;
             }
