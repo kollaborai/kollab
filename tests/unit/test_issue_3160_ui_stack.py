@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import io
 import importlib.util
+import io
 import json
 import re
 import signal

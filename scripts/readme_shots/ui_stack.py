@@ -22,6 +22,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -183,8 +184,15 @@ def demo_session(home, ep, env):
     body = json.dumps({"workspace": str(repo)}).encode()
     request = urllib.request.Request(f"http://127.0.0.1:{ep}/sessions", body,
                                      {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=240) as reply:
-        return f"session {json.load(reply)['name']} open in {repo}"
+    for tries_left in (2, 1, 0):  # a busy host: the engine gives up on an agent that needs over 10 s to answer (503)
+        try:
+            with urllib.request.urlopen(request, timeout=240) as reply:
+                return f"session {json.load(reply)['name']} open in {repo}"
+        except urllib.error.HTTPError as error:
+            if error.code != 503 or not tries_left:
+                raise
+            error.close()
+            time.sleep(5)
 
 
 def up(a):
