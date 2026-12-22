@@ -166,7 +166,9 @@ With line range filter via `<lines>` sub-element (the tag is
 ```
 
 With offset/limit (the `<offset>` + `<limit>` sub-elements, claude
-code style):
+code style): Both values must be non-negative integers. The offset is
+zero-indexed, and a limit of zero selects no lines. Negative values return an
+error.
 
 ```
 ✓ Read 100 lines from plugins/hub/plugin.py (lines 1-100):

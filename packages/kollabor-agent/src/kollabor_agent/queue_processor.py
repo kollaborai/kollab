@@ -4466,6 +4466,8 @@ class QueueProcessor:
                 ingest_kwargs = {}
                 if file_content_hash:
                     ingest_kwargs["content_hash"] = file_content_hash
+                if kind == "file_read" and result.metadata.get("file_read_complete") is False:
+                    ingest_kwargs["file_read_complete"] = False
                 entry = context_svc.ingest_heavy_item(
                     kind=kind,
                     tool=tool_type,

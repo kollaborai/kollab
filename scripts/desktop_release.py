@@ -35,12 +35,12 @@ import tomllib
 from pathlib import Path
 
 if __package__:
-    from .build_binary import run_with_retry
+    from .build_binary import check_macos_portability, run_with_retry
 else:
     try:
-        from build_binary import run_with_retry
+        from build_binary import check_macos_portability, run_with_retry
     except ModuleNotFoundError:
-        from scripts.build_binary import run_with_retry
+        from scripts.build_binary import check_macos_portability, run_with_retry
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI_PLATFORMS = ("macos-aarch64", "macos-x86_64", "linux-x86_64", "linux-aarch64")
@@ -255,6 +255,8 @@ def unpack_runtime(scie: Path, destination: Path) -> Path:
     launcher = destination / "kollab"
     launcher.write_text(LAUNCHER)
     launcher.chmod(0o755)
+    if sys.platform == "darwin":
+        check_macos_portability(runtime, require_machos=False)
     return launcher
 
 
