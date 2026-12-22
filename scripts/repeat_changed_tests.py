@@ -15,9 +15,10 @@ ROOT = Path(__file__).resolve().parent.parent
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 # The Python suites CI runs with the root environment. The voice suite needs its own
 # pinned environment (ci.yml support_voice_tests); the repeat job runs it with --suites there.
-ROOT_SUITE = "tests/unit"
+ROOT_SUITE = "tests"
+ROOT_UNIT_SUITE = f"{ROOT_SUITE}/unit"
 PACKAGE_SUITES = ("packages/kollabor-engine/tests", "packages/kollabor-rpc/tests")
-DEFAULT_SUITES = (ROOT_SUITE, *PACKAGE_SUITES)
+DEFAULT_SUITES = (ROOT_UNIT_SUITE, ROOT_SUITE, *PACKAGE_SUITES)
 
 
 def select_test_files(paths: Sequence[str], suites: Sequence[str] = DEFAULT_SUITES) -> list[str]:
@@ -29,7 +30,7 @@ def select_test_files(paths: Sequence[str], suites: Sequence[str] = DEFAULT_SUIT
         and len(PurePosixPath(path).parts) > 1
         and (
             (name := PurePosixPath(path).name).startswith("test_")
-            or (not path.startswith(f"{ROOT_SUITE}/") and name.endswith("_test.py"))
+            or (not path.startswith(f"{ROOT_UNIT_SUITE}/") and name.endswith("_test.py"))
         )
         and PurePosixPath(path).suffix == ".py"
     }
@@ -87,7 +88,7 @@ def run_test_file(
         *(["-o", "asyncio_mode=auto"] if path.startswith(PACKAGE_SUITES) else []),  # as ci.yml runs them
         # As the unit shards run them; the option is defined in tests/conftest.py, so root suite only.
         # conftest refuses it outside GitHub-hosted CI, so local runs leave host scans skipped.
-        *(["--allow-host-process-enumeration"] if host_scans and path.startswith(f"{ROOT_SUITE}/") else []),
+        *(["--allow-host-process-enumeration"] if host_scans and path.startswith(f"{ROOT_UNIT_SUITE}/") else []),
         path,
     ]
     for attempt in range(1, runs + 1):
