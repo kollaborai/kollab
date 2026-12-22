@@ -114,7 +114,7 @@ async def test_a_team_launches_with_every_members_bundle_on_an_empty_home(
     # No member names a profile, so each starts on the active one, as New Session would.
     assert {s.kwargs["profile"].name for s in FakeSession.made} == {"saved"}
     assert [s.kwargs["agent"] for s in FakeSession.made] == [
-        "default",
+        "team-lead",
         "research",
         "creative-writer",
         "data-analyst",
