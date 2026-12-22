@@ -15,6 +15,7 @@ import { KnockFilled } from "@/components/shell/KnockIcon";
 import { MENU_COLORS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { callCovers, KNOCKS_OPEN_EVENT, type KnocksCardData, takeKnocksOpen } from "@/knocks-card";
 import { cn } from "@/lib/utils";
 
@@ -81,7 +82,7 @@ function CallRow({ call, name, busy, onAct }: { call: KnocksCardData["calls"][nu
   return (
     <div className="flex flex-col gap-1.5 text-xs">
       <div className="flex gap-2">
-        <Dot tone="live" ping={ringing} />
+        <Dot tone={ringing ? "live" : "idle"} ping={ringing} />
         <div className="min-w-0 flex-1">
           {name ? <div className="truncate font-medium">{name}</div> : null}
           <div className={cn("tabular-nums", name && "text-muted-foreground text-[11px]")}>
@@ -101,22 +102,19 @@ function AgentRows({ contact, busy, onAct }: { contact: KnocksCardData["contacts
   return (
     <div className="flex flex-col gap-1">
       {contact.agents.map((agent) => (
-        <div key={agent.name} className="flex items-center gap-2 text-xs">
+        <label key={agent.name} className="flex cursor-pointer items-center gap-2 text-xs pointer-coarse:min-h-11">
           <span className={cn("min-w-0 flex-1 truncate", !agent.allowed && "text-muted-foreground")}>
             {agent.name}
             {agent.online ? null : <span className="text-muted-foreground"> · offline</span>}
           </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            className="pointer-coarse:min-h-11 pointer-coarse:px-3"
+          <Switch
+            size="sm"
+            checked={agent.allowed}
+            aria-label={`Let ${contact.device} message ${agent.name}`}
             disabled={Boolean(busy)}
-            onClick={() => onAct(agent.allowed ? "disallow" : "allow", { id: `allow:${contact.key}:${agent.name}` })}
-          >
-            {agent.allowed ? "Remove" : "Allow"}
-          </Button>
-        </div>
+            onCheckedChange={(on) => onAct(on ? "allow" : "disallow", { id: `allow:${contact.key}:${agent.name}` })}
+          />
+        </label>
       ))}
     </div>
   );
@@ -243,22 +241,25 @@ export function KnocksCardBody({
           </div>
         </MenuHoverCard>
         <AgentRows contact={contact} busy={busy} onAct={onAct} />
-        {call ? <CallRow call={call} busy={busy} onAct={onAct} /> : null}
-        <div className="flex gap-2">
+        {status}
+        {call ? (
+          <CallRow call={call} busy={busy} onAct={onAct} />
+        ) : (
           <MenuHoverCard card={KNOCK_CARDS.knockBack}>
-            <Button type="button" variant="secondary" size="xs" className="flex-1 pointer-coarse:min-h-11" disabled={Boolean(busy || call)} onClick={() => onAct("knock", { address: `${data.domain}/c/${contact.route}` })}>
+            <Button type="button" variant="secondary" size="xs" className="w-full pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("knock", { address: `${data.domain}/c/${contact.route}` })}>
               <KnockFilled className="size-3.5" />
               Knock Back
             </Button>
           </MenuHoverCard>
+        )}
+        <div className="flex flex-col gap-1">
           <MenuHoverCard card={KNOCK_CARDS.block}>
-            <Button type="button" variant="secondary" size="xs" className="flex-1 pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("block_route", { block_route: contact.route })}>
+            <Button type="button" variant="ghost" size="xs" className="text-destructive hover:text-destructive -ml-2 self-start pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("block_route", { block_route: contact.route })}>
               Block Knocks
             </Button>
           </MenuHoverCard>
+          <Note>Blocking stops its knocks only. The agents you allow above can still be messaged. Unblock it under Blocked in Knocks.</Note>
         </div>
-        <Note>Block Knocks refuses this device's knocks. It stays on your network until you remove it there.</Note>
-        {status}
       </>
     ) : (
       <>
@@ -279,7 +280,7 @@ export function KnocksCardBody({
         <Note>Waiting on someone new? Paste their address. Their first knock is accepted without ringing you.</Note>
         <form className="flex gap-2" onSubmit={submit}>
           <Input value={expectRoute} onChange={(event) => setExpectRoute(event.target.value)} placeholder="Paste an address" aria-label="Address to expect" className="h-7 min-w-0 flex-1 px-2 text-xs pointer-coarse:min-h-11" />
-          <Button type="submit" variant="secondary" size="xs" className="h-7 pointer-coarse:min-h-11" disabled={Boolean(busy)}>
+          <Button type="submit" variant="secondary" size="xs" className="h-7 pointer-coarse:min-h-11" disabled={Boolean(busy) || !expectRoute.trim()}>
             Expect
           </Button>
         </form>
@@ -322,7 +323,7 @@ export function KnocksCardBody({
         <form className="flex gap-2" onSubmit={knock}>
           <Input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Paste an address" aria-label="Knock address" className="h-7 min-w-0 flex-1 px-2 text-xs pointer-coarse:min-h-11" />
           <MenuHoverCard card={KNOCK_CARDS.knock}>
-            <Button type="submit" variant="secondary" size="xs" className="h-7 pointer-coarse:min-h-11" disabled={Boolean(busy)}>
+            <Button type="submit" variant="secondary" size="xs" className="h-7 pointer-coarse:min-h-11" disabled={Boolean(busy) || !address.trim()}>
               <KnockFilled className="size-3.5" />
               Knock
             </Button>
@@ -335,7 +336,7 @@ export function KnocksCardBody({
         {data.ringing.length ? (
           <>
             <Label>Knocking Now</Label>
-            <div className="-mx-1 flex flex-col">
+            <div className="-mx-2 flex flex-col">
               {data.ringing.map((row) => (
                 <Button key={row.id} type="button" variant="ghost" size="sm" className={cn(ROW, "h-auto py-1.5")} onClick={() => onView({ name: "ring", id: row.id, step: 1 })}>
                   <Dot tone="live" ping />
@@ -350,7 +351,7 @@ export function KnocksCardBody({
           </>
         ) : null}
         <MenuHoverCard card={KNOCK_CARDS.expect}>
-          <Button type="button" variant="ghost" size="sm" className={cn(ROW, "-mx-1 w-[calc(100%+0.5rem)]")} onClick={() => onView({ name: "expect" })}>
+          <Button type="button" variant="ghost" size="sm" className={cn(ROW, "-mx-2 w-[calc(100%+1rem)]")} onClick={() => onView({ name: "expect" })}>
             <Profile2userFilled className="size-3.5 shrink-0" />
             <span className="shrink-0">Expect A Knock</span>
             <span className="text-muted-foreground ml-auto text-[11px] tabular-nums">{data.expected.length || ""}</span>
@@ -359,7 +360,7 @@ export function KnocksCardBody({
         </MenuHoverCard>
         <Label>Knock List</Label>
         {data.contacts.length ? (
-          <div className="-mx-1 flex flex-col">
+          <div className="-mx-2 flex flex-col">
             {data.contacts.map((contact) => {
               const allowed = contact.agents.filter((agent) => agent.allowed).length;
               return (
@@ -502,6 +503,7 @@ export function SessionKnocks({
     const open = () => {
       wantRing.current = true;
       reveal.current = true;
+      setMessage("");
       setView({ name: "list" });
       setExpanded(true);
     };
@@ -577,7 +579,8 @@ export function SessionKnocks({
         }
         if ((action === "reject" || action === "block") && view.name === "ring") setView({ name: "list" });
         if (action === "block_route" && view.name === "contact") setView({ name: "list" });
-        const line = result.message ?? "";
+        // The row already named who; the address never belongs on screen.
+        const line = action === "stop" ? "Stopped knocking." : action === "block_route" ? "Knocks blocked." : result.message ?? "";
         setMessage(callCovers(fresh, line) ? "" : line);
       })
       .catch((error: unknown) => {
@@ -635,6 +638,7 @@ export function SessionKnocks({
             aria-controls="session-knocks-card"
             className={cn(ROW, expanded && "bg-accent text-accent-foreground")}
             onClick={() => {
+              setMessage("");
               setView({ name: "list" });
               setExpanded((open) => !open);
             }}

@@ -9,7 +9,7 @@ import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { LaunchChoice } from "@/components/agents/launch-choices";
 import { presenceActivity } from "@/components/gems/activity";
 import type { Activity } from "@/components/gems/gem-face";
-import { agentStatus, bundleName, roleDisplayName, titleCase } from "@/components/panels/panel-model";
+import { agentStatus, bundleName, roleDisplayName } from "@/components/panels/panel-model";
 import { groupNetworkTree } from "@/components/shell/agent-network";
 import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
@@ -889,7 +889,6 @@ export function AppSidebar({
                           {contact.label}
                         </span>
                         <span className="truncate text-[0.8125rem] leading-snug">
-                          {contact.trust ? `${titleCase(contact.trust)} trust · ` : ""}
                           Choose Agents
                         </span>
                       </div>
