@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import importlib.util
 import json
 import re
@@ -153,6 +154,49 @@ def test_the_hub_folder_is_outside_the_stack_folder_and_down_removes_it(
     monkeypatch.setattr(ui_stack, "stack_pids", lambda folder: [])
     ui_stack.down(argparse.Namespace(dir=str(stack)))
     assert not hub.exists()
+
+
+def _answers(monkeypatch, *codes):
+    """Let the engine answer the session request with these codes, one per try. 200 opens the session."""
+    asked = []
+
+    def urlopen(request, timeout):
+        code = codes[len(asked)]
+        asked.append(code)
+        if code == 200:
+            return io.BytesIO(b'{"name": "alpha"}')
+        raise ui_stack.urllib.error.HTTPError(
+            request.full_url, code, "no", {}, io.BytesIO(b"daemon failed to start: ")
+        )
+
+    monkeypatch.setattr(ui_stack.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ui_stack.time, "sleep", lambda _: None)
+    return asked
+
+
+def _demo_home(tmp_path):
+    state = tmp_path / "home" / ".kollab-dev" / ".kollab"
+    state.mkdir(parents=True)
+    (state / "engine.token").write_text("token")
+    return tmp_path / "home"
+
+
+def test_a_demo_session_that_starts_too_slowly_is_tried_again(tmp_path, monkeypatch):
+    """On a busy host the engine can give up on an agent that is still starting."""
+    asked = _answers(monkeypatch, 503, 503, 200)
+    note = ui_stack.demo_session(_demo_home(tmp_path), 7500, dict(ui_stack.os.environ))
+    assert note.startswith("session alpha open")
+    assert asked == [503, 503, 200]
+
+
+@pytest.mark.parametrize("codes", [(503, 503, 503), (401,)])
+def test_a_demo_session_that_cannot_start_still_fails(tmp_path, monkeypatch, codes):
+    asked = _answers(monkeypatch, *codes)
+    with pytest.raises(ui_stack.urllib.error.HTTPError) as failed:
+        ui_stack.demo_session(_demo_home(tmp_path), 7500, dict(ui_stack.os.environ))
+    assert failed.value.code == codes[-1]
+    assert b"daemon failed to start" in failed.value.read()
+    assert asked == list(codes)
 
 
 def _fake_boot(monkeypatch, demo_session):
