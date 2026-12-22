@@ -81,6 +81,17 @@ One process per workspace runs the network. When that is another chat in the sam
 
 The daemon polls the config files once a second and reloads when another process saved, so a terminal `/config` Global save reaches a running daemon (and its web UI) within a second or two.
 
+## Keyboard focus
+
+The web UI shows keyboard focus mainly as a change in surface shade rather
+than a ring (#2947). A global `:focus-visible` rule in
+`packages/kollabor-webui/frontend/src/styles.css` replaces the outline and Tailwind
+rings on most controls (a few components still set their own ring) and paints an inset shadow in the control's own text color at
+`--focus-shade-strength` (10% in light, 16% in dark). It skips `html`, `body`
+and dialogs. Under forced colors the control uses the system `Highlight` and
+`HighlightText` colors instead. Selection and hover styles are separate from the focus rule. A ring that
+marks a validation error can be hidden while the control has focus.
+
 ## Testing
 
 - Frontend summary, copy-metadata, and Knocks draft contracts: from `packages/kollabor-webui/frontend`, run `node --test tests/panel-summary.test.ts tests/option-label.test.ts tests/knocks-controls.test.ts`. Clipboard permission, typing and Apply, and the rendered Network sections need a browser check separately.
