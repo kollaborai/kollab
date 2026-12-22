@@ -269,7 +269,8 @@ class AttachPermissionBridge:
                         logger.exception("local ACP permission prompt failed for %s", tool_id)
                         self.try_settle_response(tool_id, permission_id, ConfirmationResponse.CANCEL)
                         return
-                    self.try_settle_response(tool_id, permission_id, candidate)
+                    if not (details.get("parked") and candidate is ConfirmationResponse.CANCEL):
+                        self.try_settle_response(tool_id, permission_id, candidate)
                 local_task = asyncio.create_task(local_answer())
             display_tap.publish({"type": "permission_request", "details": details})
             if details.get("parked"):  # asked while its turn stopped
