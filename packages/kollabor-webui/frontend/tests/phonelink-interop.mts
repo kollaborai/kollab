@@ -131,7 +131,8 @@ try {
     attacker.close();
   }
   await reader.cancel();
-  await assert.rejects(fetch("/engine/phonelink"), /only on the computer/);
+  // A phone manages PhoneLink (#3081); the operator-only review invite stays on the computer.
+  await assert.rejects(fetch("/engine/phonelink/review-invite", { method: "POST" }), /only on the computer/);
   uninstall();
   process.stdout.write(
     "passed: JS/Python encryption, approval, concurrent requests, upload, streaming, cancellation, local-only gate\n",
