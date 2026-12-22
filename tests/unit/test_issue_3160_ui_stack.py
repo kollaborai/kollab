@@ -46,12 +46,14 @@ def test_no_key_or_real_folder_of_the_caller_reaches_the_stack(tmp_path, monkeyp
     ):
         monkeypatch.setenv(name, "caller-secret")
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "real-data"))
+    monkeypatch.setenv("MISE_CONFIG_DIR", str(tmp_path / "config-that-may-hold-keys"))
     monkeypatch.setenv("LC_ALL", "C.UTF-8")
     home = tmp_path / "home"
     home.mkdir()
     env = ui_stack.stack_env(home, REPO)
     assert "caller-secret" not in env.values()
     assert "XDG_DATA_HOME" not in env
+    assert [name for name in env if name.startswith("MISE_")] == []
     assert env["LC_ALL"] == "C.UTF-8"
     assert env["PATH"]
 
@@ -69,11 +71,11 @@ def test_down_stops_only_processes_of_the_stacks_own_home(tmp_path, monkeypatch)
     """A wrong --dir, such as the caller's home, must not stop every program that has a file open there."""
     listing = (
         f"51 vim {tmp_path}/notes.txt\n52 python x HOME={tmp_path}\n"
-        f"53 node {tmp_path}/home/.kollab-dev/server.js\n54 kollab HOME={tmp_path}/home/.kollab-dev\n"
+        f"53 viewer {tmp_path}/home/shot.png\n54 kollab HOME={tmp_path}/home/.kollab-dev\n"
     )
     signals = _fake_processes(monkeypatch, listing)
     ui_stack.down(argparse.Namespace(dir=str(tmp_path)))
-    assert {pid for pid, _ in signals} == {53, 54}
+    assert {pid for pid, _ in signals} == {54}
 
 
 def _fake_processes(monkeypatch, listing):
@@ -153,10 +155,8 @@ def test_the_hub_folder_is_outside_the_stack_folder_and_down_removes_it(
     assert not hub.exists()
 
 
-def test_the_stack_fails_when_its_demo_session_does_not_open(
-    tmp_path, monkeypatch, capsys
-):
-    """A page without a session keeps Settings closed, and a review then blames the PR for it."""
+def _fake_boot(monkeypatch, demo_session):
+    """Let `up` run without a build, a server or a network."""
 
     def built(cmd, **_):
         dist = Path(cmd[-1])
@@ -164,16 +164,14 @@ def test_the_stack_fails_when_its_demo_session_does_not_open(
         (dist / "index.html").write_text("<head></head>")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    def refused(*_):
-        raise OSError("daemon failed to start")
-
     stopped = []
     monkeypatch.setattr(ui_stack.subprocess, "run", built)
     monkeypatch.setattr(
         ui_stack.subprocess, "Popen", lambda *_, **__: argparse.Namespace(pid=0)
     )
     monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda _: [])
-    monkeypatch.setattr(ui_stack, "match_bundle_version", lambda _: None)
+    monkeypatch.setattr(ui_stack, "sandbox_cmd", lambda: [])
+    monkeypatch.setattr(ui_stack, "node_folder", lambda: "/usr/bin", raising=False)
     monkeypatch.setattr(ui_stack, "free_port", lambda start: start)
     monkeypatch.setattr(ui_stack.time, "sleep", lambda _: None)
     monkeypatch.setattr(
@@ -186,8 +184,21 @@ def test_the_stack_fails_when_its_demo_session_does_not_open(
         "urlopen",
         lambda *_, **__: argparse.Namespace(status=200),
     )
-    monkeypatch.setattr(ui_stack, "demo_session", refused)
+    monkeypatch.setattr(ui_stack, "demo_session", demo_session)
     monkeypatch.setattr(ui_stack, "down", lambda a: stopped.append(a.dir))
+    return stopped
+
+
+def test_the_stack_fails_when_its_demo_session_does_not_open(
+    tmp_path, monkeypatch, capsys
+):
+    """A page without a session keeps Settings closed, and a review then blames the PR for it."""
+
+    def refused(*_):
+        raise OSError("daemon failed to start")
+
+    stopped = _fake_boot(monkeypatch, refused)
+    monkeypatch.setattr(ui_stack, "match_bundle_version", lambda _: None)
     stack = tmp_path / "stack"
 
     rc = ui_stack.up(
@@ -198,6 +209,41 @@ def test_the_stack_fails_when_its_demo_session_does_not_open(
     assert "no demo session" in capsys.readouterr().out
     assert "daemon failed to start" in (stack / "demo.log").read_text()
     assert stopped == [str(stack)]
+
+
+def test_the_build_keeps_unsaved_edits_in_the_frontend_manifest(tmp_path, monkeypatch):
+    """`up` writes a version into package.json for the build, then puts back what was there, not the committed text."""
+    _fake_boot(monkeypatch, lambda *_: "session open")
+    worktree = tmp_path / "worktree"
+    manifest = worktree / ui_stack.STAMPED
+    manifest.parent.mkdir(parents=True)
+    edited = '{"version": "1.0.0",\n   "my_unsaved_edit": true}\n'
+    manifest.write_text(edited)
+    during_build = []
+
+    def stamp(wt):
+        manifest.write_text('{"version": "1.0.0+abcdef12"}\n')
+        during_build.append(manifest.read_text())
+        return "1.0.0+abcdef12"
+
+    monkeypatch.setattr(ui_stack, "match_bundle_version", stamp)
+    fake_build = ui_stack.subprocess.run
+
+    def run(cmd, **kwargs):
+        if cmd[0] == "git":  # a committed version without the edit
+            manifest.write_text('{"version": "1.0.0"}\n')
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return fake_build(cmd, **kwargs)
+
+    monkeypatch.setattr(ui_stack.subprocess, "run", run)
+    rc = ui_stack.up(
+        argparse.Namespace(
+            wt=str(worktree), dir=str(tmp_path / "stack"), python=sys.executable
+        )
+    )
+    assert rc == 0
+    assert during_build
+    assert manifest.read_text() == edited
 
 
 def test_the_stack_engine_gives_a_new_agent_three_minutes_to_start(monkeypatch):
