@@ -89,3 +89,62 @@ def test_the_hub_folder_is_outside_the_stack_folder_and_down_removes_it(
     monkeypatch.setattr(ui_stack, "sweep", lambda folder: [])
     ui_stack.down(argparse.Namespace(dir=str(stack)))
     assert not hub.exists()
+
+
+def test_the_stack_fails_when_its_demo_session_does_not_open(
+    tmp_path, monkeypatch, capsys
+):
+    """A page without a session keeps Settings closed, and a review then blames the PR for it."""
+
+    def built(cmd, **_):
+        dist = Path(cmd[-1])
+        dist.mkdir()
+        (dist / "index.html").write_text("<head></head>")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def refused(*_):
+        raise OSError("daemon failed to start")
+
+    stopped = []
+    monkeypatch.setattr(ui_stack.subprocess, "run", built)
+    monkeypatch.setattr(
+        ui_stack.subprocess, "Popen", lambda *_, **__: argparse.Namespace(pid=0)
+    )
+    monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda _: [])
+    monkeypatch.setattr(ui_stack, "match_bundle_version", lambda _: None)
+    monkeypatch.setattr(ui_stack.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        ui_stack.socket,
+        "create_connection",
+        lambda *_, **__: argparse.Namespace(close=lambda: None),
+    )
+    monkeypatch.setattr(
+        ui_stack.urllib.request,
+        "urlopen",
+        lambda *_, **__: argparse.Namespace(status=200),
+    )
+    monkeypatch.setattr(ui_stack, "demo_session", refused)
+    monkeypatch.setattr(ui_stack, "down", lambda a: stopped.append(a.dir))
+    stack = tmp_path / "stack"
+
+    rc = ui_stack.up(
+        argparse.Namespace(wt=str(REPO), dir=str(stack), python=sys.executable)
+    )
+
+    assert rc == 3
+    assert "no demo session" in capsys.readouterr().out
+    assert "daemon failed to start" in (stack / "demo.log").read_text()
+    assert stopped == [str(stack)]
+
+
+def test_the_stack_engine_gives_a_new_agent_three_minutes_to_start(monkeypatch):
+    from kollabor_engine import daemon_pool
+
+    started = []
+    monkeypatch.setattr(
+        daemon_pool, "SPAWN_TIMEOUT_SECONDS", daemon_pool.SPAWN_TIMEOUT_SECONDS
+    )
+    monkeypatch.setattr("runpy.run_module", lambda name, **_: started.append(name))
+    exec(ui_stack.START_ENGINE, {})
+    assert daemon_pool.SPAWN_TIMEOUT_SECONDS == 180.0
+    assert started == ["kollabor_engine"]
