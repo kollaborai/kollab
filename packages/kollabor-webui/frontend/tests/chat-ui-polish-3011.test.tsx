@@ -11,7 +11,11 @@ import { ToolFallback } from "../src/components/assistant-ui/tool-fallback";
 import { defaultComponents } from "../src/components/assistant-ui/markdown-text";
 import { PermissionPrompt } from "../src/components/PermissionTool";
 import { matchSlashCommand, searchCommandItems } from "../src/components/assistant-ui/composer-palette";
-import { resolveSessionSkills } from "../src/components/assistant-ui/thread";
+import {
+  AssistantActivityIndicator,
+  hasActiveActivityPart,
+  resolveSessionSkills,
+} from "../src/components/assistant-ui/thread";
 import type { Unstable_TriggerItem } from "@assistant-ui/core";
 
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
@@ -86,6 +90,27 @@ describe("chat UI polish", () => {
     expect(stylesSource).toMatch(
       /@media \(prefers-reduced-motion: no-preference\)[\s\S]*animation: kollab-stream-pulse/,
     );
+  });
+
+  it("renders no trailing status while a tool or reasoning part is active", () => {
+    expect(
+      hasActiveActivityPart([{ type: "tool-call", status: { type: "running" } }]),
+    ).toBe(true);
+    expect(
+      hasActiveActivityPart([{ type: "reasoning", status: { type: "running" } }]),
+    ).toBe(true);
+    expect(
+      hasActiveActivityPart([{ type: "tool-call", status: { type: "complete" }, result: "done" }]),
+    ).toBe(false);
+
+    expect(
+      renderToStaticMarkup(<AssistantActivityIndicator hasActiveActivityPart />),
+    ).toBe("");
+    const idleMarkup = renderToStaticMarkup(
+      <AssistantActivityIndicator hasActiveActivityPart={false} />,
+    );
+    expect(idleMarkup).toContain('role="status"');
+    expect(idleMarkup).toContain('aria-label="Assistant is working"');
   });
 
   it("falls back to summarizeToolCall on ACP diff cards without an explicit title and uses highlight/destructive diff colors", () => {
