@@ -3175,8 +3175,34 @@ class QueueProcessor:
                 "authoritative_completion": 0,
                 "authoritative_cache_creation": 0,
                 "authoritative_cache_read": 0,
+                "cost_by_model": {},
                 "estimated": False,
             }
+
+            def accumulate_authoritative_cost_usage(usage: dict) -> None:
+                if getattr(self.api_service, "last_token_usage_is_estimated", False):
+                    return
+                identity = getattr(self.api_service, "last_call_identity", None)
+                if not isinstance(identity, tuple) or len(identity) != 2:
+                    # Lightweight service doubles and older call adapters do
+                    # not expose a request snapshot; retain their prior path.
+                    provider = getattr(
+                        self.api_service,
+                        "effective_provider_type",
+                        getattr(self.api_service, "provider_type", ""),
+                    )
+                    model = getattr(
+                        self.api_service,
+                        "effective_model",
+                        getattr(self.api_service, "model", "unknown"),
+                    )
+                else:
+                    provider, model = identity
+                key = (str(provider or ""), str(model or "unknown"))
+                bucket = accumulated_tokens["cost_by_model"].setdefault(key, [0, 0, 0])
+                bucket[0] += usage.get("prompt_tokens", 0)
+                bucket[1] += usage.get("completion_tokens", 0)
+                bucket[2] += usage.get("cache_read_tokens", 0)
 
             usage_fields_known = {"prompt_tokens": True, "completion_tokens": True}
 
@@ -3245,6 +3271,7 @@ class QueueProcessor:
                         accumulated_tokens[
                             "authoritative_cache_read"
                         ] += trunc_usage.get("cache_read_tokens", 0)
+                        accumulate_authoritative_cost_usage(trunc_usage)
 
                 logger.warning(
                     f"Response truncated (stop_reason=length), "
@@ -3351,6 +3378,7 @@ class QueueProcessor:
                     accumulated_tokens["authoritative_cache_read"] += token_usage.get(
                         "cache_read_tokens", 0
                     )
+                    accumulate_authoritative_cost_usage(token_usage)
 
                 # Finalize token I/O with actual counts
                 token_io = get_token_io_state()
@@ -3405,14 +3433,10 @@ class QueueProcessor:
                     )
 
                     # Estimated portions are excluded from billing totals.
-                    provider_type = getattr(self.api_service, "provider_type", "")
-                    model = getattr(self.api_service, "model", "unknown")
-                    turn_cost = calculate_cost(
-                        provider_type,
-                        model,
-                        authoritative_prompt,
-                        authoritative_completion,
-                        authoritative_cache_read,
+                    turn_cost = sum(
+                        calculate_cost(provider, model, prompt, completion, cached)
+                        for (provider, model), (prompt, completion, cached)
+                        in accumulated_tokens["cost_by_model"].items()
                     )
                     self.session_stats["cost_usd"] = turn_cost
                     self.session_stats["total_cost_usd"] = (

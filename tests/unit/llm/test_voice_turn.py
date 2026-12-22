@@ -192,6 +192,27 @@ def test_hidden_voice_turn_instruction_is_marked_and_not_mirrored(published):
         revoke_voice_admission_context(origin)
 
 
+@pytest.mark.asyncio
+async def test_request_identity_is_captured_inside_voice_provider_and_survives_restore(
+    tmp_path, monkeypatch
+):
+    """Usage consumers see the provider used by the call, after chat is restored."""
+    from unittest.mock import AsyncMock
+
+    chat, voice = stored_profile("chat"), stored_profile("fast-voice")
+    api = real_api_service(tmp_path, chat, monkeypatch)
+    profiles = SimpleNamespace(get_profile=lambda name: {"fast-voice": voice}.get(name))
+    api._call_llm = AsyncMock(return_value="ok")
+
+    async with voice_provider(api, profiles, {"voice_provider_profile_id": "fast-voice"}):
+        await api.call_llm(conversation_history=[])
+        captured = api.last_call_identity
+
+    assert captured == ("fast-voice", "fast-voice")
+    assert api._profile is chat
+    assert api.effective_provider_type == "chat"
+
+
 def test_ordinary_and_spoken_user_messages_are_never_hidden(published):
     spoken = make_voice_origin_context("spoken")
     try:
