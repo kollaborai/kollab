@@ -33,7 +33,7 @@ Disposition: Accepted. allow-list added: server name (HTTP: host only, pseudonym
 
 Finding: Say the otel key is read from the raw frame before validation, and is stripped before any HubMessage is stored, queued or written to inbox, replay or trace files. Add a test: with telemetry on, the inbox file and the replayed conversation message contain no traceparent.
 
-Proposed fix: 
+Proposed fix:
 
 Disposition: Accepted. otel key read from the raw frame before HubMessage.from_dict and removed before the HubMessage is built, so it is never stored, queued, or written to inbox, replay or trace files; test added
 
