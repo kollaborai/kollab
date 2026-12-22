@@ -1,0 +1,63 @@
+"""The UI review stack keeps the settings its web UI needs to log in and the welcome screens off the page (#3160)."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "readme_shots" / "ui_stack.py"
+SPEC = importlib.util.spec_from_file_location("ui_stack", SCRIPT)
+ui_stack = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = ui_stack
+SPEC.loader.exec_module(ui_stack)
+
+
+def test_stack_env_runs_engine_and_web_in_the_dev_channel_with_a_scratch_home(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GH_TOKEN", "must-not-reach-the-stack")
+    home = tmp_path / "home"
+    home.mkdir()
+    env = ui_stack.stack_env(home, REPO)
+    assert (
+        env["KOLLAB_RUNTIME_CHANNEL"] == "dev"
+    )  # the web UI reads the state folder the engine writes
+    assert env["HOME"] == str(home)
+    assert env["KOLLAB_NO_KEYRING"] == "1"
+    assert env["KOLLAB_HUB_SOLO"] == "1"
+    assert "GH_TOKEN" not in env
+
+
+def test_skip_welcome_seeds_setup_guide_and_whats_new_before_the_app_loads(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html><head></head><body></body></html>")
+    ui_stack.skip_welcome(dist)
+    seed = (dist / "assets" / "ui-stack-seed.js").read_text()
+    assert "kollab.setup-guide.v1" in seed
+    assert "kollab.whats-new.v1" in seed
+    assert (
+        '<head><script src="/assets/ui-stack-seed.js"></script>'
+        in (dist / "index.html").read_text()
+    )
+
+
+def test_private_hub_refuses_to_run_without_bubblewrap(tmp_path, monkeypatch):
+    monkeypatch.setattr(ui_stack.shutil, "which", lambda name: None)
+    with pytest.raises(SystemExit, match="bwrap is missing"):
+        ui_stack.private_hub_cmd(tmp_path)
+
+
+def test_private_hub_refuses_when_bubblewrap_cannot_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(ui_stack.shutil, "which", lambda name: "/usr/bin/bwrap")
+    failed = subprocess.CompletedProcess(
+        ["bwrap"], 1, "", "setting up uid map: Permission denied"
+    )
+    monkeypatch.setattr(ui_stack.subprocess, "run", lambda *args, **kwargs: failed)
+    with pytest.raises(SystemExit, match="cannot start"):
+        ui_stack.private_hub_cmd(tmp_path)

@@ -71,6 +71,26 @@ def test_github_actions_directory_turns_on_both_lanes():
     assert ci_changed_lanes.lanes_for(paths) == BOTH
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "packages/kollabor-engine/src/kollabor_engine/auth.py",
+        "packages/kollabor-webui/frontend/src/App.tsx",
+        "packages/kollabor-config/src/kollabor_paths/__init__.py",
+        "scripts/readme_shots/ui_stack.py",
+        ".github/workflows/ci.yml",
+        "tests/integration/test_issue_3160_ui_stack_e2e.py",
+    ],
+)
+def test_ui_stack_paths_turn_on_the_stack_check(path):
+    assert ci_changed_lanes.ui_stack_needed([path]) is True
+
+
+def test_unrelated_paths_skip_the_stack_check():
+    paths = ["docs/guide.md", "changes/1.fixed.md"]
+    assert ci_changed_lanes.ui_stack_needed(paths) is False
+
+
 def test_empty_path_list_turns_on_both_lanes():
     assert ci_changed_lanes.lanes_for([]) == BOTH
 
@@ -98,6 +118,7 @@ def test_python_only_pull_request_runs_fourteen_ci_jobs():
     workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())
     jobs = workflow["jobs"]
     lanes = ci_changed_lanes.lanes_for(["tests/unit/test_agent_manager.py"])
+    stack_lane = ci_changed_lanes.ui_stack_needed(["tests/unit/test_agent_manager.py"])
     active_jobs = sum(
         1
         if not job.get("strategy")
@@ -109,26 +130,28 @@ def test_python_only_pull_request_runs_fourteen_ci_jobs():
         for name, job in jobs.items()
         if not (name == "support_voice_tests" and not lanes["voice"])
         and not (name == "support_webui_tests" and not lanes["webui"])
+        and not (name == "ui_stack" and not stack_lane)
     )
 
     # Ten lanes from #1413, two platform sandbox jobs from #1920, the 20-run
-    # repeat of changed tests, and the non-blocking quarantine job from #1471.
+    # repeat of changed tests, and the non-blocking quarantine job from #1471. The UI review stack job
+    # from #3160 counts only when its paths change.
     assert active_jobs == 14
 
 
-def test_main_prints_exactly_two_lane_lines(monkeypatch, capsys):
+def test_main_prints_one_line_per_lane(monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO("packages/kollabor-webui/a.ts\n"))
     assert ci_changed_lanes.main([]) == 0
     out = capsys.readouterr().out
-    assert out == "webui=true\nvoice=false\n"
-    assert len(out.splitlines()) == 2
+    assert out == "webui=true\nvoice=false\nui_stack=true\n"
+    assert len(out.splitlines()) == 3
 
 
-def test_all_flag_prints_both_lanes_without_reading_stdin(monkeypatch, capsys):
+def test_all_flag_prints_every_lane_without_reading_stdin(monkeypatch, capsys):
     class ExplodingStdin:
         def __iter__(self):
             raise AssertionError("--all must not read stdin")
 
     monkeypatch.setattr(sys, "stdin", ExplodingStdin())
     assert ci_changed_lanes.main(["--all"]) == 0
-    assert capsys.readouterr().out == "webui=true\nvoice=true\n"
+    assert capsys.readouterr().out == "webui=true\nvoice=true\nui_stack=true\n"

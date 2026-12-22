@@ -287,6 +287,7 @@ jobs:
     outputs:
       webui: ${{ steps.pick.outputs.webui }}
       voice: ${{ steps.pick.outputs.voice }}
+      ui_stack: ${{ steps.pick.outputs.ui_stack }}
 
     steps:
       - uses: actions/checkout@v7
@@ -580,6 +581,100 @@ jobs:
           --with livekit-local-inference==0.2.7
           python -m pytest packages/kollabor-voice/tests -m quarantine -q -rs -p no:cacheprovider || [ $? -eq 5 ]
 
+  # The throwaway UI review stack (scripts/readme_shots/ui_stack.py) must come up from this checkout and pass the
+  # browser checks in tests/integration/test_issue_3160_ui_stack_e2e.py (#3160). Lanes the change does not touch are
+  # skipped, and the ci/tests gate accepts that skip.
+  ui_stack:
+    name: ci/ui-stack
+    needs: [supporting_tests]
+    if: needs.supporting_tests.outputs.ui_stack == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      KOLLAB_NO_KEYRING: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      # The stack isolates its hub folders with bubblewrap. Install it and prove it starts on this runner. If Ubuntu
+      # blocks unprivileged user namespaces, this step fails, and the stack never runs without isolation.
+      - name: Install bubblewrap and check that it starts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          bwrap --dev-bind / / true
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: packages/kollabor-webui/frontend/package-lock.json
+
+      - name: Install workspace
+        run: uv sync --all-packages --extra dev
+
+      - name: Install frontend dependencies
+        working-directory: packages/kollabor-webui/frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Chromium for the browser checks
+        run: >-
+          uv run --with-requirements scripts/readme_shots/requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Boot the stack and check it in Chromium
+        env:
+          KOLLAB_UI_STACK_E2E: "1"
+          KOLLAB_UI_STACK_DIR: ${{ runner.temp }}/ui-stack
+        run: >-
+          uv run --with-requirements scripts/readme_shots/requirements.txt
+          python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -q -rs -p no:cacheprovider
+
+      - name: Upload the stack logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-stack-logs
+          path: ${{ runner.temp }}/ui-stack/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Runs outside pytest's process guard. No process may still name the stack folder in its command line or environment.
+      - name: Check that nothing from the stack is still running
+        if: always()
+        run: |
+          python3 - "$RUNNER_TEMP/ui-stack" <<'PY'
+          import os
+          import sys
+
+          root = sys.argv[1]
+          me = {os.getpid(), os.getppid()}
+          left = []
+          for entry in os.listdir("/proc"):
+              if not entry.isdigit() or int(entry) in me:
+                  continue
+              try:
+                  cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+                  env = open(f"/proc/{entry}/environ", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+              except OSError:
+                  continue
+              if root in cmd or root in env:
+                  left.append(f"{entry}: {cmd[:160]}")
+          if left:
+              print("still running from the stack:\n" + "\n".join(left))
+              sys.exit(1)
+          print("nothing from the stack is still running")
+          PY
+
   # Keep the exact required "ci/tests" check name expected by branch
   # protection. It succeeds only when change detection, every unit shard, the
   # PR repeat check, and every needed support lane pass; skipped lanes are allowed.
@@ -599,6 +694,7 @@ jobs:
       - repeat_changed_tests
       - agent_shell_sandbox_linux
       - agent_shell_sandbox_macos
+      - ui_stack
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -616,6 +712,8 @@ jobs:
           REPEAT_RESULT: ${{ needs.repeat_changed_tests.result }}
           SANDBOX_LINUX_RESULT: ${{ needs.agent_shell_sandbox_linux.result }}
           SANDBOX_MACOS_RESULT: ${{ needs.agent_shell_sandbox_macos.result }}
+          UI_STACK_RESULT: ${{ needs.ui_stack.result }}
+          RUN_UI_STACK: ${{ needs.supporting_tests.outputs.ui_stack }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           # A support lane passes when it succeeded, or when the change skipped it.
@@ -631,11 +729,15 @@ jobs:
           case "$REPEAT_RESULT:$EVENT_NAME" in
             success:pull_request|skipped:*) repeat_ok=yes ;;
           esac
-          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$SANDBOX_MACOS_RESULT" = success ]; then
+          ui_stack_ok=no
+          case "$UI_STACK_RESULT:$RUN_UI_STACK" in
+            success:*|skipped:false) ui_stack_ok=yes ;;
+          esac
+          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$SANDBOX_MACOS_RESULT" = success ] && [ "$ui_stack_ok" = yes ]; then
             echo "ci/tests: all required test jobs succeeded"
             exit 0
           fi
-          echo "ci/tests: changes '$CHANGES_RESULT'; unit shards '$UNIT_RESULT'; heavy '$HEAVY_RESULT'; support python '$SUPPORT_PYTHON_RESULT'; support voice '$SUPPORT_VOICE_RESULT'; support webui '$SUPPORT_WEBUI_RESULT'; repeat '$REPEAT_RESULT'; agent shell sandbox Linux '$SANDBOX_LINUX_RESULT'; macOS '$SANDBOX_MACOS_RESULT'"
+          echo "ci/tests: changes '$CHANGES_RESULT'; unit shards '$UNIT_RESULT'; heavy '$HEAVY_RESULT'; support python '$SUPPORT_PYTHON_RESULT'; support voice '$SUPPORT_VOICE_RESULT'; support webui '$SUPPORT_WEBUI_RESULT'; repeat '$REPEAT_RESULT'; agent shell sandbox Linux '$SANDBOX_LINUX_RESULT'; macOS '$SANDBOX_MACOS_RESULT'; ui stack '$UI_STACK_RESULT'"
           exit 1
 
   standards-check:
