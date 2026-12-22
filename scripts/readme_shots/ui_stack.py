@@ -6,6 +6,8 @@
 Isolation: its own HOME (never ~/.kollab), its own ports (engine 7500+, web 8200+; never 7433, 8080 or the dev server
 ports), KOLLAB_HUB_SOLO=1, BROWSER=true, KOLLAB_WEBUI_HOSTS unset, PYTHONSAFEPATH=1 so the worktree code is what runs,
 and the dist is built from the worktree (a stale bundle lies). The URL is written to <outdir>/stack.json.
+This keeps the stack's state apart from yours. It is not a sandbox: code in the worktree runs as you and can read your
+files by their full path, so use it only for code you would run yourself (#3200).
 On macOS the hub folder is hidden with sandbox-exec. On Linux it needs bubblewrap, and `up` refuses to run without it.
 """
 
