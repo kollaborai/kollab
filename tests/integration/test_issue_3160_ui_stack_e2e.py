@@ -7,6 +7,7 @@ Playwright with Chromium (scripts/readme_shots/requirements.txt).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -28,6 +29,9 @@ except (
 
 REPO = Path(__file__).resolve().parents[2]
 STACK = REPO / "scripts" / "readme_shots" / "ui_stack.py"
+SPEC = importlib.util.spec_from_file_location("ui_stack", STACK)
+ui_stack = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ui_stack)
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("KOLLAB_UI_STACK_E2E") != "1",
@@ -68,16 +72,12 @@ def _alive(pid):
         return False
 
 
-def _processes_of(root):
-    """Command lines of every process whose environment names the stack folder, the detached demo agent included."""
-    found = []
-    for process in psutil.process_iter():
-        try:
-            if str(root) in "\0".join(process.environ().values()):
-                found.append(" ".join(process.cmdline())[:120])
-        except psutil.Error:
-            continue
-    return found
+def _agent_pids(root):
+    """The demo agents' processes, from their own hub files: they detach, so stack.json has no pid for them."""
+    return [
+        json.loads(path.read_text())["pid"]
+        for path in ui_stack.hub_dir(root).glob("*/*/*.json")
+    ]
 
 
 @pytest.fixture(scope="module")
@@ -196,10 +196,11 @@ def test_the_stack_folder_holds_only_files_a_reviewer_can_be_given(stack):
 
 
 def test_down_stops_every_process_the_stack_started(stack):
-    assert _processes_of(
-        stack["root"]
-    ), "the running stack must be visible to this check"
+    agents = _agent_pids(stack["root"])
+    if (
+        sys.platform == "linux"
+    ):  # macOS hides the hub folder instead of giving the stack its own
+        assert agents and all(_alive(pid) for pid in agents)
     result = _stack_cli("down", "--dir", str(stack["root"]))
     assert result.returncode == 0, result.stderr
-    assert [pid for pid in stack["pids"] if _alive(pid)] == []
-    assert _processes_of(stack["root"]) == []
+    assert [pid for pid in [*stack["pids"], *agents] if _alive(pid)] == []
