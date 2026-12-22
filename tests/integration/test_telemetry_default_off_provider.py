@@ -119,7 +119,7 @@ def test_detached_child_builder_passes_observed_environment(monkeypatch, ambient
     import kollabor.daemon as daemon
     from kollabor_config import proc_ctl
 
-    _set_ambient(monkeypatch, ambient)
+    _set_synthetic_parent(monkeypatch, ambient)
 
     observed = {}
 
@@ -148,6 +148,13 @@ def _set_ambient(monkeypatch, ambient):
             monkeypatch.delenv(name, raising=False)
 
 
+def _set_synthetic_parent(monkeypatch, ambient):
+    parent = {"PATH": "/bin:/usr/bin", "HOME": "/tmp/telemetry-test-home", "APP_MARKER": "synthetic"}
+    if ambient:
+        parent.update(AMBIENT_ENV)
+    monkeypatch.setattr(os, "environ", parent)
+
+
 def test_child_environment_assertion_rejects_injected_extra(monkeypatch):
     """Keep the exact env assertion sensitive to an unexpected child variable."""
     import kollabor.daemon as daemon
@@ -164,6 +171,7 @@ def test_child_environment_assertion_rejects_injected_extra(monkeypatch):
         return Child()
 
     monkeypatch.setattr(proc_ctl, "start_child", capture)
+    _set_synthetic_parent(monkeypatch, False)
     parent = dict(os.environ)
     daemon.spawn_detached_child(["kollab", "--help"])
     with pytest.raises(AssertionError):
