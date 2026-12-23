@@ -175,7 +175,20 @@ def script_story(
         if dialogs.count():
             print(f"story blocking dialog {dialogs.first.inner_text()[:1200]}", flush=True)
         dismiss_notices(page)
-        page.get_by_role("button", name="Koordinator").first.click(timeout=20000)
+        coordinator = page.get_by_role("button", name="Koordinator")
+        try:
+            coordinator.first.click(timeout=20000)
+        except Exception:
+            # Counts only: the scratch page may include text that must not be
+            # published to the job log.
+            print(
+                "story coordinator lookup "
+                f"buttons={coordinator.count()} "
+                f"text_matches={page.get_by_text('Koordinator', exact=False).count()} "
+                f"sidebar_rows={page.locator('[data-sidebar-agent-row]').count()}",
+                flush=True,
+            )
+            raise
         print("story waiting for all agents and a quiet chat", flush=True)
         deadline = time.monotonic() + 90
         quiet_since: float | None = None
