@@ -188,8 +188,10 @@ jobs:
   agent_shell_sandbox_macos:
     name: ci/agent-shell-sandbox-macos
     # Run repository-owned PRs and trusted events on the configured Mac. Forks use GitHub's
-    # hosted runners because they execute outside contributors' code.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","kollab-ci-macos-arm64"]') || 'macos-15' }}
+    # hosted runners because they execute outside contributors' code. The hosted fallback is
+    # Intel on purpose: GitHub often has no free Apple silicon machine, cancels the job after
+    # 15 minutes, and the required ci/tests goes red with no test run (#3202).
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","kollab-ci-macos-arm64"]') || 'macos-15-intel' }}
     timeout-minutes: 15
     defaults:
       run:

@@ -2147,6 +2147,8 @@ OR if agent had only lines 1-100 previously:
 
 ContextService can publish ledger events to the hub so peer agents
 see who is holding what.
+Local peers receive these updates over their agent sockets; if a peer cannot
+accept an update, Hub queues it in the recipient’s mailbox for later delivery.
 
 ### Broadcast schema
 
