@@ -155,7 +155,7 @@ try {
   }
   // Hold both SSE streams open. Lose the first response from only one
   // session, then verify the browser retries that recipient with the same id.
-  await page.evaluate((members) => {
+  const installRoomStreams = (target, pair) => target.evaluate((members) => {
     const original = window.fetch.bind(window);
     window.roomPosts = [];
     window.roomStops = [];
@@ -221,7 +221,8 @@ try {
       if (path.endsWith("/" + entry.session.session_id)) return Response.json({ ...entry.session, instance: undefined });
       return original(input, init);
     };
-  }, sessions.slice(0, 2).map((session) => ({ session, event: streamSnapshot(session.session_id, []) })));
+  }, pair.map((session) => ({ session, event: streamSnapshot(session.session_id, []) })));
+  await installRoomStreams(page, sessions.slice(0, 2));
   await drag(agent("Jade"), portrait("Opal"), "room");
   await page.getByLabel("Room Name").waitFor();
   assert.equal(await page.getByLabel("Second Agent").inputValue(), await agent("Opal").getAttribute("data-dock-key"));
@@ -703,6 +704,31 @@ try {
   await dock.getByRole("alert").filter({ hasText: "Test write failed" }).waitFor();
   await tile("Ruby").waitFor();
   assert.deepEqual(await arrangement(), mixed, "failed hide must restore its original pin slot");
+
+  // A slow direct chat must not keep the next room member's mascot hidden.
+  await dock.emulateMedia({ reducedMotion: "no-preference" });
+  await dock.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (!path.endsWith("/sessions/test-Jade/stream")) return original(input, init);
+      window.fetch = original;
+      return new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } });
+    };
+  });
+  await tile("Jade").click();
+  await dock.locator(".dock-jump").waitFor({ state: "attached" });
+  await installRoomStreams(dock, roster.filter((s) => s.name === "Pearl" || s.name === "Opal"));
+  await tile("Pearl").click({ button: "right" });
+  await dock.getByRole("menuitem", { name: "New Room" }).click();
+  await dock.getByLabel("Second Agent").selectOption(await tile("Opal").getAttribute("data-dock-key"));
+  await dock.getByRole("button", { name: "Create Room" }).click();
+  await dock.getByLabel("Message Both Agents").waitFor();
+  assert.equal(await dock.locator(".dock-jump").count(), 0, "Opening a room must cancel pending mascot handoffs");
+  await dock.getByRole("button", { name: "Open Direct Chat" }).click();
+  const direct = dock.locator('[data-thread-ready] [data-mascot-spot][data-gem="pearl"]').first();
+  await direct.waitFor({ state: "attached" });
+  assert.equal(await direct.evaluate((spot) => getComputedStyle(spot).opacity), "1");
   assert.deepEqual(motion.pageErrors, []);
   assert.deepEqual(motion.consoleErrors, []);
   await motion.context.close();
