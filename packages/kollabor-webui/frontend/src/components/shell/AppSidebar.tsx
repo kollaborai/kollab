@@ -145,8 +145,6 @@ function FooterButton({ card, className = "", off, ...props }: { card: MenuCard;
   );
 }
 
-const ROW_CLASS =
-  "group/row h-auto pointer-coarse:min-h-11 gap-2.5 overflow-visible rounded-lg px-2.5 py-2.5 transition-colors data-[active=true]:bg-transparent data-[active=true]:hover:bg-sidebar-accent";
 const AVATAR_SIZE = 56;
 
 export function AppSidebar({
@@ -860,28 +858,26 @@ export function AppSidebar({
                   <SidebarMenuItem key={contact.key}>
                     <MenuHoverCard card={KNOCK_CARDS.contact} side="right">
                       <SidebarMenuButton
-                        className={`${ROW_CLASS} text-muted-foreground`}
+                        className="dock-button pointer-coarse:min-h-11 text-muted-foreground"
                         onClick={() => onOpenContact(contact)}
                       >
-                        <MascotAvatar
-                          spot="sidebar"
-                          maxScale={2}
-                          gem={contact.key}
-                          where={contact.device || ""}
-                          state="offline"
-                          live={false}
-                          season="auto"
-                          follow
-                          size={AVATAR_SIZE}
-                        />
-                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="truncate text-sm leading-snug font-medium">
-                            {contact.label}
-                          </span>
-                          <span className="truncate text-[0.8125rem] leading-snug">
-                            Choose Agents
-                          </span>
-                        </div>
+                        <span className="dock-portrait">
+                          <MascotAvatar
+                            spot="sidebar"
+                            maxScale={2}
+                            gem={contact.key}
+                            where={contact.device || ""}
+                            state="offline"
+                            live={false}
+                            season="auto"
+                            follow
+                            size={AVATAR_SIZE}
+                          />
+                        </span>
+                        <span className="dock-copy">
+                          <span className="dock-identity"><span className="dock-name">{contact.label}</span></span>
+                          <span className="dock-summary">Choose Agents</span>
+                        </span>
                       </SidebarMenuButton>
                     </MenuHoverCard>
                   </SidebarMenuItem>

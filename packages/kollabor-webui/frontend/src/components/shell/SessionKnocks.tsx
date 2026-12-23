@@ -148,6 +148,8 @@ export function KnocksCardBody({
 }) {
   const [address, setAddress] = useState("");
   const [expectRoute, setExpectRoute] = useState("");
+  // The missed knock whose Delete was pressed once: it cannot be undone, so it asks first.
+  const [deleting, setDeleting] = useState("");
   const head = (right: ReactNode = null) => (
     <div className="flex items-center justify-between gap-2">
       <h3 className="text-xs font-semibold">Knocks</h3>
@@ -395,22 +397,46 @@ export function KnocksCardBody({
                       <span className="text-muted-foreground"> · {new Date(row.at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
                     </div>
                     <ClampText text={row.text} title={`${row.device}'s message`} />
-                    <div className="mt-1 flex gap-1">
-                      <MenuHoverCard card={KNOCK_CARDS.knockBack}>
-                        <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("knock_back", { id: `missed:${row.id}` })}>
-                          <KnockFilled className="size-3.5" />
-                          Knock Back
+                    {deleting === row.id ? (
+                      <div className="mt-1 flex flex-col gap-1.5">
+                        <Note>Delete this knock? You cannot undo it.</Note>
+                        <div className="flex gap-1">
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="xs"
+                            className="pointer-coarse:min-h-11 pointer-coarse:px-3"
+                            disabled={Boolean(busy)}
+                            onClick={() => {
+                              setDeleting("");
+                              onAct("delete", { id: `missed:${row.id}` });
+                            }}
+                          >
+                            Delete Knock
+                          </Button>
+                          <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" onClick={() => setDeleting("")}>
+                            Keep
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-1 flex gap-1">
+                        <MenuHoverCard card={KNOCK_CARDS.knockBack}>
+                          <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("knock_back", { id: `missed:${row.id}` })}>
+                            <KnockFilled className="size-3.5" />
+                            Knock Back
+                          </Button>
+                        </MenuHoverCard>
+                        <MenuHoverCard card={KNOCK_CARDS.block}>
+                          <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("block", { id: `missed:${row.id}` })}>
+                            Block
+                          </Button>
+                        </MenuHoverCard>
+                        <Button type="button" variant="ghost" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => setDeleting(row.id)}>
+                          Delete
                         </Button>
-                      </MenuHoverCard>
-                      <MenuHoverCard card={KNOCK_CARDS.block}>
-                        <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("block", { id: `missed:${row.id}` })}>
-                          Block
-                        </Button>
-                      </MenuHoverCard>
-                      <Button type="button" variant="ghost" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("delete", { id: `missed:${row.id}` })}>
-                        Delete
-                      </Button>
-                    </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
