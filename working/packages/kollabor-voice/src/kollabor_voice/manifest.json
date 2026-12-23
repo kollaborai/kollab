@@ -1,0 +1,287 @@
+{
+  "version": 1,
+  "runtime": [
+    "faster-whisper==1.2.1",
+    "kokoro-onnx==0.6.1",
+    "sounddevice==0.5.6",
+    "numpy==2.5.3",
+    "onnxruntime==1.30.0",
+    "pywebrtc-audio==0.2.0",
+    "kaldi-native-fbank==1.22.3",
+    "livekit==1.1.20",
+    "livekit-agents==1.8.8",
+    "livekit-plugins-silero==1.8.8",
+    "livekit-local-inference==0.2.7"
+  ],
+  "voice": "af_heart",
+  "bundles": {
+    "whisper-base": {
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+      "base_url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/",
+      "files": [
+        {
+          "name": "config.json",
+          "size": 2309,
+          "sha256": "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a"
+        },
+        {
+          "name": "tokenizer.json",
+          "size": 2203239,
+          "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+        },
+        {
+          "name": "vocabulary.txt",
+          "size": 459861,
+          "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+        },
+        {
+          "name": "model.bin",
+          "size": 145217532,
+          "sha256": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"
+        }
+      ]
+    },
+    "kokoro": {
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/hexgrad/Kokoro-82M/blob/main/LICENSE",
+      "revision": "model-files-v1.1",
+      "base_url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/",
+      "files": [
+        {
+          "name": "kokoro-v1.0.int8.onnx",
+          "size": 114119327,
+          "sha256": "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c"
+        },
+        {
+          "name": "voices-v1.0.bin",
+          "size": 28214398,
+          "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+        }
+      ]
+    }
+  },
+  "classifiers": {
+    "laya": {
+      "runtime": [
+        "laya==0.3.4",
+        "torch==2.14.0",
+        "transformers==5.17.0",
+        "safetensors==0.8.0",
+        "huggingface_hub==1.32.0",
+        "numpy==2.5.3"
+      ],
+      "model": "typed-decisions",
+      "minimum_probability": 0.8,
+      "bundle": {
+        "license": "Apache-2.0",
+        "license_url": "https://huggingface.co/convaiinnovations/laya/blob/1c5edc17a7acd8701df6fc341c0d179f1c62c982/README.md",
+        "revision": "1c5edc17a7acd8701df6fc341c0d179f1c62c982",
+        "base_url": "https://huggingface.co/convaiinnovations/laya/resolve/1c5edc17a7acd8701df6fc341c0d179f1c62c982/typed-decisions/",
+        "hf_cache": "models--convaiinnovations--laya/snapshots/1c5edc17a7acd8701df6fc341c0d179f1c62c982/typed-decisions",
+        "files": [
+          {
+            "name": "encoder/config.json",
+            "size": 2084,
+            "sha256": "5268d24ad3b77c8151de5dcb0762ba4391619aad9ab0bda33e36fb083cfeae6d"
+          },
+          {
+            "name": "model.safetensors",
+            "size": 842609220,
+            "sha256": "4fa56de72383a9d3efa9cfa78955733c81b9fc8067a587ca4beb82c78107a24e"
+          },
+          {
+            "name": "rl_agent_config.json",
+            "size": 847,
+            "sha256": "ebf0cd524d92342a6be5e48e9fca3d7c2babfb5a56ccd79d2171ef5d8c7f7be8"
+          },
+          {
+            "name": "tokenizer/tokenizer.json",
+            "size": 3583228,
+            "sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30"
+          },
+          {
+            "name": "tokenizer/tokenizer_config.json",
+            "size": 337,
+            "sha256": "08d4cf3ac4dca381759441b85b91a6d40e688471dcd33d15d6649eb0a9a854d1"
+          }
+        ]
+      },
+      "voice_head": {
+        "name": "voice-intent-v1.safetensors",
+        "size": 2913416,
+        "sha256": "27caff23f9514f2fdd2f7067876bd6aa998b83ee7626bb83cfd8223fe0298a90",
+        "question_sha256": "89360b28b4f691b78b4d613c352bcb884d92f6984371aab127439ed6d1910ba1",
+        "version": "voice-intent-v1",
+        "kernel_gamma": 0.5,
+        "license": "MIT"
+      },
+      "speech_head": {
+        "name": "spoken-style-v1.safetensors",
+        "size": 1278580,
+        "sha256": "a4af93a63dc0b0b3b55afcff28e756505989eacdea7cb69d57ddabbf778953d3",
+        "question_sha256": "f31899d4f7a832780f554bdb462360ef91ddd4ec7a27872c84c4d86cad82e5dd",
+        "kernel_gamma": 0.5
+      }
+    },
+    "qwen": {
+      "runtime": [
+        "mlx==0.32.4",
+        "mlx-metal==0.32.4",
+        "mlx-lm==0.32.2",
+        "transformers==5.20.1",
+        "tokenizers==0.23.3",
+        "numpy==2.5.4"
+      ],
+      "model": "qwen3-0.6b-voice-v1",
+      "minimum_probability": 0.8,
+      "prompt_sha256": "46409ae1f412b7061231181a344d7c43cc22b2c7237f7dc2752c555fdcc6b762",
+      "bundle": {
+        "license": "Apache-2.0",
+        "license_url": "https://huggingface.co/Qwen/Qwen3-0.6B/blob/c1899de289a04d12100db370d81485cdf75e47ca/LICENSE",
+        "attribution": "Qwen3-0.6B by the Qwen team, LoRA fine-tuned on Kollab's synthetic voice fixtures, fused, MLX 8-bit",
+        "base_model": "Qwen/Qwen3-0.6B",
+        "base_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+        "revision": "voice-qwen-v1",
+        "base_url": "",
+        "files": [
+          {
+            "name": "chat_template.jinja",
+            "size": 4168,
+            "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8"
+          },
+          {
+            "name": "config.json",
+            "size": 1021,
+            "sha256": "ba4be8b0002d2c05a4c7a50e8d4a69711caf55f46503ba0eef7762f811d4587d"
+          },
+          {
+            "name": "generation_config.json",
+            "size": 239,
+            "sha256": "2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2"
+          },
+          {
+            "name": "model.safetensors",
+            "size": 633443038,
+            "sha256": "d6132601f54ab7723365c605403990aa2ce649ff9ba9d2302e43cf69afe13c0f"
+          },
+          {
+            "name": "model.safetensors.index.json",
+            "size": 49770,
+            "sha256": "9e9d09d5f0eb73a33663314f68b24dd91d33e245ca3af15daed8e69b5adff982"
+          },
+          {
+            "name": "tokenizer.json",
+            "size": 11422650,
+            "sha256": "be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506"
+          },
+          {
+            "name": "tokenizer_config.json",
+            "size": 729,
+            "sha256": "ee8f6d44bf2353e6d3686c3adaf70e1ccfe9e6ed6822d0ab2f28cafdd7754792"
+          }
+        ]
+      }
+    }
+  },
+  "stt": {
+    "parakeet": {
+      "model": "nvidia/parakeet-tdt-0.6b-v3",
+      "runtime": [
+        "parakeet-mlx==0.5.3",
+        "mlx==0.32.4",
+        "librosa==1.0.0",
+        "numpy==2.5.3"
+      ],
+      "bundle": {
+        "license": "CC-BY-4.0",
+        "license_url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
+        "attribution": "Parakeet TDT 0.6B v3 by NVIDIA, MLX conversion by mlx-community",
+        "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+        "base_url": "https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v3/resolve/ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15/",
+        "files": [
+          {
+            "name": "config.json",
+            "size": 244093,
+            "sha256": "f320f1292511f34ec47f513755fe20fd01dbfc09a925d42730e66059a6e1ef4c"
+          },
+          {
+            "name": "model.safetensors",
+            "size": 2508288736,
+            "sha256": "05e01c7f396c298cf7d23f61da7b504adeab698f0aaeafd9c82d198625464592"
+          }
+        ]
+      }
+    }
+  },
+  "speaker": {
+    "model": "3dspeaker-eres2net-voxceleb",
+    "license": "Apache-2.0",
+    "license_url": "https://www.modelscope.cn/models/iic/speech_eres2net_sv_en_voxceleb_16k/summary",
+    "attribution": "3D-Speaker ERes2Net trained on VoxCeleb by Alibaba Tongyi, ONNX export by k2-fsa sherpa-onnx",
+    "revision": "0743f301363dec56491a490f6d6cbc9d67f9a3bf",
+    "base_url": "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/0743f301363dec56491a490f6d6cbc9d67f9a3bf/",
+    "files": [
+      {
+        "name": "3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx",
+        "size": 26485263,
+        "sha256": "c59158379255ad66e161679cca6af8d52d51e389e3224ab7d7a7baae295c2db5"
+      }
+    ]
+  },
+  "tts": {
+    "vibevoice": {
+      "revision": "16fb2cb1217c9934a886e1948ffb06120caa2df5",
+      "model": "microsoft/VibeVoice-Realtime-0.5B",
+      "model_revision": "6bce5f06044837fe6d2c5d7a71a84f0416bd57e4",
+      "license": "MIT",
+      "license_url": "https://github.com/microsoft/VibeVoice/blob/16fb2cb1217c9934a886e1948ffb06120caa2df5/LICENSE",
+      "runtime": [
+        "torch==2.13.0",
+        "transformers==4.51.3",
+        "accelerate==1.6.0",
+        "numpy==2.4.6",
+        "vibevoice[streamingtts] @ https://github.com/microsoft/VibeVoice/archive/16fb2cb1217c9934a886e1948ffb06120caa2df5.zip"
+      ],
+      "preset_base_url": "https://raw.githubusercontent.com/microsoft/VibeVoice/16fb2cb1217c9934a886e1948ffb06120caa2df5/demo/voices/streaming_model/",
+      "voices": {
+        "Carter": {
+          "name": "en-Carter_man.pt",
+          "size": 4256002,
+          "sha256": "a7bfdf1cd4939c22469bcfc6f427ae9c4467b3df46c2c14303a39c294cfc6897"
+        },
+        "Davis": {
+          "name": "en-Davis_man.pt",
+          "size": 2471258,
+          "sha256": "67561d63bfa2153616e4c02fd967007c182593fc53738a6ad94bf5f84e8832ac"
+        },
+        "Emma": {
+          "name": "en-Emma_woman.pt",
+          "size": 3343090,
+          "sha256": "75b15c481e0d848991f1789620aa9929c583ec2c5f701f8152362cf74498bbf8"
+        },
+        "Frank": {
+          "name": "en-Frank_man.pt",
+          "size": 3359578,
+          "sha256": "acaa8f1a4f46a79f8f5660cfb7a3af06ef473389319df7debc07376fdc840e47"
+        },
+        "Grace": {
+          "name": "en-Grace_woman.pt",
+          "size": 2772466,
+          "sha256": "5f0ef02a3f3cace04cf721608b65273879466bb15fe4044e46ec6842190f6bb1"
+        },
+        "Mike": {
+          "name": "en-Mike_man.pt",
+          "size": 2016234,
+          "sha256": "afb64b580fbc6fab09af04572bbbd2b3906ff8ed35a28731a90b8681e47bdc89"
+        },
+        "Samuel": {
+          "name": "in-Samuel_man.pt",
+          "size": 3782658,
+          "sha256": "b6ec5e8cde4006aa3f26fde0422124f3296f83f5738b5b4506268855a305cb06"
+        }
+      }
+    }
+  }
+}
