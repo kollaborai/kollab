@@ -261,6 +261,7 @@ async def test_optional_replies_require_new_speech_and_the_same_completed_questi
                 assert json.loads(ctx.room_prompt.rsplit("\n", 1)[1]) == expected
                 assert "Replying is optional" in ctx.room_prompt
                 assert "Never mention" in ctx.room_prompt
+                assert "Skip acknowledgments" in ctx.room_prompt and "disagreement" in ctx.room_prompt
                 assert agents[key].state.dispatches[-1][0] == "Room activity"
                 previous = f"idea {i}" if i < 8 else "."
                 agents[key].finish(follow, previous)

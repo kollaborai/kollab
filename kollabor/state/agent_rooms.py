@@ -113,16 +113,18 @@ def room_prompt(room_id: str, input_id: str, reply: Any, *, name: str, partner: 
     if automatic:
         instruction += (
             "\nYour partner spoke in the room. This is not a user request. Replying is optional. "
-            "Respond directly when you can add something useful. If the work is done, "
-            "you only agree, or you need the user, stay silent. Never prolong the discussion "
-            "for its own sake. Keep any previous private answer private, including its details. "
+            "Everyone already saw their post. Default to silence (just a period, no tool). "
+            "Speak if you can answer an open question, correct a mistake, flag a real disagreement, "
+            "or combine ideas into a better result. If the last post stands on its own, "
+            "let it stand. Skip acknowledgments, thanks, restatements and closing summaries. "
+            "Keep any previous private answer private, including its details. "
             "Use no tools except room_reply."
         )
     else:
         instruction += (
             "\nThe human is speaking to the room. Respect whom they addressed and where they want a reply. "
-            "Replying is optional if you have "
-            "nothing relevant to add. Any earlier peer text below is history only."
+            "Your partner sees this request too. Contribute your part without repeating their assignment. "
+            "Replying is optional if you have nothing relevant to add. Any earlier peer text below is history only."
         )
     if reply is None and not automatic:
         return instruction
