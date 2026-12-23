@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the last leftover of the old built-in PR Chain reader, an unused menu hover card. (#1671)
 
 ### Fixed
+- Keep pale gem hat details visible against light backgrounds (#2410).
 - Keep mascot bodies visible alongside their hats when the browser restores its graphics context.
 - Keep Settings open and show an error when Prompts or Schedules receives incomplete data.
 - Keep pins in the same spot after dragging an agent out and choosing Show (#3259).
