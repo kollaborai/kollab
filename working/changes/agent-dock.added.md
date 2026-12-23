@@ -1,0 +1,1 @@
+- Pin agents, choose a primary, search and fold folders, and customize the sidebar in App Settings. Two existing agents can discuss your request in a room, reply privately or stay quiet. Room posts stay off the Hub. Use the regular chat composer and switch between members’ session controls.
