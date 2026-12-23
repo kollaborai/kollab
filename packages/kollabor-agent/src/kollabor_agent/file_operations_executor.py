@@ -1869,6 +1869,8 @@ class FileOperationsExecutor:
                     start_str, end_str = lines_spec.split("-")
                     start_line = int(start_str.strip()) - 1  # Convert to 0-indexed
                     end_line = int(end_str.strip())
+                    if start_line + 1 > end_line:
+                        raise ValueError("start line must not exceed end line")
                 else:
                     start_line = int(lines_spec.strip()) - 1
                     end_line = start_line + 1

@@ -22,15 +22,22 @@ def test_detached_sigterm_wakes_idle_selector_and_runs_cleanup():
         original = signal.getsignal(signal.SIGTERM)
 
         async def idle_workload():
+            # Probe before READY, while the parent cannot yet send SIGTERM.
+            # Without a wakeup fd, delivery just before the selector blocks
+            # can leave the Python handler pending until unrelated I/O.
+            wakeup_fd = signal.set_wakeup_fd(-1)
+            signal.set_wakeup_fd(wakeup_fd)
             try:
                 print("READY", flush=True)
                 await asyncio.Event().wait()
             finally:
                 print("CLEANUP", flush=True)
+                print("WAKEUP", wakeup_fd >= 0, flush=True)
 
         cli.async_main = idle_workload
         cli._run_async_main_with_sigterm_cleanup(True)
         print("RESTORED", signal.getsignal(signal.SIGTERM) is original, flush=True)
+        print("RELEASED", signal.set_wakeup_fd(-1) == -1, flush=True)
         """
     )
     repo_root = str(Path(__file__).resolve().parents[2])
@@ -50,14 +57,18 @@ def test_detached_sigterm_wakes_idle_selector_and_runs_cleanup():
     )
     try:
         assert proc.stdout is not None
-        readable, _, _ = select.select([proc.stdout], [], [], 10)
+        # CLI imports can be slow on busy hosts. Readiness is separate from
+        # the five-second shutdown deadline that starts at SIGTERM.
+        readable, _, _ = select.select([proc.stdout], [], [], 30)
         assert readable, "child did not reach the idle workload"
         assert proc.stdout.readline().strip() == "READY"
         proc.send_signal(signal.SIGTERM)
         stdout, stderr = proc.communicate(timeout=5)
         assert proc.returncode == 0, stderr
         assert "CLEANUP" in stdout
+        assert "WAKEUP True" in stdout
         assert "RESTORED True" in stdout
+        assert "RELEASED True" in stdout
     finally:
         if proc.poll() is None:
             proc.kill()

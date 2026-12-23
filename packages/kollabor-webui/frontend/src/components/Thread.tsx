@@ -399,7 +399,7 @@ export const Thread: FC<{
 }> = ({ agents = [], bundles = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, harness = false }) => (
   <PoolContext.Provider value={agents}>
   <WhereContext.Provider value={device || workspace}>
-  <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents, bundles }}>
+  <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents, bundles, sessionId }}>
     <WelcomeContext.Provider
       value={
         identity
