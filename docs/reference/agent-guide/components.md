@@ -43,6 +43,37 @@ cache. The ID-derived title and an empty division are the defaults. The engine's
 use the title for the applicable folder; IDs still drive commands, settings,
 and launches. Division grouping is separate from this metadata contract.
 
+The bundle response also carries an explicit `type` assignment. The sidebar
+resolves this per workspace and reads the type name and description from `/agent-types`.
+`AppSidebar` uses scoped row keys for pins. `AgentDock` presents those rows and
+the pin shelf. `AgentRooms` connects two existing `LiveChatStore` instances.
+The browser registers the two existing sessions at `/sessions/{id}/room-membership`.
+Each daemon binds the room, peer, conversation and authenticated queue owner.
+The agent sees its membership in the HUD on the next input. No extra agent
+or model request is created. A shared user message goes to both existing
+`/sessions/{id}/inputs` routes with the same ID, a fresh `room_exchange`
+key and the other `room_peer`. Both daemons require this key on follow-ups.
+The sending view releases it via `/sessions/{id}/room-stop` when the
+exchange ends. It never enters the transcript or agent prompt.
+
+`RoomComposer` shares `ComposerDock` and `ComposerSend` with solo chat. It
+keeps a separate draft, converts images once and retries only failed recipients.
+Follow-up invitations carry no images. Both daemons compare a digest of the
+original text and images. `SessionPanel` and `SessionViews` use the selected
+member’s authorized session. The room keeps both streams open across views.
+The roster supplies the instance ID that the session detail response omits.
+
+Only `room_reply(invitation, message)` can publish an agent’s words. The daemon
+commits the post when the matching single-input turn finishes successfully.
+The sender’s open view watches both streams. A new post can invite the other
+agent through `state.chat_stream.room_reply` and `state.chat_stream.add_room_input`.
+Both daemons check the original question and the engine supplies the speaker.
+Native and ACP prompts receive the attributed text separately from user input.
+Ordinary final answers stay in the session. Loading history never invites a turn.
+Silence, repetition, Stop, disconnect, leaving the room or the five-minute
+deadline disarm follow-ups. There is no counter limiting the discussion.
+An agent without room RPC support returns HTTP 426. See `docs/specs/agent-dock.md`.
+
 ### Workspace filename discovery (`kollabor_agent`)
 
 Workspace filename discovery uses the agent package's `file-find` tool and
@@ -86,7 +117,8 @@ and launcher reaping uses bounded waits with terminate/kill escalation.
 
 - `terminal_renderer.py` - Main terminal rendering with status areas
 - `input_handler.py` - Raw mode input handling with key parsing
-- `render_layout.py` - Terminal layout management
+- `render_layout.py` - Terminal layout management; region heights count painted rows at the region's width
+- `cell_wrap.py` - Terminal-cell-aware wrapping (`wrap_cells`, `cell_width`); uses `wcwidth` (a `kollabor-tui` dependency) so wide and combining characters and ANSI codes are measured as display cells, not `len()`
 - `visual_effects.py` - Color palettes, visual effects, terminal color detection
 - `status_renderer.py` - Multi-area status display
 - `message_coordinator.py` - **CRITICAL** - Message flow AND render state coordination
@@ -159,6 +191,10 @@ Both web UI pages set `viewport-fit=cover`, so iOS draws them under the status b
 ### Web UI trajectory history
 
 `TrajectoryView` owns the selected record ID shared by the Table and Waterfall layouts. Each selectable row exposes `aria-expanded`; `TrajectoryRecordDetail` opens directly below it and bounds long content in a scrolling text area. Escape closes the current row in either layout.
+
+### Web UI focus shade
+
+Keyboard focus in the Web UI is a shade, not a ring: the global `:focus-visible` rule in `frontend/src/styles.css` paints `--focus-shade-strength` (10% light, 16% dark) of the foreground over the focused element. An `input` or `textarea` that declares `bg-transparent` has no surface of its own, so the rule skips it and the field must show focus another way: its rounded wrapper takes `focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]` (the composer shell mixes into `--composer-bg` instead), or the field itself takes `focus-visible:bg-[...]` with the same value. `tests/composer-focus-shade-3046.test.ts` fails when a transparent text field has neither on itself nor on the wrapper right above it.
 
 ### Web UI Learn
 

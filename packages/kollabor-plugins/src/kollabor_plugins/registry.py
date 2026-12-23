@@ -1097,12 +1097,14 @@ def _normalize_plugin_entry(value: object) -> dict | None:
     )
     raw_order = value.get("enable_order")
     enable_order = raw_order if type(raw_order) is int and 0 < raw_order <= _MAX_ENABLE_ORDER else None
+    raw_surface = value.get("surface")
+    surface = raw_surface if type(raw_surface) is str and raw_surface in {"both", "terminal", "web"} else None
     return {
         "id": plugin_id,
         "name": _bounded_inventory_text(value.get("name"), 256) or plugin_id,
         "version": version,
         "description": _bounded_inventory_text(value.get("description"), 4096),
-        "surface": value.get("surface") if value.get("surface") in {"both", "terminal", "web"} else None,
+        "surface": surface,
         "kind": kind,
         "source": source,
         "commit": commit,

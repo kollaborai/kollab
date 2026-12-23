@@ -114,6 +114,9 @@ function ContextCard({
     Math.max(0, (threshold / windowSize) * 100),
   );
   const automatic = context.threshold_source === "automatic";
+  const sourceLabel = context.threshold_source === "loadout"
+    ? "Profile"
+    : context.threshold_source ?? "unavailable";
   const heldAtLimit =
     automatic &&
     context.threshold != null &&
@@ -328,7 +331,7 @@ function ContextCard({
           ? heldAtLimit
             ? `Automatic: held at the ${formatTokens(hardLimit)} limit`
             : "Automatic: 75% of the window"
-          : `Threshold source: ${context.threshold_source === "loadout" ? "Profile" : context.threshold_source ?? "unavailable"}`}
+          : `Threshold source: ${sourceLabel}`}
         {automatic ? <span className="sr-only"> automatic</span> : null}
       </p>
       {showControls ? (

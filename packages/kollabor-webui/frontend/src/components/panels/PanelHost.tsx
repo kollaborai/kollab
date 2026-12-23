@@ -13,6 +13,7 @@ import {
   PlayCircleFilled,
   RefreshFilled,
   Setting2Filled,
+  Setting4Filled,
   TickCircleFilled,
   UserTagFilled,
 } from "@aliimam/icons";
@@ -96,6 +97,7 @@ const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }
   "agent-types": UserTagFilled,
   "play-circle": PlayCircleFilled,
   "setting-2": Setting2Filled,
+  sidebar: Setting4Filled,
   key: KeyFilled,
   global: GlobalFilled,
   mobile: MobileFilled,
@@ -216,6 +218,11 @@ function RevealCard({
   );
 }
 
+// Custom settings areas own their data. Only the generic panels use the daemon stack.
+function isDaemonPanel(tab: SettingsTab): tab is Exclude<PanelTab, "prompts"> {
+  return tab !== "prompts" && Object.hasOwn(PANEL_NAME, tab);
+}
+
 /**
  * Settings: the Session form plus one tab per daemon panel. All open state is
  * owned by the caller, so every entry point (both Settings buttons, the
@@ -231,6 +238,7 @@ export function PanelHost({
   onOpenChange,
   tab,
   onTabChange,
+  sidebarSettingsRef,
   intent,
   settingsJump,
   onChanged,
@@ -255,6 +263,7 @@ export function PanelHost({
   onOpenChange: (open: boolean) => void;
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
+  sidebarSettingsRef?: (node: HTMLDivElement | null) => void;
   intent: { action: PanelIntent; nonce: number } | null;
   /** Bumped when Settings opens on a named screen (#2671). */
   settingsJump?: number;
@@ -409,19 +418,7 @@ export function PanelHost({
 
   // Fetch a tab the first time it is shown.
   useEffect(() => {
-    if (
-      open &&
-      tab !== "agent-types" &&
-      tab !== "providers" &&
-      tab !== "session" &&
-      tab !== "prompts" &&
-      tab !== "phonelink" &&
-      tab !== "security" &&
-      tab !== "cron" &&
-      tab !== "goals" &&
-      tab !== "plugins" &&
-      tabs[tab].status === "idle"
-    ) {
+    if (open && isDaemonPanel(tab) && tabs[tab].status === "idle") {
       void loadRoot(tab);
     }
   }, [open, tab, tabs, loadRoot]);
@@ -503,6 +500,40 @@ export function PanelHost({
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [api, open, tab, networkSection, sessionId, tabs.network, patchTab, patchTop]);
+
+  // Knocks ring for five minutes: keep the open Knocks view current (#3037).
+  const knocksOpen = open && tab === "network" &&
+    tabs.network.views[tabs.network.views.length - 1]?.panel.panel === "connect-knocks";
+  useEffect(() => {
+    if (!knocksOpen) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const refreshKnocks = async () => {
+      if (cancelled) return;
+      const mine = epoch.current;
+      try {
+        if (!busyRef.current) {
+          const panel = await api.getPanel(sessionId, "connect-knocks");
+          if (!cancelled && mine === epoch.current && panel.panel === "connect-knocks") {
+            patchTab("network", (state) => {
+              const top = state.views[state.views.length - 1];
+              if (top?.panel.panel !== "connect-knocks") return state;
+              return { ...state, views: [...state.views.slice(0, -1), { ...top, panel }] };
+            });
+          }
+        }
+      } catch {
+        // The refresh button shows the error; a missed tick just waits for the next.
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => void refreshKnocks(), 2000);
+      }
+    };
+    timer = window.setTimeout(() => void refreshKnocks(), 2000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [api, knocksOpen, sessionId, patchTab]);
 
   // A join code disappears when it expires.
   useEffect(() => {
@@ -701,33 +732,12 @@ export function PanelHost({
     onTabChange(next as SettingsTab);
   };
 
-  const state =
-    tab === "agent-types" ||
-    tab === "providers" ||
-    tab === "session" ||
-    tab === "prompts" ||
-    tab === "phonelink" ||
-    tab === "security" ||
-    tab === "plugins" ||
-    tab === "cron" ||
-    tab === "goals"
-      ? null
-      : tabs[tab];
+  const state = isDaemonPanel(tab) ? tabs[tab] : null;
   const top = state?.views[state.views.length - 1];
   const message = top?.message ?? null;
 
   const refresh = async () => {
-    if (
-      tab === "agent-types" ||
-      tab === "providers" ||
-      tab === "session" ||
-      tab === "prompts" ||
-      tab === "phonelink" ||
-      tab === "security" ||
-      tab === "plugins" ||
-      tab === "cron" ||
-      tab === "goals"
-    ) return;
+    if (!isDaemonPanel(tab)) return;
     if (tab === "network" && top?.panel.panel === "connect-knocks") {
       const mine = epoch.current;
       setBusy(true);
@@ -754,17 +764,7 @@ export function PanelHost({
     patchTab(tab, () => IDLE);
   };
   const back = () => {
-    if (
-      tab === "agent-types" ||
-      tab === "providers" ||
-      tab === "session" ||
-      tab === "prompts" ||
-      tab === "phonelink" ||
-      tab === "security" ||
-      tab === "plugins" ||
-      tab === "cron" ||
-      tab === "goals"
-    ) return;
+    if (!isDaemonPanel(tab)) return;
     setReveal(null);
     patchTab(tab, (current) => ({
       ...current,
@@ -793,18 +793,7 @@ export function PanelHost({
   };
 
   const panelBody = () => {
-    if (
-      !state ||
-      tab === "agent-types" ||
-      tab === "providers" ||
-      tab === "session" ||
-      tab === "prompts" ||
-      tab === "phonelink" ||
-      tab === "security" ||
-      tab === "plugins" ||
-      tab === "cron" ||
-      tab === "goals"
-    ) return null;
+    if (!state || !isDaemonPanel(tab)) return null;
     if (state.status === "error") {
       return (
         <div className="flex flex-col items-start gap-3 px-4 py-4 sm:px-6">
@@ -899,7 +888,7 @@ export function PanelHost({
             className={cn(
               "mx-4 mt-3 flex min-w-0 items-start gap-2 rounded-md px-3 py-2 text-sm sm:mx-6",
               message.ok
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                ? "bg-highlight/10 text-highlight"
                 : "bg-destructive/10 text-destructive",
             )}
           >
@@ -1097,7 +1086,9 @@ export function PanelHost({
   }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
   const selectedAppAreaLabel = appAreas.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea;
-  const appContent = selectedAppArea === "security" ? (
+  const appContent = selectedAppArea === "sidebar" ? (
+    <div ref={sidebarSettingsRef} className="flex min-h-0 flex-1 flex-col" />
+  ) : selectedAppArea === "security" ? (
     <BiometricSettingsPanel />
   ) : selectedAppArea === "agent-types" ? (
     <AgentTypes readOnly={remoteReadOnly} api={settingsApi} workspace={session.workspace ?? ""} />
@@ -1127,9 +1118,9 @@ export function PanelHost({
     <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={session.device ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>
+      caption={session.device && selectedAppArea !== "sidebar" ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>
       <div role="tabpanel" aria-label={selectedAppAreaLabel} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {deviceAccessMessage
+        {deviceAccessMessage && selectedAppArea !== "sidebar"
           ? <p role="status" className="text-muted-foreground px-4 pb-2 text-sm sm:px-6">{deviceAccessMessage}</p> : null}
         {appContent}
       </div>

@@ -83,7 +83,8 @@ console.log(`fixture server ${base}`);
 
 const pool = {
   agents: [
-    { name: "sapphire", display_name: displayName, avatar: { kind: "gem" }, color: [48, 96, 220], caste: "specialist", available: true, active: false, pool: true },
+    // An omitted roster avatar follows the same Gem Studio fallback as the built-in gem.
+    { name: "sapphire", display_name: displayName, color: [48, 96, 220], caste: "specialist", available: true, active: false, pool: true },
     { name: "lapis", display_name: "Lapis", avatar: { kind: "gem" }, color: [38, 84, 180], caste: "specialist", available: true, active: false, pool: true },
     { name: "peridot", display_name: "Peridot", avatar: { kind: "gem" }, color: [70, 160, 80], caste: "specialist", available: true, active: false, pool: true },
   ],
@@ -237,9 +238,10 @@ const ensureSidebar = async (page) => {
   const sidebar = mobile
     ? page.locator('[data-sidebar="sidebar"][data-mobile="true"]').first()
     : page.locator('[data-slot="sidebar"][data-state]').first();
+  const state = await sidebar.getAttribute("data-state").catch(() => null);
   const open = mobile
     ? await sidebar.isVisible().catch(() => false)
-    : (await sidebar.getAttribute("data-state").catch(() => null)) !== "collapsed";
+    : state === "expanded";
   if (!open) {
     const toggle = page.locator('[data-sidebar="trigger"]').first();
     if (!(await toggle.waitFor({ state: "visible", timeout: 4000 }).then(() => true).catch(() => false))) return false;
@@ -268,9 +270,11 @@ const openStudio = async (page, label) => {
       const studioDialog = page.getByRole("dialog", { name: "Gem Studio" });
       const gems = studioDialog.getByRole("navigation", { name: "Gems" }).getByRole("button");
       await gems.first().waitFor({ state: "visible", timeout: 12000 });
-      const expectedGems = pool.agents.filter((agent) => agent.avatar?.kind === "gem").length;
+      const expectedGems = pool.agents.filter((agent) => !agent.avatar || agent.avatar.kind === "gem").length;
       if (await gems.count() !== expectedGems)
         throw new Error(`all-gems list has ${await gems.count()} entries, expected ${expectedGems}`);
+      if (await studioDialog.getByText("No Gems", { exact: true }).count())
+        throw new Error("the fallback gem was not rendered in the preview");
       await studioDialog.getByText("Season · All Gems", { exact: true }).waitFor({ state: "visible", timeout: 12000 });
       return true;
     } catch (error) {
@@ -763,6 +767,26 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
     }
     await page.waitForTimeout(900); // Let the dialog animation settle before measuring.
     await recordInitialFocus(page, dialog, label);
+    if (width < 1024) {
+      await dialog.getByRole("tab", { name: "Hat", exact: true }).click();
+      const choice = dialog.getByRole("button", { name: "Elf", exact: true });
+      await choice.scrollIntoViewIfNeeded();
+      await choice.click();
+      const result = await dialog.getByRole("radiogroup", { name: "Preview activity" }).evaluate((node) => {
+        const stage = node.closest("section");
+        const scroll = stage.parentElement;
+        const preview = stage.querySelector('[role="img"], img').getBoundingClientRect();
+        const bounds = scroll.getBoundingClientRect();
+        return { top: preview.top, bottom: preview.bottom, clipTop: bounds.top, clipBottom: bounds.bottom, scrollTop: scroll.scrollTop };
+      });
+      if (result.scrollTop <= 0 || result.top < result.clipTop - 1 || result.bottom > result.clipBottom + 1)
+        failures.push(`${label}: scrolled preview is not visible ${JSON.stringify(result)}`);
+      if (await choice.getAttribute("aria-pressed") !== "true") failures.push(`${label}: hat choice was not applied`);
+      await page.screenshot({ path: path.join(out, `gem-studio-${name}-${theme}-${pointer}-${surface}-scrolled.png`) });
+      if (onlyCase === `${name}/${theme}/${pointer}/${surface}`) return;
+      await dialog.getByRole("radiogroup", { name: "Preview activity" }).evaluate((node) => { node.closest("section").parentElement.scrollTop = 0; });
+      await dialog.getByRole("tab", { name: "Eyes", exact: true }).click();
+    }
     await verifyHeaderScroll(page, dialog, label);
     if (recheckResize) await verifyHeaderResize(page, dialog, label);
     if (enableReset) {
@@ -790,7 +814,7 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
     await verifyFooter(page, dialog, label);
     if (width === 390) {
       const scroll = await dialog.getByRole("radiogroup", { name: "Preview activity" }).evaluate((node) => {
-        let parent = node.parentElement;
+        let parent = node.closest("section").parentElement;
         while (parent && getComputedStyle(parent).overflowY !== "auto") parent = parent.parentElement;
         if (!parent) return null;
         const before = parent.scrollTop;

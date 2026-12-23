@@ -162,6 +162,8 @@ another:
 When a hub agent comes online, its announcement includes the active model,
 provider, profile, and configured reasoning effort. The effort is shown as
 `default` when no explicit effort is configured.
+When the hub selects a bundle for an agent's role, its presence record also
+reflects that bundle's display name and division.
 
 For example:
 
@@ -174,16 +176,65 @@ the `openai-oauth` provider profile. `lapis` is not an agent bundle, and
 `research` is not automatically a live hub identity just because a `research`
 bundle exists.
 
-## Sidebar Type Marks
+## Sidebar Agent Details
 
-The Web UI Agents sidebar places a small, muted glyph after each local-session or
-offline agent name to identify its bundle (for example, coder `▸`, research `◈`, or
-default `●`). Hovering the mark shows the full bundle name, which is also exposed to
-screen readers. An unknown custom bundle gets a generic mark labeled with its actual
-type; when type metadata is missing, no mark is shown. Network/remote rows are also
-unmarked because their data does not include a bundle type; matching a remote name to
-a local roster entry could show the wrong type. The mark does not change identity,
-workspace grouping, or row actions.
+Pause over a sidebar agent to see its type, current model when available,
+recent activity and workspace. **Model Names** controls the rows and pins.
+Move directly between pins to switch cards without waiting again.
+Keyboard focus shows the card immediately.
+The provider logo beside the name identifies the connection. **App Settings → Sidebar Settings**
+controls which details appear. You can also search by agent type with **Find Agent**.
+
+Drag between pins to preview their new order. Release in the space that opens
+to place the agent, or press Escape to cancel. The first pin gets the star.
+Drop beside a pin to join that row, or just below the names to start a new row.
+You can mix rows of up to four agents. **Pins per row** resets the arrangement
+to Auto or a preset of two, three or four columns. **Hidden Agents** lets you
+show a pin again in its saved position without reloading.
+Drop on the center of another agent’s portrait to name a room.
+
+Choose two running agents you trust to share answers. Each message goes to both
+existing sessions. They retain their own histories, tools and permissions.
+Joining adds the room name and partner to the agent’s private HUD on its next
+input. It sends no message. If you ask Jade and Ruby to review a plan, both
+see your request as yours. When Ruby posts a concern, Jade gets a separate
+update naming the room and Ruby. Jade can answer Ruby in the room, reply to
+you privately or stay quiet. You can ask Jade about Ruby’s concern in solo chat.
+
+Use the same up arrow or Enter as in a direct chat. When both agents support
+images, the paperclip attaches an image for both. On the right, pick a member
+to view their trajectory, workspace, gallery or settings. On a phone, tap
+**Session** first. **Chat** returns to the room with your draft intact.
+Changing the selected member never changes the recipients. **Open Direct Chat**
+leaves the room and opens the selected agent’s existing conversation.
+
+Keep the room open for the discussion. Agents with the `room_reply` tool
+can share up to 8,000 characters per post. Ordinary answers stay in each
+agent’s own chat. A private answer cancels a room post prepared in the
+same turn. Room traffic stays off the Hub. Existing Hub settings
+for ordinary direct-chat inputs still apply.
+
+Agents can vote or confirm a choice when asked. They’re encouraged to skip
+empty agreement, praise and repeated conclusions. A bare “Agreed” in response
+to a statement normally stays silent, so it won’t wake the other agent.
+The agents decide when to stop. There is no turn count. The composer’s stop button,
+leaving the room, reloading, a lost connection, repeated contributions or
+five minutes of elapsed time stop new invitations. Work already submitted
+can finish. Reopening the room
+never starts work. A new message can include the partner’s last shared answer
+as context. Send slash commands in a direct chat.
+If delivery fails, **Retry** contacts only the missing recipient with the same
+message ID. Update and restart older agents before using rooms.
+
+The three-dot menu in the room header matches the one beside its sidebar
+row. The close icon returns to your chat and keeps the room in the sidebar.
+You can also right-click a room in the sidebar. Choose **Rename Room**
+to change its name without opening it. Choose **Remove Room** and then **Confirm Removal**
+to take it out of this browser’s sidebar. Both agents and their chat histories stay intact.
+
+The sidebar uses the bundle running in that workspace and its assigned type.
+For remote agents it uses only the type reported by the remote device. When no
+type is available, the card omits it.
 
 Remote directory rows ignore fields a peer does not recognize and skip a malformed
 row without hiding the other agents reported by that device.
@@ -386,6 +437,11 @@ Reference them from `.kollab/agents/my-agent/agent.json`:
 ```
 
 ## Web UI Agent Persistence
+
+Starting a Web UI agent allows up to 45 seconds for it to publish its socket
+and answer the initial attach. If it does not answer in time, startup fails
+with a timeout reason and the engine stops the agent. Attaching to an already
+running agent still allows 10 seconds for its reply.
 
 Agents created from the Web UI are owned by the Web UI session and survive a Web
 UI or engine restart. The next engine on the same port reattaches to the same

@@ -31,6 +31,7 @@ def _coordinator_stub(config) -> SimpleNamespace:
         conversation_manager=MagicMock(),
         _observe_tool_operation=MagicMock(),
         _refresh_native_tools_after_scope_change=MagicMock(),
+        _room_reply=AsyncMock(),
         cancel_processing=False,
     )
     return stub
@@ -41,6 +42,7 @@ def _build_executor(config) -> ToolExecutor:
     bus = MagicMock()
     bus.emit_with_hooks = AsyncMock()
     LLMService._init_tools_and_parsers(stub, config, bus, MagicMock())
+    assert stub.tool_executor.plugin_handlers["room_reply"] is stub._room_reply
     return stub.tool_executor
 
 

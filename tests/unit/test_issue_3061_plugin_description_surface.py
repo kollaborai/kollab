@@ -84,6 +84,16 @@ def test_inventory_drops_an_unknown_surface_and_an_oversized_description():
     assert entry["description"] is None
 
 
+def test_inventory_ignores_unhashable_surface():
+    from kollabor_plugins.registry import _normalize_plugin_entry
+
+    entry = _normalize_plugin_entry(
+        {"id": "hello", "kind": "built-in", "surface": ["web"], "description": "Hello"}
+    )
+    assert entry is not None
+    assert entry["surface"] is None
+
+
 def test_every_builtin_plugin_has_a_description_and_surface(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")

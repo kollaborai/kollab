@@ -276,14 +276,14 @@ async def test_upload_chunks_and_local_only_paths(setup_link):
         max_chunk=CHUNK,
     )
     for path in (
-        "/phonelink",
+        "/phonelink/review-invite",  # a phone manages PhoneLink (#3081), but not the operator review invite
         "/phone",
         "https://other.example/sessions",
         "//other.example/sessions",
         "/api/config",
         "/sessions/../phonelink",
         "/sessions/%2e%2e/phonelink",
-        "/%70honelink",
+        "/%70honelink/review-invite",
         "/sessions/%5csecret",
         "/sessions/%00secret",
     ):

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { TickCircleFilled, CopyFilled, ScanFilled, MobileFilled } from "@aliimam/icons";
 import type { EngineApi, PhoneLinkOffer, PhoneLinkState } from "@/api";
 import { ApiError, errorText } from "@/api";
@@ -29,7 +29,7 @@ type PhoneLinkPanelProps = {
   onOpenNetwork: () => void;
 };
 
-/** Phones are linked and removed on the computer itself; every other device gets this instead of the setup steps. */
+/** A browser the web UI refuses PhoneLink to (#1901) gets this instead of the setup steps. */
 function ManagedOnComputer() {
   return (
     <section className="grid w-full gap-3 px-6 py-6">
@@ -43,10 +43,12 @@ function ManagedOnComputer() {
   );
 }
 
+/** PhoneLink management, the same on the computer and on a paired phone (#3081). The store
+ * phone app adds its own Paired Computer section above it. */
 export function PhoneLinkPanel(props: PhoneLinkPanelProps) {
-  if (inPhoneApp(window.location.pathname))
-    return phoneAppLinkBridge() ? <PhoneComputersPanel /> : <ManagedOnComputer />;
-  return <DesktopPhoneLinkPanel {...props} />;
+  const paired =
+    inPhoneApp(window.location.pathname) && phoneAppLinkBridge() ? <PairedComputerSection /> : null;
+  return <PhoneLinkManager {...props} before={paired} />;
 }
 
 function lastSeenLabel(lastSeen: number | null, online: boolean): string {
@@ -60,7 +62,7 @@ function lastSeenLabel(lastSeen: number | null, online: boolean): string {
   return `Last seen ${Math.round(hours / 24)} days ago`;
 }
 
-function PhoneComputersPanel() {
+function PairedComputerSection() {
   const bridge = phoneAppLinkBridge();
   const [state, setState] = useState(() => bridge?.getState() ?? {
     online: false,
@@ -94,8 +96,8 @@ function PhoneComputersPanel() {
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
-      <section aria-label="Computers" className="grid w-full min-w-0 gap-5 pb-3">
+    <>
+      <section aria-label="Computers" className="grid w-full min-w-0 gap-5 border-b pb-5 mb-5">
         <div className="min-w-0">
           <h3 className="text-lg font-semibold">Paired Computer</h3>
           <p className="text-muted-foreground mt-1 text-sm">
@@ -149,7 +151,7 @@ function PhoneComputersPanel() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }
 
@@ -162,7 +164,7 @@ function lastSeen(seconds: number, now: number) {
 }
 
 /** Device-wide pairing. Unmounting drops the invitation QR and its secret. */
-function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
+function PhoneLinkManager({ api, onOpenNetwork, before }: PhoneLinkPanelProps & { before?: ReactNode }) {
   const [state, setState] = useState<PhoneLinkState | null>(null);
   const [offer, setOffer] = useState<PhoneLinkOffer | null>(null);
   const [name, setName] = useState("");
@@ -216,8 +218,11 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
     )
       setOffer(null);
   }, [state, offer]);
-  const run = async (action: () => Promise<void>) => {
+  // Every action disables the panel; only Link a Phone says Creating Code (#3081).
+  const [creating, setCreating] = useState(false);
+  const run = async (action: () => Promise<void>, linking = false) => {
     setBusy(true);
+    setCreating(linking);
     setError("");
     try {
       await action();
@@ -225,14 +230,24 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
       setError(errorText(reason));
     } finally {
       setBusy(false);
+      setCreating(false);
     }
   };
   useEffect(() => setCopied(""), [offer?.id]);
   const expired = Boolean(offer && now / 1000 >= offer.expires_at);
   const phones = state?.phones ?? [];
-  if (elsewhere) return <ManagedOnComputer />;
+  if (elsewhere)
+    return before ? (
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
+        {before}
+        <ManagedOnComputer />
+      </div>
+    ) : (
+      <ManagedOnComputer />
+    );
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
+      {before}
       <section
         aria-label="PhoneLink"
         className="grid w-full min-w-0 gap-5 pb-3"
@@ -272,11 +287,11 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                         setOffer(await api.linkPhone(name));
                         setName("");
                         await load();
-                      })
+                      }, true)
                     }
                   >
                     <ScanFilled aria-hidden="true" />
-                    {busy ? "Creating Code…" : "Link a Phone"}
+                    {creating ? "Creating Code…" : "Link a Phone"}
                   </Button>
                 </div>
               ) : (
