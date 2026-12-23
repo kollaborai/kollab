@@ -18,6 +18,7 @@ MESSENGER = ROOT / "plugins/hub/messenger.py"
 # The final three were added after the original review snapshot.
 KNOWN_ACTIONS = {
     "message",
+    "context_ledger_update",
     "ping",
     "get_context",
     "roster_update",
@@ -44,6 +45,7 @@ KNOWN_ACTIONS = {
 NEW_CONTROL_PLANE_ACTIONS = {"cron_jobs", "schedules_save", "shutdown_generation_check"}
 ACTION_CLASSIFICATION = {
     "message": "send_to_agent covered by existing telemetry wire test",
+    "context_ledger_update": "broadcast through send_to_agent, the producer of message",
     "ping": "captured by this test",
     "get_context": "captured by this test",
     "roster_update": "receiver-only: dispatcher constructs HubMessage from inbound agents; no in-repo sender",
