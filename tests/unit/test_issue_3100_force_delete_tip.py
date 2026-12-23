@@ -86,3 +86,31 @@ async def test_force_delete_rechecks_worktrees_before_ref_deletion(client, machi
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "current_branch"
     assert _git(repo, "rev-parse", "refs/heads/topic").strip() == tip
+
+
+@pytest.mark.asyncio
+async def test_force_delete_preserves_worktree_added_after_final_check(client, machine, monkeypatch):  # noqa: F811
+    repo = machine.repo
+    _git(repo, "branch", "topic")
+    tip = _git(repo, "rev-parse", "refs/heads/topic").strip()
+    worktree = machine.home / "late-final-check-topic"
+    original_git = code_git._git
+    first_list_output = None
+
+    async def add_worktree_after_final_list(root, args, **kwargs):
+        nonlocal first_list_output
+        result = await original_git(root, args, **kwargs)
+        if args[:2] == ["worktree", "list"]:
+            if first_list_output is None:
+                first_list_output = result.stdout
+            else:
+                _git(repo, "worktree", "add", str(worktree), "topic")
+                monkeypatch.setattr(code_git, "_git", original_git)
+        return result
+
+    monkeypatch.setattr(code_git, "_git", add_worktree_after_final_list)
+    response = await _act(client, machine, "delete_branch", branchName="topic", force=True, expectedTip=tip)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "current_branch"
+    assert _git(repo, "rev-parse", "refs/heads/topic").strip() == tip
