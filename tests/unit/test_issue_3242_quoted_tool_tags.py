@@ -33,6 +33,15 @@ QUOTED = [
 OUTER = {
     "vault_write": ('<vault_write keywords="a">{}</vault_write>', "content"),
     "hub_msg": ('<hub_msg to="gtm-lead">{}</hub_msg>', "content"),
+    "file_create": (
+        "<create><file>doc.md</file><content>{}</content></create>",
+        "content",
+    ),
+    "file_edit": (
+        "<edit><file>doc.md</file><find>x</find><replace>{}</replace></edit>",
+        "replace",
+    ),
+    "terminal": ("<terminal>cat > doc.md <<'EOF'\n{}\nEOF</terminal>", "command"),
     "file_append": (
         "<append><file>doc.md</file><content>{}</content></append>",
         "content",
@@ -82,16 +91,28 @@ def test_only_the_outer_call_runs_and_its_text_is_kept(parser, outer, quoted) ->
     (call,) = parser.get_all_tools(parser.parse_response(template.format(note)))
 
     assert call["type"] == outer
-    if "<content>" not in quoted or field != "content" or "<content>" not in template:
-        assert note in call[field]
+    assert note in call[field]
 
 
-def test_a_shell_command_that_writes_a_tag_keeps_it(parser) -> None:
-    command = "cat > a.md <<'EOF'\n<read><file>x</file></read>\nEOF"
+def test_a_call_tagged_with_its_function_name_quotes_too(parser) -> None:
+    body = "Write <file_create><file>a</file><content>b</content></file_create> so."
     (call,) = parser.get_all_tools(
-        parser.parse_response(f"<terminal>{command}</terminal>")
+        parser.parse_response(
+            f"<file_create><file>doc.md</file><content>{body}</content></file_create>"
+        )
     )
-    assert (call["type"], call["command"]) == ("terminal", command)
+    assert call["name"] == "file_create"
+    assert call["arguments"] == {"file": "doc.md", "content": body}
+
+
+def test_a_quote_that_opens_a_tag_does_not_reach_the_next_call(parser) -> None:
+    text = (
+        '<vault_write keywords="a">start with <terminal> alone</vault_write>\n'
+        "<terminal>cat <<E\n<read><file>a</file></read>\nE</terminal>"
+    )
+    calls = parser.get_all_tools(parser.parse_response(text))
+    assert [c["type"] for c in calls] == ["vault_write", "terminal"]
+    assert calls[1]["command"] == "cat <<E\n<read><file>a</file></read>\nE"
 
 
 def test_the_reported_note_runs_nothing_but_the_note(parser) -> None:
@@ -149,3 +170,13 @@ def test_the_filename_search_tag_is_not_shown(parser) -> None:
         "Looking. <file-find><pattern>*.md</pattern></file-find>"
     )
     assert parsed["content"] == "Looking."
+
+
+def test_a_session_tag_is_not_the_start_of_a_terminal_tag(parser) -> None:
+    calls = parser.get_all_tools(
+        parser.parse_response(
+            "<terminal-kill>dev</terminal-kill>\n<terminal>ls</terminal>"
+        )
+    )
+    assert [c["type"] for c in calls] == ["terminal_kill", "terminal"]
+    assert calls[1]["command"] == "ls"

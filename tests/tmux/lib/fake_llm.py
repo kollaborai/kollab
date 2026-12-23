@@ -7,6 +7,8 @@ prompt; the follow-up carries the tool's result, which is answered plainly.
 call into the reply: <functions.terminal>{"command": ...}</functions.terminal>.
 "tagcall" gets calls tagged with their function and argument names, as DeepSeek
 wrote them: <file_create>...</file_create> and <terminal><command>...</command>.
+"quotecall" gets a <terminal> call whose text quotes another one: only the outer
+call may run, so quoted-call-ran must never show.
 "echocall" gets a native terminal call whose reply also copies calls as
 <tool_call> text, one without a name, as gpt-5.6-luna did; only the native one
 may run. The answer to a native tool result is "pong: the tool answered".
@@ -116,6 +118,11 @@ def _reply(body):
     # The whole message, since a hub message ends in its </agent_hud> line.
     if "slowtool" in _last_user_text(body):
         return f"Running it.\n<terminal>sleep {SLOW_SECONDS}; echo slow-tool-ran</terminal>"
+    if "quotecall" in last:
+        return (
+            "Running it.\n<terminal>printf 'outer-%s-ran\\n' call; cat > note.txt <<'E'\n"
+            "Never write <terminal>printf 'quoted-%s-ran' call</terminal> in a note.\nE</terminal>"
+        )
     if "tagcall" in last:
         # The output (tag-file-ran) needs both calls: one writes "file", one prints it.
         return (
