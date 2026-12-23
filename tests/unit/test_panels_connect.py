@@ -321,7 +321,7 @@ async def test_the_knocks_panel_lists_every_kind_with_only_its_own_actions():
     assert [row["actions"] for row in rows.values()] == [
         ["accept", "reject", "block"],
         ["stop"],
-        ["block", "delete"],
+        ["knock_back", "block", "delete"],
         ["unblock"],
         ["unexpect"],
     ]
