@@ -128,6 +128,26 @@ describe("what the vision review found on the Knocks card (#3075)", () => {
     expect(host.querySelector("#session-knocks-card")!.className).toContain("[&_[data-variant=secondary]]:bg-foreground/10");
   });
 
+  it("asks before Delete, which cannot be undone, and lets you back out", () => {
+    const onAct = vi.fn();
+    const missed = { ...data(false), missed: [{ id: "m1", device: "bob-desk", text: "hi", at: 1_800_000_000 }, { id: "m2", device: "ana-desk", text: "yo", at: 1_800_000_001 }] };
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <KnocksCardBody data={missed} view={{ name: "list" }} busy="" message="" surface="panel" onView={() => {}} onAct={onAct} onClose={() => {}} onCopy={() => {}} copied={false} />
+        </TooltipProvider>,
+      ),
+    );
+    act(() => button("Delete")!.click());
+    expect(onAct).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Delete this knock? You cannot undo it.");
+    act(() => button("Keep")!.click());
+    expect(host.textContent).not.toContain("Delete this knock?");
+    act(() => button("Delete")!.click());
+    act(() => button("Delete Knock")!.click());
+    expect(onAct).toHaveBeenCalledExactlyOnceWith("delete", { id: "missed:m1" });
+  });
+
   it("says what to do when knocks cannot load", () => {
     act(() =>
       root.render(
