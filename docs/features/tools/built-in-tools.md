@@ -9,6 +9,12 @@ status: active
 note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
   directory entries. execution happens in packages/kollabor-agent/.
 
+### Web Search
+
+`web-search` reports an error when the search site returns a non-200 HTTP
+status. If the site blocks the request, use `web-fetch` to read a known URL.
+A successful search with no matches still reports that no results were found.
+
 ### Web Fetch
 
 `web-fetch` reads JSON-LD scripts whose media type is
