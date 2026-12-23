@@ -161,7 +161,8 @@ def test_every_blocking_quarantine_filtered_pytest_step_accepts_exit_five() -> N
 
     assert filtered_steps
     for job_id, name, command in filtered_steps:
-        assert '|| [ "$?" -eq 5 ]' in command, f"{job_id}/{name} does not accept pytest exit 5"
+        accepts_empty = '|| [ "$?" -eq 5 ]' in command
+        assert accepts_empty is (job_id != "ui_stack"), f"{job_id}/{name} has unexpected exit-5 handling"
 
 
 def _pytest_test_files(command: str) -> set[str]:
