@@ -26,6 +26,7 @@ async def test_spawn_after_workspace_set_preserves_hub_and_working_folder(tmp_pa
             orchestrator = AgentOrchestrator(session_init_delay=0)
             executor = object.__new__(ToolExecutor)
             executor.workspace = folder_a
+            executor.file_ops_executor = SimpleNamespace(project_root=folder_a)
             switched = await executor._execute_workspace_set({"path": str(folder_b)})
             assert switched.success
             proc = MagicMock(pid=123)
