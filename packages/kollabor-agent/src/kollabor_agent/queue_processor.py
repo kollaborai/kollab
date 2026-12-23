@@ -162,6 +162,8 @@ class QueueHandoffInput(TaggedInput):
 
     queue_request_id: str = ""
     attempt_id: str = ""
+    room_prompt: str | None = field(default=None, repr=False)
+    membership_context: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -1367,19 +1369,51 @@ class QueueProcessor:
         tools: List[Dict[str, Any]],
         has_native_tools: bool = False,
         reserved_tool_ids: List[str] | None = None,
+        native_tool_calls: List[Any] | None = None,
     ) -> List[Dict[str, Any]]:
         """Send each call written as text (<tool_call>, <functions.NAME>) to
         the tool it names, with the names the native path uses.
 
         Beside native calls such a block echoes one of them (gpt-5.6-luna
         repeated its hub_msg arguments as <tool_call>): it never runs, so no
-        call runs twice. Other tags (<terminal>, plugin tags) still run.
+        call runs twice. Other tags run unless they match a native call.
         """
         if has_native_tools:
             echoes = [tool for tool in tools if is_text_written_call(tool)]
             if echoes:
                 logger.info("Not running %d text-written call(s) beside native calls", len(echoes))
                 tools = [tool for tool in tools if not is_text_written_call(tool)]
+        if native_tool_calls:
+            native_inputs = []
+            for call in native_tool_calls:
+                name = getattr(call, "name", "")
+                arguments = getattr(call, "input", None)
+                if isinstance(arguments, dict):
+                    arguments = {key: value for key, value in arguments.items() if value is not None}
+                    if name == "terminal" and arguments.get("background") is False:
+                        arguments.pop("background")
+                    if name == "hub_msg":
+                        arguments = {key: value for key, value in arguments.items() if value != ""}
+                    native_inputs.append((name, arguments))
+            kept = []
+            for tool in tools:
+                name = tool.get("type")
+                arguments = {
+                    key: value for key, value in tool.items()
+                    if key not in {"type", "id", "raw", "_position"} and value is not None
+                }
+                if name == "terminal" and arguments.get("background") is False:
+                    arguments.pop("background")
+                if name == "hub_msg":
+                    arguments = {
+                        {"target": "to", "content": "message", "wait_attr": "wait",
+                         "force_attr": "force"}.get(key, key): value
+                        for key, value in arguments.items() if value != ""
+                    }
+                if not any(name == native_name and arguments == native_args
+                           for native_name, native_args in native_inputs):
+                    kept.append(tool)
+            tools = kept
         if any(tool.get("type") == "mcp_tool" for tool in tools):
             mcp = getattr(self._native_tools_handler, "mcp_integration", None)
             mcp_names = set(getattr(mcp, "tool_registry", None) or {})
@@ -2127,6 +2161,13 @@ class QueueProcessor:
 
                         if not messages:
                             while not self.processing_queue.empty():
+                                # A room answer must have exactly one source. Never join
+                                # it to a private input, a Hub wake or another send.
+                                if messages and (
+                                    getattr(messages[0], "room_prompt", None)
+                                    or getattr(self.processing_queue._queue[0], "room_prompt", None)
+                                ):
+                                    break
                                 message = await self.processing_queue.get()
                                 messages.append(message)
                                 self._drained_batch_messages = tuple(messages)
@@ -2512,17 +2553,18 @@ class QueueProcessor:
                 metadata["injected_context"] = note  # what the user's yes approved, model-only
 
             prompt_contexts = [
-                item.prompt_context
+                context
                 for item in messages
-                if isinstance(item, QueuedInput)
-                and isinstance(item.prompt_context, str)
-                and item.prompt_context
+                if (context := (
+                    item.prompt_context if isinstance(item, QueuedInput)
+                    else (item.room_prompt or item.membership_context) if isinstance(item, QueueHandoffInput) else None
+                )) and isinstance(context, str)
             ]
             if prompt_contexts:
                 prior = metadata.get("injected_context")
-                phone_context = "\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
+                prompt_context = "\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
                 metadata["injected_context"] = (
-                    f"{prior}\n\n---\n\n{phone_context}" if prior else phone_context
+                    f"{prior}\n\n---\n\n{prompt_context}" if prior else prompt_context
                 )
 
             # Operator provenance was authenticated at the coordinator's input
@@ -3544,6 +3586,7 @@ class QueueProcessor:
                 parsed_tools,
                 has_native_tools,
                 reserved_tool_ids=reserved_tool_ids,
+                native_tool_calls=raw_tool_calls,
             )
             if self.pipe_turn_limit_reached:
                 all_tools = []

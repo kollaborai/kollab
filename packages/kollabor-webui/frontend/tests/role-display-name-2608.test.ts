@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { jsx } from "react/jsx-runtime";
 import type { EngineApi, Session } from "../src/api";
 import { roleDisplayName, roleNameFromBundles } from "../src/components/panels/panel-model";
-import { AgentTypeGlyph } from "../src/components/shell/AgentTypeGlyph";
+import { sidebarTypeName } from "../src/components/shell/sidebar-agent-type";
 import { AgentSystemPrompt } from "../src/components/panels/AgentSystemPrompt";
 import { SessionSettings } from "../src/components/panels/SessionSettings";
 import { PromptsPage, PromptsView } from "../src/components/prompts/PromptsPage";
@@ -67,11 +67,8 @@ describe("role display names", () => {
     expect(html).toContain("--agent pr-shepherd");
   });
 
-  it("uses the role title for the sidebar glyph's accessible label", () => {
-    const html = renderToStaticMarkup(jsx(AgentTypeGlyph, { type: "pr-shepherd", displayName: "PR Shepherd" }));
-    expect(html).toContain('aria-label="PR Shepherd"');
-    expect(html).toContain('title="PR Shepherd"');
-    expect(html).toContain("⚑");
+  it("uses the supplied role title in sidebar details", () => {
+    expect(sidebarTypeName("pr-shepherd", "PR Shepherd")).toBe("PR Shepherd");
   });
 
   it("loads role titles on the prompts page and opens the unchanged ID", async () => {

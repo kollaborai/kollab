@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import threading
@@ -12,18 +13,32 @@ import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from datetime import datetime, timezone
+from time import monotonic as _room_clock
 from typing import Any
 from urllib.parse import quote, urlencode
 
 from kollabor_events.chat_stream import (
     EVENT_TYPES,
     REPLAY_WINDOW,
+    ROOM_INPUT,
     Event,
     event_problems,
     outcome_for_stop_reason,
 )
 from kollabor_events.chat_stream_emit import emit_chat_event
 
+from .agent_rooms import (
+    MAX_REPLY_CHARS,
+    ROOM_EXCHANGE,
+    ROOM_ID,
+    ROOM_IDLE,
+    completed_reply,
+    room_acknowledgment,
+    room_hud,
+    room_pair,
+    room_prompt,
+    room_source,
+)
 from .chat_stream_history import turn_history_key_index
 from .chat_stream_rows import (
     CHAT_STREAM_MAX_RESPONSE_BYTES,
@@ -304,6 +319,14 @@ class ChatStreamService:
         self._admission_inputs: dict[str, dict[str, dict[str, Any]]] = {}
         self._turns: dict[str, dict[str, dict[str, Any]]] = {}
         self._input_scopes: dict[tuple[str, str], tuple[str, str, str]] = {}
+        # Bind a room to one ordered pair and the same authenticated queue owner.
+        self._room_pairs: dict[tuple[str, str], tuple[str, str, tuple[str, str, str]]] = {}
+        self._room_labels: dict[tuple[str, str], tuple[str, str]] = {}
+        self._room_posts: dict[tuple[str, str], str] = {}
+        self._room_triggers: dict[tuple[str, str], str] = {}
+        # Only the initiating tab has this key. It never enters a prompt,
+        # transcript or saved membership. A retry cannot extend its deadline.
+        self._room_exchanges: dict[tuple[str, str], tuple[str, str, float, str]] = {}
         self._input_text: dict[tuple[str, str], str] = {}
         self._input_attachments: dict[tuple[str, str], list[dict[str, str]]] = {}
         self._input_goal_reply_ids: dict[tuple[str, str], str | None] = {}
@@ -347,7 +370,171 @@ class ChatStreamService:
         async with self._input_lock:
             return await self._add_input(params)
 
-    async def _add_input(self, params: dict[str, Any]) -> dict[str, Any]:
+    async def room_membership(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Join, rename or leave without manufacturing a human message or waking a model."""
+        room_id = params.get("room_id")
+        member, peer = params.get("member"), params.get("peer")
+        name, partner = params.get("name"), params.get("partner")
+        if (
+            not isinstance(room_id, str) or not ROOM_ID.fullmatch(room_id)
+            or not all(isinstance(v, str) and 0 < len(v) <= 512 for v in (member, peer)) or member == peer
+            or (name is not None and (
+                not isinstance(name, str) or not name.strip() or len(name) > 80
+                or not isinstance(partner, str) or not partner or len(partner) > 128
+            ))
+        ):
+            return {"error": "invalid room"}
+        async with self._input_lock:
+            uid = self._conversation_uid()
+            scope = await self._queue_runtime().input_scope(uid)
+            pair = (member, peer, scope)
+            key = uid, room_id
+            if self._room_pairs.get(key, pair) != pair or uid != self._conversation_uid():
+                return {"error": "room owner changed"}
+            if name is None:
+                # Keep the binding so an old room ID cannot be reassigned.
+                self._room_labels.pop(key, None)
+                self._room_exchanges.pop(key, None)
+            else:
+                self._room_pairs[key] = pair
+                self._room_labels[key] = name.strip(), partner
+            return {"joined": name is not None}
+
+    async def room_stop(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Disarm future invitations. Work already admitted can finish."""
+        room_id = params.get("room_id")
+        if not isinstance(room_id, str) or not ROOM_ID.fullmatch(room_id):
+            return {"error": "invalid room"}
+        async with self._input_lock:
+            uid = self._conversation_uid()
+            key = uid, room_id
+            scope = await self._queue_runtime().input_scope(uid)
+            pair = self._room_pairs.get(key)
+            current = self._room_exchanges.get(key)
+            if not pair or pair[2] != scope or uid != self._conversation_uid():
+                return {"error": "room owner changed"}
+            if current and current[1] == params.get("exchange"):
+                self._room_exchanges.pop(key)
+                return {"stopped": True}
+            return {"stopped": False}
+
+    def _room_invitation_allowed(self, uid: str, room_id: str, input_id: str, exchange: Any) -> bool:
+        if not isinstance(exchange, str) or not ROOM_EXCHANGE.fullmatch(exchange):
+            return False
+        root, separator, _ = input_id.partition("-reply-")
+        if not separator:
+            return True
+        current = self._room_exchanges.get((uid, room_id))
+        return bool(current and current[:2] == (root, exchange) and _room_clock() < current[2])
+
+    def membership_hud(self, uid: str, input_id: str) -> str:
+        scope = self._input_scopes.get((uid, input_id))
+        return "\n".join(
+            room_hud(name, partner, solo=True)
+            for key, (name, partner) in self._room_labels.items()
+            if self._room_pairs[key][2] == scope
+        )
+
+    def post_to_room(self, active: str, invitation: str, message: str) -> dict[str, str]:
+        """Stage a public contribution for this exact model invocation only."""
+        uid = self._conversation_uid()
+        match = ROOM_INPUT.fullmatch(active)
+        if not match or active != invitation:
+            return {"error": "No matching room invitation is active."}
+        with self._log(uid)._lock:
+            key = uid, active
+            pair = self._room_pairs.get((uid, match[1]))
+            labels = self._room_labels.get((uid, match[1]))
+            admission = self._admission_inputs.get(uid, {}).get(active, {})
+            if (not pair or not labels
+                or not self.has_admitted_input(active, pair[2])
+                or admission.get("state") not in {"started", "joined"}):
+                return {"error": "The room invitation is no longer active."}
+            if not isinstance(message, str) or message.strip() in {"", ROOM_IDLE} or len(message) > MAX_REPLY_CHARS:
+                return {"error": "Send a room message of up to 8000 characters."}
+            post = message.strip()
+            trigger = self._room_triggers.get(key)
+            if trigger:
+                request = self._input_text[(uid, active.partition("-reply-")[0])]
+                if room_acknowledgment(post, trigger, labels[1], request):
+                    post = ROOM_IDLE
+            if self._room_posts.setdefault(key, post) != post:
+                return {"error": "You already contributed to this message."}
+            if post == ROOM_IDLE:
+                return {"result": "No new information to post. Stay silent and finish with only a period (.)."}
+            return {"result": "Post staged. Finish with only a period (.) to publish it. A private answer cancels it."}
+
+    def _completed_room_reply(
+        self, room_id: str, input_id: str, scope: tuple[str, str, str], *, receiving: bool = False
+    ) -> dict[str, str] | None:
+        """Called under the input lock on both the exporting and receiving daemon."""
+        uid = scope[1]
+        with self._log(uid)._lock:
+            source = room_source(input_id)
+            root = input_id.partition("-reply-")[0]
+            transcript = self._rows.get(uid, {}), self._turns.get(uid, {}), self._inputs.get(uid, {})
+            # Only the original user input is shared by both sessions. A
+            # private invitation is admitted once, at the receiving end.
+            reply = completed_reply(
+                room_id, "" if source else input_id, *transcript, required=root if receiving else None,
+                allow_silent=receiving,
+            )
+            if not reply:
+                return None
+            if not self.has_admitted_input(reply["input_id"], scope):
+                raise ValueError("room input unavailable")
+            if source:
+                # Reject stale triggers and matching ids with different user
+                # text or images. Only the digest crosses the authenticated daemon link.
+                latest = next((
+                    key for key in reversed(self._admission_inputs.get(uid, {}))
+                    if key.startswith(f"web-{room_id}-") and "-reply-" not in key
+                ), None)
+                exchange = self._room_exchanges.get((uid, room_id))
+                if latest != root or not exchange or exchange[0] != root or not self.has_admitted_input(root, scope):
+                    return None
+                if not receiving and reply["input_id"] != source:
+                    return None
+                # If this speaker added to their initial answer before their
+                # partner was invited, deliver both contributions together.
+                if not receiving and source == root + "-reply-1":
+                    initial = completed_reply(room_id, input_id, *transcript, required=root)
+                    if initial:
+                        reply["earlier"] = initial["text"]
+                reply["question_digest"] = exchange[3]
+            return reply
+
+    async def room_reply(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read the last eligible reply only for this room's other member."""
+        try:
+            room_id, member, peer = room_pair(params.get("id", ""), params)
+        except (ValueError, TypeError):
+            return {"error": "invalid room"}
+        async with self._input_lock:
+            uid = self._conversation_uid()
+            scope = await self._queue_runtime().input_scope(uid)
+            pair = self._room_pairs.get((uid, room_id))
+            if pair is None or (uid, room_id) not in self._room_labels:
+                return {"error": "not a room member"}
+            if pair != (member, peer, scope) or uid != self._conversation_uid():
+                return {"error": "room owner changed"}
+            if not self._room_invitation_allowed(uid, room_id, params["id"], params.get("exchange")):
+                return {"error": "inactive room exchange"}
+            try:
+                return {"reply": self._completed_room_reply(room_id, params["id"], scope)}
+            except ValueError:
+                return {"error": "room input unavailable"}
+
+    async def add_room_input(self, params: dict[str, Any]) -> dict[str, Any]:
+        room = params.get("room")
+        if not isinstance(room, dict):
+            return {"error": "input was not admitted"}
+        async with self._input_lock:
+            return await self._add_input(params, room=room)
+
+    async def _add_input(
+        self, params: dict[str, Any], *, room: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         self.attach_display_tap()
         try:
             input_id, text, attachments, goal_reply_id = self._validate_input(params)
@@ -356,6 +543,43 @@ class ChatStreamService:
         uid = self._conversation_uid()
         runtime = self._queue_runtime()
         scope = await runtime.input_scope(uid)
+        if room is not None:
+            try:
+                room_id, member, peer = room_pair(input_id, room)
+                if not self._room_invitation_allowed(uid, room_id, input_id, room.get("exchange")):
+                    return {"error": "inactive room exchange"}
+                reply = room.get("reply")
+                labels = self._room_labels.get((uid, room_id))
+                if not labels:
+                    return {"error": "input was not admitted"}
+                name, partner = labels
+                context = room_prompt(room_id, input_id, reply, name=name, partner=partner)
+            except ValueError:
+                return {"error": "input was not admitted"}
+            pair = (member, peer, scope)
+            if (
+                (attachments and (room_source(input_id) or any("data_url" not in a for a in attachments)))
+                or goal_reply_id or text.lstrip().startswith("/")
+                or uid != self._conversation_uid()
+                or self._room_pairs.get((uid, room_id), pair) != pair
+            ):
+                return {"error": "input was not admitted"}
+            if room_source(input_id):
+                try:
+                    own = self._completed_room_reply(room_id, input_id, scope, receiving=True)
+                except ValueError:
+                    return {"error": "input was not admitted"}
+                if (
+                    text != "Room follow-up" or not own
+                    or own["question_digest"] != reply.get("question_digest")
+                ):
+                    return {"error": "input was not admitted"}
+            elif reply and not self.has_admitted_input(reply["input_id"].partition("-reply-")[0], scope):
+                # A prior partial send or a fresh conversation has no common
+                # turn. Resume without importing the other session's history.
+                context = room_prompt(room_id, input_id, None, name=name, partner=partner)
+        elif ROOM_INPUT.fullmatch(input_id):
+            return {"error": "input was not admitted"}
         known = self._admission_inputs.setdefault(uid, {}).get(input_id)
         owner = self._input_scopes.get((uid, input_id))
         if owner != scope and (owner is not None or known is not None):
@@ -386,6 +610,10 @@ class ChatStreamService:
                 return {"error": "input was not admitted"}
 
         runtime_params = {"id": input_id, "text": text, "attachments": attachments}
+        if room is not None:
+            runtime_params["room_prompt"] = context
+            if room_source(input_id):
+                runtime_params["text"] = "Room activity"
         if goal_reply_id is not None:
             runtime_params["goal_reply_id"] = goal_reply_id
         result = await runtime.add_input(runtime_params)
@@ -422,6 +650,19 @@ class ChatStreamService:
         ]
 
         self._input_scopes[(uid, input_id)] = scope
+        if room is not None:
+            self._room_pairs[(uid, room_id)] = pair
+            if room_source(input_id):
+                # Compare only to the authenticated post behind this invitation.
+                # Human messages (even with peer history attached) bypass the check.
+                self._room_triggers[(uid, input_id)] = reply["text"]
+            else:
+                digest = hashlib.sha256()
+                for part in json.JSONEncoder(sort_keys=True).iterencode([text, attachments]):
+                    digest.update(part.encode())
+                self._room_exchanges[(uid, room_id)] = (
+                    input_id, room["exchange"], _room_clock() + 300, digest.hexdigest(),
+                )
         self._input_text[(uid, input_id)] = text
         self._input_attachments[(uid, input_id)] = copy.deepcopy(attachments)
         self._input_goal_reply_ids[(uid, input_id)] = goal_reply_id
@@ -446,7 +687,7 @@ class ChatStreamService:
             "turn_id": turn_id,
             "status": state,
             "parts": self._input_parts(
-                text, display_attachments, conversation_uid=uid, input_id=input_id
+                runtime_params["text"], display_attachments, conversation_uid=uid, input_id=input_id
             ),
             "created_at": self._timestamp(),
         }
@@ -1471,6 +1712,32 @@ class ChatStreamService:
             if row is not None:
                 self._upsert(uid, {**row, "status": outcome})
         self._reconcile_silent_reply(uid, turn_id)
+        for input_id in input_ids:
+            post = self._room_posts.pop((uid, input_id), None)
+            if not post or post == ROOM_IDLE or outcome != "completed" or len(input_ids) != 1:
+                continue
+            # An agent may accidentally choose both destinations. Any
+            # ordinary answer (even before the tool call) wins over the post.
+            rows = self._rows.get(uid, {})
+            replies = self._reply_row_ids.get(key, ())
+            if not replies or any(
+                row_id not in rows or any(
+                    part.get("type") == "text" and part["text"].strip() not in {"", ROOM_IDLE}
+                    for part in rows[row_id]["parts"]
+                )
+                for row_id in replies
+            ):
+                continue
+            match = ROOM_INPUT.fullmatch(input_id)
+            if match and (uid, match[1]) in self._room_labels:
+                # The ordinary final answer remains private. Only the tool's
+                # explicit text gets a public row, never its call or arguments.
+                self._upsert(uid, {
+                    "id": "room-post-" + input_id, "seq": 0,
+                    "kind": "reply", "role": "assistant", "turn_id": turn_id,
+                    "status": "completed", "created_at": self._timestamp(),
+                    "parts": [{"type": "text", "text": post}],
+                })
         self._reply_after_tool.discard(key)
         self._set_turn_state(uid, turn_id, "ended")
         for input_id in input_ids:
@@ -4407,6 +4674,8 @@ class ChatStreamService:
             data["outcome"] = outcome
         self._inputs.setdefault(uid, {})[input_id] = data
         key = (uid, input_id)
+        if state == "ended":
+            self._room_triggers.pop(key, None)
         admitted = self._admission_inputs.setdefault(uid, {})
         prior = admitted.get(input_id, {})
         native_plugin = (
@@ -4665,6 +4934,8 @@ class ChatStreamService:
         goal_reply_id = params.get("goal_reply_id")
         if not isinstance(input_id, str) or not input_id or len(input_id) > 256:
             raise ValueError("input id is required")
+        if input_id.startswith("room-post-"):
+            raise ValueError("reserved room post id")
         if not isinstance(text, str):
             raise ValueError("input text must be a string")
         if not isinstance(attachments, list) or len(attachments) > 20:
@@ -4746,6 +5017,10 @@ def register_chat_stream_handlers(
     handlers = {
         "state.chat_stream.subscribe": stream_service.subscribe,
         "state.chat_stream.add_input": stream_service.add_input,
+        "state.chat_stream.room_reply": stream_service.room_reply,
+        "state.chat_stream.room_membership": stream_service.room_membership,
+        "state.chat_stream.room_stop": stream_service.room_stop,
+        "state.chat_stream.add_room_input": stream_service.add_room_input,
         "state.chat_stream.cancel_queued_input": stream_service.cancel_queued_input,
         "state.chat_stream.send_now": stream_service.send_now,
         "state.chat_stream.tool_output": stream_service.get_tool_output,

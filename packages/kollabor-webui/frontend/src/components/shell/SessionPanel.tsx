@@ -260,6 +260,7 @@ export function SessionPanel({
   onSessionUpdated,
   onOpenSettings,
   onHistoryCleared,
+  room,
   todo = "",
   view,
   onViewChange,
@@ -280,7 +281,9 @@ export function SessionPanel({
   onSessionUpdated: (session: Session) => void;
   onOpenSettings: () => void;
   /** Called once the engine has cleared the history; resets the open thread. */
-  onHistoryCleared: () => Promise<void>;
+  onHistoryCleared?: () => Promise<void>;
+  /** Select a member for session tools without changing who receives the room draft. */
+  room?: { picker: ReactNode; openChat: () => void };
   /** The agent's latest todo block (`latestTodoBlock`), shown as a card under the panel; empty when it has none. */
   todo?: string;
   view: SessionView;
@@ -295,7 +298,7 @@ export function SessionPanel({
   // Plugin tabs follow kollab's own; a plugin tab that needs a folder hides with Code Editor.
   const views: readonly ViewTab[] = [
     ...VIEWS.filter(([id]) => hasFolder || !FOLDER_VIEWS.includes(id)),
-    ...pluginViews(plugins, hasFolder),
+    ...(room ? [] : pluginViews(plugins, hasFolder)),
   ];
   const [open, setOpen] = useState(storedOpen);
   const opener = useRef<HTMLElement | null>(null);
@@ -488,6 +491,7 @@ export function SessionPanel({
   };
 
   const clearHistory = async () => {
+    if (room || !onHistoryCleared) return;
     try {
       await api.clearHistory(session.session_id);
       await onHistoryCleared();
@@ -546,12 +550,14 @@ export function SessionPanel({
     <div className={cn("flex min-w-0 flex-col text-xs", cardSurface === "sheet" ? "gap-2 md:gap-3" : "gap-3")}>
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
-          <h2 className="break-words text-sm font-semibold">{sessionLabel}</h2>
-          <TooltipProvider>
-            <HoverHelp text={session.session_id} className="text-muted-foreground min-w-0 truncate">
-              {formatSessionName(session.name, session.session_id)}
-            </HoverHelp>
-          </TooltipProvider>
+          {room ? room.picker : <>
+            <h2 className="break-words text-sm font-semibold">{sessionLabel}</h2>
+            <TooltipProvider>
+              <HoverHelp text={session.session_id} className="text-muted-foreground min-w-0 truncate">
+                {formatSessionName(session.name, session.session_id)}
+              </HoverHelp>
+            </TooltipProvider>
+          </>}
         </div>
         {action}
       </div>
@@ -675,17 +681,21 @@ export function SessionPanel({
             </span>
           </Button>
         </MenuHoverCard>
-        <PluginMenuRows rowClassName={ROW} onOpen={openDialog} />
+        {!room && <PluginMenuRows rowClassName={ROW} onOpen={openDialog} />}
         <MenuHoverCard card={MENU_CARDS.settings}>
           <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(onOpenSettings)}>
             <Setting2Filled className="size-3.5" /><span>Settings</span>
           </Button>
         </MenuHoverCard>
-        <MenuHoverCard card={MENU_CARDS.newChat}>
+        {room ? (
+          <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(room.openChat)}>
+            <MessageTextFilled className="size-3.5" /><span>Open Direct Chat</span>
+          </Button>
+        ) : onHistoryCleared && <MenuHoverCard card={MENU_CARDS.newChat}>
           <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => void clearHistory()}>
             <MessageAddFilled className="size-3.5" /><span>New Chat</span>
           </Button>
-        </MenuHoverCard>
+        </MenuHoverCard>}
         <MenuHoverCard card={MENU_CARDS.context}>
           <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
         </MenuHoverCard>
