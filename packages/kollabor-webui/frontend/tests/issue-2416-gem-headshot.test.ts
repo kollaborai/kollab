@@ -29,7 +29,7 @@ it("saves a prop-free portrait during a short idle visit", async () => {
   const props = { gem: "lapis", size: 32 };
   const painted: number[] = [];
   engine.ensureRenderer = () => true;
-  engine.renderer = { domElement: canvas };
+  engine.renderer = { domElement: canvas, getContext: () => ({ isContextLost: () => false }) };
   engine.atlasCopy = context;
   engine.advance = (avatar: any, activity: any, t: number) => { avatar.play = engine.routineOf(avatar, activity, t); };
   engine.render3d = (avatar: any, _activity: any, t: number) => ({ avatar, frame: { t }, sy: 0 });
