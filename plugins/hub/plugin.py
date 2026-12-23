@@ -2834,6 +2834,7 @@ class HubPlugin(BasePlugin):
             return None
         return self.event_bus.get_service("context_service")
 
+    @_outside_room
     async def _handle_vault_write_tool(self, tool_data: dict[str, Any]):
         """Execute a vault_write tool -- save insight to crystal store."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -2891,6 +2892,7 @@ class HubPlugin(BasePlugin):
                 error=f"vault_write error: {e}",
             )
 
+    @_outside_room
     async def _handle_global_vault_write_tool(self, tool_data: dict[str, Any]):
         """Execute a global_vault_write tool -- save shared insight."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -2947,6 +2949,7 @@ class HubPlugin(BasePlugin):
                 error=f"global_vault_write error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_search_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_search tool -- keyword search crystal entries."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3014,6 +3017,7 @@ class HubPlugin(BasePlugin):
                 output=f"crystal_search error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_read_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_read tool -- read full entry by ID."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3116,6 +3120,7 @@ class HubPlugin(BasePlugin):
                 output=f"crystal_read error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_list_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_list tool -- list all crystal entries."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3198,6 +3203,7 @@ class HubPlugin(BasePlugin):
                 output=f"crystal_list error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_edit_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_edit tool -- update an existing entry."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3270,6 +3276,7 @@ class HubPlugin(BasePlugin):
                 error=f"crystal_edit error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_delete_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_delete tool -- remove a crystal entry."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4874,6 +4881,7 @@ class HubPlugin(BasePlugin):
             output=status,
         )
 
+    @_outside_room
     async def _handle_scratchpad_tool(self, tool_data: dict):
         """Execute a scratchpad (overwrite) tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4903,6 +4911,7 @@ class HubPlugin(BasePlugin):
             output="scratchpad written",
         )
 
+    @_outside_room
     async def _handle_scratchpad_append_tool(self, tool_data: dict):
         """Execute a scratchpad_append tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4932,6 +4941,7 @@ class HubPlugin(BasePlugin):
             output=f"scratchpad appended: {content[:60]}",
         )
 
+    @_outside_room
     async def _handle_scratchpad_clear_tool(self, tool_data: dict):
         """Execute a scratchpad_clear tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4960,6 +4970,7 @@ class HubPlugin(BasePlugin):
             output="scratchpad cleared",
         )
 
+    @_outside_room
     async def _handle_scratchpad_get_tool(self, tool_data: dict):
         """Execute a scratchpad_get tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4992,6 +5003,7 @@ class HubPlugin(BasePlugin):
             output=preview,
         )
 
+    @_outside_room
     async def _handle_state_update_tool(self, tool_data: dict):
         """Execute a state_update tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5280,6 +5292,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_lane_claim_tool(self, tool_data: dict):
         """Execute a lane_claim tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5312,6 +5325,7 @@ class HubPlugin(BasePlugin):
             output=f"claimed: {path}",
         )
 
+    @_outside_room
     async def _handle_lane_release_tool(self, tool_data: dict):
         """Execute a lane_release tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5334,6 +5348,7 @@ class HubPlugin(BasePlugin):
             output=f"released: {path}",
         )
 
+    @_outside_room
     async def _handle_file_changed_tool(self, tool_data: dict):
         """Execute a file_changed tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5379,6 +5394,7 @@ class HubPlugin(BasePlugin):
             output=f"recorded: {path}",
         )
 
+    @_outside_room
     async def _handle_file_watch_tool(self, tool_data: dict):
         """Execute a file_watch tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5401,6 +5417,7 @@ class HubPlugin(BasePlugin):
             output=f"watching: {pattern}",
         )
 
+    @_outside_room
     async def _handle_file_unwatch_tool(self, tool_data: dict):
         """Execute a file_unwatch tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5423,6 +5440,7 @@ class HubPlugin(BasePlugin):
             output=f"stopped: {pattern}",
         )
 
+    @_outside_room
     async def _handle_feed_recent_tool(self, tool_data: dict):
         """Execute a feed_recent tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5456,6 +5474,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_feed_file_tool(self, tool_data: dict):
         """Execute a feed_file tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5489,6 +5508,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_claims_tool(self, tool_data: dict):
         """Execute a claims tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
