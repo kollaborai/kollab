@@ -139,6 +139,8 @@ network request, secret access, telemetry or information shared with a relay.
 
 - If an agent enters a mapped activity and motion is enabled, then its gem picks
   a routine for that mode and may rotate to another without an immediate repeat.
+- An initially idle gem starts with Classic so a short visit can save a plain
+  portrait before its resting routines begin rotating.
 - If an agent remains in one mapped mode, then routines change within that
   mode's configured interval, with longer minimum spans honored.
 - If a turn completes, then `done` plays one routine for that celebration.
