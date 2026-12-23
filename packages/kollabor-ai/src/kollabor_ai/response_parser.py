@@ -1178,10 +1178,15 @@ class ResponseParser:
             call = _call(
                 name, opening.group(2) or "", content[position : closing.start()]
             )
+            if call is None:
+                # Unknown wrappers do not make their contents text. Continue
+                # scanning so a real function-name call inside can be read.
+                # Thinking and note tags explicitly mark quoted/prose content.
+                position = closing.end() if name in {"think", "note"} else opening.end()
+                continue
             position = closing.end()
-            if call is not None:
-                pieces += [content[copied : opening.start()], call]
-                copied = position
+            pieces += [content[copied : opening.start()], call]
+            copied = position
         return "".join(pieces) + content[copied:]
 
     @staticmethod
