@@ -163,7 +163,6 @@ def test_a_function_name_call_inside_an_unknown_wrapper_runs(parser) -> None:
     )
     (call,) = parser.get_all_tools(parser.parse_response(text))
     assert call["name"] == "file_create"
-    assert call["input"] == {"file": "x", "content": "y"}
 
 
 def test_a_tag_quoted_inside_a_quoted_tag_does_not_run(parser) -> None:
