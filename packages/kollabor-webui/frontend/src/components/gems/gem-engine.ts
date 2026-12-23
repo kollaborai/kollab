@@ -609,6 +609,12 @@ class GemEngine {
         this.lastTick = 0;
       });
       canvas.addEventListener("webglcontextrestored", () => {
+        // Three recreates its GL state on restore. Without the scissor test,
+        // clearing one slot erases every other body in the batch, leaving
+        // only the hats drawn on the separate 2D canvases.
+        renderer.setClearColor(0x000000, 0);
+        renderer.setScissorTest(true);
+        this.atlasCopy = null;
         this.lost = false;
         // Three.js recreates WebGLState on context restore, which resets
         // GL_SCISSOR_TEST to false; without re-enabling it, each gem's clear()
@@ -862,7 +868,7 @@ class GemEngine {
     const was = avatar.activity;
     if (BUSY.has(activity) && !BUSY.has(was)) avatar.busySince = now;
     // A real stretch of work that lands earns a short dance; a quick reply does not.
-    if (!this.still && BUSY.has(was) && activity === "idle" && now - avatar.busySince >= CELEBRATE_AFTER) {
+    if (!this.still && BUSY.has(was) && activity === "idle" && now - avatar.busySince >= CELEBRATE_AFTER && now - avatar.danceAt >= DANCE) {
       avatar.danceAt = now;
       avatar.burst = 0.6;
       avatar.glintCarry += 3;
@@ -926,9 +932,9 @@ class GemEngine {
     return { r: ROUTINES[mode][rt.index] ?? ROUTINES[mode][0], c: { u: t - rt.since, t, seed: avatar.seed, desk: avatar.desk }, mode };
   }
 
-  /** The activity being shown: the short dance takes over idle after a long stretch of work. */
+  /** The activity being shown: a celebration finishes even if work resumes. */
   private shownActivity(avatar: Avatar, t: number): Activity {
-    return avatar.activity === "idle" && t - avatar.danceAt < DANCE ? "dance" : avatar.activity;
+    return (avatar.activity === "idle" || BUSY.has(avatar.activity)) && t - avatar.danceAt < DANCE ? "dance" : avatar.activity;
   }
 
   /** Seconds into the dance on show: the one after a long turn, or the Dance state's loop. */
@@ -1484,7 +1490,14 @@ class GemEngine {
     }
     let rows = 0;
     for (const p of batch) rows = Math.max(rows, p.sy + p.avatar.px);
-    if (!this.atlasCopy) this.atlasCopy = document.createElement("canvas").getContext("2d");
+    // Keep the previous portraits intact until the GL context is restored.
+    if (renderer.getContext().isContextLost()) {
+      batch.length = 0;
+      return;
+    }
+    if (!this.atlasCopy || this.atlasCopy.isContextLost?.()) {
+      this.atlasCopy = document.createElement("canvas").getContext("2d");
+    }
     const copy = this.atlasCopy;
     if (!copy) return;
     if (copy.canvas.width < this.atlas || copy.canvas.height < this.atlas) {

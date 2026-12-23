@@ -43,6 +43,37 @@ cache. The ID-derived title and an empty division are the defaults. The engine's
 use the title for the applicable folder; IDs still drive commands, settings,
 and launches. Division grouping is separate from this metadata contract.
 
+The bundle response also carries an explicit `type` assignment. The sidebar
+resolves this per workspace and reads the type name and description from `/agent-types`.
+`AppSidebar` uses scoped row keys for pins. `AgentDock` presents those rows and
+the pin shelf. `AgentRooms` connects two existing `LiveChatStore` instances.
+The browser registers the two existing sessions at `/sessions/{id}/room-membership`.
+Each daemon binds the room, peer, conversation and authenticated queue owner.
+The agent sees its membership in the HUD on the next input. No extra agent
+or model request is created. A shared user message goes to both existing
+`/sessions/{id}/inputs` routes with the same ID, a fresh `room_exchange`
+key and the other `room_peer`. Both daemons require this key on follow-ups.
+The sending view releases it via `/sessions/{id}/room-stop` when the
+exchange ends. It never enters the transcript or agent prompt.
+
+`RoomComposer` shares `ComposerDock` and `ComposerSend` with solo chat. It
+keeps a separate draft, converts images once and retries only failed recipients.
+Follow-up invitations carry no images. Both daemons compare a digest of the
+original text and images. `SessionPanel` and `SessionViews` use the selected
+member’s authorized session. The room keeps both streams open across views.
+The roster supplies the instance ID that the session detail response omits.
+
+Only `room_reply(invitation, message)` can publish an agent’s words. The daemon
+commits the post when the matching single-input turn finishes successfully.
+The sender’s open view watches both streams. A new post can invite the other
+agent through `state.chat_stream.room_reply` and `state.chat_stream.add_room_input`.
+Both daemons check the original question and the engine supplies the speaker.
+Native and ACP prompts receive the attributed text separately from user input.
+Ordinary final answers stay in the session. Loading history never invites a turn.
+Silence, repetition, Stop, disconnect, leaving the room or the five-minute
+deadline disarm follow-ups. There is no counter limiting the discussion.
+An agent without room RPC support returns HTTP 426. See `docs/specs/agent-dock.md`.
+
 ### Workspace filename discovery (`kollabor_agent`)
 
 Workspace filename discovery uses the agent package's `file-find` tool and

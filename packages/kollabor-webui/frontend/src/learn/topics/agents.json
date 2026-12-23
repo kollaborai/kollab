@@ -49,6 +49,39 @@
       "note": "The agent’s role sets its instructions; its Hub identity is the name used to address it. Agents created from the Web UI keep their conversation through Web UI or engine restarts. Use Delete in the Web UI or send /quit to the agent to stop it."
     },
     {
+      "id": "two-agent-room",
+      "label": "Start a room",
+      "summary": "Ask two agents the same question, then have each review the other’s answer.",
+      "entry": {
+        "prerequisite": "Choose two running agents whose answers you want to share. Both keep their existing chat history and permissions.",
+        "ui": ["Agent menu", "New Room"]
+      },
+      "steps": [
+        {
+          "action": "Open the three-dot menu next to the first agent and choose New Room. You can also drag one agent onto the center of the other’s portrait."
+        },
+        {
+          "action": "Check Second Agent, enter a Room Name and select Create Room.",
+          "expect": "The room appears in the sidebar. Creating it sends nothing."
+        },
+        {
+          "action": "Ask both agents to suggest a test for the change. Select Send and keep the room open. Use the round stop button in the composer to prevent more follow-ups.",
+          "expect": "Each agent decides whether to post, answer you privately or stay quiet. Room posts go directly to the other agent’s prompt without Hub messaging."
+        },
+        {
+          "action": "Open the room’s three-dot menu to rename it or remove it. Confirm Removal leaves both chats intact."
+        }
+      ],
+      "success": "Your message appears once, followed by each agent’s answer under its own name.",
+      "recovery": [
+        {
+          "symptom": "Delivery is unconfirmed",
+          "action": "Reconnect both agents, then choose Retry. Only the unconfirmed recipients receive the retry."
+        }
+      ],
+      "note": "Open App Settings → Sidebar Settings to preview agent names, activity, provider icons, model names and dock motion. Choose Save to keep this display on your device."
+    },
+    {
       "id": "launch-a-team",
       "label": "Launch a team",
       "summary": "Configure a reporting structure and launch selected roles together.",
