@@ -1,6 +1,6 @@
 import { cloneElement, memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Markdown from "react-markdown";
-import { EditFilled } from "@aliimam/icons";
+import { CloseCircleFilled, EditFilled, MoreFilled } from "@aliimam/icons";
 import type { AgentPoolEntry, EngineApi, Session } from "@/api";
 import { LiveChatStore } from "@/chat-store";
 import { newInputId } from "@/chat-stream";
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { SidebarMenu, SidebarTrigger } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { DockAgent } from "./AgentDock";
-import { SidebarItemMenu } from "./SidebarItemMenu";
+import { ItemActionsMenu, SidebarItemMenu } from "./SidebarItemMenu";
 import { beginExchange, continueRoom, roomInput, roomLines, syncMembership, waitForRoomAnswers, type Room, type RoomMember } from "./agent-rooms";
 
 type Entries = Map<string, DockAgent>;
@@ -37,15 +37,22 @@ function deliveryHint(results: PromiseSettledResult<void>[]) {
   return "Retry sends only to the agents listed here.";
 }
 
-function RoomEditor({ room, mode = "edit", onUpdate, onForget, onClose }: RoomActions & {
-  room: Room; mode?: RoomCommand["mode"] | "edit"; onClose: () => void;
+function roomCommands(room: Room, open: (command: RoomCommand) => void) {
+  return {
+    items: [{ label: "Rename Room", Icon: EditFilled, onSelect: () => open({ room, mode: "rename" }) }],
+    remove: { label: "Remove Room", onSelect: () => open({ room, mode: "remove" }) },
+  };
+}
+
+function RoomEditor({ room, mode, onUpdate, onForget, onClose }: RoomActions & RoomCommand & {
+  onClose: () => void;
 }) {
   const [name, setName] = useState(room.name);
-  const [confirm, setConfirm] = useState(mode === "remove");
+  const confirm = mode === "remove";
   return <Dialog open onOpenChange={(value) => { if (!value) onClose(); }}>
     <DialogContent className="sm:max-w-sm">
       <DialogHeader>
-        <DialogTitle>{confirm ? "Remove Room" : mode === "rename" ? "Rename Room" : "Edit Room"}</DialogTitle>
+        <DialogTitle>{confirm ? "Remove Room" : "Rename Room"}</DialogTitle>
         <DialogDescription className="break-words">
           {confirm ? <>Remove “{room.name}” from the sidebar? Both agents and their chat histories will stay.</>
             : room.members.map((member) => member.name).join(" · ")}
@@ -61,10 +68,8 @@ function RoomEditor({ room, mode = "edit", onUpdate, onForget, onClose }: RoomAc
         onClose();
       }}>
         <Input aria-label="Room Name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
-        <div className="flex justify-between">
-          {mode === "rename"
-            ? <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-            : <Button type="button" variant="ghost" onClick={() => setConfirm(true)}>Remove Room</Button>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" disabled={!name.trim()}>Save</Button>
         </div>
       </form>}
@@ -81,9 +86,7 @@ export function RoomList({ rooms, entries, activeId, open, onUpdate, onForget }:
   return <section aria-label="Rooms" className="px-2">
     <h3 className="text-muted-foreground px-2 py-1 text-xs">Rooms</h3>
     <SidebarMenu>
-      {rooms.map((room) => <SidebarItemMenu key={room.id} name={room.name} showOnHover={false}
-        items={[{ label: "Rename Room", Icon: EditFilled, onSelect: () => setEditor({ room, mode: "rename" }) }]}
-        remove={{ label: "Remove Room", onSelect: () => setEditor({ room, mode: "remove" }) }}>
+      {rooms.map((room) => <SidebarItemMenu key={room.id} name={room.name} showOnHover={false} {...roomCommands(room, setEditor)}>
         <button type="button" onClick={() => open(room)} aria-current={room.id === activeId || undefined}
           className={cn("dock-room hover:bg-sidebar-accent flex min-h-12 w-full items-center gap-3 rounded-lg p-2 pr-9 text-left", room.id === activeId && "text-highlight")}>
           <span className="flex shrink-0 -space-x-3" aria-hidden="true">
@@ -177,7 +180,7 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
   const second = useMember(api, room.members[1]);
   const peers = [first, second];
   const [text, setText] = useState("");
-  const [renaming, setRenaming] = useState(false);
+  const [editor, setEditor] = useState<RoomCommand>();
   const exchange = useRef<AbortController | null>(null);
   const grant = useRef<ReturnType<typeof beginExchange> | null>(null);
   const disarm = () => {
@@ -304,8 +307,18 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     <div className="flex min-h-12 shrink-0 items-center gap-2 px-3">
       <SidebarTrigger />
       <h2 className="min-w-0 flex-1 truncate font-semibold">{room.name}</h2>
-      <Button variant="ghost" size="sm" onClick={() => setRenaming(true)}>Edit Room</Button>
-      <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+      <div className="text-muted-foreground flex items-center gap-1">
+        <ItemActionsMenu {...roomCommands(room, setEditor)}>
+          <Button variant="ghost" size="icon-sm" className="rounded-full pointer-coarse:size-11"
+            aria-label="Room Actions" title="Room actions">
+            <MoreFilled />
+          </Button>
+        </ItemActionsMenu>
+        <Button variant="ghost" size="icon-sm" className="rounded-full pointer-coarse:size-11"
+          aria-label="Close Room View" title="Close room view" onClick={onClose}>
+          <CloseCircleFilled />
+        </Button>
+      </div>
     </div>
     <div className="mx-auto flex w-full max-w-2xl justify-center gap-4 px-4">
       {room.members.map((member, i) => <button key={member.id} type="button" onClick={() => onSelect(member.id)}
@@ -381,6 +394,6 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
         <Button className="min-h-10 rounded-xl" disabled={!canSend}>Send</Button>
       </form>
     </div>
-    {renaming && <RoomEditor room={room} onUpdate={onUpdate} onForget={onForget} onClose={() => setRenaming(false)} />}
+    {editor && <RoomEditor {...editor} onUpdate={onUpdate} onForget={onForget} onClose={() => setEditor(undefined)} />}
   </section>;
 }

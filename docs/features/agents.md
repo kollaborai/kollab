@@ -215,7 +215,9 @@ as context. Send slash commands in a direct chat.
 If delivery fails, **Retry** contacts only the missing recipient with the same
 message ID. Update and restart older agents before using rooms.
 
-Use the three-dot button beside a room or right-click its row. Choose **Rename Room**
+The three-dot menu in the room header matches the one beside its sidebar
+row. The close icon returns to your chat and keeps the room in the sidebar.
+You can also right-click a room in the sidebar. Choose **Rename Room**
 to change its name without opening it. Choose **Remove Room** and then **Confirm Removal**
 to take it out of this browser’s sidebar. Both agents and their chat histories stay intact.
 

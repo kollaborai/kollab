@@ -101,7 +101,8 @@ reloading or losing either connection disarms it. Never
 broadcast the room input or inject unrelated pending Hub notes into that turn.
 Each room has the same three-dot and context menus as an agent. Keep the
 room button visible even before hover. Rename Room and Remove Room act on
-that specific room without switching the active chat.
+that specific room without switching the active chat. Use the same actions in
+the room header. A separate close icon returns to chat without removing the room.
 Require confirmation for removal and preserve both agents and their chats.
 Show the normal sidebar as soon as the sessions arrive. Reuse the bundle list
 per folder. No history polling or stream per sidebar row. An open room uses
