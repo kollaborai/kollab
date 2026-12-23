@@ -79,15 +79,15 @@
 .dock-scroll .dock-folder > .dock-heading:hover { background: var(--sidebar-accent); }
 .dock-grid {
   display: grid;
-  grid-template-columns: repeat(3,minmax(0,1fr));
+  /* Twelve tracks fit one, two, three or four portraits on each row. */
+  grid-template-columns: repeat(12,minmax(0,1fr));
   gap: .86rem .15rem;
   /* Leave room for the first row's hats to lift below the sticky heading. */
   padding-top: 1rem;
 }
-@container (width < 245px) {
-  .dock-grid { --pin-scale: .87; }
-  /* Share the foot of the portrait with the mark so the full tile width
-     stays available for names. Status stays on the opposite side. */
+/* A two-column tile can fit the mark beside the name even on a narrow
+   shelf. Only move it up to the portrait when the tile itself is narrow. */
+@container (width < 80px) {
   .dock-grid .dock-pin .dock-copy { position: relative; }
   .dock-grid .dock-pin .dock-identity:has(.dock-provider)::before {
     content: "";
@@ -106,23 +106,28 @@
   }
   .dock-grid .dock-pin .dock-name { font-size: .81rem; }
 }
-@container (width < 218px) {
-  .dock-grid { --pin-scale: .78; }
+@container (width < 80px) {
+  .dock-grid .dock-pin .dock-portrait { --pin-scale: .87; }
 }
-@container (width < 203px) {
-  .dock-grid { --pin-scale: .69; }
+@container (width < 69px) {
+  .dock-grid .dock-pin .dock-portrait { --pin-scale: .76; }
 }
-@container (width < 186px) {
-  .dock-grid { --pin-scale: .9; grid-template-columns: repeat(2,minmax(0,1fr)); }
+@container (width < 60px) {
+  .dock-grid .dock-pin .dock-portrait { --pin-scale: .65; }
 }
-@container (width > 360px) {
-  /* Keep a set of six in two equal rows throughout a drag. */
-  .dock-grid:not(:has(> li:nth-child(6 of :not([data-pin-slot])):nth-last-child(1 of :not([data-pin-slot])))) {
-    grid-template-columns: repeat(4, minmax(0,1fr));
-  }
+@container (width < 51px) {
+  .dock-grid .dock-pin .dock-portrait { --pin-scale: .55; }
 }
-.dock-grid > li { min-width: 0; transform: none !important; }
-.dock-grid > [data-rfd-placeholder-context-id] { order: var(--lifted-slot); }
+.dock-grid > li {
+  container-type: inline-size;
+  min-width: 0;
+  transform: none !important;
+  grid-column: span var(--preview-span, var(--pin-span, 12));
+}
+.dock-grid > [data-rfd-placeholder-context-id] {
+  --pin-span: var(--lifted-span);
+  order: var(--lifted-slot);
+}
 /* Use the actual pinned layout in the gap. A floating full-width folder
    row would cover the two neighbours the user is trying to separate. */
 .dock-grid > [data-pin-slot],
@@ -130,6 +135,7 @@
 .dock-grid[data-pin-gap] > [data-pin-slot] {
   display: flex !important;
   align-items: center;
+  --pin-span: var(--slot-span);
   order: var(--pin-gap-order);
   pointer-events: none;
   visibility: hidden;
@@ -339,7 +345,11 @@ body:has([data-agent-drag]) .dock-tag { visibility: hidden; }
   filter: drop-shadow(0 12px 10px rgb(0 0 0 / .2));
 }
 .dock-jump[data-jumping] { opacity: 1; }
-[data-dock-landing] { opacity: 0; }
+/* Hide the destination from its first paint, including the frames spent
+   measuring it. Removing the portal also reveals it on cancel or timeout. */
+body:has(> .dock-jump) [data-thread-ready] :is([data-mascot-spot=greeting], [data-mascot-spot=composer]) {
+  opacity: 0;
+}
 .dock-jump[data-jumping]::before {
   content: "";
   position: absolute;

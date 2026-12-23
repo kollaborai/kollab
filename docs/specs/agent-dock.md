@@ -88,6 +88,12 @@ Hub broadcast settings for ordinary solo user input remain unchanged.
 ## User experience
 Pin from the row menu or drag to the top. Move a pin to the first position to
 make it primary. Slide neighboring agents aside to preview an insertion between pins.
+Auto shows four pins in two rows of two. Drop beside a pin to join that row
+or below the names to create a new row. The preview and the saved position
+use the same row breaks, with up to four agents across. Hide and Show change
+both the list and its menu immediately. Failed writes roll back in click order.
+Wait for the chat’s first snapshot before choosing the center greeting or
+the composer as the landing spot. Reveal the mascot there only after the hop.
 Expand folders or search across them. The device and folder counts include pins.
 Show the full identity and agent type after 450 ms of hover or immediately on keyboard
 focus. Close the previous card on leaving a pin and skip the delay on direct
@@ -97,7 +103,7 @@ sends nothing. Each send targets both selected sessions. Failures identify the
 recipient. Keep private chat rows out of the room. On each send, the engine
 delivers explicit room posts as attributed prompt context. The agents decide
 whether to respond. There is no lead, round schedule or turn limit.
-Stop exchange prevents further invitations. Already submitted work can finish.
+The round stop button in the composer prevents further invitations. Already submitted work can finish.
 Only the open sending view listens, for up to five minutes. Closing,
 reloading or losing either connection disarms it. Never
 broadcast the room input or inject unrelated pending Hub notes into that turn.
@@ -141,7 +147,9 @@ membership from similar names. Only a new public post can invite a peer response
 Per-browser pins, folds, rooms and display switches. Show names, activity and provider
 icons by default. Motion respects the system preference. The settings gear
 and agent row shortcut share App Settings → Sidebar Settings. Preview all
-five switches and reset defaults locally. Only Save changes display preferences.
+five switches and reset defaults locally. Save the automatic layout or a preset
+of two, three or four columns. A drag that changes row breaks saves the custom
+arrangement on this device immediately.
 Incomplete Prompts and Schedules responses leave the settings menu available.
 
 ## Packaging

@@ -34,11 +34,9 @@ function Jump({ flight, finish }: { flight: Flight; finish: () => void }) {
     const until = performance.now() + 1000;
     let frame: number;
     let jump: Animation | undefined;
-    let landing: HTMLElement | undefined;
     function land() {
       if (document.hidden || performance.now() > until) return finish();
-      // Until the first snapshot, even an empty thread mounts a temporary bottom
-      // composer. Let the thread choose its layout before measuring the landing.
+      // The thread chooses the landing spot once it has its first snapshot.
       const target = document.querySelector<HTMLElement>(
         '[data-thread-ready=true] :is([data-mascot-spot=greeting],[data-mascot-spot=composer])',
       );
@@ -50,8 +48,6 @@ function Jump({ flight, finish }: { flight: Flight; finish: () => void }) {
       }
       node.style.left = end.x + (end.width - size) / 2 + "px";
       node.style.top = end.y + (end.height - size) / 2 + "px";
-      landing = target;
-      landing.dataset.dockLanding = "";
       node.dataset.jumping = target.dataset.mascotSpot;
       const finalScale = end.width / size;
       const x = source.x + source.width / 2 - (end.x + end.width / 2);
@@ -74,7 +70,6 @@ function Jump({ flight, finish }: { flight: Flight; finish: () => void }) {
     frame = requestAnimationFrame(() => { frame = requestAnimationFrame(land); });
     return () => {
       cancelAnimationFrame(frame);
-      landing?.removeAttribute("data-dock-landing");
       if (jump) {
         jump.onfinish = null;
         jump.cancel();

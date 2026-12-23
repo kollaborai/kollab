@@ -263,6 +263,8 @@ try {
     assert.equal(await composer.inputValue(), "Unsent draft");
   }
   const sendRoom = roomView.getByRole("button", { name: "Send", exact: true });
+  const extraStatus = roomView.getByText(/^(Both agents can reply|Stop exchange|Conversation active)$/i);
+  assert.equal(await extraStatus.count(), 0);
   assert.ok(await sendRoom.locator("svg").isVisible());
   assert.ok(await composer.evaluate(el => !!el.closest('[data-slot="aui_composer-shell"]')));
   assert.equal(await page.evaluate(() => window.roomPosts.length), 0);
@@ -320,7 +322,7 @@ try {
     if (i > 1) assert.notEqual(target, pending.at(-2).target);
     await finish(follow, target, "completed", i === 5 ? null : "Idea " + i);
   }
-  await page.getByRole("button", { name: "Stop exchange" }).waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Stop room replies" }).waitFor({ state: "hidden" });
   assert.equal(await log.getByText("to Opal", { exact: true }).count(), 2);
   assert.equal(await log.getByText("to Jade", { exact: true }).count(), 2);
   assert.equal(await log.locator("article").count(), 7);
@@ -331,8 +333,12 @@ try {
   for (const reason of ["stop", "cancelled"]) {
     await composer.fill("No more replies " + reason);
     await sendRoom.click();
-    const stop = page.getByRole("button", { name: "Stop exchange" });
+    const stop = page.getByRole("button", { name: "Stop room replies" });
     await stop.waitFor();
+    assert.equal(await extraStatus.count(), 0);
+    assert.equal(await sendRoom.count(), 0);
+    assert.ok(await stop.locator("svg").isVisible());
+    assert.ok(await stop.evaluate((button) => !!button.closest('[data-slot="aui_composer-shell"]')));
     await page.waitForFunction((reason) => window.roomPosts.length >= (reason === "stop" ? 10 : 12), reason);
     if (reason === "stop") await stop.click();
     if (reason === "stop") {
@@ -419,6 +425,11 @@ try {
   await settings.getByRole("group", { name: "Preview" }).waitFor();
   const switches = ["Agent Names", "Last Activity", "Provider Icons", "Model Names", "Dock Motion"];
   const defaults = [true, true, true, false, true];
+  const widths = settings.getByRole("group", { name: "Pins per row" });
+  const columns = (name) => widths.getByRole("button", { name, exact: true });
+  assert.equal(await columns("Auto").getAttribute("aria-pressed"), "true");
+  await columns("4").click();
+  assert.equal(await columns("4").getAttribute("aria-pressed"), "true");
   const display = () => Promise.all(switches.map((name) => settings.getByRole("switch", { name }).isChecked()));
   assert.deepEqual(await display(), defaults);
   for (const name of switches) await settings.getByRole("switch", { name }).click();
@@ -429,6 +440,7 @@ try {
   assert.ok((await preview.innerText()).includes("private-model"));
   await settings.getByRole("button", { name: "Reset Display" }).click();
   assert.deepEqual(await display(), defaults);
+  assert.equal(await columns("Auto").getAttribute("aria-pressed"), "true");
   assert.equal(await page.getByRole("switch", { name: "Type Symbols" }).count(), 0);
   await page.getByRole("switch", { name: "Model Names" }).click();
   await page.getByRole("switch", { name: "Provider Icons" }).click();
@@ -525,7 +537,166 @@ try {
   assert.deepEqual(compact.consoleErrors, []);
   assert.deepEqual(compact.externalRequests, []);
   await compact.context.close();
-  console.log("Passed graphics restore, hover delay, labels, providers, resizing, live pin insertion, rooms and menus, settings, folded alerts, keyboard search and compact pins.");
+  // The composer starts at the bottom even in a new chat. Hold back the
+  // snapshot and watch every frame, from selection through the handoff.
+  const motion = await openPage(browser, baseUrl, makeFixtures({ sessions: roster, poolEntries:
+    roster.map((s) => ({ ...poolEntries[0], name: s.identity, display_name: s.name })),
+  }), { viewport: { width: 1440, height: 940 }, reducedMotion: "no-preference" });
+  const dock = motion.page;
+  await dock.addInitScript((keys) => {
+    if (localStorage.getItem("kollab.sidebar.dock")) return;
+    localStorage.setItem("kollab.sidebar.width", "266");
+    localStorage.setItem("kollab.sidebar.dock", JSON.stringify({ pins: keys }));
+  }, roster.slice(0, 3).map((s) => JSON.stringify(["pos", s.workspace, s.identity])));
+  await dock.goto(baseUrl);
+  const tile = (name) => dock.locator('[data-dock-key][aria-label="' + name + '"]');
+  await tile("Ruby").waitFor();
+  await dock.evaluate(() => document.fonts.ready);
+  for (const [name, spot] of [["Jade", "greeting"], ["Pearl", "composer"]]) {
+    await dock.evaluate(({ name, snapshot }) => {
+      const original = window.fetch;
+      const gem = name.toLowerCase();
+      window.early = [];
+      window.hops = new Set();
+      window.releaseSnapshot = undefined;
+      window.fetch = async (input, init) => {
+        const path = new URL(new Request(input, init).url).pathname;
+        if (!path.endsWith("/sessions/test-" + name + "/stream")) return original(input, init);
+        window.fetch = original;
+        return new Response(new ReadableStream({
+          start(controller) {
+            window.releaseSnapshot = () => controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(snapshot) + "\n\n"));
+          },
+        }), { headers: { "Content-Type": "text/event-stream" } });
+      };
+      function sample() {
+        const jump = document.querySelector(".dock-jump");
+        if (jump?.dataset.jumping) window.hops.add(jump.dataset.jumping);
+        const target = document.querySelector('[data-slot="aui_thread-viewport"] [data-mascot-spot][data-gem="' + gem + '"]');
+        if (target && getComputedStyle(target).opacity !== "0") {
+          if (!jump && window.hops.size) return;
+          window.early.push(target.dataset.mascotSpot);
+        }
+        window.frame = requestAnimationFrame(sample);
+      }
+      sample();
+    }, { name, snapshot: streamSnapshot("test-" + name, spot === "greeting" ? [] : [{ role: "user", content: "Hello" }]) });
+    await tile(name).click();
+    await dock.waitForFunction(() => window.releaseSnapshot && document.querySelector(".dock-jump"));
+    await dock.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      window.releaseSnapshot();
+    });
+    await dock.locator('[data-thread-ready] [data-mascot-spot="' + spot + '"]').waitFor();
+    await dock.locator(".dock-jump").waitFor({ state: "detached" });
+    assert.deepEqual(await dock.evaluate(() => {
+      cancelAnimationFrame(window.frame);
+      return [window.early, [...window.hops], getComputedStyle(document.querySelector("[data-thread-ready] [data-mascot-spot]")).opacity];
+    }), [[], [spot], "1"]);
+  }
+
+  await dock.emulateMedia({ reducedMotion: "reduce" });
+  const board = dock.locator(".dock-grid");
+  const hole = board.locator("[data-pin-slot]");
+  const arrangement = () => board.locator("[data-pin=true]").evaluateAll((pins) => {
+    const rows = new Map();
+    for (const pin of pins) {
+      const y = pin.getBoundingClientRect().top;
+      if (!rows.has(y)) rows.set(y, []);
+      rows.get(y).push(pin.ariaLabel);
+    }
+    return [...rows.values()];
+  });
+  const movePin = async (name, anchor, side) => {
+    const from = await tile(name).boundingBox();
+    const to = await tile(anchor).boundingBox();
+    const x = to.x + (side === "before" ? 5 : side === "after" ? to.width - 5 : to.width / 2);
+    const y = to.y + (side === "below" ? to.height + 4 : to.height / 2);
+    await dock.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await dock.mouse.down();
+    await dock.mouse.move(x, y, { steps: 16 });
+    await hole.waitFor();
+    const preview = await hole.boundingBox();
+    await dock.mouse.up();
+    await hole.waitFor({ state: "detached" });
+    const result = await tile(name).boundingBox();
+    assert.ok(Math.abs(result.x - preview.x) < 1 && Math.abs(result.y - preview.y) < 1, name + " landed in the wrong slot");
+  };
+  await movePin("Ruby", "Pearl", "after");
+  assert.deepEqual(await arrangement(), [["Opal", "Jade", "Pearl", "Ruby"]]);
+  await movePin("Ruby", "Pearl", "below");
+  assert.deepEqual(await arrangement(), [["Opal", "Jade", "Pearl"], ["Ruby"]]);
+  await movePin("Pearl", "Ruby", "after");
+  const twoByTwo = [["Opal", "Jade"], ["Ruby", "Pearl"]];
+  assert.deepEqual(await arrangement(), twoByTwo);
+  await movePin("Amber", "Opal", "after");
+  const mixed = [["Opal", "Amber", "Jade"], ["Ruby", "Pearl"]];
+  assert.deepEqual(await arrangement(), mixed);
+  await dock.reload();
+  await board.locator("[data-pin=true]").nth(4).waitFor();
+  assert.deepEqual(await arrangement(), mixed);
+
+  // A slow engine must not make Hide, Show or Show All seem inert. The
+  // user can restore a pin before the first write has even returned.
+  const writes = [];
+  const deliveries = Array.from({ length: 5 }, () => Promise.withResolvers());
+  await dock.route(/\/sidebar\/(hide|unhide)$/, (route) => {
+    deliveries[writes.length].resolve(route);
+    writes.push(route.request().postDataJSON());
+  });
+  const hidePin = async (name) => {
+    const from = await tile(name).boundingBox();
+    await dock.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await dock.mouse.down();
+    await dock.mouse.move(from.x + from.width / 2 + 15, from.y + from.height / 2, { steps: 4 });
+    await dock.mouse.move(590, from.y + from.height / 2, { steps: 13 });
+    await dock.getByText("Release to hide").waitFor();
+    await dock.mouse.up();
+    await tile(name).waitFor({ state: "detached" });
+  };
+  const hiddenButton = dock.locator("[data-sidebar-hide-target]");
+  await hidePin("Ruby");
+  await hiddenButton.click();
+  await dock.getByRole("button", { name: "Show Ruby" }).click();
+  await tile("Ruby").waitFor();
+  assert.deepEqual(await arrangement(), mixed);
+  await dock.keyboard.press("Escape");
+  await hidePin("Jade");
+  await hidePin("Opal");
+  await hiddenButton.click();
+  await dock.getByRole("button", { name: "Show All" }).click();
+  await dock.getByText("No hidden agents.").waitFor();
+  assert.deepEqual(await arrangement(), mixed);
+  assert.equal(writes.length, 1);
+  let hidden = [];
+  for (const delivery of deliveries) {
+    const route = await delivery.promise;
+    const body = route.request().postDataJSON();
+    hidden = body.all ? [] : body.label ? [...hidden, body] : hidden.filter((entry) => entry.key !== body.key);
+    await route.fulfill({ json: { hidden } });
+  }
+  assert.equal(writes[0].key, writes[1].key);
+  assert.equal(writes[4].all, true);
+  assert.deepEqual(await arrangement(), mixed);
+  await dock.keyboard.press("Escape");
+  await dock.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (new URL(new Request(input, init).url).pathname.endsWith("/sidebar/hide")) {
+        return Promise.reject(new Error("Test write failed"));
+      }
+      return fetch(input, init);
+    };
+  });
+  await tile("Ruby").click({ button: "right" });
+  await dock.getByRole("menuitem", { name: "Hide Agent" }).click();
+  await dock.getByRole("alert").filter({ hasText: "Test write failed" }).waitFor();
+  await tile("Ruby").waitFor();
+  assert.deepEqual(await arrangement(), mixed, "failed hide must restore its original pin slot");
+  assert.deepEqual(motion.pageErrors, []);
+  assert.deepEqual(motion.consoleErrors, []);
+  await motion.context.close();
+  console.log("Passed graphics restore, hover delay, labels, providers, resizing, single mascot landings, mixed pin rows, drag to hide, Show, Show All and failed writes, rooms and menus, settings, folded alerts, keyboard search and compact pins.");
 } finally {
   await browser.close();
   await server.close();

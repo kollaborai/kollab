@@ -5,12 +5,45 @@ import type { ChatSnapshot } from "@/chat-store";
 import { ProviderMark } from "@/components/icons/ProviderMark";
 import { dockDefaults, placePin, providerKey, readDock } from "@/components/shell/agent-dock";
 import { orderKey } from "@/components/shell/sidebar-order";
+import { moveToRow, pinRows, resizeRows } from "@/components/shell/pin-rows";
 import { continueRoom, readRooms, roomInput, roomLines, type Room } from "@/components/shell/agent-rooms";
 import { toRepository } from "@/chat-runtime";
 import { queuedInputs } from "@/queue-state";
 import type { ChatRow } from "@/chat-stream";
 
 describe("agent dock", () => {
+  it("edits rows independently and keeps the chosen breaks across reload and unpin", () => {
+    const pins = ["a", "b", "c", "d"];
+    const balanced = pinRows(pins, "auto");
+    expect(balanced).toEqual([["a", "b"], ["c", "d"]]);
+    const single = pinRows(pins, 4);
+    const split = moveToRow(single, "d", "b", "below");
+    expect(split).toEqual([["a", "b", "c"], ["d"]]);
+    expect(moveToRow(split, "c", "d", "before")).toEqual(balanced);
+    const rows = moveToRow(balanced, "e", "a", "after");
+    expect(rows).toEqual([["a", "e", "b"], ["c", "d"]]);
+    const saved = readDock(JSON.stringify({ pins: rows.flat(), layout: [3, 2] }));
+    expect(pinRows(saved.pins, saved.layout)).toEqual(rows);
+    expect(resizeRows(saved.pins, saved.layout, "e", null)).toEqual([2, 2]);
+    expect(resizeRows(saved.pins, saved.layout, "e", 0)).toEqual([3, 2]);
+    expect(moveToRow(single, "e", "b", "before")).toEqual([["a", "e", "b", "c"], ["d"]]);
+    for (const layout of [[0, 4], [3], [2, 1.5, .5], [5], "4", null]) {
+      expect(readDock(JSON.stringify({ pins, layout })).layout).toBe("auto");
+    }
+  });
+
+  it("keeps each key exactly once through every drop in mixed and full rows", () => {
+    const base = [["a", "b", "c", "d"], ["e", "f"], ["g"]];
+    for (const key of [...base.flat(), "incoming"]) for (const anchor of base.flat()) {
+      for (const edge of ["before", "after", "below"] as const) {
+        const next = moveToRow(base, key, anchor, edge);
+        expect(next.every((row) => row.length > 0 && row.length <= 4)).toBe(true);
+        expect(next.flat().filter((k) => k === key)).toEqual([key]);
+        expect(next.flat().filter((k) => k !== key)).toEqual(base.flat().filter((k) => k !== key));
+      }
+    }
+  });
+
   it("keeps provider marks and drops obsolete type symbol preferences", () => {
     expect(readDock("{").options).toEqual(dockDefaults);
     expect(readDock(null).options).toMatchObject({ names: true, providers: true, models: false });

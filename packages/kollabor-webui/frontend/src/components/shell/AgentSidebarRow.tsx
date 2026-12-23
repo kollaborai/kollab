@@ -23,11 +23,12 @@ type AgentSidebarRowProps = {
   onSidebarSettings?: () => void;
   pinned?: boolean;
   pin?: boolean;
+  pinWidth?: number;
   pinPreview?: ReactNode;
   drag: AgentRowDrag;
   busy?: boolean;
 };
-const DragOutContext = createContext({ outside: false, hiding: new Set<string>() });
+const DragOutContext = createContext(false);
 
 function rowById(children: ReactNode, id: string) {
   return Children.toArray(children).find((child): child is ReactElement<AgentSidebarRowProps> =>
@@ -35,13 +36,14 @@ function rowById(children: ReactNode, id: string) {
 }
 
 /** Each workspace owns its drop zone, so sorting cannot move an agent to another folder/device. */
-export function AgentSidebarList({ id, children, onReorder, beginDrag, onDockDrop, shelf }: {
+export function AgentSidebarList({ id, children, onReorder, beginDrag, onDockDrop, shelf, pinRows }: {
   id: string;
   children: ReactNode;
   onReorder: (key: string, to: number) => void;
   beginDrag: () => () => void;
   onDockDrop?: (key: string, drop: DockDrop) => void;
   shelf?: boolean;
+  pinRows?: string[][];
 }) {
   const listRef = useRef<HTMLUListElement | null>(null);
   const activeRef = useRef<{
@@ -54,7 +56,6 @@ export function AgentSidebarList({ id, children, onReorder, beginDrag, onDockDro
   const releaseRef = useRef<(() => void) | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const [outside, setOutside] = useState(false);
-  const [hiding, setHiding] = useState(new Set<string>());
   const release = () => {
     cleanupRef.current?.();
     cleanupRef.current = null;
@@ -82,7 +83,7 @@ export function AgentSidebarList({ id, children, onReorder, beginDrag, onDockDro
           sidebar?.setAttribute("data-agent-drag", "");
           const row = activeRef.current.row;
           const placement = sidebar && onDockDrop && row?.props.onPin
-            ? pinPlacement(sidebar, draggableId.replace(/^pin:/, ""), Boolean(row.props.onRoom)) : null;
+            ? pinPlacement(sidebar, draggableId.replace(/^pin:/, ""), Boolean(row.props.onRoom), pinRows ?? []) : null;
           activeRef.current.grid = placement?.grid;
           const move = (event: MouseEvent | TouchEvent) => {
             const active = activeRef.current;
@@ -144,15 +145,9 @@ export function AgentSidebarList({ id, children, onReorder, beginDrag, onDockDro
             const action = sidebarDropAction(result, activeRef.current?.outside ?? false);
             const row = rowById(children, result.draggableId);
             if (action?.type === "hide" && row) {
-              const key = result.draggableId;
-              setHiding((current) => new Set(current).add(key));
-              const finish = () => setHiding((current) => {
-                const next = new Set(current);
-                next.delete(key);
-                return next;
-              });
-              // Keep the gap closed while the engine responds; a failed hide restores the row.
-              Promise.resolve().then(row.props.onHide).then(finish, finish);
+              // The hidden list owns both visibility and rollback. A second
+              // pending flag here would keep a quickly restored pin invisible.
+              void row.props.onHide();
               announce("Released " + row.props.name + " outside the sidebar. Hidden agents can be restored from Hidden Agents.");
             } else if (result.reason === "DROP" && result.combine && !shelf) {
               // Only a drop on the portrait pairs agents. Dropping on the label sorts as usual.
@@ -167,7 +162,7 @@ export function AgentSidebarList({ id, children, onReorder, beginDrag, onDockDro
         },
       }}
     >
-      <DragOutContext.Provider value={{ outside, hiding }}>
+      <DragOutContext.Provider value={outside}>
         <Droppable
           droppableId={id}
           isCombineEnabled={Boolean(onDockDrop) && !shelf}
@@ -186,6 +181,7 @@ export function AgentSidebarList({ id, children, onReorder, beginDrag, onDockDro
           {(provided, snapshot) => (
             <SidebarMenu className={shelf ? "dock-grid" : undefined}
               style={shelf && snapshot.draggingFromThisWith ? {
+                "--lifted-span": 12 / (rowById(children, snapshot.draggingFromThisWith)?.props.pinWidth ?? 1),
                 "--lifted-slot": 2 * (rowById(children, snapshot.draggingFromThisWith)?.props.drag.index ?? 0),
               } as CSSProperties : undefined}
               ref={(node) => { listRef.current = node; provided.innerRef(node); }} {...provided.droppableProps}>
@@ -213,11 +209,11 @@ export function AgentSidebarRow(props: AgentSidebarRowProps) {
 }
 
 /** The body clone can leave even the mobile sidebar's clipping/transform container. */
-function AgentSidebarItem({ name, children, onHide, onProperties, onDelete, onPin, onPrimary, onRoom, onSidebarSettings, pinned, pin, drag, busy, provided, snapshot }: AgentSidebarRowProps & {
+function AgentSidebarItem({ name, children, onHide, onProperties, onDelete, onPin, onPrimary, onRoom, onSidebarSettings, pinned, pin, pinWidth, drag, busy, provided, snapshot }: AgentSidebarRowProps & {
   provided: DraggableProvided;
   snapshot: DraggableStateSnapshot;
 }) {
-  const { outside, hiding } = useContext(DragOutContext);
+  const outside = useContext(DragOutContext);
   const lastTransform = useRef<string | undefined>(undefined);
   if (!snapshot.isDropAnimating) lastTransform.current = provided.draggableProps.style?.transform;
   const poof = outside && snapshot.isDropAnimating;
@@ -247,8 +243,7 @@ function AgentSidebarItem({ name, children, onHide, onProperties, onDelete, onPi
       remove={onDelete ? { label: "Delete Session", onSelect: onDelete, disabled: busy } : undefined}
       ref={provided.innerRef}
       {...provided.draggableProps}
-      style={pin ? { ...style, order: 2 * drag.index } : style}
-      hidden={hiding.has(drag.id)}
+      style={pin ? { ...style, order: 2 * drag.index, ["--pin-span" as string]: 12 / (pinWidth ?? 1) } : style}
       data-dragging={snapshot.isDragging || undefined}
       data-pinned-row={pin || undefined}
       data-sidebar-agent-row

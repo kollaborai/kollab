@@ -1,6 +1,8 @@
+import { moveToRow } from "./pin-rows";
+
 export type DockDrop =
   | { kind: "room"; key: string }
-  | { kind: "pin"; before?: string | null }; // Header = primary, null = after the last pin.
+  | { kind: "pin"; rows?: string[][] }; // Dropping on the header makes the pin primary.
 
 export type DockHit = { target: HTMLElement; drop: DockDrop };
 
@@ -13,7 +15,7 @@ function overFace(rect: DOMRect, x: number, y: number) {
 
 /** Pangea handles the lift, clone, cancellation and list ordering. For the 2D
  * shelf, move one empty cell through the grid without remounting any avatars. */
-export function pinPlacement(sidebar: Element, key: string, canPair: boolean) {
+export function pinPlacement(sidebar: Element, key: string, canPair: boolean, rows: string[][]) {
   const grid = sidebar.querySelector<HTMLElement>(".dock-grid");
   const shelf = grid?.closest<HTMLElement>("[data-pin-shelf]");
   const pins = Array.from(grid?.querySelectorAll<HTMLElement>("[data-pin=true]") ?? []);
@@ -21,30 +23,43 @@ export function pinPlacement(sidebar: Element, key: string, canPair: boolean) {
   const others = pins.filter((_, i) => i !== source);
   const animate = grid?.closest('[data-dock-motion=true]') && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const moves = new Map<HTMLElement, Animation>();
-  const halfGap = grid ? parseFloat(getComputedStyle(grid).rowGap) / 2 : 0;
-  // Capture the slots before lift. A moving preview must never change which
-  // portrait or gap the user was aiming for, even across rows or on slow frames.
+  // Keep the hit areas at their pre-lift positions. The live preview can
+  // change both the width and the number of rows underneath the pointer.
   const origin = grid?.getBoundingClientRect();
-  const cells = others.map((pin) => ({
+  const originalHeight = shelf?.clientHeight ?? 0;
+  const cells = pins.map((pin) => ({
     pin, slot: pin.parentElement!.getBoundingClientRect(),
     face: canPair ? pin.querySelector("[data-room-target]")?.getBoundingClientRect() : undefined,
   }));
-  let gap = -1;
+  const visible = new Set([...pins.map((pin) => pin.dataset.dockKey!), key]);
+  let preview = "";
 
-  function move(next: number) {
-    if (!grid || next === gap) return;
-    gap = next;
+  function move(next?: string[][]) {
+    const signature = next ? JSON.stringify(next) : "";
+    if (!grid || signature === preview) return;
+    preview = signature;
     const previous = animate ? others.map((pin) => pin.getBoundingClientRect()) : [];
     for (const animation of moves.values()) animation.cancel();
     moves.clear();
-    if (gap < 0) {
+    if (!next) {
       grid.style.removeProperty("--pin-gap-order");
       grid.removeAttribute("data-pin-gap");
+      for (const pin of others) pin.parentElement?.style.removeProperty("--preview-span");
     } else {
-      // Tiles have even CSS orders. Odd orders insert before a tile, including
-      // when the source is earlier in the grid and has already been lifted.
-      const before = others[gap];
-      grid.style.setProperty("--pin-gap-order", String(2 * (before ? pins.indexOf(before) : pins.length) - 1));
+      const sizes = new Map<string, number>();
+      for (const row of next) {
+        const members = row.filter((item) => visible.has(item));
+        for (const item of members) sizes.set(item, members.length);
+      }
+      const keys = [...sizes.keys()];
+      const before = keys[keys.indexOf(key) + 1];
+      // The pins have even orders, leaving odd orders for a drop slot.
+      const index = before ? pins.findIndex((pin) => pin.dataset.dockKey === before) : pins.length;
+      grid.style.setProperty("--pin-gap-order", String(2 * index - 1));
+      grid.style.setProperty("--slot-span", String(12 / (sizes.get(key) ?? 1)));
+      for (const pin of others) {
+        pin.parentElement?.style.setProperty("--preview-span", String(12 / (sizes.get(pin.dataset.dockKey!) ?? 1)));
+      }
       grid.dataset.pinGap = source < 0 ? "incoming" : "moving";
     }
     // Move only the contents. Rapid changes continue from the visible position.
@@ -62,29 +77,34 @@ export function pinPlacement(sidebar: Element, key: string, canPair: boolean) {
     const element = document.elementFromPoint(x, y);
     const bounds = shelf?.getBoundingClientRect();
     const heading = shelf?.querySelector(".dock-heading")?.getBoundingClientRect();
-    // Include the outer gutters even when the resize handle covers a few pixels.
-    if (grid && origin && bounds && heading && x >= bounds.left && x < bounds.right && y >= heading.bottom && y <= bounds.bottom) {
-      // Translate back into pre-lift coordinates as the shelf scrolls.
+    if (grid && origin && bounds && heading && x >= bounds.left && x < bounds.right && y >= heading.bottom) {
       const rect = grid.getBoundingClientRect();
       const px = x + origin.left - rect.left, py = y + origin.top - rect.top;
-      let index = cells.length;
-      for (const [i, { pin, slot, face }] of cells.entries()) {
-        if (py > slot.bottom + halfGap) continue;
-        if (face && overFace(face, px, py)) {
-          // If this portrait slid aside, bring it back under the pointer.
-          const start = source < 0 ? pins.length : source;
-          if (gap >= 0 && i >= Math.min(gap, start) && i < Math.max(gap, start)) move(-1);
-          return { target: pin, drop: { kind: "room", key: pin.dataset.dockKey! } };
+      // Once the new row appears, keep it available all the way down to
+      // the previewed tile. Keep the original bottom in reach after a lift.
+      if (cells.length && y <= bounds.top + Math.max(originalHeight, bounds.height) + 18) {
+        // The last few pixels and the gutter below a row are a deliberate
+        // row break. The portrait's centre still creates a room.
+        const cell = cells.find(({ slot }, i) => {
+          const lastInRow = cells[i + 1]?.slot.top !== slot.top;
+          return py <= slot.bottom && (px <= slot.right || lastInRow);
+        }) ?? cells.at(-1)!;
+        const { pin, slot, face } = cell;
+        const anchor = pin.dataset.dockKey!;
+        const prior = cells[cells.indexOf(cell) - 1];
+        const between = prior && py < slot.top && py > cells[0].slot.top;
+        const below = between || py >= slot.bottom - 9;
+        if (!below && face && anchor !== key && overFace(face, px, py)) {
+          move();
+          return { target: pin, drop: { kind: "room", key: anchor } };
         }
-        if (py < slot.top - halfGap || px < slot.left + slot.width / 2) {
-          index = i;
-          break;
-        }
+        const edge = below ? "below" : px < slot.left + slot.width / 2 ? "before" : "after";
+        const plan = moveToRow(rows, key, between ? prior.pin.dataset.dockKey! : anchor, edge);
+        move(plan);
+        return { target: grid, drop: { kind: "pin", rows: plan } };
       }
-      move(index);
-      return { target: grid, drop: { kind: "pin", before: others[index]?.dataset.dockKey ?? null } };
     }
-    move(-1);
+    move();
     const header = element?.closest<HTMLElement>("[data-pin-shelf], [data-sidebar=header]");
     if (header) return { target: header, drop: { kind: "pin" } };
     // Pangea disables pointer events on handles until release.
@@ -101,6 +121,8 @@ export function pinPlacement(sidebar: Element, key: string, canPair: boolean) {
     clear() {
       grid?.style.removeProperty("--pin-gap-order");
       grid?.removeAttribute("data-pin-gap");
+      grid?.style.removeProperty("--slot-span");
+      for (const pin of others) pin.parentElement?.style.removeProperty("--preview-span");
       for (const animation of moves.values()) animation.cancel();
     },
   };

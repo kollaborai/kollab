@@ -65,7 +65,7 @@
           "expect": "The room appears in the sidebar. Creating it sends nothing."
         },
         {
-          "action": "Ask both agents to suggest a test for the change. Select Send and keep the room open. Use Stop exchange to prevent more follow-ups.",
+          "action": "Ask both agents to suggest a test for the change. Select Send and keep the room open. Use the round stop button in the composer to prevent more follow-ups.",
           "expect": "Each agent decides whether to post, answer you privately or stay quiet. Room posts go directly to the other agent’s prompt without Hub messaging."
         },
         {

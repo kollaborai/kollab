@@ -20,6 +20,7 @@ import { RoomList, NewRoom } from "./AgentRooms";
 import type { Room } from "./agent-rooms";
 import "./agent-dock.css";
 import { useMascotHop } from "./mascot-hop";
+import { pinRows, resizeRows } from "./pin-rows";
 import { AgentSidebarList } from "@/components/shell/AgentSidebarRow";
 import type { DockDrop } from "./pin-placement";
 import { resolveSidebarAgentType } from "./sidebar-agent-type";
@@ -493,25 +494,30 @@ export function AppSidebar({
   const folderAgents = (rows: { key: string }[]) => rows.map((row) => entries.get(row.key)!).filter(inFolder);
   const deviceAgents = (device: typeof visibleNetworks[number]["devices"][number]) =>
     device.workspaces.flatMap((ws) => ws.orderRows.flatMap((group) => folderAgents(group.rows)));
-  const pinned = dock.pins.flatMap((key) => entries.get(key) || []);
-  const shelf = usePinShelf(pinned, dock.options.motion, !query && !folded.pins);
-  const setPin = (key: string, index: number | null, previewed = false) => {
+  const rows = pinRows(dock.pins, dock.layout);
+  const visibleRows = rows.map((row) => row.filter((key) => entries.has(key)));
+  const pinned = visibleRows.flatMap((row) => row.map((key) => entries.get(key)!));
+  const pinWidths = visibleRows.flatMap((row) => row.map(() => row.length));
+  const shelf = usePinShelf(pinned, dock.layout, dock.options.motion, !query && !folded.pins);
+  const setPin = (key: string, index: number | null) => {
     const pins = index === null ? dock.pins.filter((pin) => pin !== key) : placePin(dock.pins, key, index);
-    shelf.reveal.current = index !== null && pins.indexOf(key) !== dock.pins.indexOf(key) ? { key, previewed } : null;
-    dock.save({ pins });
+    shelf.reveal.current = index !== null && pins.indexOf(key) !== dock.pins.indexOf(key) ? { key, previewed: false } : null;
+    dock.save({ pins, layout: resizeRows(dock.pins, dock.layout, key, index) });
     if (index !== null) { fold("pins", true); setSearch(null); }
   };
   const drop = (key: string, target: DockDrop) => {
     if (target.kind === "room") {
       if (target.key && key !== target.key) setPair([key, target.key]);
-    } else if (target.before === undefined) {
-      setPin(key, 0);
+    } else if (target.rows) {
+      shelf.reveal.current = { key, previewed: true };
+      const pins = target.rows.flat();
+      const preset = pinRows(pins, dock.layout);
+      // Sorting within a row should not silently switch off a chosen preset.
+      const sameShape = target.rows.length === preset.length &&
+        target.rows.every((row, i) => row.length === preset[i].length);
+      dock.save({ pins, layout: sameShape && !Array.isArray(dock.layout) ? dock.layout : target.rows.map((row) => row.length) });
     } else {
-      // Resolve against the saved order after lifting the source. Hidden
-      // agents can be present in the saved order but absent from the grid.
-      const others = dock.pins.filter((pin) => pin !== key);
-      const index = target.before === null ? others.length : others.indexOf(target.before);
-      if (index >= 0) setPin(key, index, true);
+      setPin(key, 0);
     }
   };
   const { prepare, overlay } = useMascotHop();
@@ -708,9 +714,9 @@ export function AppSidebar({
       {!query && pinned.length > 0 && <section ref={shelf.ref} data-pin-shelf data-dock-motion={dock.options.motion} className="dock-shelf">
         <DockFolder title="Pinned" name="Pinned" count={pinned.length} previews={pinned}
           collapsed={!!folded.pins} onToggle={toggle("pins")}>
-          <AgentSidebarList id="pinned" beginDrag={sidebarOrder.beginDrag} shelf onDockDrop={drop}
+          <AgentSidebarList id="pinned" beginDrag={sidebarOrder.beginDrag} shelf onDockDrop={drop} pinRows={rows}
             onReorder={(key, index) => setPin(key.slice(4), dock.pins.indexOf(pinned[index].key))}>
-            {pinned.map((agent, index) => dockRow(agent, index, true, actions))}
+            {pinned.map((agent, index) => dockRow(agent, index, true, actions, undefined, pinWidths[index]))}
           </AgentSidebarList>
         </DockFolder>
       </section>}
@@ -727,7 +733,7 @@ export function AppSidebar({
           if (event.key === "Escape" || (index === 0 && event.key === "ArrowUp")) searchInput.current?.focus();
           else rows[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
         }}>
-          <AgentSidebarList id="search" beginDrag={sidebarOrder.beginDrag} onDockDrop={drop} onReorder={() => {}}>
+          <AgentSidebarList id="search" beginDrag={sidebarOrder.beginDrag} onDockDrop={drop} pinRows={rows} onReorder={() => {}}>
             {matches.map((agent, index) => dockRow(agent, index, false, actions, agent.location))}
           </AgentSidebarList>
           {!matches.length && <p role="status" className="text-muted-foreground px-2 text-sm">No matching agents.</p>}
@@ -764,7 +770,7 @@ export function AppSidebar({
                 return <DockFolder key={id} title={group.folder} name={workspaceName(group.folder)}
                   count={groupCount(group.folder, group.rows.length)} previews={members}
                   collapsed={!!folded[id]} onToggle={toggle(id)} folderCount={members.length}>
-                  <AgentSidebarList id={id} beginDrag={sidebarOrder.beginDrag} onReorder={moveRow} onDockDrop={drop}>
+                  <AgentSidebarList id={id} beginDrag={sidebarOrder.beginDrag} onReorder={moveRow} onDockDrop={drop} pinRows={rows}>
                     {members.map((agent, index) => dockRow(agent, index, false, actions))}
                   </AgentSidebarList>
                 </DockFolder>;
@@ -809,7 +815,7 @@ export function AppSidebar({
                   const members = ws.orderRows.flatMap((group) => folderAgents(group.rows));
                   return <DockFolder key={id} title={ws.label} name={ws.label || "Workspace"} count={ws.agents.length}
                     previews={members} collapsed={!!folded[id]} onToggle={toggle(id)} folderCount={members.length}>
-                    <AgentSidebarList id={id} beginDrag={sidebarOrder.beginDrag} onDockDrop={drop}
+                    <AgentSidebarList id={id} beginDrag={sidebarOrder.beginDrag} onDockDrop={drop} pinRows={rows}
                       onReorder={(key, to) => {
                         const target = ws.orderRows.flatMap((group) => group.rows).findIndex((row) => row.key === members[to]?.key);
                         const next = reorderWithinFolder(ws.orderRows, key, target, sidebarOrder.order);
@@ -871,7 +877,7 @@ export function AppSidebar({
       {pair && <NewRoom entries={entries} pair={pair} onClose={() => setPair(null)} onCreate={openRoom} />}
 
       <SidebarFooter className="@container p-2 md:px-1.5">
-        {hiddenError ? (
+        {hiddenError && !hiddenOpen ? (
           <p role="alert" className="text-destructive px-2 pb-1 text-xs break-words">{hiddenError}</p>
         ) : null}
         {sidebarOrder.warning ? (
@@ -901,6 +907,7 @@ export function AppSidebar({
             <PopoverContent side="top" align="start" className="w-72 max-w-[calc(100vw-2rem)] p-3">
               <p className="text-sm font-semibold">Hidden Agents</p>
               <p className="text-muted-foreground mt-1 text-xs">Hidden in every window and browser.</p>
+              {hiddenError && <p role="alert" className="text-destructive mt-2 text-xs break-words">{hiddenError}</p>}
               {!hiddenList.length ? <p className="text-muted-foreground mt-2 text-xs">No hidden agents.</p> : null}
               <ul className="my-2 max-h-64 overflow-y-auto">
                 {hiddenList.map((agent) => (

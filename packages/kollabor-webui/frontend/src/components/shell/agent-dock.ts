@@ -3,12 +3,13 @@ import type { AgentBundleEntry, AgentTypeEntry, EngineApi, LiveAgent, Profile, S
 import { hasMark, profileMarkKey } from "@/components/icons/ProviderMark";
 import { cliHarness } from "@/utils/cli-harness";
 import { liveAgentOf } from "./live-agent";
+import { readPinLayout, type PinLayout } from "./pin-rows";
 
 export const dockDefaults = {
   names: true, activity: true, providers: true, models: false, motion: true,
 };
 export type DockOptions = typeof dockDefaults;
-export type DockSettings = { options: DockOptions; pins: string[] };
+export type DockSettings = { options: DockOptions; pins: string[]; layout: PinLayout };
 export const dockKey = "kollab.sidebar.dock";
 
 export function readDock(value: string | null): DockSettings {
@@ -18,12 +19,11 @@ export function readDock(value: string | null): DockSettings {
     for (const key of Object.keys(options) as (keyof DockOptions)[]) {
       if (typeof parsed?.options?.[key] === "boolean") options[key] = parsed.options[key];
     }
-    if (Array.isArray(parsed?.pins)) {
-      const pins = parsed.pins.filter((key: unknown): key is string => typeof key === "string" && !!key);
-      return { options, pins: Array.from(new Set<string>(pins)) };
-    }
+    const pins = Array.isArray(parsed?.pins)
+      ? Array.from(new Set<string>(parsed.pins.filter((key: unknown) => typeof key === "string" && !!key))) : [];
+    return { options, pins, layout: readPinLayout(parsed?.layout, pins.length) };
   } catch { /* A malformed preference should never take the roster with it. */ }
-  return { options, pins: [] };
+  return { options, pins: [], layout: "auto" };
 }
 
 export function placePin(pins: string[], key: string, index: number) {

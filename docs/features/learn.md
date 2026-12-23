@@ -98,9 +98,10 @@ For two running agents, choose **New Room** in an agent’s sidebar menu.
 Pick a partner, name the room and send a message. Keep the room open.
 Each agent can post to the room, answer you privately or stay quiet.
 Room posts go into the other agent’s prompt without Hub messaging.
-Use **Stop exchange** to prevent further invitations.
-Use **App Settings → Sidebar Settings** to change which details appear
-in this browser. Preview the changes, then select **Save**.
+Use the round stop button in the composer to prevent further invitations.
+Use **App Settings → Sidebar Settings** to choose how many pins fit in a
+row and which details appear in this browser. Preview the changes, then
+select **Save**. To mix row sizes, drag beside a pin or below a row.
 
 Example: ask a coding agent to update a named component, add a regression test,
 and report the exact test command and result.

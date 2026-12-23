@@ -427,6 +427,9 @@ const ThreadRoot: FC<{
   const { Welcome = ThreadWelcome, ComposerLeading } = useContext(ThreadComponentsContext);
   const viewportRef = useRef<HTMLDivElement>(null);
   const store = useChatStore();
+  // The composer is docked while loading, even if the first snapshot will
+  // put the mascot in the centered greeting. Wait for the actual layout.
+  const layoutReady = !store.awaitingSnapshot && (isEmpty || store.rows.length > 0);
   const olderBanner = useOlderBanner(store.olderStatus);
   // Before the first snapshot nothing is on screen: the conversation's load line, or its failure, stands in for the
   // banner. A failed stream's line outranks a failed page of older rows.
@@ -516,7 +519,7 @@ const ThreadRoot: FC<{
         }}
         onScroll={(event) => requestLoadOlder(event.currentTarget)}
         data-slot="aui_thread-viewport"
-        data-thread-ready={!store.awaitingSnapshot && (isEmpty || store.rows.length > 0) || undefined}
+        data-thread-ready={layoutReady || undefined}
         className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-pb-28"
       >
         <div className="mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-4 pt-4">
@@ -578,7 +581,7 @@ const ThreadRoot: FC<{
             ) : null}
             <ThreadScrollToBottom />
             <Composer
-              leading={!isEmpty ? ComposerLeading : undefined}
+              leading={layoutReady && !isEmpty ? ComposerLeading : undefined}
               agents={agents}
               commands={commands}
               commandCatalogStatus={commandCatalogStatus}
@@ -2025,6 +2028,27 @@ export function ComposerSend({ onBeforeSend, disabled, label = "Send message" }:
   );
 }
 
+export function ComposerStop({ onStop, disabled, room = false }: {
+  onStop: () => void;
+  disabled?: boolean;
+  room?: boolean;
+}) {
+  return (
+    <TooltipIconButton
+      tooltip={room ? "Stop Room Replies" : "Stop Generating"}
+      side="top"
+      type="button"
+      variant="default"
+      disabled={disabled}
+      className={cn(SLOT_BUTTON, "scale-100 opacity-100 visible", !room && "!left-auto !right-1")}
+      aria-label={room ? "Stop room replies" : "Stop generating"}
+      onClick={() => onStop()}
+    >
+      <StopCircleFilled className="size-3.5 fill-current" />
+    </TooltipIconButton>
+  );
+}
+
 const ComposerSlot: FC<{
   voice: VoiceMode | null;
   running: boolean;
@@ -2087,38 +2111,9 @@ const ComposerSlot: FC<{
         <ComposerSend onBeforeSend={onBeforeSend} />
       )}
       {running ? (
-        <TooltipIconButton
-          tooltip="Stop Generating"
-          side="top"
-          type="button"
-          variant="default"
-          className={cn(
-            SLOT_BUTTON,
-            "!left-auto !right-1 scale-100 opacity-100 visible",
-          )}
-          aria-label="Stop generating"
-          onClick={() => {
-            onStop();
-          }}
-        >
-          <StopCircleFilled className="size-3.5 fill-current" />
-        </TooltipIconButton>
+        <ComposerStop onStop={onStop} />
       ) : permissionStop ? (
-        <TooltipIconButton
-          tooltip="Stop Generating"
-          side="top"
-          type="button"
-          variant="default"
-          disabled={permissionStop.cancelling}
-          onClick={() => { void permissionStop.cancel(); }}
-          className={cn(
-            SLOT_BUTTON,
-            "!left-auto !right-1 scale-100 opacity-100 visible",
-          )}
-          aria-label="Stop generating"
-        >
-          <StopCircleFilled className="size-3.5 fill-current" />
-        </TooltipIconButton>
+        <ComposerStop disabled={permissionStop.cancelling} onStop={() => { void permissionStop.cancel(); }} />
       ) : null}
       {permissionStop?.error ? (
         <span

@@ -5,13 +5,20 @@ import {
 } from "@assistant-ui/react";
 import { messageText } from "@/chat-runtime";
 import type { InputRequest } from "@/chat-stream";
-import { ComposerDock, ComposerSend, composerStyle } from "@/components/assistant-ui/thread";
+import { ComposerDock, ComposerSend, ComposerStop, composerStyle } from "@/components/assistant-ui/thread";
 import { stripLeadingImageTokens } from "@/composer-restore";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 
 const emptyThread: ThreadMessage[] = [];
 
-function RoomForm({ ready, images, leading }: { ready: boolean; images: boolean; leading: ReactNode }) {
+type RoomFormProps = {
+  ready: boolean;
+  images: boolean;
+  leading: ReactNode;
+  onStop?: () => void;
+};
+
+function RoomForm({ ready, images, leading, onStop }: RoomFormProps) {
   const draft = useAuiState((s) => s.composer.text);
   const count = useAuiState((s) => s.composer.attachments.length);
   const text = stripLeadingImageTokens(draft, count).text.trim();
@@ -20,24 +27,21 @@ function RoomForm({ ready, images, leading }: { ready: boolean; images: boolean;
   const disabled = !ready || !!warning || !(text || count);
   return <ComposerPrimitive.Root
     className="aui-composer-root group/composer relative flex min-w-0 flex-1 flex-col"
-    data-mode="send" style={composerStyle}
+    data-mode={onStop ? "stop" : "send"} style={composerStyle}
     onSubmit={(event) => { if (disabled) event.preventDefault(); }}
   >
     <ComposerDock leading={leading} label="Message Both Agents" placeholder="Message both agents…"
       attachmentsEnabled={images}
       notice={warning && <p role="status" className="text-muted-foreground px-1 text-xs">{warning}</p>}>
       <div className="aui-composer-slot relative size-9 shrink-0 pointer-coarse:size-11">
-        <ComposerSend label="Send" disabled={disabled} />
+        {onStop ? <ComposerStop room onStop={onStop} /> : <ComposerSend label="Send" disabled={disabled} />}
       </div>
     </ComposerDock>
   </ComposerPrimitive.Root>;
 }
 
 /** Share the solo controls, never the solo draft or its active session. */
-export function RoomComposer({ ready, images, leading, onSend }: {
-  ready: boolean;
-  images: boolean;
-  leading: ReactNode;
+export function RoomComposer({ onSend, ...props }: RoomFormProps & {
   onSend: (text: string, attachments: InputRequest["attachments"]) => void;
 }) {
   const runtime = useExternalStoreRuntime({
@@ -46,10 +50,10 @@ export function RoomComposer({ ready, images, leading, onSend }: {
     onNew: async (message) => {
       const attachments = toInputAttachments(message.attachments);
       const text = stripLeadingImageTokens(messageText(message), attachments?.length ?? 0).text.trim();
-      if (ready && !text.startsWith("/") && (!attachments || images)) onSend(text, attachments);
+      if (props.ready && !text.startsWith("/") && (!attachments || props.images)) onSend(text, attachments);
     },
   });
   return <AssistantRuntimeProvider runtime={runtime}>
-    <RoomForm ready={ready} images={images} leading={leading} />
+    <RoomForm {...props} />
   </AssistantRuntimeProvider>;
 }

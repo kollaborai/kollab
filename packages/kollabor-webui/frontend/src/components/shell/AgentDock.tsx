@@ -3,6 +3,8 @@ import { ArrowDownFilled, StarFilled } from "@aliimam/icons";
 import { MascotAvatar } from "@/components/agents/Avatar";
 import { ProviderMark } from "@/components/icons/ProviderMark";
 import { Button } from "@/components/ui/button";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
+import type { PinLayout } from "./pin-rows";
 import { Switch } from "@/components/ui/switch";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
@@ -39,11 +41,11 @@ export type DockAgent = {
 };
 
 /** Measure only when pins change. Moves are relative to the shelf, even when scrolled. */
-export function usePinShelf(pins: DockAgent[], motion: boolean, expanded: boolean) {
+export function usePinShelf(pins: DockAgent[], layout: PinLayout, motion: boolean, expanded: boolean) {
   const ref = useRef<HTMLElement>(null);
   const reveal = useRef<{ key: string; previewed: boolean } | null>(null);
   const positions = useRef(new Map<string, { x: number; y: number }>());
-  const order = JSON.stringify(pins.map((pin) => pin.key));
+  const order = JSON.stringify([layout, pins.map((pin) => pin.key)]);
   useLayoutEffect(() => {
     const previous = positions.current;
     const next = new Map<string, { x: number; y: number }>();
@@ -174,7 +176,7 @@ export function dockRow(agent: DockAgent, index: number, pin: boolean, actions: 
   prepare: ReturnType<typeof useMascotHop>["prepare"];
   setPin: (key: string, index: number | null) => void;
   newRoom: (key: string) => void; settings: () => void; close: () => void;
-}, summary?: string) {
+}, summary?: string, pinWidth?: number) {
   const { options, pins, primary, setPin, busy } = actions;
   const pinned = pins.includes(agent.key);
   const lead = primary === agent.key;
@@ -185,7 +187,7 @@ export function dockRow(agent: DockAgent, index: number, pin: boolean, actions: 
   ].filter(Boolean).join(" · ");
   return (
     <AgentSidebarRow key={agent.key} name={agent.name} drag={{ id: dockId(agent, pin), index, disabled: busy }}
-      pinPreview={<AgentFace agent={agent} options={options} pin primary={false} />}
+      pinWidth={pinWidth} pinPreview={<AgentFace agent={agent} options={options} pin primary={false} />}
       onHide={agent.hide} onProperties={agent.properties ? () => agent.properties?.("chat") : undefined}
       onDelete={agent.remove} busy={busy} pin={pin} pinned={pinned}
       onPin={() => setPin(agent.key, pinned ? null : pins.length)}
@@ -269,6 +271,8 @@ export function SidebarSettings({ dock, preview }: {
 }) {
   const [draft, setDraft] = useState<DockOptions | null>(null);
   const [status, setStatus] = useState("");
+  const [layoutDraft, setLayoutDraft] = useState<PinLayout | null>(null);
+  const layout = layoutDraft ?? dock.layout;
   const options = draft ?? dock.options;
   const edit = (next: DockOptions) => {
     setDraft(next);
@@ -281,15 +285,29 @@ export function SidebarSettings({ dock, preview }: {
         className="dock-button bg-muted/50 mb-3 flex items-center gap-3 rounded-xl p-3">
         <AgentFace agent={{ ...preview, properties: undefined, member: undefined }} options={options} pin={false} primary={false} />
       </div>}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <span className="text-sm font-medium">Pins per row</span>
+        <div role="group" aria-label="Pins per row" className={segmentedTrack}>
+          {(["auto", 2, 3, 4] as const).map((count) => <button key={count} type="button"
+            className={segmentedItem(layout === count, "min-w-9 pointer-coarse:size-11")}
+            onClick={() => { setLayoutDraft(count); setStatus(""); }} aria-pressed={layout === count}>
+            {count === "auto" ? "Auto" : count}
+          </button>)}
+        </div>
+      </div>
+      <p className="text-muted-foreground my-2 text-xs">
+        {Array.isArray(layout) && "Custom rows. "}Drag beside a pin to join its row or just below it to start a new one.
+      </p>
       {(Object.keys(labels) as (keyof DockOptions)[]).map((key) =>
         <label key={key} className="flex min-h-12 cursor-pointer items-center justify-between gap-4 text-sm font-medium">
           {labels[key]}<Switch aria-label={labels[key]} checked={options[key]}
             onCheckedChange={(checked) => edit({ ...options, [key]: checked })} />
         </label>)}
       <div className="mt-4 flex items-center justify-between">
-        <Button variant="ghost" onClick={() => edit(dockDefaults)}>Reset Display</Button>
+        <Button variant="ghost" onClick={() => { edit(dockDefaults); setLayoutDraft("auto"); }}>Reset Display</Button>
         <Button onClick={() => {
-          const persisted = dock.save({ options });
+          const persisted = dock.save({ options, layout });
+          setLayoutDraft(null);
           setDraft(null);
           setStatus(persisted ? "Saved on this device." : "Storage unavailable. Changes apply in this window only.");
         }}>Save</Button>

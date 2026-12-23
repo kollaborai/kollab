@@ -320,6 +320,10 @@ export function RoomChat({
     }
   };
   const canSend = joined === room && connected && !failed && !active && !waiting.length;
+  const statusMessage = connections.includes("outdated") ? "Restart outdated agents to use rooms."
+    : !connected ? "Both agents must be connected to send a message."
+    : joined !== room ? "Connecting agents…"
+    : notice || (waiting.length ? "Waiting for " + waiting.join(" and ") + "…" : "");
   const portrait = (member: RoomMember, size: number, composer = false) => {
     const look = agents.find((agent) => agent.name === member.gem);
     return <Avatar gem={member.gem} where={member.device || member.location}
@@ -411,15 +415,11 @@ export function RoomChat({
           onClick={() => void send(failed.id, failed.text, failed.targets, failed.attachments)}>Retry</Button>
         <Button size="sm" variant="ghost" onClick={() => { disarm(); setFailed(null); }}>Dismiss</Button>
       </div>}
-      {!failed && !joinError && <div role="status" className="text-muted-foreground mb-1 flex min-h-8 items-center justify-between gap-2 px-2 text-xs">
-        {active ? <>Conversation active
-          <Button size="sm" variant="ghost" onClick={() => exchange.current?.abort()}>Stop exchange</Button></>
-          : connections.some((state) => state === "outdated") ? "Restart outdated agents to use rooms."
-          : connections.some(Boolean) ? "Both agents must be connected to send a message."
-          : joined !== room ? "Connecting agents…"
-          : notice || (waiting.length ? "Waiting for " + waiting.join(" and ") + "…" : "Both agents can reply")}
-      </div>}
+      {!active && !failed && !joinError && statusMessage && (
+        <div role="status" className="text-muted-foreground mb-2 px-2 text-xs">{statusMessage}</div>
+      )}
       <RoomComposer ready={canSend} images={supportsImages}
+        onStop={active ? () => exchange.current?.abort() : undefined}
         onSend={(message, attachments) => void send(roomInput(room), message, [0, 1], attachments)}
         leading={messages.length > 0 && <div className="flex shrink-0 items-end -space-x-4 @max-sm:hidden">
           {room.members.map((member) => <button type="button" key={member.id} data-slot="kollab_composer-gem"

@@ -187,6 +187,10 @@ controls which details appear. You can also search by agent type with **Find Age
 
 Drag between pins to preview their new order. Release in the space that opens
 to place the agent, or press Escape to cancel. The first pin gets the star.
+Drop beside a pin to join that row, or just below the names to start a new row.
+You can mix rows of up to four agents. **Pins per row** resets the arrangement
+to Auto or a preset of two, three or four columns. **Hidden Agents** lets you
+show a pin again in its saved position without reloading.
 Drop on the center of another agent’s portrait to name a room.
 
 Choose two running agents you trust to share answers. Each message goes to both
@@ -213,7 +217,7 @@ for ordinary direct-chat inputs still apply.
 Agents can vote or confirm a choice when asked. They’re encouraged to skip
 empty agreement, praise and repeated conclusions. A bare “Agreed” in response
 to a statement normally stays silent, so it won’t wake the other agent.
-The agents decide when to stop. There is no turn count. **Stop exchange**,
+The agents decide when to stop. There is no turn count. The composer’s stop button,
 leaving the room, reloading, a lost connection, repeated contributions or
 five minutes of elapsed time stop new invitations. Work already submitted
 can finish. Reopening the room
