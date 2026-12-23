@@ -546,9 +546,14 @@ async function verifyMobileLearnLayout(browser, baseUrl) {
       name: "mobile preview preserves readable native size and can pan",
       run: async (page) => {
         const eagerProviderRequests = [];
+        const eagerRoomRequests = [];
         page.on("request", (request) => {
-          if (new URL(request.url()).pathname.endsWith("/components/panels/Providers.tsx")) {
+          const pathname = new URL(request.url()).pathname;
+          if (pathname.endsWith("/components/panels/Providers.tsx")) {
             eagerProviderRequests.push(request.url());
+          }
+          if (pathname.endsWith("/components/shell/AgentRooms.tsx")) {
+            eagerRoomRequests.push(request.url());
           }
         });
         let navigationError;
@@ -561,6 +566,11 @@ async function verifyMobileLearnLayout(browser, baseUrl) {
           eagerProviderRequests.length,
           0,
           "the Providers editor should not load as part of the Learn page startup",
+        );
+        assert.equal(
+          eagerRoomRequests.length,
+          0,
+          "the room chat should not load as part of the Learn page startup",
         );
         if (navigationError) throw navigationError;
         await waitForLesson(page, "Connect");
