@@ -14,6 +14,9 @@ turns.
 Pending replies share the task ledger and expire after 24 hours. The ledger
 keeps only known reply fields and prunes malformed timestamps so one corrupt
 entry cannot block the remaining replies.
+Each agent's Hub reminder shows only the replies it requested. A task
+completion report clears matching replies for that task and assignee even if
+the requester is busy; an acknowledgement alone does not clear them.
 
 Unreadable cards are skipped while readable cards remain available. Active-task
 context and `/hub tasks list` or `/hub tasks mine` show a warning when a read
