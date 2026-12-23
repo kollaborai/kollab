@@ -134,6 +134,29 @@ areas = layout.calculate_layout(width, height)
 
 Three status areas (A, B, C) with adaptive sizing based on terminal width.
 
+Widths are terminal cells, not characters. `kollabor_tui.cell_wrap` splits a
+line at cell boundaries (`wrap_cells(text, width)`) and measures it
+(`cell_width(text)`) using `wcwidth`, so double-width characters, combining
+marks and ANSI escapes wrap and align correctly. Rules the layout and renderer
+rely on (#3002):
+
+- `LayoutArea.get_content_height(width)` returns the painted rows at that
+  width; with no width it returns the logical line count.
+- Each region is an SGR style boundary (OSC sequences such as hyperlinks are
+  not reset): a wrapped row closes open SGR styles and
+  the next row reopens them. A region whose text contains a CSI escape
+  sequence (`ESC [`) ends with a reset, so its styling cannot spill into the
+  next region.
+- A double-cell character in a one-cell region is drawn as a replacement
+  character rather than dropped. Tabs expand to 8-cell stops.
+- `TerminalRenderer` skips a frame identical to the last one when no resize is pending. It diffs by
+  logical line only when nothing wrapped, the
+  line count is unchanged and no resize or cache reset is pending. It rewrites
+  the whole area when the previous frame had a wrapped line, the painted row
+  count differs from the line count, the line count changed, or a resize or
+  cache reset is pending. A full rewrite clears every previous physical row,
+  and `last_line_count` stores painted rows.
+
 ### DesignSystem (Visual Consistency)
 
 ALWAYS use existing design components. Never hardcode colors or boxes.
