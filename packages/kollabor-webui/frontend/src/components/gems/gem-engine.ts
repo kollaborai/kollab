@@ -868,7 +868,7 @@ class GemEngine {
     const was = avatar.activity;
     if (BUSY.has(activity) && !BUSY.has(was)) avatar.busySince = now;
     // A real stretch of work that lands earns a short dance; a quick reply does not.
-    if (!this.still && BUSY.has(was) && activity === "idle" && now - avatar.busySince >= CELEBRATE_AFTER) {
+    if (!this.still && BUSY.has(was) && activity === "idle" && now - avatar.busySince >= CELEBRATE_AFTER && now - avatar.danceAt >= DANCE) {
       avatar.danceAt = now;
       avatar.burst = 0.6;
       avatar.glintCarry += 3;
@@ -932,9 +932,9 @@ class GemEngine {
     return { r: ROUTINES[mode][rt.index] ?? ROUTINES[mode][0], c: { u: t - rt.since, t, seed: avatar.seed, desk: avatar.desk }, mode };
   }
 
-  /** The activity being shown: the short dance takes over idle after a long stretch of work. */
+  /** The activity being shown: a celebration finishes even if work resumes. */
   private shownActivity(avatar: Avatar, t: number): Activity {
-    return avatar.activity === "idle" && t - avatar.danceAt < DANCE ? "dance" : avatar.activity;
+    return (avatar.activity === "idle" || BUSY.has(avatar.activity)) && t - avatar.danceAt < DANCE ? "dance" : avatar.activity;
   }
 
   /** Seconds into the dance on show: the one after a long turn, or the Dance state's loop. */

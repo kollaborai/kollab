@@ -90,6 +90,11 @@ format).
 registers the tools at session start and routes incoming tool_calls
 to `ToolExecutor`.
 
+When a reply includes both a native call and an equivalent XML tool tag,
+the native call executes once and the matching tag is hidden. Tags with
+different arguments still execute. Native-style `<tool_call>` and
+`<functions.NAME>` text blocks beside native calls remain suppressed.
+
 
 ## Complete tool inventory — XML mode
 
