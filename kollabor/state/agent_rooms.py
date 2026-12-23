@@ -15,6 +15,37 @@ ROOM_IDLE = "."
 ROOM_ID = re.compile(r"room-[a-f0-9]{24}")
 ROOM_EXCHANGE = re.compile(r"exchange-[a-f0-9]{24}")
 
+# Only catch obvious receipts. The agent decides whether a substantive reply
+# adds value. Never trim a prefix off a real contribution or rewrite its text.
+_RECEIPT = re.compile(
+    r"(?:agreed|(?:i )?(?:(?:completely|totally) )?agree|exactly|sounds good|"
+    r"makes sense|got it|understood|ok(?:ay)?|thanks|thank you|good point|"
+    r"well said|👍[🏻-🏿]?)(?=$|[\s.,!…:—])",
+    re.IGNORECASE,
+)
+
+
+def room_acknowledgment(message: str, peer_text: str, partner: str, request: str) -> bool:
+    """A bare receipt or a quoted echo of the post that prompted it."""
+    if any(mark in message or mark in peer_text for mark in ("?", "？", "؟")):
+        return False
+    # Either participant can explicitly request a short decision.
+    if re.search(r"\b(?:confirm|acknowledge|vote|approve|sign off|agree)\b", peer_text + "\n" + request, re.IGNORECASE):
+        return False
+
+    def unquote(text: str) -> str:
+        # Preserve case, numbers, operators and internal punctuation.
+        return text.strip(' \n\t“”"').rstrip(".!…")
+
+    rest = message.strip()
+    receipt = _RECEIPT.match(rest)
+    if receipt:
+        rest = rest[receipt.end():].lstrip(" \n\t.,!…:—")
+        if not rest or unquote(rest).casefold() == partner.casefold():
+            return True
+    content = unquote(rest)
+    return bool(content) and content == unquote(peer_text)
+
 
 def room_hud(name: str, partner: str, *, solo: bool = False) -> str:
     membership = json.dumps({"room": name, "other_member": partner}, ensure_ascii=False)
@@ -114,9 +145,12 @@ def room_prompt(room_id: str, input_id: str, reply: Any, *, name: str, partner: 
         instruction += (
             "\nYour partner spoke in the room. This is not a user request. Replying is optional. "
             "Everyone already saw their post. Default to silence (just a period, no tool). "
-            "Speak if you can answer an open question, correct a mistake, flag a real disagreement, "
-            "or combine ideas into a better result. If the last post stands on its own, "
-            "let it stand. Skip acknowledgments, thanks, restatements and closing summaries. "
+            "Before posting, silently ask what the room would miss if you said nothing. "
+            "Answer open questions, correct mistakes, flag a real disagreement, make a concrete "
+            "commitment or improve the proposal. Give a vote or confirmation when asked. "
+            "Skip acknowledgments, praise, thanks, restatements and closing summaries. "
+            "If you agree, let the last post stand. Rewording it or explaining why you like it "
+            "adds nothing. If you have a new point, lead with that point and skip the agreement. "
             "Keep any previous private answer private, including its details. "
             "Use no tools except room_reply."
         )

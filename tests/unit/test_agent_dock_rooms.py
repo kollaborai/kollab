@@ -278,21 +278,22 @@ async def test_optional_replies_require_new_speech_and_the_same_completed_questi
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("peer_post", "message", "publish"), [
-    ("Use the blue cover.", "Agreed.", False),
-    ("Use the blue cover.", "Sounds good!", False),
-    ("Use the blue cover.", "Thanks, Ruby!", False),
-    ("Use the blue cover.", "👍", False),
-    ("Use the blue cover.", "Agreed. “Use the blue cover.”", False),
-    ("Use the blue cover.", "Use the blue cover.", False),
-    ("Use the blue cover.", "Agreed, but the title needs more contrast.", True),
-    ("Use the blue cover.", "Agreed. I'll send it to the printer.", True),
-    ("Use the blue cover.", "Agreed?", True),
-    ("Use x > 5.", "Use x < 5.", True),
-    ("Do you agree with the blue cover?", "Agreed.", True),
-    ("Please confirm the cover choice.", "Agreed.", True),
+@pytest.mark.parametrize(("question", "peer_post", "message", "publish"), [
+    ("Choose a cover", "Use the blue cover.", "Agreed.", False),
+    ("Choose a cover", "Use the blue cover.", "Sounds good!", False),
+    ("Choose a cover", "Use the blue cover.", "Thanks, Ruby!", False),
+    ("Choose a cover", "Use the blue cover.", "👍", False),
+    ("Choose a cover", "Use the blue cover.", "Agreed. “Use the blue cover.”", False),
+    ("Choose a cover", "Use the blue cover.", "Use the blue cover.", False),
+    ("Choose a cover", "Use the blue cover.", "Agreed, but the title needs more contrast.", True),
+    ("Choose a cover", "Use the blue cover.", "Agreed. I'll send it to the printer.", True),
+    ("Choose a cover", "Use the blue cover.", "Agreed?", True),
+    ("Check the formula", "Use x > 5.", "Use x < 5.", True),
+    ("Choose a cover", "Do you agree with the blue cover?", "Agreed.", True),
+    ("Choose a cover", "Please confirm the cover choice.", "Agreed.", True),
+    ("Jade, confirm Ruby's choice after she posts.", "Use the blue cover.", "Agreed.", True),
 ])
-async def test_room_follow_up_skips_empty_agreement_before_publication(monkeypatch, peer_post, message, publish):
+async def test_room_skips_empty_agreement_before_publication(monkeypatch, question, peer_post, message, publish):
     agents = {key: Agent() for key in ("jade", "ruby")}
     for key, agent in agents.items():
         agent.daemon.identity = key.title()
@@ -304,7 +305,7 @@ async def test_room_follow_up_skips_empty_agreement_before_publication(monkeypat
         ) as client:
             async def send(target, peer, request):
                 return await client.post(f"/sessions/{target}/inputs", json={
-                    "id": request, "text": "Choose a cover" if request == FIRST else "Room follow-up",
+                    "id": request, "text": question if request == FIRST else "Room follow-up",
                     "room_peer": peer, "room_exchange": EXCHANGE,
                 })
 

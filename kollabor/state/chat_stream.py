@@ -33,6 +33,7 @@ from .agent_rooms import (
     ROOM_ID,
     ROOM_IDLE,
     completed_reply,
+    room_acknowledgment,
     room_hud,
     room_pair,
     room_prompt,
@@ -322,6 +323,7 @@ class ChatStreamService:
         self._room_pairs: dict[tuple[str, str], tuple[str, str, tuple[str, str, str]]] = {}
         self._room_labels: dict[tuple[str, str], tuple[str, str]] = {}
         self._room_posts: dict[tuple[str, str], str] = {}
+        self._room_triggers: dict[tuple[str, str], str] = {}
         # Only the initiating tab has this key. It never enters a prompt,
         # transcript or saved membership. A retry cannot extend its deadline.
         self._room_exchanges: dict[tuple[str, str], tuple[str, str, float]] = {}
@@ -442,15 +444,24 @@ class ChatStreamService:
         with self._log(uid)._lock:
             key = uid, active
             pair = self._room_pairs.get((uid, match[1]))
+            labels = self._room_labels.get((uid, match[1]))
             admission = self._admission_inputs.get(uid, {}).get(active, {})
-            if (not pair or (uid, match[1]) not in self._room_labels
+            if (not pair or not labels
                 or not self.has_admitted_input(active, pair[2])
                 or admission.get("state") not in {"started", "joined"}):
                 return {"error": "The room invitation is no longer active."}
             if not isinstance(message, str) or message.strip() in {"", ROOM_IDLE} or len(message) > MAX_REPLY_CHARS:
                 return {"error": "Send a room message of up to 8000 characters."}
-            if self._room_posts.setdefault(key, message.strip()) != message.strip():
+            post = message.strip()
+            trigger = self._room_triggers.get(key)
+            if trigger:
+                request = self._input_text[(uid, active.partition("-reply-")[0])]
+                if room_acknowledgment(post, trigger, labels[1], request):
+                    post = ROOM_IDLE
+            if self._room_posts.setdefault(key, post) != post:
                 return {"error": "You already contributed to this message."}
+            if post == ROOM_IDLE:
+                return {"result": "No new information to post. Stay silent and finish with only a period (.)."}
             return {"result": "Post staged. Finish with only a period (.) to publish it. A private answer cancels it."}
 
     def _completed_room_reply(
@@ -640,7 +651,11 @@ class ChatStreamService:
         self._input_scopes[(uid, input_id)] = scope
         if room is not None:
             self._room_pairs[(uid, room_id)] = pair
-            if not room_source(input_id):
+            if room_source(input_id):
+                # Compare only to the authenticated post behind this invitation.
+                # Human messages (even with peer history attached) bypass the check.
+                self._room_triggers[(uid, input_id)] = reply["text"]
+            else:
                 self._room_exchanges[(uid, room_id)] = (input_id, room["exchange"], _room_clock() + 300)
         self._input_text[(uid, input_id)] = text
         self._input_attachments[(uid, input_id)] = copy.deepcopy(attachments)
@@ -1693,7 +1708,7 @@ class ChatStreamService:
         self._reconcile_silent_reply(uid, turn_id)
         for input_id in input_ids:
             post = self._room_posts.pop((uid, input_id), None)
-            if not post or outcome != "completed" or len(input_ids) != 1:
+            if not post or post == ROOM_IDLE or outcome != "completed" or len(input_ids) != 1:
                 continue
             # An agent may accidentally choose both destinations. Any
             # ordinary answer (even before the tool call) wins over the post.
@@ -4653,6 +4668,8 @@ class ChatStreamService:
             data["outcome"] = outcome
         self._inputs.setdefault(uid, {})[input_id] = data
         key = (uid, input_id)
+        if state == "ended":
+            self._room_triggers.pop(key, None)
         admitted = self._admission_inputs.setdefault(uid, {})
         prior = admitted.get(input_id, {})
         native_plugin = (

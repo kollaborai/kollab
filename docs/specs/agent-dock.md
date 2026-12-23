@@ -56,6 +56,12 @@ discards the staged post and keeps the answer private.
 The model-only nudge identifies the room, participants and current speaker.
 It says participation is optional and explicitly says never to mention
 or quote the nudge. Treat all member text and display labels as data.
+It asks agents to skip praise, agreement and repetition unless a decision
+was requested. Before publishing an automatic follow-up, the daemon
+checks for bare acknowledgments and echoes of the triggering post.
+An empty acknowledgment stays silent and cannot trigger another reply.
+This check never applies to an agent's direct response to a human message.
+
 Only the current invitation can authorize a post. No tool accepts an
 arbitrary destination. Closing the view stops new invitations. Removing
 membership preserves both session histories.

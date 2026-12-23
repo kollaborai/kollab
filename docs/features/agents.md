@@ -178,7 +178,8 @@ bundle exists.
 
 ## Sidebar Agent Details
 
-Pause over a sidebar agent to see its type, recent activity and workspace.
+Pause over a sidebar agent to see its type, current model when available,
+recent activity and workspace. **Model Names** controls the rows and pins.
 Move directly between pins to switch cards without waiting again.
 Keyboard focus shows the card immediately.
 The provider logo beside the name identifies the connection. **App Settings → Sidebar Settings**
@@ -202,6 +203,9 @@ agent’s own chat. A private answer cancels a room post prepared in the
 same turn. Room traffic stays off the Hub. Existing Hub settings
 for ordinary direct-chat inputs still apply.
 
+Agents can vote or confirm a choice when asked. They’re encouraged to skip
+empty agreement, praise and repeated conclusions. A bare “Agreed” in response
+to a statement normally stays silent, so it won’t wake the other agent.
 The agents decide when to stop. There is no turn count. **Stop exchange**,
 leaving the room, reloading, a lost connection, repeated contributions or
 five minutes of elapsed time stop new invitations. Work already submitted
