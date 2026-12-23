@@ -1,0 +1,359 @@
+// Run with node tests/agent-dock-browser-acceptance.mjs from the frontend.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { makeFixtures, openPage, openVite, streamSnapshot } from "./learn-browser-acceptance.mjs";
+
+const { server, baseUrl } = await openVite();
+const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
+try {
+  // A real renderer and loss/restore cycle. Drawing the hats alone has far less
+  // coverage and an opaque clear color fills corners that should be transparent.
+  const probe = await browser.newPage({ reducedMotion: "reduce" });
+  await probe.route("**/atlas.html", (r) => r.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await probe.goto(baseUrl + "/atlas.html");
+  const coverage = await probe.evaluate(async () => {
+    const { gemEngine } = await import("/src/components/gems/gem-engine.ts");
+    const canvases = ["opal", "jade", "pearl", "ruby", "amber"].map((gem) => {
+      const canvas = document.body.appendChild(document.createElement("canvas"));
+      canvas.style.width = "130px";
+      const props = { gem, size: 76, hat: "elf", fur: "shaggy", state: "idle", season: "none", live: true };
+      if (!gemEngine.mount(canvas, props)) throw Error("WebGL unavailable");
+      gemEngine.update(canvas, props);
+      return canvas;
+    });
+    const sample = async () => {
+      // IntersectionObserver makes the first frame eligible asynchronously.
+      const deadline = performance.now() + 15000;
+      while ([...gemEngine.avatars].some((avatar) => !avatar.visible || avatar.dirty)) {
+        if (performance.now() > deadline) throw Error("Renderer did not paint every visible mascot");
+        await new Promise(requestAnimationFrame);
+      }
+      return canvases.map((c) => {
+        const pixels = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        return pixels.reduce((n, x, i) => n + Number(i % 4 === 3 && x > 60), 0);
+      });
+    };
+    const before = await sample();
+    const gl = gemEngine.renderer.getContext();
+    const ext = gl.getExtension("WEBGL_lose_context");
+    const once = (type) => new Promise((resolve) => gl.canvas.addEventListener(type, resolve, { once: true }));
+    const lost = once("webglcontextlost");
+    ext.loseContext();
+    await lost;
+    await new Promise(requestAnimationFrame);
+    const ready = once("webglcontextrestored");
+    ext.restoreContext();
+    await ready;
+    const after = await sample();
+    canvases.forEach((c) => gemEngine.unmount(c));
+    return { before, after, clipped: gl.isEnabled(gl.SCISSOR_TEST) };
+  });
+  console.log("Atlas coverage", coverage);
+  assert.ok(coverage.clipped);
+  coverage.before.forEach((n, i) => assert.ok(n > 1500 && Math.abs(coverage.after[i] / n - 1) < 0.25));
+  await probe.close();
+
+  const names = ["Opal", "Jade", "Pearl"];
+  const sessions = names.map((name, i) => ({
+    session_id: "test-" + name, identity: name.toLowerCase(), name, instance: "test-" + i,
+    agent: "coder", active: true, workspace: "/demo/studio", model: "private-model",
+    acp_waiting: name === "Pearl",
+    profile: i === 1 ? "codex-cli" : "default", provider: ["openrouter", "acp", "anthropic"][i],
+  }));
+  const poolEntries = sessions.map(({ identity }, i) => ({
+    name: identity, display_name: names[i], avatar: { kind: "gem" }, agent: "coder", active: true, pool: true,
+  }));
+  const fixtures = makeFixtures({ sessions, poolEntries });
+  fixtures.network.networks[0].devices[0].workspaces[0].agents[0].acp_waiting = true;
+  const view = await openPage(browser, baseUrl, fixtures, {
+    viewport: { width: 1440, height: 940 }, reducedMotion: "reduce",
+  });
+  const { page } = view;
+  await page.route("**/agents/bundles*", (route) => route.fulfill({ json: { bundles: [{ name: "coder", type: "build" }] } }));
+  await page.route("**/agent-types*", (route) => route.fulfill({ json: { types: [{ slug: "build", name: "Build Specialist" }] } }));
+  page.on("pageerror", (error) => console.error(error.message));
+  await page.goto(baseUrl);
+  const agent = (name) => page.locator('[data-dock-key][aria-label="' + name + '"]');
+  const portrait = (name) => agent(name).locator("[data-room-target]");
+  await agent("Jade").getByAltText("Codex").waitFor();
+  const card = page.locator('.dock-tag[data-state$="open"] .dock-type').first();
+  assert.equal(await page.locator("[data-agent-type-glyph]").count(), 0);
+  await page.waitForFunction(() => {
+    const row = document.querySelector('[data-dock-key][aria-label="Jade"]');
+    const ids = row?.getAttribute("aria-describedby")?.split(" ") ?? [];
+    return document.getElementById(ids[0])?.textContent === "Build Specialist" &&
+      ids.slice(1).some((id) => document.getElementById(id)?.textContent?.includes("reorder"));
+  });
+  await agent("Jade").focus();
+  await card.waitFor();
+  assert.equal(await card.evaluate((el) => el.closest(".dock-tag").dataset.state), "instant-open");
+  assert.equal(await card.innerText(), "Build Specialist");
+  await page.keyboard.press("Escape");
+  assert.ok(!(await agent("Jade").innerText()).includes("private-model"));
+  const size = () => agent("Jade").locator("[data-mascot-spot]").evaluate((el) => el.offsetWidth);
+  const base = await size();
+  await portrait("Jade").hover();
+  await page.mouse.wheel(0, -100);
+  await page.waitForFunction((w) => document.querySelector('[data-mascot-spot="sidebar"]').offsetWidth > w, base);
+  assert.ok(await size() > base);
+  await page.mouse.wheel(0, 300);
+  await page.waitForFunction((w) => document.querySelector('[data-mascot-spot="sidebar"]').offsetWidth === w, base);
+  const drag = async (from, to, kind, surface = page) => {
+    const a = await from.boundingBox();
+    const b = await to.boundingBox();
+    await surface.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await surface.mouse.down();
+    await surface.mouse.move(a.x + a.width / 2 + 12, a.y + a.height / 2 - 8, { steps: 4 });
+    await surface.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+    await surface.mouse.move(b.x + b.width / 2 + 1, b.y + b.height / 2);
+    await surface.locator("[data-dock-drop=" + kind + "]").waitFor({ timeout: 6000 });
+    await surface.mouse.up();
+  };
+  await drag(agent("Jade"), page.locator("[data-sidebar=header]"), "pin");
+  await agent("Jade").locator(".dock-star").waitFor();
+  await drag(agent("Opal"), portrait("Jade"), "room");
+  await page.getByLabel("Room Name").waitFor();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  for (const name of ["Opal", "Pearl"]) {
+    await agent(name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Pin Agent", exact: true }).click();
+    await page.locator('[data-pin=true][aria-label="' + name + '"]').waitFor();
+  }
+  // A portrait's centre still pairs agents even with live insert previews.
+  const label = agent("Jade").locator(".dock-name");
+  const before = await label.boundingBox();
+  await portrait("Jade").hover();
+  await card.waitFor();
+  assert.equal(await card.evaluate((el) => el.closest(".dock-tag").dataset.state), "delayed-open");
+  assert.equal(await card.innerText(), "Build Specialist");
+  assert.deepEqual(await label.boundingBox(), before, "hover must not shift the pin label");
+  const shelf = await page.locator("[data-pin-shelf]").boundingBox();
+  assert.ok((await card.boundingBox()).x > shelf.x + shelf.width, "card hides adjacent pins");
+  // A card floats past the other pins. Moving toward it across a row
+  // should switch cards immediately, including when a pin is skipped.
+  for (const name of ["Pearl", "Opal", "Pearl"]) {
+    await portrait(name).hover();
+    const next = page.locator('.dock-tag[data-state$="open"]').filter({ hasText: name });
+    await next.waitFor();
+    assert.equal(await next.getAttribute("data-state"), "instant-open");
+    assert.equal(await page.locator(".dock-tag:visible").count(), 1);
+  }
+  // Hold both SSE streams open. Lose the first response from only one
+  // session, then verify the browser retries that recipient with the same id.
+  await page.evaluate((members) => {
+    const original = window.fetch.bind(window);
+    window.roomPosts = [];
+    window.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      const entry = members.find(({ session }) => path.includes("/sessions/" + session.session_id));
+      if (!entry) return original(input, init);
+      if (path.endsWith("/stream")) {
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(entry.event) + "\n\n"));
+          },
+        }), { headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (path.endsWith("/inputs")) {
+        const target = entry.session.session_id;
+        window.roomPosts.push({ target, body: await request.json() });
+        if (target === "test-Opal" && window.roomPosts.filter((post) => post.target === target).length === 1) {
+          return Response.json({ detail: "Unavailable" }, { status: 503 });
+        }
+        return Response.json({}, { status: 202 });
+      }
+      if (path.endsWith("/" + entry.session.session_id)) return Response.json(entry.session);
+      return original(input, init);
+    };
+  }, sessions.slice(0, 2).map((session) => ({ session, event: streamSnapshot(session.session_id, []) })));
+  await drag(agent("Jade"), portrait("Opal"), "room");
+  await page.getByLabel("Room Name").waitFor();
+  assert.equal(await page.getByLabel("Second Agent").inputValue(), await agent("Opal").getAttribute("data-dock-key"));
+  await page.getByLabel("Room Name").fill("Review");
+  await page.getByRole("button", { name: "Create Room" }).click();
+  const room = page.locator(".dock-room");
+  await room.waitFor();
+  const composer = page.getByLabel("Message Both Agents");
+  const sendRoom = page.getByRole("button", { name: "Send", exact: true });
+  await composer.fill("/quit");
+  assert.ok(await sendRoom.isDisabled());
+  await composer.fill("Check both sides");
+  await sendRoom.click();
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await retry.waitFor();
+  assert.match(await page.getByRole("alert").filter({ has: retry }).innerText(), /Opal/);
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  const posts = await page.evaluate(() => window.roomPosts);
+  assert.equal(posts.length, 3);
+  assert.equal(new Set(posts.map((post) => post.body.id)).size, 1);
+  assert.match(posts[0].body.id, /^web-room-[a-f0-9]{24}-[a-f0-9]{24}$/);
+  assert.deepEqual(posts[2], posts.slice(0, 2).find((post) => post.target === "test-Opal"));
+  for (const { target, body } of posts) {
+    assert.equal(body.text, "Check both sides");
+    assert.equal(body.room_peer, target === "test-Opal" ? "test-Jade" : "test-Opal");
+  }
+  await agent("Pearl").click();
+  await page.locator('[data-dock-key][aria-label="Pearl"][data-active=true]').waitFor();
+  const menu = page.getByRole("button", { name: "Actions for Review", exact: true });
+  assert.equal(await menu.evaluate((button) => getComputedStyle(button).opacity), "1", "room menu visible before hover");
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Rename Room" }).click();
+  await page.getByRole("heading", { name: "Rename Room" }).waitFor();
+  assert.equal(await page.getByLabel("Room Name").inputValue(), "Review");
+  await page.getByLabel("Room Name").fill("Release Review");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const roomActions = page.getByRole("button", { name: "Actions for Release Review" });
+  for (const action of ["Cancel", "Confirm Removal"]) {
+    if (action === "Cancel") await room.click({ button: "right" });
+    else await roomActions.click();
+    await page.getByRole("menuitem", { name: "Remove Room" }).click();
+    await page.getByRole("button", { name: action, exact: true }).click();
+    assert.equal(await agent("Pearl").getAttribute("data-active"), "true");
+  }
+  await room.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => localStorage.getItem("kollab.sidebar.rooms")), "[]");
+  assert.ok(!fixtures.requests.some((r) => r.method === "DELETE" || r.endpoint.endsWith("/inputs")));
+
+  // The visible gap and saved order must agree when moving to the right,
+  // including when the user releases in the gutter between two buttons.
+  const grid = page.locator(".dock-grid");
+  const jade = await agent("Jade").boundingBox();
+  const opal = await agent("Opal").boundingBox();
+  const pearl = await agent("Pearl").boundingBox();
+  const y = jade.y + jade.height / 2;
+  await page.mouse.move(jade.x + jade.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move((opal.x + opal.width + pearl.x) / 2, y, { steps: 14 });
+  const slot = grid.locator("[data-pin-slot]");
+  await page.waitForFunction((x) => {
+    const cell = document.querySelector(".dock-grid [data-pin-slot]");
+    return cell && Math.abs(cell.getBoundingClientRect().x - x) < 1;
+  }, opal.x);
+  assert.ok(Math.abs((await agent("Opal").boundingBox()).x - jade.x) < 1);
+  assert.ok(Math.abs((await slot.boundingBox()).x - opal.x) < 1);
+  await page.mouse.up();
+  await slot.waitFor({ state: "detached" });
+  await agent("Opal").locator(".dock-star").waitFor();
+  assert.deepEqual(await grid.locator("[data-pin=true]").evaluateAll((els) => els.map((el) => el.ariaLabel)),
+    ["Opal", "Jade", "Pearl"]);
+  for (const name of ["Opal", "Pearl"]) {
+    await agent(name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Unpin Agent" }).click();
+    await page.locator('[data-pin=true][aria-label="' + name + '"]').waitFor({ state: "detached" });
+  }
+  await agent("Opal").click({ button: "right" });
+  assert.equal(await page.locator('[data-sidebar=header] button[aria-label="Sidebar Settings"]').count(), 0);
+  await page.getByRole("menuitem", { name: "Sidebar Settings" }).click();
+  const settings = page.getByRole("tabpanel", { name: "Sidebar Settings" });
+  await settings.getByRole("group", { name: "Preview" }).waitFor();
+  const switches = ["Agent Names", "Last Activity", "Provider Icons", "Model Names", "Dock Motion"];
+  const defaults = [true, true, true, false, true];
+  const display = () => Promise.all(switches.map((name) => settings.getByRole("switch", { name }).isChecked()));
+  assert.deepEqual(await display(), defaults);
+  for (const name of switches) await settings.getByRole("switch", { name }).click();
+  assert.deepEqual(await display(), defaults.map((v) => !v));
+  const preview = settings.getByRole("group", { name: "Preview" });
+  assert.equal(await preview.locator(".dock-name, .dock-provider").count(), 0);
+  assert.equal(await preview.getAttribute("data-dock-motion"), "false");
+  assert.ok((await preview.innerText()).includes("private-model"));
+  await settings.getByRole("button", { name: "Reset Display" }).click();
+  assert.deepEqual(await display(), defaults);
+  assert.equal(await page.getByRole("switch", { name: "Type Symbols" }).count(), 0);
+  await page.getByRole("switch", { name: "Model Names" }).click();
+  await page.getByRole("switch", { name: "Provider Icons" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await settings.getByText("Saved on this device.").waitFor();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "detached" });
+  await page.locator('button[title="/demo/studio"]').click();
+  await page.reload();
+  await agent("Jade").locator(".dock-star").waitFor();
+  assert.equal(await agent("Jade").locator(".dock-provider").count(), 0);
+  assert.ok((await agent("Jade").innerText()).includes("private-model"));
+  assert.equal(await agent("Opal").count(), 0);
+  const folder = page.locator('button[title="/demo/studio"]');
+  const waiting = '.dock-stack .dock-signal[aria-label="Waiting for Approval"]';
+  await folder.locator(waiting).waitFor();
+  const local = page.locator('[data-sidebar=group-label]').filter({ hasText: "This Computer" });
+  await local.click();
+  await local.locator(waiting).waitFor();
+  const device = page.locator("[data-sidebar-device=remote-build]");
+  await device.getByRole("button", { name: "Toggle remote-build" }).click();
+  await device.locator(waiting).waitFor();
+  const network = page.locator('[data-sidebar=group-label]').filter({ hasText: "Learn Test Hub" });
+  await network.click();
+  await network.locator(waiting).waitFor();
+  await page.getByRole("button", { name: "Find Agent" }).click();
+  await page.getByRole("searchbox").fill("Opal");
+  await agent("Opal").waitFor();
+  await page.getByRole("searchbox").fill("Build Specialist");
+  await agent("Jade").waitFor();
+  assert.equal(await page.locator("[data-dock-key]").count(), 3);
+  assert.equal(await page.locator(".dock-search [role=status]").textContent(), "3 matches");
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await agent("Opal").evaluate((el) => el === document.activeElement));
+  await card.waitFor();
+  assert.equal(await card.innerText(), "Build Specialist");
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await agent("Jade").evaluate((el) => el === document.activeElement));
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  assert.ok(await page.getByRole("searchbox").evaluate((el) => el === document.activeElement));
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByRole("searchbox").count(), 0);
+  assert.equal(await local.getAttribute("aria-expanded"), "false");
+  assert.deepEqual(view.pageErrors, []);
+  assert.deepEqual(view.consoleErrors, []);
+  assert.equal(view.externalRequests.length, 0);
+  await view.context.close();
+
+  // Two full rows at the minimum desktop width, even with a saved wheel size.
+  const roster = [...names, "Ruby", "Amber", "Garnet", "Onyx"].map((name) => ({
+    ...sessions[0], name, session_id: "test-" + name, instance: name, identity: name.toLowerCase(),
+  }));
+  const compact = await openPage(browser, baseUrl, makeFixtures({
+    sessions: roster,
+    poolEntries: roster.map((s) => ({ ...poolEntries[0], name: s.identity, display_name: s.name })),
+  }), {
+    viewport: { width: 1440, height: 720 }, reducedMotion: "reduce",
+  });
+  const small = compact.page;
+  await small.addInitScript((keys) => {
+    localStorage.setItem("kollab.sidebar.width", "220");
+    localStorage.setItem("kollab.mascot-size.pinned", "103");
+    localStorage.setItem("kollab.sidebar.dock", JSON.stringify({ pins: keys }));
+  }, roster.slice(0, 6).map((s) => JSON.stringify(["pos", s.workspace, s.identity])));
+  await small.goto(baseUrl);
+  await small.locator("[data-pin=true]").nth(5).waitFor();
+  const pins = small.locator("[data-pin-shelf]");
+  await small.evaluate(() => document.fonts.ready);
+  assert.ok(await pins.evaluate((el) => el.scrollHeight <= el.clientHeight + 1), "six pins must fit");
+  // A diagonal approach crosses an insertion gap first. The original
+  // portrait must remain the room partner even if its tile slides away.
+  const partner = pins.locator('[data-dock-key][aria-label=Pearl]');
+  await drag(pins.locator('[data-dock-key][aria-label=Amber]'), partner.locator("[data-room-target]"), "room", small);
+  assert.equal(await small.getByLabel("Second Agent").inputValue(), await partner.getAttribute("data-dock-key"));
+  await small.getByRole("button", { name: "Cancel", exact: true }).click();
+  const onyx = small.locator('[data-dock-key][aria-label=Onyx]');
+  await onyx.click({ button: "right" });
+  await small.getByRole("menuitem", { name: "Pin Agent", exact: true }).click();
+  await small.waitForFunction(() => {
+    const item = document.querySelector("[data-pin=true][aria-label=Onyx]");
+    const shelf = item?.closest("[data-pin-shelf]");
+    return shelf && shelf.scrollTop > 0 && item.getBoundingClientRect().bottom <= shelf.getBoundingClientRect().bottom + 1;
+  });
+  await onyx.click({ button: "right" });
+  await small.getByRole("menuitem", { name: "Make Primary" }).click();
+  await onyx.locator(".dock-star").waitFor();
+  assert.equal(await pins.evaluate((el) => el.scrollTop), 0);
+  assert.deepEqual(compact.pageErrors, []);
+  assert.deepEqual(compact.consoleErrors, []);
+  assert.deepEqual(compact.externalRequests, []);
+  await compact.context.close();
+  console.log("Passed graphics restore, hover delay, labels, providers, resizing, live pin insertion, rooms and menus, settings, folded alerts, keyboard search and compact pins.");
+} finally {
+  await browser.close();
+  await server.close();
+}
