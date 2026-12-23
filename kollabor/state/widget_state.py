@@ -36,6 +36,7 @@ class WidgetState:
     total_cache_creation_tokens: int = 0
     cost_usd: float = 0.0
     total_cost_usd: float = 0.0
+    last_cost_model: str = ""
     session: str = ""
     acp_usage: dict[str, Any] = field(default_factory=dict)
     acp_turn_usage: dict[str, Any] = field(default_factory=dict)

@@ -108,6 +108,15 @@ def free_port(used: set[int]) -> int:
             return port
 
 
+def scratch_parent(home: Path) -> Path:
+    """Keep Hub Unix sockets short even when a CI runner has a deep HOME."""
+    candidate = home / ".rv"
+    example_socket = candidate / "readme-shots-12345678" / "hs" / "0123456789ab" / "koordinator.sock"
+    if os.name != "nt" and len(os.fsencode(example_socket)) >= 104:
+        return Path("/tmp")
+    return candidate
+
+
 def environment(home: Path, project: Path, pythonpath: str) -> dict[str, str]:
     env = {key: os.environ[key] for key in (
         "PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "SHELL",
@@ -175,7 +184,20 @@ def script_story(
         if dialogs.count():
             print(f"story blocking dialog {dialogs.first.inner_text()[:1200]}", flush=True)
         dismiss_notices(page)
-        page.get_by_role("button", name="Koordinator").first.click(timeout=20000)
+        coordinator = page.get_by_role("button", name="Koordinator")
+        try:
+            coordinator.first.click(timeout=20000)
+        except Exception:
+            # Counts only: the scratch page may include text that must not be
+            # published to the job log.
+            print(
+                "story coordinator lookup "
+                f"buttons={coordinator.count()} "
+                f"text_matches={page.get_by_text('Koordinator', exact=False).count()} "
+                f"sidebar_rows={page.locator('[data-sidebar-agent-row]').count()}",
+                flush=True,
+            )
+            raise
         print("story waiting for all agents and a quiet chat", flush=True)
         deadline = time.monotonic() + 90
         quiet_since: float | None = None
@@ -460,7 +482,7 @@ def main() -> int:
             raise SystemExit(f"work directory must be empty except reusable caches: {unexpected}")
         cleanup_work = False
     else:
-        rv = Path.home() / ".rv"
+        rv = scratch_parent(Path.home())
         rv.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="readme-shots-", dir=rv))
         cleanup_work = not args.keep

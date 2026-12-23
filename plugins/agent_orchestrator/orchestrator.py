@@ -52,6 +52,9 @@ class AgentOrchestrator:
         self.project_name = (
             os.environ.get("KOLLAB_ROOT_SOCKET") or project_name or Path.cwd().name
         )
+        from plugins.hub.project_scope import resolve_project_root
+
+        self.project_root = resolve_project_root()
         self.agents: Dict[str, AgentSession] = {}
         self.file_attacher = FileAttacher()
 
@@ -126,6 +129,7 @@ class AgentOrchestrator:
                 self._kill_session(full_name)
                 del self.agents[name]
 
+        workspace = str(Path.cwd())
         proc, ring_buf = await self._create_session(
             full_name, agent_name=name, agent_type=agent_type,
             skills=skills, identity=identity, initial_task=initial_task,
@@ -146,6 +150,7 @@ class AgentOrchestrator:
             proc=proc,
             ring_buffer=ring_buf,
             pid=proc.pid,
+            workspace=workspace,
         )
         return full_name
 
@@ -615,6 +620,8 @@ class AgentOrchestrator:
         env.pop("KOLLAB_PARENT_IDENTITY", None)
         env.pop("KOLLAB_PARENT_AGENT_ID", None)
         env["KOLLAB_ROOT_SOCKET"] = root_socket
+        if getattr(self, "project_root", None) is not None:
+            env["KOLLAB_PROJECT_ROOT"] = str(self.project_root)
         env["KOLLAB_AGENT_NAME"] = agent_name
         if parent_identity:
             env["KOLLAB_PARENT_IDENTITY"] = parent_identity

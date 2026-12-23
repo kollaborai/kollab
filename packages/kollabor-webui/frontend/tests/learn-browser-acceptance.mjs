@@ -762,7 +762,9 @@ async function main() {
     });
 
     // A live mocked peer demonstrates the existing Hub-to-remote-session selection path.
-    const remoteAgentButton = shell.page.getByRole("button", { name: "Remote Coder Idle", exact: true });
+    const remoteAgentButton = shell.page.locator('[data-sidebar="sidebar"]')
+      .getByRole("button", { name: "Remote Coder", exact: true });
+    await remoteAgentButton.getByText("Idle", { exact: true }).waitFor({ state: "visible" });
     try {
       await waitForSessionReady(shell.page, {
         sidebarTitleIncludes: "Open Remote Coder on remote-build",
@@ -775,8 +777,8 @@ async function main() {
       });
     } catch (reason) {
       const diagnostic = {
-        remoteButtonActive: await remoteAgentButton.getAttribute("data-active"),
-        remoteButtonText: await remoteAgentButton.innerText(),
+        remoteButtonActive: await remoteAgentButton.getAttribute("data-active", { timeout: 1_000 }).catch(() => null),
+        remoteButtonText: await remoteAgentButton.innerText({ timeout: 1_000 }).catch(() => null),
         sessionControlsText: await sessionControls.innerText().catch(() => null),
         remoteRequests: fixtures.requests.filter((request) => request.endpoint.includes("remote-session-1")),
         recentSessionRequests: fixtures.requests.filter((request) => request.endpoint.startsWith("/sessions")).slice(-10),

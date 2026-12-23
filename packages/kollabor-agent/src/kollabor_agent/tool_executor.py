@@ -3560,10 +3560,11 @@ class ToolExecutor:
                     error=f"Not a directory: {raw_path}",
                 )
 
-            # Update workspace + process cwd
+            # Update both tool roots only after changing the process cwd succeeds.
             old_workspace = str(self.workspace) if self.workspace else str(Path.cwd())
-            self.workspace = resolved
             os.chdir(str(resolved))
+            self.workspace = resolved
+            self.file_ops_executor.project_root = resolved
 
             logger.info(f"Workspace switched: {old_workspace} -> {resolved}")
 
@@ -4604,12 +4605,15 @@ class ToolExecutor:
                 async with session.post(
                     search_url, data=params, headers=headers, allow_redirects=True
                 ) as resp:
-                    if resp.status >= 400:
+                    if resp.status != 200:
+                        error = f"Search failed: HTTP {resp.status}"
+                        if resp.status == 202:
+                            error += "; the search site blocked the request. Use web-fetch to access known URLs."
                         return ToolExecutionResult(
                             tool_id=tool_id,
                             tool_type="web_search",
                             success=False,
-                            error=f"Search failed: HTTP {resp.status}",
+                            error=error,
                         )
                     html = await resp.text(errors="replace")
 
