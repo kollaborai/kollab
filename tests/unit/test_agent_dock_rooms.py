@@ -1,6 +1,7 @@
 """Two room members through HTTP, RPC and the real web queue. No live model."""
 
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -177,6 +178,42 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
         assert (await post("b", "a", SECOND)).status_code == 409
     finally:
         await client.aclose()
+        for agent in agents.values():
+            await agent.runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_image", [True, False])
+async def test_room_images_reach_both_queues_and_bind_the_exchange(monkeypatch, same_image):
+    agents = {key: Agent() for key in ("jade", "ruby")}
+    monkeypatch.setattr(stream, "get_session_registry", lambda: agents)
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server.create_app()), base_url="http://test"
+        ) as client:
+            await membership(client, "jade", "ruby")
+            for target, peer in (("jade", "ruby"), ("ruby", "jade")):
+                raw = b"\x89PNG\r\n\x1a\n" + (b"cover" if same_image or target == "jade" else b"different")
+                image = {"name": "cover.png", "content_type": "image/png",
+                         "data_url": "data:image/png;base64," + base64.b64encode(raw).decode()}
+                body = {"id": FIRST, "text": "", "room_peer": peer, "room_exchange": EXCHANGE, "attachments": [image]}
+                path = f"/sessions/{target}/inputs"
+                assert (await client.post(path, json=body)).status_code == 202
+                assert (await client.post(path, json=body)).status_code == 202
+                context = await agents[target].drain()
+                assert len(agents[target].state.dispatches) == 1
+                assert context.room_prompt and context.images[0].data == raw
+                assert image["data_url"] not in context.room_prompt
+                agents[target].finish(FIRST, "Feedback from " + target)
+            follow = {**body, "id": FIRST + "-reply-1", "text": "Room follow-up"}
+            assert (await client.post(path, json=follow)).status_code == 422
+            follow.pop("attachments")
+            assert (await client.post(path, json=follow)).is_success is same_image
+            if same_image:
+                context = await agents["ruby"].drain()
+                assert "Feedback from jade" in context.room_prompt and not context.images
+    finally:
         for agent in agents.values():
             await agent.runtime.close()
 

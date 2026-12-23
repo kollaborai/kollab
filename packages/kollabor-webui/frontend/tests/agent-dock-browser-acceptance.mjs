@@ -243,10 +243,30 @@ try {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await roomView.getByRole("heading", { name: "Review" }).first().waitFor();
   const composer = page.getByLabel("Message Both Agents");
-  const sendRoom = page.getByRole("button", { name: "Send", exact: true });
+  const panel = page.getByRole("complementary", { name: "Session Controls" });
+  await panel.waitFor({ timeout: 5000 });
+  const member = (name) => panel.getByRole("button", { name: "Controls for " + name });
+  for (const name of ["Opal", "Jade"]) {
+    await member(name).click();
+    assert.equal(await member(name).getAttribute("aria-pressed"), "true");
+    for (const label of ["Chat", "Trajectory", "Code Editor", "Git", "Terminal", "Gallery"]) {
+      assert.ok(await panel.getByRole("button", { name: label, exact: true }).isVisible(), label);
+    }
+    assert.equal(await panel.getByRole("button", { name: "New Chat" }).count(), 0);
+  }
+  const sendRoom = roomView.getByRole("button", { name: "Send", exact: true });
+  assert.ok(await sendRoom.locator("svg").isVisible());
+  assert.ok(await composer.evaluate(el => !!el.closest('[data-slot="aui_composer-shell"]')));
+  assert.equal(await page.evaluate(() => window.roomPosts.length), 0);
   await composer.fill("/quit");
   assert.ok(await sendRoom.isDisabled());
   await composer.fill("Check both sides");
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"), roomView.getByRole("button", { name: "Add Attachment" }).click(),
+  ]);
+  const png = await agent("Jade").screenshot();
+  await chooser.setFiles({ name: "jade.png", mimeType: "image/png", buffer: png });
+  await roomView.locator(".aui-composer-attachments img").first().waitFor();
   await sendRoom.click();
   const retry = page.getByRole("button", { name: "Retry", exact: true });
   await retry.waitFor();
@@ -256,6 +276,7 @@ try {
   await page.waitForFunction(() => window.roomPosts.length >= 3);
   const posts = await page.evaluate(() => window.roomPosts);
   assert.equal(posts.length, 3);
+  assert.ok(posts.every(({ body }) => body.attachments?.[0]?.data_url === "data:image/png;base64," + png.toString("base64")));
   assert.equal(new Set(posts.map((post) => post.body.id)).size, 1);
   const exchange = posts[0].body.room_exchange;
   assert.match(exchange, /^exchange-[a-f0-9]{24}$/);
@@ -294,6 +315,7 @@ try {
   assert.equal(await log.getByText("private text for the user").count(), 0);
   assert.equal(await log.getByText("Quote", { exact: true }).count(), 0);
   assert.equal(await log.getByText("Room follow-up").count(), 0);
+  assert.equal(await roomView.locator('[data-slot="kollab_composer-gem"]').count(), 2);
   for (const reason of ["stop", "cancelled"]) {
     await composer.fill("No more replies " + reason);
     await sendRoom.click();
