@@ -66,7 +66,7 @@ jobs:
     name: readme-shots/capture
     # The agent gems are WebGL. The arm64 macOS runner has a GPU; a Linux runner draws the flat fallback.
     if: github.event_name != 'workflow_run'
-    runs-on: macos-15
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","kollab-ci-macos-arm64"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -74,6 +74,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-python@v7
+        if: runner.environment == 'github-hosted'
         with:
           python-version: "3.14"
 
@@ -85,8 +86,26 @@ jobs:
           enable-cache: false
 
       - uses: actions/setup-node@v6
+        if: runner.environment == 'github-hosted'
         with:
           node-version: "24"
+
+      - name: Isolate the self-hosted job
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -euo pipefail
+          node_bin="$HOME/.nvm/versions/node/v24.18.0/bin"
+          test -x "$node_bin/node"
+          command -v ffmpeg
+          command -v tesseract
+          echo "$node_bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/kollab-home"
+          echo "HOME=$RUNNER_TEMP/kollab-home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$RUNNER_TEMP/kollab-home/.config/gh" >> "$GITHUB_ENV"
+          echo "UV_CACHE_DIR=$RUNNER_TEMP/kollab-uv-cache" >> "$GITHUB_ENV"
+          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/kollab-python" >> "$GITHUB_ENV"
+          echo "UV_PYTHON=3.14" >> "$GITHUB_ENV"
+          echo "UV_MANAGED_PYTHON=1" >> "$GITHUB_ENV"
 
       - name: Install workspace
         run: uv sync --all-packages --extra dev
@@ -96,6 +115,7 @@ jobs:
         run: npm ci
 
       - name: Install video encoder
+        if: runner.environment == 'github-hosted'
         run: brew install ffmpeg tesseract
 
       - name: Capture
