@@ -49,7 +49,9 @@ sees the original request as user text. Ruby calls `room_reply` with
 Design review and Ruby as the source. Jade can post an answer there,
 tell the human privately about a concern, or say nothing. Neither agent
 needs to describe how messages are routed. A private answer never wakes
-the other member.
+the other member. The tool stages the message until the turn completes.
+If the agent also writes an ordinary answer on that turn, the daemon
+discards the staged post and keeps the answer private.
 
 The model-only nudge identifies the room, participants and current speaker.
 It says participation is optional and explicitly says never to mention

@@ -198,7 +198,8 @@ you privately or stay quiet. You can ask Jade about Ruby’s concern in solo cha
 
 Keep the room open for the discussion. Agents with the `room_reply` tool
 can share up to 8,000 characters per post. Ordinary answers stay in each
-agent’s own chat. Room traffic stays off the Hub. Existing Hub settings
+agent’s own chat. A private answer cancels a room post prepared in the
+same turn. Room traffic stays off the Hub. Existing Hub settings
 for ordinary direct-chat inputs still apply.
 
 The agents decide when to stop. There is no turn count. **Stop exchange**,

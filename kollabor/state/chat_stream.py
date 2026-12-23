@@ -418,7 +418,7 @@ class ChatStreamService:
                 return {"error": "Send a room message of up to 8000 characters."}
             if self._room_posts.setdefault(key, message.strip()) != message.strip():
                 return {"error": "You already contributed to this message."}
-            return {"result": "Post accepted. Finish with . unless you have a private answer for the human."}
+            return {"result": "Post staged. Finish with only a period (.) to publish it. A private answer cancels it."}
 
     def _completed_room_reply(
         self, room_id: str, input_id: str, scope: tuple[str, str, str], *, receiving: bool = False
@@ -1654,9 +1654,22 @@ class ChatStreamService:
         self._reconcile_silent_reply(uid, turn_id)
         for input_id in input_ids:
             post = self._room_posts.pop((uid, input_id), None)
+            if not post or outcome != "completed" or len(input_ids) != 1:
+                continue
+            # An agent may accidentally choose both destinations. Any
+            # ordinary answer (even before the tool call) wins over the post.
+            rows = self._rows.get(uid, {})
+            replies = self._reply_row_ids.get(key, ())
+            if not replies or any(
+                row_id not in rows or any(
+                    part.get("type") == "text" and part["text"].strip() not in {"", ROOM_IDLE}
+                    for part in rows[row_id]["parts"]
+                )
+                for row_id in replies
+            ):
+                continue
             match = ROOM_INPUT.fullmatch(input_id)
-            if (post and match and outcome == "completed" and len(input_ids) == 1
-                and (uid, match[1]) in self._room_labels):
+            if match and (uid, match[1]) in self._room_labels:
                 # The ordinary final answer remains private. Only the tool's
                 # explicit text gets a public row, never its call or arguments.
                 self._upsert(uid, {
