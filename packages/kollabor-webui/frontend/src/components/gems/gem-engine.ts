@@ -927,7 +927,9 @@ class GemEngine {
     // A tool in hand or still being put away (the phone after messaging): no routine that draws hands too.
     const handsFull = handsTaken(avatar, t - avatar.activitySince);
     const same = rt.mode === mode;
-    if (rotate(rt, mode, t, start, { pin, handsFull }) && same) avatar.carry = { ...avatar.moves };
+    // The first idle routine starts plain so even a short visit can save a portrait.
+    const firstIdle = mode === "resting" && !rt.last && pin == null;
+    if (rotate(rt, mode, t, start, { pin: firstIdle ? 0 : pin, handsFull }) && same) avatar.carry = { ...avatar.moves };
     if (pin != null) rt.index = ((pin % count) + count) % count;
     return { r: ROUTINES[mode][rt.index] ?? ROUTINES[mode][0], c: { u: t - rt.since, t, seed: avatar.seed, desk: avatar.desk }, mode };
   }
