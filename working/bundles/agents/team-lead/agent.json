@@ -1,0 +1,32 @@
+{
+  "display_name": "Team Lead",
+  "description": "Coordinates a crew to turn a goal into reviewed results",
+  "division": "Core",
+  "tools": [
+    "file-read",
+    "file-grep",
+    "file-create",
+    "file-edit",
+    "file-append",
+    "web-search",
+    "web-fetch",
+    "hub-msg",
+    "hub-status",
+    "hub-agents",
+    "scratchpad",
+    "scratchpad-append",
+    "scratchpad-get",
+    "scratchpad-clear",
+    "task-checkpoint",
+    "task-complete",
+    "curate",
+    "context-query",
+    "evict",
+    "compact"
+  ],
+  "skills": [
+    "team-lead-playbook",
+    "mascot-creation"
+  ],
+  "vault_enabled": true
+}
