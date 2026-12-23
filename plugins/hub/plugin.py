@@ -10522,6 +10522,31 @@ class HubPlugin(BasePlugin):
                         assigned_task_id = str(card.id)
 
 
+        # Completion reports answer the matching request even while this agent
+        # is busy and the report is buffered rather than waking a new turn.
+        if (
+            self._task_ledger and self._identity and message.metadata
+            and message.metadata.get("task_complete")
+            and message.to == self._identity.identity
+        ):
+            completed_task = str(message.metadata.get("task_id") or "").strip()
+            if completed_task:
+                try:
+                    for reply in self._task_ledger.pending_replies():
+                        if (
+                            reply.get("task_id") == completed_task
+                            and reply.get("assignee") == message.from_identity
+                            and reply.get("requested_by") == self._identity.identity
+                        ):
+                            self._task_ledger.resolve_pending_reply(
+                                reply.get("message_id", ""),
+                                reason="task completion reported",
+                                terminal_status="qa_review",
+                                resolved_by_message_id=message.id,
+                            )
+                except Exception:
+                    logger.exception("failed to resolve completed task reply")
+
         # Auto-approve task_complete reports addressed to this agent.
         # When a worker calls task_complete, the report is sent to the
         # coordinator/reviewer with metadata task_complete=True. Instead
@@ -10918,7 +10943,10 @@ class HubPlugin(BasePlugin):
                         pending_replies = []
                         if self._task_ledger:
                             try:
-                                pending_replies = self._task_ledger.pending_replies()
+                                pending_replies = [
+                                    reply for reply in self._task_ledger.pending_replies()
+                                    if reply.get("requested_by") == my_name
+                                ]
                             except Exception as e:
                                 logger.debug(
                                     "failed to load pending hub replies: %s", e
@@ -10949,8 +10977,7 @@ class HubPlugin(BasePlugin):
                             _lines.insert(
                                 0,
                                 f"{_total} pending ({_total - len(_sorted)} more hidden). "
-                                f"Entries >24h old are stale — if not actionable, "
-                                f"clean up with: resolve_reply or clear from ledger.",
+                                "Entries expire after 24 hours.",
                             )
                             llm_service.queue_agent_hud(
                                 section="hub",
@@ -16238,6 +16265,14 @@ class HubPlugin(BasePlugin):
                 self._change_feed.release(
                     resolved_identity, f"hub_identity:{resolved_identity}"
                 )
+            agents = getattr(orch.orchestrator, "agents", {})
+            session = agents.get(resolved_identity)
+            if session is not None and session.is_alive:
+                workspace = getattr(session, "workspace", "") or "unknown folder"
+                return (
+                    f"Agent '{resolved_identity}' is already running "
+                    f"(started in: {workspace}). Use hub_msg to send work instead."
+                )
             return f"Failed to create agent (identity: {resolved_identity}, type: {effective_agent_type})"
 
         if not await self._wait_for_spawn_presence(resolved_identity):
@@ -16268,6 +16303,7 @@ class HubPlugin(BasePlugin):
                 f"error: agent '{resolved_identity}' (agent type: "
                 f"{effective_agent_type}) did not join the Hub roster within "
                 f"{self.SPAWN_PRESENCE_TIMEOUT_SECONDS:g}s. "
+                "The agent may still be starting; check its status before retrying. "
                 f"Startup output: {startup_detail}"
             )
 
