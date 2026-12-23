@@ -140,7 +140,12 @@ check for daemon changes during lookup and require a prior common input.
 Only take an explicit room post from a completed single-input turn, up to
 8,000 characters. A delivery ID links to a particular post in the shared
 conversation. Require both daemons to recognize the same latest question ID
-and text. Retry with the same ID. Replayed history cannot start an exchange.
+and text. Each Send also creates a key in the initiating tab, shared with
+both daemons and omitted from saved history, tool arguments and prompts.
+Retries keep the original key, message ID and deadline. Stop, Close and
+completion release the key on both sessions. If a tab disappears without
+notice, the daemons expire it independently after five minutes. Reading
+history cannot authorize follow-ups. Room membership outlives the key.
 Stop when nobody posts, a contribution repeats, delivery fails or the
 wall clock expires. Never fall back to plain chat for an outdated daemon.
 Room turns skip Hub broadcasts, pending Hub notes and Hub messaging tools.

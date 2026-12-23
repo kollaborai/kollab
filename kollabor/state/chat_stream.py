@@ -13,6 +13,7 @@ import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from datetime import datetime, timezone
+from time import monotonic as _room_clock
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -28,6 +29,7 @@ from kollabor_events.chat_stream_emit import emit_chat_event
 
 from .agent_rooms import (
     MAX_REPLY_CHARS,
+    ROOM_EXCHANGE,
     ROOM_ID,
     ROOM_IDLE,
     completed_reply,
@@ -320,6 +322,9 @@ class ChatStreamService:
         self._room_pairs: dict[tuple[str, str], tuple[str, str, tuple[str, str, str]]] = {}
         self._room_labels: dict[tuple[str, str], tuple[str, str]] = {}
         self._room_posts: dict[tuple[str, str], str] = {}
+        # Only the initiating tab has this key. It never enters a prompt,
+        # transcript or saved membership. A retry cannot extend its deadline.
+        self._room_exchanges: dict[tuple[str, str], tuple[str, str, float]] = {}
         self._input_text: dict[tuple[str, str], str] = {}
         self._input_attachments: dict[tuple[str, str], list[dict[str, str]]] = {}
         self._input_goal_reply_ids: dict[tuple[str, str], str | None] = {}
@@ -387,10 +392,38 @@ class ChatStreamService:
             if name is None:
                 # Keep the binding so an old room ID cannot be reassigned.
                 self._room_labels.pop(key, None)
+                self._room_exchanges.pop(key, None)
             else:
                 self._room_pairs[key] = pair
                 self._room_labels[key] = name.strip(), partner
             return {"joined": name is not None}
+
+    async def room_stop(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Disarm future invitations. Work already admitted can finish."""
+        room_id = params.get("room_id")
+        if not isinstance(room_id, str) or not ROOM_ID.fullmatch(room_id):
+            return {"error": "invalid room"}
+        async with self._input_lock:
+            uid = self._conversation_uid()
+            key = uid, room_id
+            scope = await self._queue_runtime().input_scope(uid)
+            pair = self._room_pairs.get(key)
+            current = self._room_exchanges.get(key)
+            if not pair or pair[2] != scope or uid != self._conversation_uid():
+                return {"error": "room owner changed"}
+            if current and current[1] == params.get("exchange"):
+                self._room_exchanges.pop(key)
+                return {"stopped": True}
+            return {"stopped": False}
+
+    def _room_invitation_allowed(self, uid: str, room_id: str, input_id: str, exchange: Any) -> bool:
+        if not isinstance(exchange, str) or not ROOM_EXCHANGE.fullmatch(exchange):
+            return False
+        root, separator, _ = input_id.partition("-reply-")
+        if not separator:
+            return True
+        current = self._room_exchanges.get((uid, room_id))
+        return bool(current and current[:2] == (root, exchange) and _room_clock() < current[2])
 
     def membership_hud(self, uid: str, input_id: str) -> str:
         scope = self._input_scopes.get((uid, input_id))
@@ -474,6 +507,8 @@ class ChatStreamService:
                 return {"error": "not a room member"}
             if pair != (member, peer, scope) or uid != self._conversation_uid():
                 return {"error": "room owner changed"}
+            if not self._room_invitation_allowed(uid, room_id, params["id"], params.get("exchange")):
+                return {"error": "inactive room exchange"}
             try:
                 return {"reply": self._completed_room_reply(room_id, params["id"], scope)}
             except ValueError:
@@ -500,6 +535,8 @@ class ChatStreamService:
         if room is not None:
             try:
                 room_id, member, peer = room_pair(input_id, room)
+                if not self._room_invitation_allowed(uid, room_id, input_id, room.get("exchange")):
+                    return {"error": "inactive room exchange"}
                 reply = room.get("reply")
                 labels = self._room_labels.get((uid, room_id))
                 if not labels:
@@ -603,6 +640,8 @@ class ChatStreamService:
         self._input_scopes[(uid, input_id)] = scope
         if room is not None:
             self._room_pairs[(uid, room_id)] = pair
+            if not room_source(input_id):
+                self._room_exchanges[(uid, room_id)] = (input_id, room["exchange"], _room_clock() + 300)
         self._input_text[(uid, input_id)] = text
         self._input_attachments[(uid, input_id)] = copy.deepcopy(attachments)
         self._input_goal_reply_ids[(uid, input_id)] = goal_reply_id
@@ -4957,6 +4996,7 @@ def register_chat_stream_handlers(
         "state.chat_stream.add_input": stream_service.add_input,
         "state.chat_stream.room_reply": stream_service.room_reply,
         "state.chat_stream.room_membership": stream_service.room_membership,
+        "state.chat_stream.room_stop": stream_service.room_stop,
         "state.chat_stream.add_room_input": stream_service.add_room_input,
         "state.chat_stream.cancel_queued_input": stream_service.cancel_queued_input,
         "state.chat_stream.send_now": stream_service.send_now,

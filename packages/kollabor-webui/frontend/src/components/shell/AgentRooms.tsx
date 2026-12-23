@@ -12,12 +12,12 @@ import { SidebarMenu, SidebarTrigger } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { DockAgent } from "./AgentDock";
 import { SidebarItemMenu } from "./SidebarItemMenu";
-import { continueRoom, roomInput, roomLines, syncMembership, waitForRoomAnswers, type Room, type RoomMember } from "./agent-rooms";
+import { beginExchange, continueRoom, roomInput, roomLines, syncMembership, waitForRoomAnswers, type Room, type RoomMember } from "./agent-rooms";
 
 type Entries = Map<string, DockAgent>;
 type RoomActions = { onUpdate: (room: Room) => void; onForget: (id: string) => void };
 type RoomCommand = { room: Room; mode: "rename" | "remove" };
-type DeliveryFailure = { id: string; text: string; targets: number[]; hint: string; stopped: boolean };
+type DeliveryFailure = { id: string; text: string; targets: number[]; hint: string };
 
 // Room posts may contain Markdown. Never load embedded media from a peer.
 const RoomAnswerText = memo(function RoomAnswerText({ text }: { text: string }) {
@@ -179,10 +179,16 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
   const [text, setText] = useState("");
   const [renaming, setRenaming] = useState(false);
   const exchange = useRef<AbortController | null>(null);
+  const grant = useRef<ReturnType<typeof beginExchange> | null>(null);
+  const disarm = () => {
+    grant.current?.release();
+    grant.current = null;
+  };
   const [active, setActive] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => () => {
     exchange.current?.abort();
+    disarm();
     exchange.current = null;
   }, []);
   const [failed, setFailed] = useState<DeliveryFailure | null>(null);
@@ -224,14 +230,21 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     });
     return () => { current = false; };
   }, [api, room, connected, attempt]);
-  const send = async (id: string, message: string, targets: number[], stopped = false) => {
+  const send = async (id: string, message: string, targets: number[]) => {
     if (exchange.current || !message.trim() || joined !== room || !connected) return;
+    grant.current ??= beginExchange(api, room);
+    const { key, deadline } = grant.current;
+    if (Date.now() >= deadline) {
+      disarm();
+      setFailed(null);
+      setNotice("Conversation paused after five minutes. Send a message to continue.");
+      return;
+    }
     const controller = new AbortController();
     exchange.current = controller;
     const { signal } = controller;
-    if (stopped) controller.abort();
-    // One wall clock for the entire exchange, never reset by bot activity.
-    const deadline = Date.now() + 5 * 60_000;
+    signal.addEventListener("abort", disarm, { once: true });
+    let retryable = false;
     const timeout = setTimeout(() => controller.abort("timeout"), deadline - Date.now());
     setActive(true);
     setFailed(null);
@@ -239,12 +252,13 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     follow.current = true;
     const deliver = async (input: string, body: string, recipients: number[]) => {
       const results = await Promise.allSettled(recipients.map((i) => peers[i].store.send({
-        id: input, text: body, room_peer: room.members[1 - i].id,
+        id: input, text: body, room_peer: room.members[1 - i].id, room_exchange: key,
       })));
-      if (exchange.current !== controller) return null;
+      if (exchange.current !== controller || signal.aborted) return null;
       const missed = recipients.filter((_, index) => results[index].status === "rejected");
       if (missed.length) {
-        setFailed({ id: input, text: body, targets: missed, hint: deliveryHint(results), stopped: signal.aborted });
+        retryable = true;
+        setFailed({ id: input, text: body, targets: missed, hint: deliveryHint(results) });
         return null;
       }
       const speakers = input.includes("-reply-") ? recipients : [0, 1];
@@ -266,7 +280,9 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
       else if (result !== "quiet") setNotice("Conversation interrupted. Check both agents.");
     } finally {
       clearTimeout(timeout);
+      signal.removeEventListener("abort", disarm);
       if (exchange.current === controller) {
+        if (!retryable) disarm();
         exchange.current = null;
         setActive(false);
       }
@@ -344,8 +360,8 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
       {failed && <div role="alert" className="mb-2 text-sm">
         {failed.id.includes("-reply-") ? "Follow-up" : "Delivery"} unconfirmed for {failed.targets.map((i) => room.members[i].name).join(", ")}. {failed.hint}
         <Button size="sm" variant="ghost" disabled={!connected || joined !== room}
-          onClick={() => void send(failed.id, failed.text, failed.targets, failed.stopped)}>Retry</Button>
-        <Button size="sm" variant="ghost" onClick={() => setFailed(null)}>Dismiss</Button>
+          onClick={() => void send(failed.id, failed.text, failed.targets)}>Retry</Button>
+        <Button size="sm" variant="ghost" onClick={() => { disarm(); setFailed(null); }}>Dismiss</Button>
       </div>}
       {!failed && !joinError && <div role="status" className="text-muted-foreground mb-1 flex min-h-8 items-center justify-between gap-2 px-2 text-xs">
         {active ? <>Conversation active

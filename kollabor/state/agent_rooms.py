@@ -13,6 +13,7 @@ MAX_REPLY_CHARS = 8_000
 MAX_ROOM_PROMPT = 52_000
 ROOM_IDLE = "."
 ROOM_ID = re.compile(r"room-[a-f0-9]{24}")
+ROOM_EXCHANGE = re.compile(r"exchange-[a-f0-9]{24}")
 
 
 def room_hud(name: str, partner: str, *, solo: bool = False) -> str:

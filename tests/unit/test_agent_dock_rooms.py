@@ -99,7 +99,8 @@ async def test_a_missing_or_replaced_daemon_cannot_redirect_a_room_to_ordinary_c
 
         async def send(**fields):
             return await client.post(
-                "/sessions/a/inputs", json={"id": FIRST, "text": "Check", "room_peer": "b", **fields}
+                "/sessions/a/inputs",
+                json={"id": FIRST, "text": "Check", "room_peer": "b", "room_exchange": EXCHANGE, **fields},
             )
 
         assert (await send(room_peer=None)).status_code == 422
@@ -135,7 +136,7 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
     async def post(target, peer, message_id, text="Review"):
         return await client.post(
             f"/sessions/{target}/inputs",
-            json={"id": message_id, "text": text, "room_peer": peer},
+            json={"id": message_id, "text": text, "room_peer": peer, "room_exchange": EXCHANGE},
         )
 
     try:
@@ -196,7 +197,7 @@ async def test_optional_replies_require_new_speech_and_the_same_completed_questi
             async def send(target, peer, message_id=follow, text="Room follow-up"):
                 return await client.post(
                     f"/sessions/{target}/inputs",
-                    json={"id": message_id, "text": text, "room_peer": peer},
+                    json={"id": message_id, "text": text, "room_peer": peer, "room_exchange": EXCHANGE},
                 )
 
             await membership(client, "jade", "ruby")
@@ -307,7 +308,8 @@ async def test_room_invitations_end_without_forgetting_membership(monkeypatch, r
                 })
                 assert result.status_code == 409
                 assert len(agents[target].state.dispatches) == 1
-            assert (await client.post("/sessions/jade/inputs", json={"id": "web-direct", "text": "Hi"})).status_code == 202
+            direct = await client.post("/sessions/jade/inputs", json={"id": "web-direct", "text": "Hi"})
+            assert direct.status_code == 202
             assert "Design review" in (await agents["jade"].drain()).membership_context
     finally:
         for agent in agents.values():
@@ -350,7 +352,8 @@ async def test_membership_is_model_context_and_only_explicit_posts_are_public(mo
             assert not solo.room_prompt
             jade.finish("web-solo", "", public=False, final="private solo answer")
             await membership(client, "jade", "ruby", "New name")
-            response = await client.post(path, json={"id": FIRST, "text": "Compare", "room_peer": "ruby"})
+            shared = {"id": FIRST, "text": "Compare", "room_exchange": EXCHANGE}
+            response = await client.post(path, json={**shared, "room_peer": "ruby"})
             assert response.status_code == 202
             ctx = await jade.drain()
             assert "New name" in ctx.room_prompt and "Never mention" in ctx.room_prompt
@@ -370,19 +373,20 @@ async def test_membership_is_model_context_and_only_explicit_posts_are_public(mo
             jade.finish(FIRST, "", public=False)
             assert "error" in await tool()
             assert (await client.post(
-                "/sessions/ruby/inputs", json={"id": FIRST, "text": "Compare", "room_peer": "jade"}
+                "/sessions/ruby/inputs", json={**shared, "room_peer": "jade"}
             )).status_code == 202
             await agents["ruby"].drain()
             agents["ruby"].finish(FIRST, "", public=False)
             assert (await client.post(
-                "/sessions/ruby/inputs", json={"id": FIRST + "-reply-1", "text": "Room follow-up", "room_peer": "jade"}
+                "/sessions/ruby/inputs",
+                json={**shared, "id": FIRST + "-reply-1", "text": "Room follow-up", "room_peer": "jade"},
             )).status_code == 202
             peer_prompt = (await agents["ruby"].drain()).room_prompt
             assert "Public answer" in peer_prompt and "private solo answer" not in peer_prompt
             await membership(client, "jade", "ruby", None)
             assert (await client.post(path, json={"id": "web-back", "text": "Hi"})).status_code == 202
             assert not (await jade.drain()).membership_context
-            assert (await client.post(path, json={"id": SECOND, "text": "Late", "room_peer": "ruby"})).is_error
+            assert (await client.post(path, json={**shared, "id": SECOND, "room_peer": "ruby"})).is_error
     finally:
         for agent in agents.values():
             await agent.runtime.close()

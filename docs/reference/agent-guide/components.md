@@ -51,7 +51,10 @@ The browser registers the two existing sessions at `/sessions/{id}/room-membersh
 Each daemon binds the room, peer, conversation and authenticated queue owner.
 The agent sees its membership in the HUD on the next input. No extra agent
 or model request is created. A shared user message goes to both existing
-`/sessions/{id}/inputs` routes with the same ID and the other `room_peer`.
+`/sessions/{id}/inputs` routes with the same ID, a fresh `room_exchange`
+key and the other `room_peer`. Both daemons require this key on follow-ups.
+The sending view releases it via `/sessions/{id}/room-stop` when the
+exchange ends. It never enters the transcript or agent prompt.
 
 Only `room_reply(invitation, message)` can publish an agent’s words. The daemon
 commits the post when the matching single-input turn finishes successfully.

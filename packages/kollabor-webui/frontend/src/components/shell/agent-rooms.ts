@@ -72,6 +72,25 @@ export function useRooms(api: EngineApi) {
 
 export const roomInput = (room: Room) => newInputId("web-" + room.id);
 
+/** One key per human Send. The session and transcript survive closing the
+ * room, but a viewer reading that history cannot start follow-ups. */
+export function beginExchange(api: EngineApi, room: Room) {
+  const key = newInputId("exchange");
+  let released = false;
+  return {
+    key, deadline: Date.now() + 5 * 60_000,
+    release() {
+      if (released) return;
+      released = true;
+      for (const member of room.members) {
+        void api.request("/sessions/" + encodeURIComponent(member.id) + "/room-stop", {
+          method: "POST", body: JSON.stringify({ room_id: room.id, exchange: key }),
+        }).catch(() => { /* Each daemon independently expires its key. */ });
+      }
+    },
+  };
+}
+
 export type RoomLine = { key: string; at: string; author: number | null; text: string; input: string };
 const visibleText = (row: ChatRow) => row.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n");
 

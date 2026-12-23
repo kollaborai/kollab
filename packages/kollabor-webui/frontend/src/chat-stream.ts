@@ -146,6 +146,8 @@ export type InputRequest = {
   text: string;
   /** The other attached session. Its daemon supplies completed room replies. */
   room_peer?: string;
+  /** Held only by the tab initiating an exchange, never written to chat history. */
+  room_exchange?: string;
   attachments?: readonly { name: string; content_type: string; data_url: string }[];
   /** Client-private capability for polling and cancelling this goal command. Never part of a stream row. */
   goal_reply_id?: string;

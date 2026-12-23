@@ -286,8 +286,14 @@ try {
   await room.click();
   await log.locator("article").nth(11).waitFor();
   assert.equal(await page.evaluate(() => window.roomPosts.length), 12, "reopening cannot trigger another turn");
+  await composer.fill("Close while the agents work");
+  await sendRoom.click();
+  await page.waitForFunction(() => window.roomPosts.length === 14);
   await agent("Pearl").click();
   await page.locator('[data-dock-key][aria-label="Pearl"][data-active=true]').waitFor();
+  await page.waitForFunction(() => window.roomStops.filter((stop) =>
+    stop.exchange === window.roomPosts.at(-1).body.room_exchange).length === 2);
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes(window.roomPosts.at(-1).body.room_exchange)), false);
   const menu = page.getByRole("button", { name: "Actions for Review", exact: true });
   assert.equal(await menu.evaluate((button) => getComputedStyle(button).opacity), "1", "room menu visible before hover");
   await menu.click();

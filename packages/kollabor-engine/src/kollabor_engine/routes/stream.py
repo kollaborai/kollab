@@ -50,10 +50,18 @@ class InputRequest(BaseModel):
     id: StrictStr = Field(min_length=1, max_length=256)
     text: StrictStr
     room_peer: StrictStr | None = Field(default=None, min_length=1, max_length=512)
+    room_exchange: StrictStr | None = Field(default=None, pattern=r"^exchange-[a-f0-9]{24}$")
     attachments: list[InputAttachment] = Field(default_factory=list, max_length=20)
     goal_reply_id: StrictStr | None = Field(
         default=None, pattern=r"^goal-[0-9a-f]{32}$"
     )
+
+
+class RoomStop(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    room_id: StrictStr = Field(pattern=r"^room-[a-f0-9]{24}$")
+    exchange: StrictStr = Field(pattern=r"^exchange-[a-f0-9]{24}$")
 
 
 class RoomMembership(BaseModel):
@@ -1123,6 +1131,14 @@ async def chat_stream(
     )
 
 
+@router.post("/{session_id}/room-stop")
+async def room_stop(session_id: str, body: RoomStop):
+    result = await _call_daemon(session_id, "state.chat_stream.room_stop", body.model_dump())
+    if not isinstance(result, dict) or "stopped" not in result:
+        raise HTTPException(409, "Room membership changed.")
+    return result
+
+
 @router.post("/{session_id}/room-membership")
 async def room_membership(session_id: str, body: RoomMembership):
     """Membership is a scoped HUD update, never a synthetic user turn."""
@@ -1146,7 +1162,7 @@ async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
     """Resolve only an attached peer. Never accept peer output from the client."""
     peer_id = body.room_peer
     if (
-        not peer_id or peer_id == session_id or not ROOM_INPUT.fullmatch(body.id)
+        not peer_id or peer_id == session_id or not body.room_exchange or not ROOM_INPUT.fullmatch(body.id)
         or body.attachments or body.goal_reply_id or body.text.lstrip().startswith("/")
     ):
         raise HTTPException(422, "Rooms accept plain messages for two distinct agents.")
@@ -1157,7 +1173,7 @@ async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
     reply = await _call_daemon(
         peer_id,
         "state.chat_stream.room_reply",
-        {"id": body.id, "member": peer_id, "peer": session_id},
+        {"id": body.id, "member": peer_id, "peer": session_id, "exchange": body.room_exchange},
     )
     # EngineSession can be retained across a daemon restart. Recheck both
     # endpoints after awaiting the peer, before any reply leaves the engine.
@@ -1171,7 +1187,7 @@ async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
     ):
         raise HTTPException(409, "Room membership changed. Create a new room.")
     # The recipient already knows its partner from authenticated membership.
-    return {"member": session_id, "peer": peer_id, "reply": reply["reply"]}
+    return {"member": session_id, "peer": peer_id, "reply": reply["reply"], "exchange": body.room_exchange}
 
 
 @router.post("/{session_id}/inputs", status_code=202)
@@ -1179,7 +1195,7 @@ async def add_input(session_id: str, body: InputRequest):
     if body.id.startswith("room-post-"):
         raise HTTPException(422, "Reserved room post ID.")
     room = None
-    if body.room_peer is not None or body.id.startswith("web-room-"):
+    if body.room_peer is not None or body.room_exchange is not None or body.id.startswith("web-room-"):
         room = await _room_params(session_id, body)
     try:
         result = await _call_daemon(
@@ -1230,6 +1246,8 @@ async def add_input(session_id: str, body: InputRequest):
             status_code=409,
             detail="This input ID is already bound to different content.",
         )
+    if isinstance(result, dict) and result.get("error") == "inactive room exchange":
+        raise HTTPException(409, "The room exchange has ended.")
     if isinstance(result, dict) and result.get("error") == "input was not admitted":
         raise HTTPException(status_code=422, detail="The input was not admitted.")
     if (
