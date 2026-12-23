@@ -9,6 +9,13 @@ status: active
 note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
   directory entries. execution happens in packages/kollabor-agent/.
 
+A model can also write a call under the tool's function name, such as
+`<file_read><file>notes.md</file></file_read>` for `<read>`. It runs like the
+native call of that name, and is skipped when the same reply holds native calls.
+
+A tool tag quoted inside another tool's text (a saved note, a hub message, file
+content) or inside a code span is text and never runs.
+
 ### Web Fetch
 
 `web-fetch` reads JSON-LD scripts whose media type is
@@ -36,6 +43,8 @@ XML tag syntax:
 ```
 <terminal>ls -la</terminal>
 ```
+
+`<terminal><command>ls -la</command></terminal>` is read as the same command.
 
 Background execution:
 ```
