@@ -205,6 +205,7 @@ class APICommunicationService:
 
         # Token usage tracking
         self.last_token_usage: Dict[str, int] = {}
+        self.last_call_identity: Optional[tuple[str, str]] = None
         # True when the provider omitted usage and the streaming path had to
         # expose a local estimate. Consumers can label that value instead of
         # presenting it as exact accounting.
@@ -538,6 +539,26 @@ class APICommunicationService:
     def provider_type(self) -> str:
         return self._profile.provider if self._profile else ""
 
+    @property
+    def effective_provider_type(self) -> str:
+        """Provider that will receive the next request, including voice swaps."""
+        provider = getattr(self, "_provider", None)
+        return str(
+            getattr(provider, "provider_name", None)
+            or getattr(self, "provider_type", "")
+        )
+
+    @property
+    def effective_model(self) -> str:
+        """Model configured on the provider that will receive the next request."""
+        provider = getattr(self, "_provider", None)
+        config = getattr(provider, "config", None)
+        return str(
+            getattr(config, "model", None)
+            or getattr(provider, "model", None)
+            or getattr(self, "model", "")
+        )
+
     def cancel_current_request(self):
         """Cancel the current API request, including any retry backoff."""
         self.cancel_requested = True
@@ -792,6 +813,12 @@ class APICommunicationService:
     @guard_goal_image_diagnostics
     async def call_llm(self, *args: Any, **kwargs: Any) -> str:
         """Make a provider request, inside a plugin run's time and token limits."""
+        # Snapshot before any await: voice turns may restore the provider as
+        # soon as this request returns, before the queue consumes its usage.
+        self.last_call_identity = (
+            self.effective_provider_type,
+            self.effective_model,
+        )
         guard = guard_from_env()
         if guard is None:
             return await self._call_llm(*args, **kwargs)
