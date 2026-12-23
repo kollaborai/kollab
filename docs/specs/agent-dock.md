@@ -111,6 +111,15 @@ controls or horizontal scroll, and a usable identity when rendering is interrupt
 Update README, the agent and component guides and changes/agent-dock.added.md.
 No site publication in this worktree.
 
+## Interface checks
+
+- [Desktop room after two sends](../screenshots/agent-dock-1440.png) uses the
+  engine routes, queue and simulated assistant replies for two test sessions.
+- [Tablet display preferences](../screenshots/agent-dock-820.png) shows the
+  preview and five switches in App Settings.
+- [Phone room menu](../screenshots/agent-dock-390.png) shows the two actions
+  available from the sidebar. The tablet and phone use a fixture catalog.
+
 ## Open questions
 A forced WebGL context restore reproduced the hats-only failure. Reapply
 transparent clearing and scissor testing before repainting the shared atlas.
