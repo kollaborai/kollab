@@ -1143,7 +1143,12 @@ async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
         or "reply" not in reply
     ):
         raise HTTPException(409, "Room membership changed. Create a new room.")
-    return {"member": session_id, "peer": peer_id, "reply": reply["reply"]}
+    previous = reply["reply"]
+    if isinstance(previous, dict):
+        # Attribute the quote to the verified peer, never to a name supplied
+        # by the client or embedded in the assistant's response.
+        previous = {**previous, "agent": getattr(peer.daemon, "identity", None)}
+    return {"member": session_id, "peer": peer_id, "reply": previous}
 
 
 @router.post("/{session_id}/inputs", status_code=202)
