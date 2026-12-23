@@ -91,7 +91,10 @@ export function beginExchange(api: EngineApi, room: Room) {
   };
 }
 
-export type RoomLine = { key: string; at: string; author: number | null; text: string; input: string };
+export type RoomLine = {
+  key: string; at: string; author: number | null; text: string; input: string;
+  images?: { sessionId: string; url: string }[];
+};
 const visibleText = (row: ChatRow) => row.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n");
 
 export type RoomAnswer = { speaker: number; text: string; at: string };
@@ -179,8 +182,13 @@ export function roomLines(room: Room, snapshots: ChatSnapshot[]): RoomLine[] {
     }
     for (const row of snapshot.rows) {
       if (row.kind === "input" && row.role === "user" && owns(row.id) && !row.id.includes("-reply-")) {
+        // Only local image data and the originating member's protected queue references.
+        const images = row.parts.flatMap((part) => part.type === "image" &&
+          (/^data:image\/(png|jpeg|webp|gif);base64,/.test(part.url) || part.url.startsWith("kollab-queue-image:"))
+          ? [{ sessionId: room.members[index].id, url: part.url }] : []);
         if (!lines.has(row.id)) lines.set(row.id, {
           key: row.id, input: row.id, at: row.created_at, author: null, text: visibleText(row),
+          ...(images.length ? { images } : {}),
         });
       } else if (row.kind === "reply" && row.role === "assistant" && row.turn_id) {
         const input = turns.get(row.turn_id);

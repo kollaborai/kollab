@@ -357,6 +357,14 @@ const SendNowAllowedContext = createContext(true);
 export const isNewChatView = (rows: readonly ChatRow[], connection: ConnectionState): boolean =>
   rows.length === 0 && connection === "live";
 
+export const composerStyle = {
+  ["--thread-max-width" as string]: "44rem",
+  ["--composer-bg" as string]:
+    "color-mix(in oklab, var(--color-muted) 45%, var(--color-background))",
+  ["--composer-radius" as string]: "var(--radius-md)",
+  ["--composer-padding" as string]: "8px",
+};
+
 export const Thread: FC<ThreadProps> = ({
   components = EMPTY_COMPONENTS,
   agents = [],
@@ -468,13 +476,7 @@ const ThreadRoot: FC<{
   return (
     <ThreadPrimitive.Root
       className="aui-root aui-thread-root bg-transparent @container flex h-full flex-col"
-      style={{
-        ["--thread-max-width" as string]: "44rem",
-        ["--composer-bg" as string]:
-          "color-mix(in oklab, var(--color-muted) 45%, var(--color-background))",
-        ["--composer-radius" as string]: "var(--radius-md)",
-        ["--composer-padding" as string]: "8px",
-      }}
+      style={composerStyle}
     >
       <ThreadPrimitive.Viewport
         ref={viewportRef}
@@ -1808,63 +1810,93 @@ const Composer: FC<{
             </div>
           </section>
         ) : null}
-        <div data-slot="aui_composer-dock" className="flex min-w-0 items-end gap-2 sm:gap-3">
-          {ComposerLeading ? <ComposerLeading /> : null}
-          <ComposerPrimitive.AttachmentDropzone
-            asChild
-            disabled={!attachmentsEnabled}
-          >
-            <div
-              data-slot="aui_composer-shell"
-              className="flex w-full min-w-0 flex-1 flex-col gap-2 rounded-(--composer-radius) bg-(--composer-bg) focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),var(--composer-bg))] p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[background-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))] dark:shadow-none"
-            >
-              {orphanTokenNotice ? (
-                <p
-                  role="status"
-                  className="aui-composer-orphan-notice text-muted-foreground/90 px-1 text-xs leading-4"
-                >
-                  {orphanTokenNotice}
-                </p>
-              ) : null}
-              <ComposerAttachments draftRestoreSnapshot={draftRestoreSnapshot} />
-              {voiceAvailable && terminalVoice.on ? (
-                <VoiceStatus activity={terminalVoice.activity} />
-              ) : null}
-              {voiceAvailable ? <VoiceRoomBar /> : null}
-              <div
-                className="aui-composer-row flex items-end gap-1.5"
-                onKeyDown={handleBusyEnter}
-              >
-                {attachmentsEnabled ? <ComposerAddAttachment /> : null}
-                <ComposerPrimitive.Input
-                  placeholder={lock || (isMobile ? "Message…" : placeholder)}
-                  disabled={Boolean(lock)}
-                  className="aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
-                  rows={1}
-                  // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
-                  maxRows={composerText ? undefined : 1}
-                  autoFocus
-                  enterKeyHint="send"
-                  aria-label="Message input"
-                  addAttachmentOnPaste={attachmentsEnabled}
-                />
-                <ComposerSlot
-                  voice={voiceAvailable ? voice : null}
-                  running={isRunning}
-                  permissionStop={permissionStop}
-                  onBeforeSend={sendFromComposer}
-                  onSteer={submitBusyMessage}
-                  onStop={stopRun}
-                  sendsNow={sendsNowAvailable}
-                />
-              </div>
-            </div>
-          </ComposerPrimitive.AttachmentDropzone>
-        </div>
+        <ComposerDock
+          leading={ComposerLeading ? <ComposerLeading /> : null}
+          attachmentsEnabled={attachmentsEnabled}
+          draftRestoreSnapshot={draftRestoreSnapshot}
+          onKeyDown={handleBusyEnter}
+          placeholder={lock || (isMobile ? "Message…" : placeholder)}
+          disabled={Boolean(lock)}
+          notice={orphanTokenNotice ? (
+            <p role="status" className="aui-composer-orphan-notice text-muted-foreground/90 px-1 text-xs leading-4">
+              {orphanTokenNotice}
+            </p>
+          ) : null}
+          voice={voiceAvailable ? <>
+            {terminalVoice.on ? <VoiceStatus activity={terminalVoice.activity} /> : null}
+            <VoiceRoomBar />
+          </> : null}
+        >
+          <ComposerSlot
+            voice={voiceAvailable ? voice : null}
+            running={isRunning}
+            permissionStop={permissionStop}
+            onBeforeSend={sendFromComposer}
+            onSteer={submitBusyMessage}
+            onStop={stopRun}
+            sendsNow={sendsNowAvailable}
+          />
+        </ComposerDock>
       </ComposerPrimitive.Root>
     </ComposerPrimitive.Unstable_TriggerPopoverRoot>
   );
 };
+
+/** One input, drop zone, and attachment row for solo chats and rooms. */
+export function ComposerDock({
+  leading, notice, voice, children, placeholder, label = "Message input",
+  attachmentsEnabled, disabled = false, draftRestoreSnapshot = null, onKeyDown,
+}: {
+  leading?: ReactNode;
+  notice?: ReactNode;
+  voice?: ReactNode;
+  children: ReactNode;
+  placeholder: string;
+  label?: string;
+  attachmentsEnabled: boolean;
+  disabled?: boolean;
+  draftRestoreSnapshot?: { key: string | null; text: string } | null;
+  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+}) {
+  const composerText = useAuiState((s) => s.composer.text);
+  return (
+    <div data-slot="aui_composer-dock" className="flex min-w-0 items-end gap-2 sm:gap-3">
+      {leading}
+      <ComposerPrimitive.AttachmentDropzone
+        asChild
+        disabled={!attachmentsEnabled}
+      >
+        <div
+          data-slot="aui_composer-shell"
+          className="flex w-full min-w-0 flex-1 flex-col gap-2 rounded-(--composer-radius) bg-(--composer-bg) focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),var(--composer-bg))] p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[background-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))] dark:shadow-none"
+        >
+          {notice}
+          <ComposerAttachments draftRestoreSnapshot={draftRestoreSnapshot} />
+          {voice}
+          <div
+            className="aui-composer-row flex items-end gap-1.5"
+            onKeyDown={onKeyDown}
+          >
+            {attachmentsEnabled ? <ComposerAddAttachment /> : null}
+            <ComposerPrimitive.Input
+              placeholder={placeholder}
+              disabled={disabled}
+              className="aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
+              rows={1}
+              // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
+              maxRows={composerText ? undefined : 1}
+              autoFocus
+              enterKeyHint="send"
+              aria-label={label}
+              addAttachmentOnPaste={attachmentsEnabled}
+            />
+            {children}
+          </div>
+        </div>
+      </ComposerPrimitive.AttachmentDropzone>
+    </div>
+  );
+}
 
 function extractPipeChoices(args?: string): string[] {
   const firstToken = args?.trim().split(/\s+/, 1)[0] ?? "";
@@ -1972,6 +2004,27 @@ const VoiceStatus: FC<{ activity: VoiceActivity | null }> = ({ activity }) => {
   );
 };
 
+export function ComposerSend({ onBeforeSend, disabled, label = "Send message" }: {
+  onBeforeSend?: (event: { preventDefault: () => void }) => void;
+  disabled?: boolean;
+  label?: string;
+}) {
+  return (
+    <ComposerPrimitive.Send asChild onClick={onBeforeSend} disabled={disabled}>
+      <TooltipIconButton
+        tooltip="Send Message"
+        side="top"
+        type="button"
+        variant="default"
+        className={cn(SLOT_BUTTON, SLOT_SHOWS_SEND)}
+        aria-label={label}
+      >
+        <ArrowUpFilled className="size-5" />
+      </TooltipIconButton>
+    </ComposerPrimitive.Send>
+  );
+}
+
 const ComposerSlot: FC<{
   voice: VoiceMode | null;
   running: boolean;
@@ -2031,18 +2084,7 @@ const ComposerSlot: FC<{
           <ArrowUpFilled className="size-5" />
         </TooltipIconButton>
       ) : (
-        <ComposerPrimitive.Send asChild onClick={onBeforeSend}>
-          <TooltipIconButton
-            tooltip="Send Message"
-            side="top"
-            type="button"
-            variant="default"
-            className={cn(SLOT_BUTTON, SLOT_SHOWS_SEND)}
-            aria-label="Send message"
-          >
-            <ArrowUpFilled className="size-5" />
-          </TooltipIconButton>
-        </ComposerPrimitive.Send>
+        <ComposerSend onBeforeSend={onBeforeSend} />
       )}
       {running ? (
         <TooltipIconButton

@@ -1,15 +1,20 @@
-import { cloneElement, memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { cloneElement, memo, type ComponentType, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Markdown from "react-markdown";
 import { CloseCircleFilled, EditFilled, MoreFilled } from "@aliimam/icons";
-import type { AgentPoolEntry, EngineApi, Session } from "@/api";
+import type { AgentPoolEntry, EngineApi, Profile, Session } from "@/api";
 import { LiveChatStore } from "@/chat-store";
-import { newInputId } from "@/chat-stream";
+import { newInputId, type InputRequest } from "@/chat-stream";
 import { Avatar } from "@/components/agents/Avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SidebarMenu, SidebarTrigger } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
+import { RecoveredChatPart } from "@/chat-stream-parts";
+import { SessionPanel, type SessionView } from "./SessionPanel";
+import { ShellHeader } from "./ShellHeader";
+import { MobileDrawerHandles } from "./MobileDrawerHandles";
+import { RoomComposer } from "./RoomComposer";
 import type { DockAgent } from "./AgentDock";
 import { ItemActionsMenu, SidebarItemMenu } from "./SidebarItemMenu";
 import { beginExchange, continueRoom, roomInput, roomLines, syncMembership, waitForRoomAnswers, type Room, type RoomMember } from "./agent-rooms";
@@ -17,7 +22,7 @@ import { beginExchange, continueRoom, roomInput, roomLines, syncMembership, wait
 type Entries = Map<string, DockAgent>;
 type RoomActions = { onUpdate: (room: Room) => void; onForget: (id: string) => void };
 type RoomCommand = { room: Room; mode: "rename" | "remove" };
-type DeliveryFailure = { id: string; text: string; targets: number[]; hint: string };
+type DeliveryFailure = Pick<InputRequest, "id" | "text" | "attachments"> & { targets: number[]; hint: string };
 
 // Room posts may contain Markdown. Never load embedded media from a peer.
 const RoomAnswerText = memo(function RoomAnswerText({ text }: { text: string }) {
@@ -151,7 +156,15 @@ export function NewRoom({ entries, pair, onCreate, onClose }: {
   </Dialog>;
 }
 
-function useMember(api: EngineApi, member: RoomMember) {
+function matchesMember(session: Session, member: RoomMember) {
+  return session.session_id === member.id && (!session.identity || session.identity === member.gem)
+    && (!member.instance || session.instance === member.instance)
+    && (session.device || "") === (member.device || "")
+    && (!member.device || !session.network || member.network === session.network);
+}
+
+function useMember(api: EngineApi, member: RoomMember, sessions: Session[]) {
+  const [attached, setAttached] = useState<Session>();
   const [store] = useState(() => new LiveChatStore(api, member.id));
   const [error, setError] = useState("");
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -160,26 +173,44 @@ function useMember(api: EngineApi, member: RoomMember) {
     // GET attaches an external or remote daemon through the same permission checks as opening a chat.
     void api.getSession(member.id).then((session) => {
       if (!current) return;
-      if (session.session_id !== member.id || (session.identity && session.identity !== member.gem) ||
-          (member.device && (session.device !== member.device || (session.network && member.network !== session.network)))) {
+      if (!matchesMember(session, member)) {
         setError("Session changed");
         return;
       }
+      setAttached(session);
       store.start();
     }, (reason) => { if (current) setError(String(reason)); });
     return () => { current = false; store.dispose(); };
   }, [store, api, member]);
-  return { store, snapshot, error };
+  const current = sessions.find((item) => item.session_id === member.id) ?? (member.device ? attached : undefined);
+  const session = attached && current && matchesMember(current, member) &&
+    current.active !== false && !current.halted && !error && snapshot.connection === "live" ? current : undefined;
+  return { store, snapshot, error, session, setAttached };
 }
 
-export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onForget, onSelect }: RoomActions & {
+export function RoomChat({
+  api, room, sessions, agents, onUpdate, onClose, onForget, onSelect,
+  profiles, refreshSignal, onSessionUpdated, onOpenSettings, renderViews, SessionButton,
+}: RoomActions & {
   api: EngineApi; room: Room; sessions: Session[]; agents: AgentPoolEntry[];
   onClose: () => void; onSelect: (id: string) => void;
+  profiles: Profile[]; refreshSignal: number;
+  onSessionUpdated: (session: Session) => void; onOpenSettings: (session: Session) => void;
+  renderViews: (target: Session, view: SessionView, setView: (view: SessionView) => void) => ReactNode;
+  SessionButton: ComponentType<{ onClick: () => void }>;
 }) {
-  const first = useMember(api, room.members[0]);
-  const second = useMember(api, room.members[1]);
+  const first = useMember(api, room.members[0], sessions);
+  const second = useMember(api, room.members[1], sessions);
   const peers = [first, second];
-  const [text, setText] = useState("");
+  const [selected, setSelected] = useState(0);
+  const [view, setView] = useState<SessionView>("chat");
+  const [sheet, setSheet] = useState(false);
+  const [status, setStatus] = useState("");
+  const target = peers[selected].session;
+  const shown = !target || (!target.workspace && ["code", "git", "terminal"].includes(view)) ? "chat" : view;
+  const supportsImages = peers.every(({ session }) => session && (
+    session.supports_vision ?? profiles.find((p) => p.name === session.profile)?.supports_vision ?? true
+  ));
   const [editor, setEditor] = useState<RoomCommand>();
   const exchange = useRef<AbortController | null>(null);
   const grant = useRef<ReturnType<typeof beginExchange> | null>(null);
@@ -203,17 +234,11 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     Object.values(snapshot.inputs).some((input) =>
       input.id.startsWith("web-" + room.id + "-") && input.state !== "ended"
     ) ? [room.members[i].name] : []);
-  const command = text.trimStart().startsWith("/");
   useEffect(() => {
     if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [last?.key, last?.text]);
-  const connections = room.members.map((member, i) => {
-    const session = sessions.find((item) => item.session_id === member.id);
-    if (!member.device && (!session || session.active === false || session.halted ||
-      (member.instance && member.instance !== session.instance))) return "Unavailable";
-    const peer = peers[i];
-    return peer.error || (peer.snapshot.connection === "live" ? "" : peer.snapshot.connection);
-  });
+  const connections = peers.map(({ session, error, snapshot }) =>
+    session ? "" : error || (snapshot.connection === "live" ? "Unavailable" : snapshot.connection));
   const connected = !connections.some(Boolean);
   const [joined, setJoined] = useState<Room>();
   const [joinError, setJoinError] = useState("");
@@ -233,8 +258,8 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     });
     return () => { current = false; };
   }, [api, room, connected, attempt]);
-  const send = async (id: string, message: string, targets: number[]) => {
-    if (exchange.current || !message.trim() || joined !== room || !connected) return;
+  const send = async (id: string, message: string, targets: number[], attachments?: InputRequest["attachments"]) => {
+    if (exchange.current || (!message.trim() && !attachments?.length) || joined !== room || !connected) return;
     grant.current ??= beginExchange(api, room);
     const { key, deadline } = grant.current;
     if (Date.now() >= deadline) {
@@ -254,14 +279,15 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     setNotice("");
     follow.current = true;
     const deliver = async (input: string, body: string, recipients: number[]) => {
+      const images = input === id ? attachments : undefined;
       const results = await Promise.allSettled(recipients.map((i) => peers[i].store.send({
-        id: input, text: body, room_peer: room.members[1 - i].id, room_exchange: key,
+        id: input, text: body, attachments: images, room_peer: room.members[1 - i].id, room_exchange: key,
       })));
       if (exchange.current !== controller || signal.aborted) return null;
       const missed = recipients.filter((_, index) => results[index].status === "rejected");
       if (missed.length) {
         retryable = true;
-        setFailed({ id: input, text: body, targets: missed, hint: deliveryHint(results) });
+        setFailed({ id: input, text: body, attachments: images, targets: missed, hint: deliveryHint(results) });
         return null;
       }
       const speakers = input.includes("-reply-") ? recipients : [0, 1];
@@ -291,21 +317,31 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
       }
     }
   };
-  const canSend = joined === room && connected && !failed && !active && !command && !waiting.length && !!text.trim();
-  const submit = () => {
-    if (!canSend) return;
-    void send(roomInput(room), text.trim(), [0, 1]);
-    setText("");
-  };
-  const portrait = (member: RoomMember, size: number) => {
+  const canSend = joined === room && connected && !failed && !active && !waiting.length;
+  const portrait = (member: RoomMember, size: number, composer = false) => {
     const look = agents.find((agent) => agent.name === member.gem);
     return <Avatar gem={member.gem} where={member.device || member.location}
       folder={member.device ? undefined : member.location} avatar={look?.avatar} displayName={member.name}
-      caste={look?.caste} color={look?.color} size={size} season="auto" live />;
+      caste={look?.caste} color={look?.color} size={size} season="auto" live
+      animationPriority={composer ? "active" : "still"} />;
   };
-  return <section className="flex min-h-0 flex-1 flex-col" aria-label="Room">
-    <div className="flex min-h-12 shrink-0 items-center gap-2 px-3">
-      <SidebarTrigger />
+  const memberPicker = <div role="group" aria-label="Session for controls" className="grid min-w-0 gap-1">
+    {room.members.map((member, i) => <button type="button" key={member.id}
+      className="hover:bg-muted aria-pressed:bg-accent flex min-w-0 items-center gap-2 rounded-lg p-1 text-left disabled:opacity-50"
+      aria-label={"Controls for " + member.name} aria-pressed={i === selected} disabled={!peers[i].session}
+      title={member.location} onClick={() => { setSelected(i); setStatus(""); }}>
+      {portrait(member, 38)}
+      <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{member.name}</strong>
+        <span className="text-muted-foreground block truncate text-xs first-letter:uppercase">
+          {connections[i] || (peers[i].snapshot.running ? "Working" : "Connected")}
+        </span>
+      </span>
+    </button>)}
+  </div>;
+  return <section data-slot="session-background" className="flex min-h-0 min-w-0 flex-1 dark:bg-black" aria-label="Room">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 py-1.5">
+      <SidebarTrigger className="-ml-1 shrink-0 lg:hidden" />
       <h2 className="min-w-0 flex-1 truncate font-semibold">{room.name}</h2>
       <div className="text-muted-foreground flex items-center gap-1">
         <ItemActionsMenu {...roomCommands(room, setEditor)}>
@@ -319,20 +355,15 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
           <CloseCircleFilled />
         </Button>
       </div>
-    </div>
-    <div className="mx-auto flex w-full max-w-2xl justify-center gap-4 px-4">
-      {room.members.map((member, i) => <button key={member.id} type="button" onClick={() => onSelect(member.id)}
-        className="hover:bg-muted flex min-w-0 items-center gap-2 rounded-xl p-2 text-left" title={member.location}>
-        {portrait(member, 50)}
-        <span className="min-w-0"><strong className="block truncate text-sm">{member.name}</strong>
-          <span className="text-muted-foreground block truncate text-xs first-letter:uppercase">{connections[i] || (peers[i].snapshot.running ? "Working" : "Connected")}</span>
-        </span>
-      </button>)}
-    </div>
+      {target && <div className="lg:hidden"><SessionButton onClick={() => setSheet(true)} /></div>}
+    </ShellHeader>
+    {!target && peers[1 - selected].session && <div className="mx-auto w-full max-w-xs p-2">{memberPicker}</div>}
+    {target && renderViews(target, shown, setView)}
+    <div className={shown === "chat" ? "aui-root @container flex min-h-0 flex-1 flex-col" : "hidden"}>
     <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto" onScroll={({ currentTarget: el }) => {
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
     }}>
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-6" role="log">
+      <div className="mx-auto flex w-full max-w-[44rem] flex-col gap-6 px-4 py-6" role="log">
         {peers.some((peer) => peer.snapshot.hasEarlier) &&
           <Button variant="ghost" disabled={peers.some(({ snapshot }) => snapshot.olderStatus === "loading")}
             onClick={() => {
@@ -353,6 +384,8 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
               {line.author !== null && line.input.includes("-reply-") &&
                 <span className="text-muted-foreground text-xs font-normal">to {room.members[1 - line.author].name}</span>}
             </header>}
+            {line.images?.map(({ sessionId, url }, i) =>
+              <RecoveredChatPart key={i} part={{ type: "image", url }} sessionId={sessionId} />)}
             {member ? <RoomAnswerText text={line.text} />
               : <div className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{line.text}</div>}
             {!member && <span className="text-muted-foreground mt-1 block text-xs">
@@ -366,34 +399,49 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
         })}
       </div>
     </div>
-    <div className="mx-auto w-full max-w-2xl shrink-0 px-4 pb-4">
+    <div className="mx-auto w-full max-w-[44rem] shrink-0 px-4 pb-4">
       {joinError && <div role="alert" className="mb-2 text-sm">{joinError}
         <Button size="sm" variant="ghost" onClick={() => setAttempt((n) => n + 1)}>Retry connection</Button>
       </div>}
       {failed && <div role="alert" className="mb-2 text-sm">
         {failed.id.includes("-reply-") ? "Follow-up" : "Delivery"} unconfirmed for {failed.targets.map((i) => room.members[i].name).join(", ")}. {failed.hint}
-        <Button size="sm" variant="ghost" disabled={!connected || joined !== room}
-          onClick={() => void send(failed.id, failed.text, failed.targets)}>Retry</Button>
+        <Button size="sm" variant="ghost" disabled={!connected || joined !== room || (!!failed.attachments && !supportsImages)}
+          onClick={() => void send(failed.id, failed.text, failed.targets, failed.attachments)}>Retry</Button>
         <Button size="sm" variant="ghost" onClick={() => { disarm(); setFailed(null); }}>Dismiss</Button>
       </div>}
       {!failed && !joinError && <div role="status" className="text-muted-foreground mb-1 flex min-h-8 items-center justify-between gap-2 px-2 text-xs">
         {active ? <>Conversation active
           <Button size="sm" variant="ghost" onClick={() => exchange.current?.abort()}>Stop exchange</Button></>
-          : command ? "Use a direct chat for slash commands."
           : connections.some((state) => state === "outdated") ? "Restart outdated agents to use rooms."
           : connections.some(Boolean) ? "Both agents must be connected to send a message."
           : joined !== room ? "Connecting agents…"
           : notice || (waiting.length ? "Waiting for " + waiting.join(" and ") + "…" : "Both agents can reply")}
       </div>}
-      <form className="bg-muted/70 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),var(--muted))] flex items-end gap-2 rounded-2xl p-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <textarea aria-label="Message Both Agents" placeholder="Message both agents…" value={text}
-          className="field-sizing-content max-h-40 min-h-10 min-w-0 flex-1 resize-none bg-transparent p-2 text-base outline-none"
-          rows={1} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
-          }} />
-        <Button className="min-h-10 rounded-xl" disabled={!canSend}>Send</Button>
-      </form>
+      <RoomComposer ready={canSend} images={supportsImages}
+        onSend={(message, attachments) => void send(roomInput(room), message, [0, 1], attachments)}
+        leading={messages.length > 0 && <div className="flex shrink-0 items-end -space-x-4 @max-sm:hidden">
+          {room.members.map((member) => <button type="button" key={member.id} data-slot="kollab_composer-gem"
+            aria-label={"Open " + member.name + " chat"} onClick={() => onSelect(member.id)}
+            className="relative flex size-14 items-end justify-center hover:z-10 @lg:size-20 @xl:size-24">
+            <span className="origin-bottom scale-[0.58] @lg:scale-[0.83] @xl:scale-100">{portrait(member, 96, true)}</span>
+          </button>)}
+        </div>} />
     </div>
+    </div>
+    </div>
+    {target && <>
+      <SessionPanel key={target.session_id} api={api} session={target} pool={agents} profiles={profiles}
+        room={{ picker: memberPicker, openChat: () => onSelect(target.session_id) }}
+        view={shown} onViewChange={setView} refreshSignal={refreshSignal}
+        sheetOpen={sheet} onSheetOpenChange={setSheet} status={status} onStatus={setStatus}
+        onOpenSettings={() => onOpenSettings(target)}
+        onSessionUpdated={(session) => {
+          if (!matchesMember(session, room.members[selected])) return;
+          peers[selected].setAttached(session);
+          onSessionUpdated(session);
+        }} />
+      <MobileDrawerHandles sessionOpen={sheet} onSessionOpenChange={setSheet} />
+    </>}
     {editor && <RoomEditor {...editor} onUpdate={onUpdate} onForget={onForget} onClose={() => setEditor(undefined)} />}
   </section>;
 }

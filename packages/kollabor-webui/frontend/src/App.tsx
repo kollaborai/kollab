@@ -252,6 +252,91 @@ function ChatRuntime({ api: engine, sessionId, store, children }: {
   );
 }
 
+function SessionControlsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label="Session Controls"
+      className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
+      onClick={onClick}
+    >
+      <Setting4Filled className="size-4" />
+      Session
+    </Button>
+  );
+}
+
+function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, daemonNotice }: {
+  session: Session;
+  shown: SessionView;
+  setView: (view: SessionView) => void;
+  refreshSignal: number;
+  agentIsCurrent: boolean;
+  daemonNotice: DaemonNoticeProps;
+}) {
+  const workspace = session.workspace ?? "";
+  const [visited, setVisited] = useState({ editor: false, terminal: false });
+  useEffect(() => {
+    // Code and Git are one editor (same tabs and panes) with a different sidebar
+    const key = shown === "code" || shown === "git" ? "editor" : shown === "terminal" ? "terminal" : null;
+    if (key) setVisited((seen) => (seen[key] ? seen : { ...seen, [key]: true }));
+  }, [shown]);
+  // Ctrl+` opens the terminal, and a second press goes back to Chat.
+  useEffect(() => {
+    if (!workspace) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "`") {
+        event.preventDefault();
+        setView(shown === "terminal" ? "chat" : "terminal");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [workspace, shown, setView]);
+  return <>
+    {shown === "trajectory" ? (
+      <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
+    ) : shown === "gallery" ? (
+      <GalleryView api={api} sessionId={session.session_id} />
+    ) : shown.startsWith("plugin:") ? (
+      <PluginViewHost viewKey={shown} session={session} />
+    ) : null}
+    {/* Opened once, then kept mounted and hidden, so open files and shells survive a switch to Chat. */}
+    {workspace && visited.editor ? (
+      <div className={shown === "code" || shown === "git" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <Suspense fallback={<ViewLoading />}>
+          <CodeEditorView
+            key={`${session.device ?? ""}:${workspace}`}
+            sessionId={session.session_id}
+            device={session.device ?? ""}
+            workspace={workspace}
+            active={shown === "code" || shown === "git"}
+            agentIsCurrent={agentIsCurrent}
+            daemonNotice={daemonNotice}
+            mode={shown === "git" ? "git" : "code"} />
+        </Suspense>
+      </div>
+    ) : null}
+    {workspace && visited.terminal ? (
+      <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <Suspense fallback={<ViewLoading />}>
+          <TerminalView
+            key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
+            sessionId={session.session_id}
+            device={session.device ?? ""}
+            workspace={workspace}
+            pollingEnabled={shown === "terminal"}
+            agentIsCurrent={agentIsCurrent}
+            daemonNotice={daemonNotice}
+          />
+        </Suspense>
+      </div>
+    ) : null}
+  </>;
+}
+
 function RuntimeShell({
   session,
   profiles,
@@ -321,24 +406,6 @@ function RuntimeShell({
   useEffect(() => {
     if (viewGone) setView("chat");
   }, [viewGone, setView]);
-  const [visited, setVisited] = useState({ editor: false, terminal: false });
-  useEffect(() => {
-    // Code and Git are one editor (same tabs and panes) with a different sidebar
-    const key = shown === "code" || shown === "git" ? "editor" : shown === "terminal" ? "terminal" : null;
-    if (key) setVisited((seen) => (seen[key] ? seen : { ...seen, [key]: true }));
-  }, [shown]);
-  // Ctrl+` opens the terminal, and a second press goes back to Chat.
-  useEffect(() => {
-    if (!workspace) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "`") {
-        event.preventDefault();
-        setView(shown === "terminal" ? "chat" : "terminal");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [workspace, shown, setView]);
   // An agent on another computer reads @names in that computer's mesh.
   // The #158 signature also narrows by network/workspace once rows carry them;
   // rows without those fields (pre-aggregate engines) ignore the filters.
@@ -426,17 +493,7 @@ function RuntimeShell({
         <span className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight" aria-label={sessionLabel}>
           {sessionLabel}
         </span>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label="Session Controls"
-          className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
-          onClick={() => setPanelSheetOpen(true)}
-        >
-          <Setting4Filled className="size-4" />
-          Session
-        </Button>
+        <SessionControlsButton onClick={() => setPanelSheetOpen(true)} />
       </ShellHeader>
       <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -479,44 +536,9 @@ function RuntimeShell({
                 harness={Boolean(session.harness)}
                 queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
-            ) : shown === "trajectory" ? (
-              <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
-            ) : shown === "gallery" ? (
-              <GalleryView api={api} sessionId={session.session_id} />
-            ) : shown.startsWith("plugin:") ? (
-              <PluginViewHost viewKey={shown} session={session} />
             ) : null}
-            {/* Opened once, then kept mounted and hidden, so open files and shells survive a switch to Chat. */}
-            {workspace && visited.editor ? (
-              <div className={shown === "code" || shown === "git" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                <Suspense fallback={<ViewLoading />}>
-                  <CodeEditorView
-                    key={`${session.device ?? ""}:${workspace}`}
-                    sessionId={session.session_id}
-                    device={session.device ?? ""}
-                    workspace={workspace}
-                    active={shown === "code" || shown === "git"}
-                    agentIsCurrent={agentIsCurrent}
-                    daemonNotice={daemonNotice}
-                    mode={shown === "git" ? "git" : "code"} />
-                </Suspense>
-              </div>
-            ) : null}
-            {workspace && visited.terminal ? (
-              <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                <Suspense fallback={<ViewLoading />}>
-                  <TerminalView
-                    key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
-                    sessionId={session.session_id}
-                    device={session.device ?? ""}
-                    workspace={workspace}
-                    pollingEnabled={shown === "terminal"}
-                    agentIsCurrent={agentIsCurrent}
-                    daemonNotice={daemonNotice}
-                  />
-                </Suspense>
-              </div>
-            ) : null}
+            <SessionViews session={session} refreshSignal={refreshSignal} shown={shown} setView={setView}
+              agentIsCurrent={agentIsCurrent} daemonNotice={daemonNotice} />
           </div>
         </div>
         <SessionPanel
@@ -1239,9 +1261,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const agentIsCurrent = Boolean(activeAgent && engineVersion && activeAgent.version === engineVersion);
   const versionNoticeKeyHere = versionNoticeKey(activeSession?.session_id, activeAgent?.agent_id, chatOutdated);
   const restartHere = agentRestart && agentRestart.sessionId === activeId ? agentRestart : null;
-  const restartActiveAgent = async () => {
-    if (!activeSession) return;
-    const sessionId = activeSession.session_id;
+  const restartActiveAgent = async (sessionId = activeSession?.session_id) => {
+    if (!sessionId) return;
     setAgentRestart({ sessionId, waiting: false, failure: "", tooOld: false });
     try {
       const result = await api.restartAgent(sessionId);
@@ -1260,8 +1281,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
   // Once the agent runs the engine's version (or is gone from presence) the ask is over.
   useEffect(() => {
-    if (!versionNotice && agentRestart) setAgentRestart(null);
-  }, [versionNotice, agentRestart]);
+    if (!agentRestart) return;
+    const session = sessions.find((item) => item.session_id === agentRestart.sessionId);
+    if (agentRestart.sessionId === activeId ? !versionNotice :
+      !session || (engineVersion && liveAgentOf(session, liveAgents)?.version === engineVersion)) setAgentRestart(null);
+  }, [versionNotice, agentRestart, activeId, liveAgents, sessions, engineVersion]);
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -1660,8 +1684,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSettingsOpen(true);
   }, [activeId, activeSession]);
 
-  const openProperties = (sessionId: string, tab?: "chat") => {
-    const session = sessions.find((item) => item.session_id === sessionId);
+  const openProperties = (sessionId: string, tab?: "chat", target?: Session) => {
+    const session = target ?? sessions.find((item) => item.session_id === sessionId);
     if (!session?.identity) return;
     setAgentSettingsFor(sessionId);
     setAgentSettingsTarget(session);
@@ -1992,7 +2016,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               This page does not match the running build. Reload to use the current Web UI.
             </NoticeBar>
           ) : null}
-          {versionNotice && !dismissedVersionNotices.has(versionNoticeKeyHere) ? (
+          {!rooms.active && versionNotice && !dismissedVersionNotices.has(versionNoticeKeyHere) ? (
             <AgentVersionNotice
               notice={versionNotice}
               busy={Boolean(restartHere) && !restartHere?.failure}
@@ -2111,7 +2135,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {rooms.active ? (
             <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
               onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
-              onSelect={(id) => { returnToChat(); void selectSession(id); }} />
+              profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
+              onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}
+              onSelect={(id) => { returnToChat(); setSessionView("chat"); void selectSession(id); }}
+              renderViews={(target, shown, setView) => {
+                const agent = liveAgentOf(target, liveAgents);
+                const sessionId = target.session_id;
+                const restart = agentRestart?.sessionId === sessionId ? agentRestart : null;
+                return <MediaSessionProvider key={sessionId} api={api} sessionId={sessionId}>
+                  <SessionViews session={target} shown={shown} setView={setView} refreshSignal={refreshSignal}
+                    agentIsCurrent={Boolean(engineVersion && agent?.version === engineVersion)}
+                    daemonNotice={{
+                      notice: agentVersionNotice({ engineVersion, agent, restartAgents,
+                        chatOutdated: outdatedChats.has(sessionId), chatName: target.identity || target.agent || "" }),
+                      busy: Boolean(restart && !restart.failure), failure: restart?.failure ?? "",
+                      waiting: restart?.waiting ?? false, tooOld: restart?.tooOld ?? false,
+                      onRestart: () => void restartActiveAgent(sessionId),
+                    }} />
+                </MediaSessionProvider>;
+              }} />
           ) : activeSession?.halted ? (
             <>
               <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 lg:hidden">
