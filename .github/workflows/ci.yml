@@ -689,7 +689,7 @@ jobs:
           KOLLAB_UI_STACK_DIR: ${{ runner.temp }}/ui-stack
         run: >-
           uv run --with-requirements scripts/readme_shots/requirements.txt
-          python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -m "not quarantine" -q -rs -p no:cacheprovider || [ "$?" -eq 5 ]
+          python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -m "not quarantine" -q -rs -p no:cacheprovider
 
       # The repeat job has no Chromium or bubblewrap, so a change to this file is repeated here.
       - name: Repeat the browser checks when they change
@@ -703,7 +703,7 @@ jobs:
             for i in $(seq 20); do
               echo "run $i of 20"
               uv run --with-requirements scripts/readme_shots/requirements.txt \
-                python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -m "not quarantine" -q -rs -p no:cacheprovider || [ "$?" -eq 5 ]
+                python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -m "not quarantine" -q -rs -p no:cacheprovider
             done
           else
             echo "The browser checks did not change; nothing to repeat."
