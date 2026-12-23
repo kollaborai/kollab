@@ -260,6 +260,10 @@ def test_every_blocking_suite_is_covered_by_the_repeat_job() -> None:
         command = step.get("run", "")
         if "repeat_changed_tests.py" in command and "--suites" in command:
             repeated |= _test_roots(command.split("--suites", 1)[1])
+    # ci/ui-stack repeats its own browser file: only that job installs Chromium and bubblewrap.
+    for step in jobs["ui_stack"]["steps"]:
+        if "$(seq 20)" in (command := step.get("run", "")):
+            repeated |= _test_roots(command)
 
     assert blocking - repeated == set()
 

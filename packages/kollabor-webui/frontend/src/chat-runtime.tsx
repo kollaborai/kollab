@@ -17,6 +17,8 @@ import type { ReadonlyJSONObject } from "assistant-stream/utils";
 import {
   CHAT_STREAM_PERMISSION_PROMPT_PREVIEW_KIND,
   isChatStreamToolOutputPreviewMarker,
+  isRoomInput,
+  isRoomInvitation,
   newInputId,
   type ChatPart,
   type ChatRow,
@@ -175,6 +177,15 @@ export function toRepository(
 ): ExportedMessageRepository {
   const merged: ChatRow[] = [];
   for (const row of rows) {
+    if (row.kind === "input" && isRoomInvitation(row.id)) continue;
+    const sources = row.turn_id ? turns[row.turn_id]?.input_ids : undefined;
+    if (sources?.length === 1 && isRoomInput(sources[0])) {
+      // The public post has its own row. Keep private answers and unrelated tools.
+      if (row.kind === "tool" && row.parts.every((p) => p.type === "tool-call" &&
+        /^(?:mcp\.kollab-hub\.|mcp__kollab-hub__)?room_reply$/.test(p.tool_name))) continue;
+      if (row.kind === "reply" && row.parts.every(isTextPart) &&
+        row.parts.map((part) => part.text).join("").trim() === ".") continue;
+    }
     // Removed from the queue before any turn took it: the daemon keeps the record, the chat drops it.
     if (row.kind === "input" && row.status === "cancelled" && row.turn_id === null) continue;
     if (isWaitingRow(row, inputs) || (running && row.kind === "input" && row.status === "pending")) continue;

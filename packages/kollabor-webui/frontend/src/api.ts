@@ -554,6 +554,7 @@ export type AgentPoolResponse = {
 };
 
 export type AgentBundleEntry = {
+  type?: string;
   name: string;
   description?: string;
   display_name?: string;
@@ -659,7 +660,12 @@ export type NetworkGroup = {
   /** A non-solo local agent exists in this network's hub, or null if unknown. */
   local_agent_running?: boolean | null;
   devices: NetworkDeviceGroup[];
+  /** Knocks on this device (#3037): who is ringing, how many were missed, recent call outcomes. Live only. */
+  knocks?: KnockSummary;
 };
+
+/** What an agent here says about knocks on this device; names and this device's own lines, never a stranger's text. */
+export type KnockSummary = { ringing: string[]; missed: number; notices: { at: number; text: string }[] };
 
 /** This computer's relay name and the agents on other computers; `remote` is empty off a network.
  * `live: false`: no local agent answered the network probe, so `remote` is the last roster seen.
@@ -2403,10 +2409,14 @@ export class EngineApi {
     });
   }
 
-  listHubCronJobs(refresh = false) {
-    return this.json<HubCronJobsView>(
+  async listHubCronJobs(refresh = false) {
+    const view = await this.json<HubCronJobsView>(
       `/hub/cron-jobs${refresh ? "?refresh=true" : ""}`,
     );
+    if (!Array.isArray(view?.jobs) || !Array.isArray(view.agents_responded) || !Array.isArray(view.agents_unavailable)) {
+      throw new Error("Could not load scheduled jobs. Try refreshing the list.");
+    }
+    return view;
   }
 
   listSchedules() {

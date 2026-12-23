@@ -6,6 +6,22 @@ Tools for managing what stays in the context window.
 from ..tool_definition import ToolDefinition, ToolParameter
 from ..tool_registry import get_registry
 
+room_reply = ToolDefinition(
+    name="room-reply",
+    description="Post your message to the shared room for this invitation. Normal answers stay private.",
+    category="context",
+    risk_level="low",
+    requires_permission=False,
+    xml_tag="room_reply",
+    xml_form="mixed",
+    xml_attributes=["invitation"],
+    xml_body_param="message",
+    parameters=[
+        ToolParameter(name="invitation", type="string", description="The active room invitation.", required=True),
+        ToolParameter(name="message", type="string", description="Only text to share with the room.", required=True),
+    ],
+)
+
 # --- curate ---
 curate = ToolDefinition(
     name="curate",
@@ -152,6 +168,7 @@ compact = ToolDefinition(
 def register_all():
     """Register all context tool definitions."""
     registry = get_registry()
+    registry.register(room_reply)
     registry.register(curate)
     registry.register(context_query)
     registry.register(evict)
