@@ -155,17 +155,36 @@ async def test_room_tools_cannot_contact_hub_even_when_prompt_asks():
     hub = SimpleNamespace(_solo=False)
     token = current_turn.set({"request_ids": [FIRST]})
     try:
-        for handler in (
-            HubPlugin._handle_hub_msg_tool,
-            HubPlugin._handle_hub_broadcast_tool,
-            HubPlugin._handle_hub_ask_ctx_tool,
-        ):
+        for name, handler in vars(HubPlugin).items():
+            if not name.startswith(("_handle_hub_", "_handle_task_")) or not name.endswith("_tool"):
+                continue
             result = await handler(hub, {"to": "outsider", "message": "secret", "peer": "outsider"})
-            assert not result.success and "room" in result.error
+            assert not result.success and "room" in result.error, name
     finally:
         current_turn.reset(token)
     hub._solo = True
     assert "off the hub" in (await HubPlugin._handle_hub_msg_tool(hub, {})).error
+
+
+@pytest.mark.asyncio
+async def test_acp_socket_denies_hub_calls_only_during_room_turn():
+    runner = SimpleNamespace(_active_context=SimpleNamespace(request_id=FIRST))
+    call = AsyncMock(return_value="ok")
+    hub = SimpleNamespace(
+        _acp_hub_token="fixture",
+        _acp_hub_generation=1,
+        event_bus=SimpleNamespace(get_service=lambda name: SimpleNamespace(runner=runner)),
+        _acp_tools=lambda: SimpleNamespace(call=call),
+    )
+
+    async def message():
+        return await HubPlugin._handle_acp_hub_call(hub, token="fixture", generation=1, name="hub_msg", arguments={})
+
+    assert "room" in (await message())["error"]
+    call.assert_not_awaited()
+    runner._active_context.request_id = "web-normal"
+    assert await message() == {"result": "ok"}
+    call.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -203,6 +222,16 @@ async def test_real_provider_handoff_only_adds_peer_text_to_model_context(tmp_pa
         assert context.provider_custody_id
         if acp:
             assert runner.admit.call_args.args[0] == "Quoted peer answer\n\n---\n\nCompare"
+            orchestrator.admit(
+                "Compare",
+                request_id=FIRST,
+                source="user",
+                queue_handoff=context,
+                prompt_context="locale hint",
+                record=False,
+                defer_completion=True,
+            )
+            assert runner.admit.call_args.args[0] == "locale hint\n\n---\n\nQuoted peer answer\n\n---\n\nCompare"
         else:
             item = llm.processing_queue.get_nowait()
             llm._pending_agent_hud.append("unrelated Hub note")
