@@ -16,6 +16,8 @@ from plugins.hub.plugin import HubPlugin
         ([{"identity": f"peer{i}", "state": "idle"} for i in range(8)], None),
         ([{"identity": "idle", "state": "idle"},
           {"identity": "busy", "state": "working"}], 1),
+        ([{"identity": "peer", "state": "working"},
+          {"identity": "peer", "state": "working"}], 1),
         ([], None),
         ([{"identity": "self", "state": "working"}], None),
         ([{"identity": "peer", "state": "working"}], 1),
