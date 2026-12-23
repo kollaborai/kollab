@@ -224,6 +224,8 @@ export type ThreadProps = {
   draftKey?: string | null | undefined;
   /** Daemon-backed queue shown in the sticky composer footer. */
   queuePanel?: ReactNode | undefined;
+  /** A notice drawn just above the queue, such as a ringing knock (#3037). */
+  composerNotice?: ReactNode | undefined;
   /** A harness session takes no Send Now: it steers a message into its running turn. */
   harness?: boolean | undefined;
 };
@@ -376,6 +378,7 @@ export const Thread: FC<ThreadProps> = ({
   attachmentsEnabled = true,
   draftKey,
   queuePanel,
+  composerNotice,
   harness = false,
 }) => {
   const store = useChatStore();
@@ -395,6 +398,7 @@ export const Thread: FC<ThreadProps> = ({
           attachmentsEnabled={attachmentsEnabled}
           draftKey={draftKey}
           queuePanel={queuePanel}
+          composerNotice={composerNotice}
         />
       </ThreadComponentsContext.Provider>
     </SendNowAllowedContext.Provider>
@@ -412,6 +416,7 @@ const ThreadRoot: FC<{
   attachmentsEnabled: boolean;
   draftKey: ThreadProps["draftKey"];
   queuePanel: ThreadProps["queuePanel"];
+  composerNotice: ThreadProps["composerNotice"];
 }> = ({
   isEmpty,
   agents,
@@ -423,6 +428,7 @@ const ThreadRoot: FC<{
   attachmentsEnabled,
   draftKey,
   queuePanel,
+  composerNotice,
 }) => {
   const { Welcome = ThreadWelcome, ComposerLeading } = useContext(ThreadComponentsContext);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -556,6 +562,7 @@ const ThreadRoot: FC<{
                 : "sticky bottom-0 z-10 mt-auto bg-background pt-2 dark:bg-black before:pointer-events-none before:absolute before:inset-x-0 before:-top-8 before:h-8 before:bg-gradient-to-t before:from-background before:to-transparent dark:before:from-black",
             )}
           >
+            {composerNotice}
             {queuePanel}
             {/* Keep transient status in the sticky footer so its mount/unmount
                 does not change the positions of transcript rows above it. */}
