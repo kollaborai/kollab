@@ -1,8 +1,8 @@
 # Knocks in the agent's session panel
 
-Issue: #3075  
-Status: Implemented  
-Owner: Web UI  
+Issue: #3075
+Status: Implemented
+Owner: Web UI
 Priority score: 9.0 | Blocks go-live: no
 
 ## Problem
