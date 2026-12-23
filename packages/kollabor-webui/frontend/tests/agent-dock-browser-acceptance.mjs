@@ -227,6 +227,21 @@ try {
   await page.getByRole("button", { name: "Create Room" }).click();
   const room = page.locator(".dock-room");
   await room.waitFor();
+  const roomView = page.getByRole("region", { name: "Room", exact: true });
+  const actions = roomView.getByRole("button", { name: "Room Actions" });
+  const closeView = roomView.getByRole("button", { name: "Close Room View" });
+  assert.equal(await roomView.getByText(/^(Edit Room|Close)$/).count(), 0);
+  assert.equal(await actions.innerText(), "");
+  assert.equal(await closeView.innerText(), "");
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Rename Room" }).click();
+  assert.equal(await page.getByLabel("Room Name").inputValue(), "Review");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Remove Room" }).click();
+  await page.getByRole("button", { name: "Confirm Removal" }).waitFor();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await roomView.getByRole("heading", { name: "Review" }).first().waitFor();
   const composer = page.getByLabel("Message Both Agents");
   const sendRoom = page.getByRole("button", { name: "Send", exact: true });
   await composer.fill("/quit");
@@ -304,7 +319,8 @@ try {
   await composer.fill("Close while the agents work");
   await sendRoom.click();
   await page.waitForFunction(() => window.roomPosts.length === 14);
-  await agent("Pearl").click();
+  await closeView.click();
+  await roomView.waitFor({ state: "detached" });
   await page.locator('[data-dock-key][aria-label="Pearl"][data-active=true]').waitFor();
   await page.waitForFunction(() => window.roomStops.filter((stop) =>
     stop.exchange === window.roomPosts.at(-1).body.room_exchange).length === 2);
