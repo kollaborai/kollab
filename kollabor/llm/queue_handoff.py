@@ -34,6 +34,7 @@ class QueueHandoffContext:
     batch_id: str | None = None
     claim_id: str | None = None
     goal_reply_id: str | None = field(default=None, repr=False)
+    room_prompt: str | None = field(default=None, repr=False)
     side_effects_started: bool = False
     provider_admission_started: bool = False
     history_row_uuid: str | None = None

@@ -2977,7 +2977,8 @@ class LLMService:
         )
         if batch_serial is None:
             batch_serial = self.claim_turn_serial()
-        if self._pending_agent_hud:
+        # Leave ambient Hub observations queued for a normal turn.
+        if self._pending_agent_hud and not any(getattr(m, "room_prompt", None) for m in messages):
             voice_inputs = [m for m in messages if isinstance(m, QueuedInput)]
             prompt_contexts = [
                 item.prompt_context
@@ -3684,6 +3685,7 @@ class LLMService:
                 parent_uuid=row_uuid,
                 admission_serial=turn_serial,
                 queue_request_id=queue_handoff.request_id,
+                room_prompt=queue_handoff.room_prompt,
                 attempt_id=queue_handoff.attempt_id,
                 history_row_uuid=row_uuid,
             )

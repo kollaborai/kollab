@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from sse_starlette.sse import EventSourceResponse
 from starlette.background import BackgroundTask
 
-from kollabor_events.chat_stream import ROLES, ROW_KINDS, event_problems
+from kollabor_events.chat_stream import ROLES, ROOM_INPUT, ROW_KINDS, event_problems
 from kollabor_rpc import RpcError, RpcHandlerError, RpcMethodNotFound
 
 from .. import media_store
@@ -49,6 +49,7 @@ class InputRequest(BaseModel):
 
     id: StrictStr = Field(min_length=1, max_length=256)
     text: StrictStr
+    room_peer: StrictStr | None = Field(default=None, min_length=1, max_length=512)
     attachments: list[InputAttachment] = Field(default_factory=list, max_length=20)
     goal_reply_id: StrictStr | None = Field(
         default=None, pattern=r"^goal-[0-9a-f]{32}$"
@@ -1114,15 +1115,44 @@ async def chat_stream(
     )
 
 
+async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
+    """Resolve only an attached peer. Never accept peer output from the client."""
+    peer_id = body.room_peer
+    if (
+        not peer_id or peer_id == session_id or not ROOM_INPUT.fullmatch(body.id)
+        or body.attachments or body.goal_reply_id or body.text.lstrip().startswith("/")
+    ):
+        raise HTTPException(422, "Rooms accept plain messages for two distinct agents.")
+    target = _get_session(session_id)
+    peer = _get_session(peer_id)
+    if peer is target or peer.daemon is target.daemon:
+        raise HTTPException(409, "Choose two different running agents.")
+    reply = await _call_daemon(
+        peer_id,
+        "state.chat_stream.room_reply",
+        {"id": body.id, "member": peer_id, "peer": session_id},
+    )
+    if (
+        _get_session(session_id) is not target or _get_session(peer_id) is not peer
+        or not isinstance(reply, dict) or "reply" not in reply
+    ):
+        raise HTTPException(409, "Room membership changed. Create a new room.")
+    return {"member": session_id, "peer": peer_id, "reply": reply["reply"]}
+
+
 @router.post("/{session_id}/inputs", status_code=202)
 async def add_input(session_id: str, body: InputRequest):
+    room = None
+    if body.room_peer is not None or body.id.startswith("web-room-"):
+        room = await _room_params(session_id, body)
     try:
         result = await _call_daemon(
             session_id,
-            "state.chat_stream.add_input",
+            "state.chat_stream.add_room_input" if room else "state.chat_stream.add_input",
             {
                 "id": body.id,
                 "text": body.text,
+                **({"room": room} if room else {}),
                 "attachments": [
                     attachment.model_dump() for attachment in body.attachments
                 ],
@@ -1136,6 +1166,7 @@ async def add_input(session_id: str, body: InputRequest):
     except HTTPException as exc:
         if (
             exc.status_code != 426
+            or room is not None
             or body.attachments
             or body.goal_reply_id is not None
         ):

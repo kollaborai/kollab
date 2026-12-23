@@ -18,12 +18,14 @@ from urllib.parse import quote, urlencode
 from kollabor_events.chat_stream import (
     EVENT_TYPES,
     REPLAY_WINDOW,
+    ROOM_INPUT,
     Event,
     event_problems,
     outcome_for_stop_reason,
 )
 from kollabor_events.chat_stream_emit import emit_chat_event
 
+from .agent_rooms import completed_reply, room_pair, room_prompt
 from .chat_stream_history import turn_history_key_index
 from .chat_stream_rows import (
     CHAT_STREAM_MAX_RESPONSE_BYTES,
@@ -304,6 +306,8 @@ class ChatStreamService:
         self._admission_inputs: dict[str, dict[str, dict[str, Any]]] = {}
         self._turns: dict[str, dict[str, dict[str, Any]]] = {}
         self._input_scopes: dict[tuple[str, str], tuple[str, str, str]] = {}
+        # Bind a room to one ordered pair and the same authenticated queue owner.
+        self._room_pairs: dict[tuple[str, str], tuple[str, str, tuple[str, str, str]]] = {}
         self._input_text: dict[tuple[str, str], str] = {}
         self._input_attachments: dict[tuple[str, str], list[dict[str, str]]] = {}
         self._input_goal_reply_ids: dict[tuple[str, str], str | None] = {}
@@ -347,7 +351,39 @@ class ChatStreamService:
         async with self._input_lock:
             return await self._add_input(params)
 
-    async def _add_input(self, params: dict[str, Any]) -> dict[str, Any]:
+    async def room_reply(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read the last eligible reply only for this room's other member."""
+        try:
+            room_id, member, peer = room_pair(params.get("id", ""), params)
+        except (ValueError, TypeError):
+            return {"error": "invalid room"}
+        async with self._input_lock:
+            uid = self._conversation_uid()
+            scope = await self._queue_runtime().input_scope(uid)
+            pair = self._room_pairs.get((uid, room_id))
+            if pair is None:
+                return {"reply": None}
+            if pair != (member, peer, scope) or uid != self._conversation_uid():
+                return {"error": "room owner changed"}
+            with self._log(uid)._lock:
+                reply = completed_reply(
+                    room_id, params["id"], self._rows.get(uid, {}),
+                    self._turns.get(uid, {}), self._inputs.get(uid, {}),
+                )
+                if reply and not self.has_admitted_input(reply["input_id"], scope):
+                    return {"error": "room input unavailable"}
+                return {"reply": reply}
+
+    async def add_room_input(self, params: dict[str, Any]) -> dict[str, Any]:
+        room = params.get("room")
+        if not isinstance(room, dict):
+            return {"error": "input was not admitted"}
+        async with self._input_lock:
+            return await self._add_input(params, room=room)
+
+    async def _add_input(
+        self, params: dict[str, Any], *, room: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         self.attach_display_tap()
         try:
             input_id, text, attachments, goal_reply_id = self._validate_input(params)
@@ -356,6 +392,26 @@ class ChatStreamService:
         uid = self._conversation_uid()
         runtime = self._queue_runtime()
         scope = await runtime.input_scope(uid)
+        if room is not None:
+            try:
+                room_id, member, peer = room_pair(input_id, room)
+                reply = room.get("reply")
+                context = room_prompt(room_id, input_id, reply)
+            except ValueError:
+                return {"error": "input was not admitted"}
+            pair = (member, peer, scope)
+            if (
+                attachments or goal_reply_id or text.lstrip().startswith("/")
+                or uid != self._conversation_uid()
+                or self._room_pairs.get((uid, room_id), pair) != pair
+            ):
+                return {"error": "input was not admitted"}
+            if reply and not self.has_admitted_input(reply["input_id"], scope):
+                # A prior partial send or a fresh conversation has no common
+                # turn. Resume without importing the other session's history.
+                context = room_prompt(room_id, input_id, None)
+        elif ROOM_INPUT.fullmatch(input_id):
+            return {"error": "input was not admitted"}
         known = self._admission_inputs.setdefault(uid, {}).get(input_id)
         owner = self._input_scopes.get((uid, input_id))
         if owner != scope and (owner is not None or known is not None):
@@ -386,6 +442,8 @@ class ChatStreamService:
                 return {"error": "input was not admitted"}
 
         runtime_params = {"id": input_id, "text": text, "attachments": attachments}
+        if room is not None:
+            runtime_params["room_prompt"] = context
         if goal_reply_id is not None:
             runtime_params["goal_reply_id"] = goal_reply_id
         result = await runtime.add_input(runtime_params)
@@ -422,6 +480,8 @@ class ChatStreamService:
         ]
 
         self._input_scopes[(uid, input_id)] = scope
+        if room is not None:
+            self._room_pairs[(uid, room_id)] = pair
         self._input_text[(uid, input_id)] = text
         self._input_attachments[(uid, input_id)] = copy.deepcopy(attachments)
         self._input_goal_reply_ids[(uid, input_id)] = goal_reply_id
@@ -4746,6 +4806,8 @@ def register_chat_stream_handlers(
     handlers = {
         "state.chat_stream.subscribe": stream_service.subscribe,
         "state.chat_stream.add_input": stream_service.add_input,
+        "state.chat_stream.room_reply": stream_service.room_reply,
+        "state.chat_stream.add_room_input": stream_service.add_room_input,
         "state.chat_stream.cancel_queued_input": stream_service.cancel_queued_input,
         "state.chat_stream.send_now": stream_service.send_now,
         "state.chat_stream.tool_output": stream_service.get_tool_output,

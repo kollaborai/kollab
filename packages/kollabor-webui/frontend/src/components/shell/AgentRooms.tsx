@@ -96,7 +96,7 @@ export function NewRoom({ entries, pair, onCreate, onClose }: {
   return <Dialog open onOpenChange={(value) => { if (!value) onClose(); }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-sm">
       <DialogHeader><DialogTitle>New Room</DialogTitle>
-        <DialogDescription>Each message goes to both existing chats. Both agents can respond.</DialogDescription>
+        <DialogDescription>Each message goes to both existing chats. Each agent sees the other’s last room reply on your next send. Room messages stay off the Hub.</DialogDescription>
       </DialogHeader>
       <form className="grid min-w-0 gap-4" onSubmit={(event) => {
         event.preventDefault();
@@ -178,7 +178,9 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     if (sending || !message.trim() || targets.some((i) => connections[i])) return;
     setSending(true);
     follow.current = true;
-    const results = await Promise.allSettled(targets.map((i) => peers[i].store.send({ id, text: message })));
+    const results = await Promise.allSettled(targets.map((i) => peers[i].store.send({
+      id, text: message, room_peer: room.members[1 - i].id,
+    })));
     const missed = targets.filter((_, index) => results[index].status === "rejected");
     setFailed(missed.length ? { id, text: message, targets: missed } : null);
     setSending(false);
@@ -225,7 +227,7 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
         {!messages.length && <div className="mt-[12vh] grid justify-items-center gap-3 text-center">
           <div className="mb-5 flex -space-x-3">{portrait(room.members[0], 118)}{portrait(room.members[1], 118)}</div>
           <h3 className="max-w-full text-xl font-semibold break-words">{room.name}</h3>
-          <p className="text-muted-foreground max-w-xs text-sm">Send a message to both agents. Quote a reply to share it with the other agent.</p>
+          <p className="text-muted-foreground max-w-xs text-sm">Send a message to both agents. Each sees the other’s last reply on your next send.</p>
         </div>}
         {messages.map((line) => {
           const member = line.author === null ? null : room.members[line.author];

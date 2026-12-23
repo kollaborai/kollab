@@ -29,6 +29,7 @@ from kollabor.user_input_source import UserInputSource
 from kollabor_agent.runtime import AgentLifecycle, AgentRuntime, process_start_token
 from kollabor_ai.message_content import content_to_text
 from kollabor_events import EventType, Hook, HookPriority
+from kollabor_events.chat_stream import ROOM_INPUT
 from kollabor_events.models import (
     CommandCategory,
     CommandDefinition,
@@ -612,6 +613,23 @@ def _task_reminder_text(task: Any, acp: bool) -> str:
         f"report to: {task.report_to}\n"
         f"use {checkpoint} to save progress or {complete} when done."
     )
+
+
+def _room_tool_denial(tool_data: dict, tool_type: str):
+    """Keep Hub tools available to concurrent ordinary turns, never a room."""
+    from kollabor_agent.tool_executor import ToolExecutionResult
+    from kollabor_tui.turn_context import current_turn
+
+    turn = current_turn.get()
+    ids = turn.get("request_ids") or (turn.get("request_id"),)
+    if any(ROOM_INPUT.fullmatch(str(value)) for value in ids):
+        return ToolExecutionResult(
+            tool_id=tool_data.get("id", "unknown"),
+            tool_type=tool_type,
+            success=False,
+            error="Hub messaging is unavailable during a room turn. Reply directly in the room.",
+        )
+    return None
 
 
 class HubPlugin(BasePlugin):
@@ -2540,6 +2558,8 @@ class HubPlugin(BasePlugin):
         """Handle <hub_ask_ctx/> tag — query a peer's context summary."""
         from kollabor_agent.tool_executor import ToolExecutionResult
 
+        if (denial := _room_tool_denial(tool_data, "hub_ask_ctx")) is not None:
+            return denial
         peer = tool_data.get("peer", "").strip()
         filter_str = tool_data.get("filter", "").strip() or None
 
@@ -3824,6 +3844,8 @@ class HubPlugin(BasePlugin):
         """Execute a hub_msg tool extracted by the pipeline."""
         from kollabor_agent.tool_executor import ToolExecutionResult
 
+        if (denial := _room_tool_denial(tool_data, "hub_msg")) is not None:
+            return denial
         if self._solo:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -3862,9 +3884,9 @@ class HubPlugin(BasePlugin):
             target = attrs["to"].strip()
             wait_attr = str(wait_attr or attrs.get("wait", "")).lower()
             force_attr = str(force_attr or attrs.get("force", "")).lower()
-            for field in ("task_id", "worktree", "commit"):
-                if field in attrs and not tool_data.get(field):
-                    tool_data[field] = attrs[field]
+            for key in ("task_id", "worktree", "commit"):
+                if key in attrs and not tool_data.get(key):
+                    tool_data[key] = attrs[key]
             if not content and embedded_content:
                 content = embedded_content.strip()
 
@@ -4490,6 +4512,8 @@ class HubPlugin(BasePlugin):
         """Execute a hub_broadcast tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
 
+        if (denial := _room_tool_denial(tool_data, "hub_broadcast")) is not None:
+            return denial
         if self._solo:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -12518,6 +12542,10 @@ class HubPlugin(BasePlugin):
 
     async def _broadcast_user_input(self, data, event=None):
         """Broadcast user input to all peers so they see what the human said."""
+        # The room already routes this input to exactly two agents. Do not
+        # rediscover peers or mirror its human text to an entire workspace.
+        if ROOM_INPUT.fullmatch(str(data.get("request_id") or "")):
+            return data
         if not self._started or not self._identity or not self._presence:
             return data
 
