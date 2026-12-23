@@ -25,7 +25,7 @@ Peer-to-peer agent mesh with persistent identity.
 - `crystal_store.py` - Structured crystal entries with IDs, keywords, dedup, nudge retrieval
 - `text_utils.py` - Keyword extraction, stemming, relevance scoring for crystal nudge
 - `scratchpad.py` - Ephemeral agent notes (survives compaction)
-- `nudge_engine.py` - Behavioral nudges (scratchpad reminders, task checkpoints)
+- `nudge_engine.py` - Behavioral nudges (scratchpad reminders, task checkpoints, and file-watch reminders when other agents are working)
 - `feed.py` - Dashboard content generator
 - `org_launcher.py` - Launch a team (`/hub org`, `--hub org`, `--org`) as detached processes; each gets its seat's instructions in `KOLLAB_LAUNCH_BRIEF`
 
