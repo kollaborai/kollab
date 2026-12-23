@@ -11,12 +11,12 @@ import { SidebarMenu, SidebarTrigger } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { DockAgent } from "./AgentDock";
 import { SidebarItemMenu } from "./SidebarItemMenu";
-import { roomInput, roomLines, type Room, type RoomMember } from "./agent-rooms";
+import { roomInput, roomLines, waitForRoomAnswers, type Room, type RoomMember } from "./agent-rooms";
 
 type Entries = Map<string, DockAgent>;
 type RoomActions = { onUpdate: (room: Room) => void; onForget: (id: string) => void };
 type RoomCommand = { room: Room; mode: "rename" | "remove" };
-type DeliveryFailure = { id: string; text: string; targets: number[]; hint: string };
+type DeliveryFailure = { id: string; text: string; targets: number[]; hint: string; stopped: boolean };
 
 function deliveryHint(results: PromiseSettledResult<void>[]) {
   const statuses = results.flatMap((r) => r.status === "rejected" ? [r.reason?.status] : []);
@@ -106,7 +106,7 @@ export function NewRoom({ entries, pair, onCreate, onClose }: {
   return <Dialog open onOpenChange={(value) => { if (!value) onClose(); }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-sm">
       <DialogHeader><DialogTitle>New Room</DialogTitle>
-        <DialogDescription>Each message goes to both existing chats. Each agent sees the other’s last room reply on your next send. Room messages stay off the Hub.</DialogDescription>
+        <DialogDescription>Both agents answer in their existing chats, then reply to each other once. Room messages stay off the Hub.</DialogDescription>
       </DialogHeader>
       <form className="grid min-w-0 gap-4" onSubmit={(event) => {
         event.preventDefault();
@@ -168,7 +168,13 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
   const peers = [first, second];
   const [text, setText] = useState("");
   const [renaming, setRenaming] = useState(false);
-  const [sending, setSending] = useState(false);
+  const exchange = useRef<AbortController | null>(null);
+  const [round, setRound] = useState<1 | 2 | null>(null);
+  const [notice, setNotice] = useState("");
+  useEffect(() => () => {
+    exchange.current?.abort();
+    exchange.current = null;
+  }, []);
   const [failed, setFailed] = useState<DeliveryFailure | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -189,18 +195,50 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     const peer = peers[i];
     return peer.error || (peer.snapshot.connection === "live" ? "" : peer.snapshot.connection);
   });
-  const send = async (id: string, message: string, targets: number[]) => {
-    if (sending || !message.trim() || targets.some((i) => connections[i])) return;
-    setSending(true);
+  const send = async (id: string, message: string, targets: number[], stopped = false) => {
+    if (exchange.current || !message.trim() || connections.some(Boolean)) return;
+    const controller = new AbortController();
+    exchange.current = controller;
+    const { signal } = controller;
+    if (stopped) controller.abort();
+    setFailed(null);
+    setNotice("");
     follow.current = true;
-    const results = await Promise.allSettled(targets.map((i) => peers[i].store.send({
-      id, text: message, room_peer: room.members[1 - i].id,
-    })));
-    const missed = targets.filter((_, index) => results[index].status === "rejected");
-    setFailed(missed.length ? { id, text: message, targets: missed, hint: deliveryHint(results) } : null);
-    setSending(false);
+    const deliver = async (input: string, body: string, recipients: number[]) => {
+      const results = await Promise.allSettled(recipients.map((i) => peers[i].store.send({
+        id: input, text: body, room_peer: room.members[1 - i].id,
+      })));
+      if (exchange.current !== controller) return false;
+      const missed = recipients.filter((_, index) => results[index].status === "rejected");
+      if (missed.length) {
+        setFailed({ id: input, text: body, targets: missed, hint: deliveryHint(results), stopped: signal.aborted });
+        return false;
+      }
+      return waitForRoomAnswers(peers.map((peer) => peer.store), input, signal);
+    };
+    try {
+      // A retry resumes just its failed recipients. A follow-up can never
+      // schedule another follow-up, even when the stream reconnects.
+      const retryReply = id.endsWith("-reply");
+      setRound(retryReply ? 2 : 1);
+      const answered = await deliver(id, message, targets);
+      if (signal.aborted) {
+        setNotice("Exchange stopped. Answers already in progress will finish.");
+      } else if (!answered) {
+        setNotice("Exchange ended before both agents answered.");
+      } else if (!retryReply) {
+        setRound(2);
+        const replied = await deliver(id + "-reply", "Room follow-up", [0, 1]);
+        if (!replied) setNotice("Exchange ended before both agents replied.");
+      }
+    } finally {
+      if (exchange.current === controller) {
+        exchange.current = null;
+        setRound(null);
+      }
+    }
   };
-  const canSend = !failed && !sending && !command && !waiting.length && !!text.trim() && !connections.some(Boolean);
+  const canSend = !failed && !round && !command && !waiting.length && !!text.trim() && !connections.some(Boolean);
   const submit = () => {
     if (!canSend) return;
     void send(roomInput(room), text.trim(), [0, 1]);
@@ -243,14 +281,14 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
         {!messages.length && <div className="mt-[12vh] grid justify-items-center gap-3 text-center">
           <div className="mb-5 flex -space-x-3">{portrait(room.members[0], 118)}{portrait(room.members[1], 118)}</div>
           <h3 className="max-w-full text-xl font-semibold break-words">{room.name}</h3>
-          <p className="text-muted-foreground max-w-xs text-sm">Send a message to both agents. Each sees the other’s last reply on your next send.</p>
+          <p className="text-muted-foreground max-w-xs text-sm">Both agents will answer you, then reply to each other once.</p>
         </div>}
         {messages.map((line) => {
           const member = line.author === null ? null : room.members[line.author];
           return <article key={line.key} className={cn("min-w-0", !member && "bg-muted max-w-[90%] self-end rounded-2xl px-4 py-2.5")}>
             {member && <header className="mb-1 flex items-center gap-2 text-sm font-medium">{portrait(member, 38)}{member.name}
-              <Button size="sm" variant="ghost" onClick={() => setText((prev) => prev + (prev ? "\n" : "") +
-                member.name + " wrote:\n" + line.text.replace(/^/gm, "> ") + "\n\n")}>Quote</Button>
+              {line.author !== null && line.input.endsWith("-reply") &&
+                <span className="text-muted-foreground text-xs font-normal">to {room.members[1 - line.author].name}</span>}
             </header>}
             <div className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{line.text}</div>
             {!member && <span className="text-muted-foreground mt-1 block text-xs">
@@ -266,16 +304,19 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     </div>
     <div className="mx-auto w-full max-w-2xl shrink-0 px-4 pb-4">
       {failed && <div role="alert" className="mb-2 text-sm">
-        Delivery unconfirmed for {failed.targets.map((i) => room.members[i].name).join(", ")}. {failed.hint}
-        <Button size="sm" variant="ghost" disabled={sending || failed.targets.some((i) => !!connections[i])}
-          onClick={() => void send(failed.id, failed.text, failed.targets)}>Retry</Button>
-        <Button size="sm" variant="ghost" disabled={sending} onClick={() => setFailed(null)}>Dismiss</Button>
+        {failed.id.endsWith("-reply") ? "Follow-up" : "Delivery"} unconfirmed for {failed.targets.map((i) => room.members[i].name).join(", ")}. {failed.hint}
+        <Button size="sm" variant="ghost" disabled={connections.some(Boolean)}
+          onClick={() => void send(failed.id, failed.text, failed.targets, failed.stopped)}>Retry</Button>
+        <Button size="sm" variant="ghost" onClick={() => setFailed(null)}>Dismiss</Button>
       </div>}
-      {!failed && <div role="status" className="text-muted-foreground mb-1 px-2 text-xs empty:hidden">
-        {command ? "Use a direct chat for slash commands." : sending ? "Sending…"
+      {!failed && <div role="status" className="text-muted-foreground mb-1 flex min-h-8 items-center justify-between gap-2 px-2 text-xs">
+        {round === 1 ? <>Round 1 of 2 · Answering you
+          <Button size="sm" variant="ghost" onClick={() => exchange.current?.abort()}>Stop exchange</Button></>
+          : round === 2 ? "Round 2 of 2 · Replying to each other"
+          : command ? "Use a direct chat for slash commands."
           : connections.some((state) => state === "outdated") ? "Restart outdated agents to use rooms."
           : connections.some(Boolean) ? "Both agents must be connected to send a message."
-          : waiting.length ? "Waiting for " + waiting.join(" and ") + "…" : null}
+          : notice || (waiting.length ? "Waiting for " + waiting.join(" and ") + "…" : "Two rounds · One reply each after both answers")}
       </div>}
       <form className="bg-muted/70 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),var(--muted))] flex items-end gap-2 rounded-2xl p-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <textarea aria-label="Message Both Agents" placeholder="Message both agents…" value={text}

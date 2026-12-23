@@ -190,10 +190,16 @@ Drop on the center of another agent’s portrait to name a room.
 
 Choose two running agents you trust to share answers. Each **Send** goes to both
 existing sessions. They retain their own histories, tools and permissions.
-On your next send, each agent gets up to 8,000 characters of the other’s latest
-completed answer to a shared room message. Only ordinary answer text is included.
-The agents do not trigger extra turns by answering or post the exchange to the Hub.
-Use **Quote** to include an older answer. Send slash commands in a direct chat.
+Keep the room open while both agents answer. Once both answers are complete,
+each agent gets the other’s answer in its prompt and replies once. That ends
+the exchange after at most four agent turns. Only ordinary answer text is
+shared, up to 8,000 characters. Both rounds stay off Hub messaging.
+
+Select **Stop exchange** during the first round to skip the second. Leaving
+the room, reloading, disconnecting or waiting five minutes for answers also
+stops pending follow-ups. Work already submitted can finish. Reopening the room
+never starts work. A new message can include the partner’s last shared answer
+as context. Send slash commands in a direct chat.
 If delivery fails, **Retry** contacts only the missing recipient with the same
 message ID. Update and restart older agents before using rooms.
 

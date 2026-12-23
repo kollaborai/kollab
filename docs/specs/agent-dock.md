@@ -28,7 +28,11 @@ switches between pins. Drop on the center of a second mascot to name a room
 or choose New Room from the menu. Creating a room
 sends nothing. Each send targets both selected sessions. Failures identify the
 recipient. Keep private chat rows out of the room. On each send, the engine
-supplies the peer's last completed room reply as prompt context only. Never
+supplies the peer's last completed room reply as prompt context only. After both
+answer, each gets one turn to respond directly to the other's first answer.
+Stop exchange in round one skips these turns. Already submitted work can finish.
+Only the open sending view waits for answers, up to five minutes. Closing,
+reloading or losing either connection disarms it. Never
 broadcast the room input or inject unrelated pending Hub notes into that turn.
 Each room has the same three-dot and context menus as an agent. Keep the
 room button visible even before hover. Rename Room and Remove Room act on
@@ -75,8 +79,11 @@ chats and their context. Explain this before creation. Keep the browser
 out of peer reply selection. Authenticate both existing queue scopes,
 check for daemon changes during lookup and require a prior common input.
 Only take completed assistant text from a single-input turn, up to 8,000
-characters. Treat it as untrusted context on the next explicit send.
-No automatic loop. Never fall back to a plain chat for an outdated daemon.
+characters. Treat it as untrusted context. The only automatic input has the
+shared question ID followed by one `-reply` suffix. Require both daemons to
+recognize the same latest question ID and text, with completed answers.
+Retry with the same ID. Replayed history and second-round replies cannot
+start another exchange. Never fall back to plain chat for an outdated daemon.
 Room turns skip Hub broadcasts, pending Hub notes and Hub messaging tools.
 Agents retain their existing tools and history outside these Hub controls.
 
@@ -104,7 +111,7 @@ pin order, hidden agents, folder folds and browser interactions at 1440, 820
 and 390 pixels in light and dark. Run an isolated tmux check.
 
 ## Measuring success
-Two distinct session inputs per send, zero unrelated rows in a room, no clipped
+Two initial inputs and at most one follow-up per agent, zero unrelated rows, no clipped
 controls or horizontal scroll, and a usable identity when rendering is interrupted.
 
 ## Docs, site and changelog

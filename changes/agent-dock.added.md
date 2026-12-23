@@ -1,1 +1,1 @@
-- Pin agents, choose a primary, search and fold folders, and customize the sidebar in App Settings. In a two-agent room, each agent sees the other’s previous answer on your next send without posting to the Hub.
+- Pin agents, choose a primary, search and fold folders, and customize the sidebar in App Settings. Two agents in an open room answer your message and reply to each other once, without posting to the Hub.

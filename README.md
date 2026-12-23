@@ -315,9 +315,9 @@ activity, provider icons and model names, or to turn off dock motion.
 
 Drop one running agent on the center of another's portrait or choose **New Room** from its
 menu. Name the room, then send a message to both existing sessions. Each
-agent retains its own chat and permissions. On your next send, each agent
-gets the other's last completed room reply as context. Room turns stay off
-Hub messaging. Use **Quote** to include an earlier reply in your message.
+agent retains its own chat and permissions. Keep the room open while both
+answer. They each reply to the other once, then stop. Choose **Stop exchange**
+during the first round to skip the replies. Both rounds stay off Hub messaging.
 Pins, display preferences and the room list stay in
 this browser. Use the room's three-dot menu to select **Rename Room** or
 **Remove Room** and then **Confirm Removal**. Both chats stay intact.

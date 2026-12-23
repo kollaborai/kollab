@@ -54,8 +54,13 @@ session's `room_peer` ID to each existing `/sessions/{id}/inputs` route.
 The engine fetches eligible text via `state.chat_stream.room_reply` and uses
 `state.chat_stream.add_room_input` for admission. The queue binds both
 participants to the authenticated principal and conversation. Only a shared
-previous input can contribute reply text. Native turns use injected context,
-ACP turns prepend the quote to the prompt. Neither changes the human text.
+previous input can contribute reply text. Native turns use injected context.
+ACP turns prepend the peer answer to the prompt. Neither changes the human text.
+While the room stays open, the sender waits on the two original input IDs
+for completed answers. A single follow-up per session uses that ID plus
+`-reply`. Both daemons verify the same latest question and completed turns.
+The room hides the internal input and labels each follow-up with its recipient.
+No reply is armed by loading history or by completing the second round.
 An agent without room RPC support returns HTTP 426. See `docs/specs/agent-dock.md`.
 
 ### Workspace filename discovery (`kollabor_agent`)

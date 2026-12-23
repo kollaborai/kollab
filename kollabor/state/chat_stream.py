@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import threading
@@ -351,6 +352,33 @@ class ChatStreamService:
         async with self._input_lock:
             return await self._add_input(params)
 
+    def _completed_room_reply(
+        self, room_id: str, input_id: str, scope: tuple[str, str, str]
+    ) -> dict[str, str] | None:
+        """Called under the input lock on both the exporting and receiving daemon."""
+        uid = scope[1]
+        with self._log(uid)._lock:
+            reply = completed_reply(
+                room_id, input_id, self._rows.get(uid, {}),
+                self._turns.get(uid, {}), self._inputs.get(uid, {}),
+            )
+            if not reply:
+                return None
+            if not self.has_admitted_input(reply["input_id"], scope):
+                raise ValueError("room input unavailable")
+            if input_id.endswith("-reply"):
+                # Reject stale triggers and matching ids with different user
+                # text. Only the digest crosses the authenticated daemon link.
+                latest = next((
+                    key for key in reversed(self._admission_inputs.get(uid, {}))
+                    if key.startswith(f"web-{room_id}-") and not key.endswith("-reply")
+                ), None)
+                question = self._input_text.get((uid, reply["input_id"]))
+                if latest != reply["input_id"] or not question:
+                    return None
+                reply["question_digest"] = hashlib.sha256(question.encode()).hexdigest()
+            return reply
+
     async def room_reply(self, params: dict[str, Any]) -> dict[str, Any]:
         """Read the last eligible reply only for this room's other member."""
         try:
@@ -365,14 +393,10 @@ class ChatStreamService:
                 return {"reply": None}
             if pair != (member, peer, scope) or uid != self._conversation_uid():
                 return {"error": "room owner changed"}
-            with self._log(uid)._lock:
-                reply = completed_reply(
-                    room_id, params["id"], self._rows.get(uid, {}),
-                    self._turns.get(uid, {}), self._inputs.get(uid, {}),
-                )
-                if reply and not self.has_admitted_input(reply["input_id"], scope):
-                    return {"error": "room input unavailable"}
-                return {"reply": reply}
+            try:
+                return {"reply": self._completed_room_reply(room_id, params["id"], scope)}
+            except ValueError:
+                return {"error": "room input unavailable"}
 
     async def add_room_input(self, params: dict[str, Any]) -> dict[str, Any]:
         room = params.get("room")
@@ -406,7 +430,17 @@ class ChatStreamService:
                 or self._room_pairs.get((uid, room_id), pair) != pair
             ):
                 return {"error": "input was not admitted"}
-            if reply and not self.has_admitted_input(reply["input_id"], scope):
+            if input_id.endswith("-reply"):
+                try:
+                    own = self._completed_room_reply(room_id, input_id, scope)
+                except ValueError:
+                    return {"error": "input was not admitted"}
+                if (
+                    text != "Room follow-up" or not own
+                    or own["question_digest"] != reply.get("question_digest")
+                ):
+                    return {"error": "input was not admitted"}
+            elif reply and not self.has_admitted_input(reply["input_id"], scope):
                 # A prior partial send or a fresh conversation has no common
                 # turn. Resume without importing the other session's history.
                 context = room_prompt(room_id, input_id, None)

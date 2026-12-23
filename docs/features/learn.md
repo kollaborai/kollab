@@ -95,9 +95,10 @@ use Session Options beside +, choose Agent, Model and Workspace, then Start Sess
 Use Agents > Teams > Configure & Launch when the work divides into roles.
 
 For two running agents, choose **New Room** in an agent’s sidebar menu.
-Pick a partner, name the room and send a message. Wait for both answers.
-On the next send each agent sees the other’s last completed room answer
-in its prompt. The exchange stays out of Hub messaging.
+Pick a partner, name the room and send a message. Keep the room open.
+Both agents answer you, then reply to each other once and stop.
+Use **Stop exchange** before both answers arrive to skip the replies.
+The exchange stays out of Hub messaging.
 Use **App Settings → Sidebar Settings** to change which details appear
 in this browser. Preview the changes, then select **Save**.
 

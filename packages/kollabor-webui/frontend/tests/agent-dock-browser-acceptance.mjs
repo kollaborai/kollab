@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 import { makeFixtures, openPage, openVite, streamSnapshot } from "./learn-browser-acceptance.mjs";
 
 const { server, baseUrl } = await openVite();
-const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ["--enable-unsafe-swiftshader"] });
 try {
   // A real renderer and loss/restore cycle. Drawing the hats alone has far less
   // coverage and an opaque clear color fills corners that should be transparent.
@@ -143,6 +143,28 @@ try {
   await page.evaluate((members) => {
     const original = window.fetch.bind(window);
     window.roomPosts = [];
+    window.finishRoom = (id, target, outcome = "completed") => {
+      const entry = members.find(({ session }) => session.session_id === target);
+      const turn_id = "turn-" + id;
+      const event = entry.event;
+      const data = event.data;
+      const message = window.roomPosts.find((post) => post.target === target && post.body.id === id);
+      data.inputs.push({ id, turn_id, state: "ended", outcome });
+      data.turns.push({ turn_id, state: "ended", input_ids: [id] });
+      for (const role of ["user", "assistant"]) {
+        const user = role === "user";
+        const seq = ++event.seq;
+        data.rows.push({
+          id: user ? id : "reply-" + id, seq, role, turn_id,
+          kind: user ? "input" : "reply", status: "completed",
+          parts: [{ type: "text", text: user ? message.body.text : target + " answered" }],
+          created_at: new Date(1700000000000 + seq).toISOString(),
+        });
+      }
+      event.seq++;
+      data.next_seq = event.seq + 1;
+      entry.publish();
+    };
     window.fetch = async (input, init) => {
       const request = new Request(input, init);
       const path = new URL(request.url).pathname;
@@ -151,7 +173,8 @@ try {
       if (path.endsWith("/stream")) {
         return new Response(new ReadableStream({
           start(controller) {
-            controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(entry.event) + "\n\n"));
+            entry.publish = () => controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(entry.event) + "\n\n"));
+            entry.publish();
           },
         }), { headers: { "Content-Type": "text/event-stream" } });
       }
@@ -185,6 +208,7 @@ try {
   assert.match(await page.getByRole("alert").filter({ has: retry }).innerText(), /Opal/);
   await retry.click();
   await retry.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => window.roomPosts.length >= 3);
   const posts = await page.evaluate(() => window.roomPosts);
   assert.equal(posts.length, 3);
   assert.equal(new Set(posts.map((post) => post.body.id)).size, 1);
@@ -194,6 +218,45 @@ try {
     assert.equal(body.text, "Check both sides");
     assert.equal(body.room_peer, target === "test-Opal" ? "test-Jade" : "test-Opal");
   }
+  const finish = (id, target, outcome) =>
+    page.evaluate((args) => window.finishRoom(...args), [id, target, outcome]);
+  const log = page.getByRole("log");
+  const question = posts[0].body.id;
+  await finish(question, "test-Jade");
+  await log.getByText("test-Jade answered").waitFor();
+  assert.equal(await page.evaluate(() => window.roomPosts.length), 3);
+  await finish(question, "test-Opal");
+  await page.waitForFunction(() => window.roomPosts.length >= 5);
+  const follow = question + "-reply";
+  const replies = await page.evaluate(() => window.roomPosts.slice(3));
+  assert.deepEqual(replies.map((post) => post.target).sort(), ["test-Jade", "test-Opal"]);
+  for (const { target, body } of replies) {
+    assert.deepEqual(body, { id: follow, text: "Room follow-up", room_peer: target === "test-Opal" ? "test-Jade" : "test-Opal" });
+    await finish(follow, target);
+  }
+  await log.getByText("to Opal", { exact: true }).waitFor();
+  await log.getByText("to Jade", { exact: true }).waitFor();
+  assert.equal(await log.locator("article").count(), 5);
+  assert.equal(await log.getByText("Quote", { exact: true }).count(), 0);
+  assert.equal(await log.getByText("Room follow-up").count(), 0);
+  for (const reason of ["stop", "cancelled"]) {
+    await composer.fill("No more replies " + reason);
+    await sendRoom.click();
+    const stop = page.getByRole("button", { name: "Stop exchange" });
+    await stop.waitFor();
+    await page.waitForFunction((reason) => window.roomPosts.length >= (reason === "stop" ? 7 : 9), reason);
+    if (reason === "stop") await stop.click();
+    const id = await page.evaluate(() => window.roomPosts.at(-1).body.id);
+    await finish(id, "test-Opal");
+    await finish(id, "test-Jade", reason === "stop" ? "completed" : "cancelled");
+    await stop.waitFor({ state: "hidden" });
+  }
+  assert.equal(await page.evaluate(() => window.roomPosts.length), 9);
+  await agent("Pearl").click();
+  await page.locator('[data-dock-key][aria-label="Pearl"][data-active=true]').waitFor();
+  await room.click();
+  await log.locator("article").nth(10).waitFor();
+  assert.equal(await page.evaluate(() => window.roomPosts.length), 9, "reopening cannot trigger another turn");
   await agent("Pearl").click();
   await page.locator('[data-dock-key][aria-label="Pearl"][data-active=true]').waitFor();
   const menu = page.getByRole("button", { name: "Actions for Review", exact: true });
