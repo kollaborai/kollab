@@ -825,7 +825,9 @@ class ACPOrchestrator:
         # The handoff carries model-only room context separately from the
         # recorded human text and the small locale hint supplied by a phone.
         if queue_handoff is not None and queue_handoff.room_prompt:
-            prompt_context = queue_handoff.room_prompt
+            prompt_context = "\n\n---\n\n".join(
+                part for part in (prompt_context, queue_handoff.room_prompt) if part
+            )
         prompt = f"{prompt_context}\n\n---\n\n{text}" if prompt_context else text
         admission = self._runner.admit(
             prompt, request_id=request_id, source=source, thread_id=thread_id, origin=origin,

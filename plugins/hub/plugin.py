@@ -19,6 +19,7 @@ import signal
 import time
 import uuid
 from dataclasses import dataclass, field
+from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
@@ -615,21 +616,29 @@ def _task_reminder_text(task: Any, acp: bool) -> str:
     )
 
 
-def _room_tool_denial(tool_data: dict, tool_type: str):
-    """Keep Hub tools available to concurrent ordinary turns, never a room."""
-    from kollabor_agent.tool_executor import ToolExecutionResult
+_ROOM_DENIAL = "Hub tools are unavailable during a room turn. Reply directly in the room."
+
+
+def _outside_room(handler):
+    """Guard native Hub tools per turn, leaving concurrent direct chats alone."""
     from kollabor_tui.turn_context import current_turn
 
-    turn = current_turn.get()
-    ids = turn.get("request_ids") or (turn.get("request_id"),)
-    if any(ROOM_INPUT.fullmatch(str(value)) for value in ids):
-        return ToolExecutionResult(
-            tool_id=tool_data.get("id", "unknown"),
-            tool_type=tool_type,
-            success=False,
-            error="Hub messaging is unavailable during a room turn. Reply directly in the room.",
-        )
-    return None
+    @wraps(handler)
+    async def guarded(self, tool_data):
+        turn = current_turn.get()
+        ids = turn.get("request_ids") or (turn.get("request_id"),)
+        if any(ROOM_INPUT.fullmatch(str(value)) for value in ids):
+            from kollabor_agent.tool_executor import ToolExecutionResult
+
+            return ToolExecutionResult(
+                tool_id=tool_data.get("id", "unknown"),
+                tool_type=handler.__name__.removeprefix("_handle_").removesuffix("_tool"),
+                success=False,
+                error=_ROOM_DENIAL,
+            )
+        return await handler(self, tool_data)
+
+    return guarded
 
 
 class HubPlugin(BasePlugin):
@@ -2554,12 +2563,11 @@ class HubPlugin(BasePlugin):
             error=f"{ctx_id} not found",
         )
 
+    @_outside_room
     async def _handle_hub_ask_ctx_tool(self, tool_data: dict[str, Any]):
         """Handle <hub_ask_ctx/> tag — query a peer's context summary."""
         from kollabor_agent.tool_executor import ToolExecutionResult
 
-        if (denial := _room_tool_denial(tool_data, "hub_ask_ctx")) is not None:
-            return denial
         peer = tool_data.get("peer", "").strip()
         filter_str = tool_data.get("filter", "").strip() or None
 
@@ -3666,6 +3674,7 @@ class HubPlugin(BasePlugin):
         return str(target or "").strip().casefold() in aliases
 
 
+    @_outside_room
     async def _handle_hub_dispatch_verify_tool(self, tool_data: dict):
         """Mark an assignment verified only from its original assigner."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3744,6 +3753,7 @@ class HubPlugin(BasePlugin):
             return default
         return min(max(number, 1), maximum)
 
+    @_outside_room
     async def _handle_hub_dispatch_list_tool(self, tool_data: dict):
         """List one page of this coordinator's unresolved dispatches (read-only)."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3797,6 +3807,7 @@ class HubPlugin(BasePlugin):
             tool_id=tool_id, tool_type="hub_dispatch_list", success=True, output=output,
         )
 
+    @_outside_room
     async def _handle_hub_dispatch_read_tool(self, tool_data: dict):
         """Return one full dispatch record this coordinator assigned (read-only)."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3840,12 +3851,11 @@ class HubPlugin(BasePlugin):
             output="\n".join(lines),
         )
 
+    @_outside_room
     async def _handle_hub_msg_tool(self, tool_data: dict):
         """Execute a hub_msg tool extracted by the pipeline."""
         from kollabor_agent.tool_executor import ToolExecutionResult
 
-        if (denial := _room_tool_denial(tool_data, "hub_msg")) is not None:
-            return denial
         if self._solo:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -4508,12 +4518,11 @@ class HubPlugin(BasePlugin):
         # Ids stay out: a tool result reaches attached clients and the model.
         return {"state": state, "recipients": acked}
 
+    @_outside_room
     async def _handle_hub_broadcast_tool(self, tool_data: dict):
         """Execute a hub_broadcast tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
 
-        if (denial := _room_tool_denial(tool_data, "hub_broadcast")) is not None:
-            return denial
         if self._solo:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -4550,6 +4559,7 @@ class HubPlugin(BasePlugin):
             error=result_text if rejected else None,
         )
 
+    @_outside_room
     async def _handle_hub_stop_tool(self, tool_data: dict):
         """Execute a hub_stop tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4573,6 +4583,7 @@ class HubPlugin(BasePlugin):
             output=result_text,
         )
 
+    @_outside_room
     async def _handle_hub_restart_tool(self, tool_data: dict):
         """Execute a hub_restart tool: self-restart with same identity.
 
@@ -4818,6 +4829,7 @@ class HubPlugin(BasePlugin):
             logger.error(f"Self-restart execvp failed: {e}")
             os._exit(1)
 
+    @_outside_room
     async def _handle_hub_status_tool(self, tool_data: dict):
         """Execute a hub_status tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4839,6 +4851,7 @@ class HubPlugin(BasePlugin):
             output=status,
         )
 
+    @_outside_room
     async def _handle_hub_agents_tool(self, tool_data: dict):
         """Execute a hub_agents tool — list online agents."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5020,6 +5033,7 @@ class HubPlugin(BasePlugin):
                 error="invalid json input",
             )
 
+    @_outside_room
     async def _handle_task_checkpoint_tool(self, tool_data: dict):
         """Execute a task_checkpoint tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5055,6 +5069,7 @@ class HubPlugin(BasePlugin):
             output=f"task {task_id} checkpoint saved",
         )
 
+    @_outside_room
     async def _handle_task_snooze_tool(self, tool_data: dict):
         """Execute a task_snooze tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5091,6 +5106,7 @@ class HubPlugin(BasePlugin):
             ),
         )
 
+    @_outside_room
     async def _handle_task_complete_tool(self, tool_data: dict):
         """Execute a task_complete tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5158,6 +5174,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_task_approve_tool(self, tool_data: dict):
         """Execute a task_approve tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5210,6 +5227,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_task_reject_tool(self, tool_data: dict):
         """Execute a task_reject tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5506,6 +5524,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_hub_spawn_tool(self, tool_data: dict):
         """Execute a hub_spawn tool.
 
@@ -5584,6 +5603,7 @@ class HubPlugin(BasePlugin):
             error="" if succeeded else result,
         )
 
+    @_outside_room
     async def _handle_hub_queue_tool(self, tool_data: dict):
         """Execute a hub_queue tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5620,6 +5640,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_claim_tool(self, tool_data: dict):
         """Execute a hub_claim tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5633,6 +5654,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_work_tool(self, tool_data: dict):
         """Execute a hub_work tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5648,6 +5670,7 @@ class HubPlugin(BasePlugin):
             ),
         )
 
+    @_outside_room
     async def _handle_hub_vault_tool(self, tool_data: dict):
         """Execute a hub_vault tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5667,6 +5690,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_vaults_tool(self, tool_data: dict):
         """Execute a hub_vaults tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5679,6 +5703,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_cron_add_tool(self, tool_data: dict):
         """Execute a hub_cron_add tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5731,6 +5756,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_cron_list_tool(self, tool_data: dict):
         """Execute a hub_cron_list tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5743,6 +5769,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_cron_delete_tool(self, tool_data: dict):
         """Execute a hub_cron_delete tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5756,6 +5783,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_capture_tool(self, tool_data: dict):
         """Execute a hub_capture tool with typed target, line, and format args."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -19346,6 +19374,9 @@ class HubPlugin(BasePlugin):
         relay = getattr(self, "_relay_agent", None)
         acp = self.event_bus.get_service("acp_orchestrator") if self.event_bus else None
         active = getattr(getattr(acp, "runner", None), "_active_context", None)
+        # ACP tool calls arrive over a separate socket without current_turn.
+        if ROOM_INPUT.fullmatch(str(getattr(active, "request_id", ""))):
+            return {"error": _ROOM_DENIAL}
         origin = getattr(active, "origin", None) or {}
         relay_token = None
         if relay is not None and origin.get("relay_turn_id"):
