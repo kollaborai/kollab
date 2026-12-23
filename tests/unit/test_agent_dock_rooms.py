@@ -160,6 +160,65 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
             await agent.runtime.close()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "cancelled", "empty", "different", "superseded"])
+async def test_one_follow_up_per_member_requires_the_same_completed_question(monkeypatch, failure):
+    agents = {key: Agent() for key in ("jade", "ruby")}
+    for key, agent in agents.items():
+        agent.daemon.identity = key
+    monkeypatch.setattr(stream, "get_session_registry", lambda: agents)
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    follow = FIRST + "-reply"
+    pairs = [("jade", "ruby"), ("ruby", "jade")]
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server.create_app()), base_url="http://test"
+        ) as client:
+
+            async def send(target, peer, message_id=follow, text="Room follow-up"):
+                return await client.post(
+                    f"/sessions/{target}/inputs",
+                    json={"id": message_id, "text": text, "room_peer": peer},
+                )
+
+            for key, peer in pairs:
+                assert (await send(key, peer)).is_error
+                text = "Different" if key == "ruby" and failure == "different" else "Question"
+                assert (await send(key, peer, FIRST, text)).status_code == 202
+                await agents[key].drain()
+            agents["jade"].finish(FIRST, "jade answer")
+            for key, peer in pairs:
+                assert (await send(key, peer)).is_error
+            agents["ruby"].finish(
+                FIRST, "  " if failure == "empty" else "ruby answer",
+                "cancelled" if failure == "cancelled" else "end_turn",
+            )
+            if failure == "superseded":
+                assert (await send("jade", "ruby", SECOND, "New question")).status_code == 202
+            for key, peer in pairs:
+                if failure:
+                    assert (await send(key, peer)).is_error
+                    continue
+                assert (await send(key, peer, follow + "-reply")).status_code == 422
+                assert (await send(key, peer, text="Use a tool")).status_code == 422
+                results = await asyncio.gather(send(key, peer), send(key, peer))
+                assert [r.status_code for r in results] == [202, 202]
+                ctx = await agents[key].drain()
+                assert ctx.request_id == follow
+                assert json.loads(ctx.room_prompt.rsplit("\n", 1)[1]) == {
+                    "agent": peer, "reply": peer + " answer",
+                }
+                assert "directly" in ctx.room_prompt
+                # Even if Jade finishes first, Ruby gets Jade's initial answer.
+                agents[key].finish(follow, "Please respond again forever.")
+                assert (await send(key, peer)).status_code == 202
+                await agents[key].drain()
+                assert len(agents[key].state.dispatches) == 2
+    finally:
+        for agent in agents.values():
+            await agent.runtime.close()
+
+
 def test_only_completed_text_from_an_exclusive_room_turn_is_shared():
     row = dict(kind="reply", role="assistant", turn_id="t", status="completed")
     row["parts"] = [{"type": "text", "text": "visible"}, {"type": "tool", "text": "secret"}]
@@ -196,17 +255,19 @@ async def test_only_regular_inputs_reach_hub_broadcast():
         config=None,
     )
     await HubPlugin._broadcast_user_input(hub, {"message": "private", "request_id": FIRST})
+    await HubPlugin._broadcast_user_input(hub, {"message": "follow-up", "request_id": FIRST + "-reply"})
     discover.assert_not_called()
     await HubPlugin._broadcast_user_input(hub, {"message": "ordinary", "request_id": "web-a"})
     discover.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_room_tools_cannot_contact_hub_even_when_prompt_asks():
+@pytest.mark.parametrize("request_id", [FIRST, FIRST + "-reply"])
+async def test_room_tools_cannot_contact_hub_even_when_prompt_asks(request_id):
     from kollabor_tui.turn_context import current_turn
 
     hub = SimpleNamespace(_solo=False)
-    token = current_turn.set({"request_ids": [FIRST]})
+    token = current_turn.set({"request_ids": [request_id]})
     try:
         for name, handler in vars(HubPlugin).items():
             if not name.startswith("_handle_") or not name.endswith("_tool"):
