@@ -14,7 +14,8 @@ A model can also write a call under the tool's function name, such as
 native call of that name, and is skipped when the same reply holds native calls.
 
 A tool tag quoted inside another tool's text (a saved note, a hub message, file
-content) or inside a code span is text and never runs.
+content) or inside a code span is text and does not run, as long as the outer tag
+has its closing tag.
 
 ### Web Fetch
 
