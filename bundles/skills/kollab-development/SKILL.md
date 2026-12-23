@@ -127,6 +127,10 @@ existing implementation before copying a prompt's illustrative code.
 
 ## Change the whole contract, without collecting unrelated work
 
+- The web UI, the desktop app and the phone app work without a terminal. Never tell the
+  person there to run a command, install a program or edit a file: Kollab does it by itself,
+  or a button does. This holds for error, setup and engine text, and also when an issue
+  offers such a message as the easy way. A reviewer fails a PR that breaks it.
 - Update all actual callers, both protocol ends, command help, examples and the
   canonical spec when the contract changes. Search for the old names and paths.
 - Replace obsolete code in the affected feature when the requested change makes

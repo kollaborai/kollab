@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 class SaveConversationPlugin:
     """Plugin for saving conversations to file or clipboard."""
 
+    plugin_description = "Exports your conversation to a file or the machine's clipboard."
+    plugin_surface = "both"
+
     def __init__(
         self,
         name: str = "save_conversation",

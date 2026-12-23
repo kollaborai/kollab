@@ -525,7 +525,11 @@ describe("LiveChatStore", () => {
   it("after a snapshot with next_seq 5, a dropped connection reconnects with the full stream cursor", async () => {
     const { store, streams } = make();
     const first = await startOpen(store, streams);
+    // The transport is already live. Choosing the greeting as a landing
+    // target here would send the mascot to the wrong place in a saved chat.
+    expect(store.getSnapshot()).toMatchObject({ connection: "live", awaitingSnapshot: true, rows: [] });
     first.emit(snapshot(5, [row("r1")]));
+    expect(store.getSnapshot().awaitingSnapshot).toBeFalsy();
     first.drop();
     await vi.waitFor(() => expect(streams).toHaveLength(2));
     expect(streams[1].path).toBe("/sessions/s1/stream?after=4&conversation_uid=conv-1&generation=daemon-1");

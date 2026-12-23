@@ -1,6 +1,6 @@
 // Queue state for the composer and the waiting rows (#1451, lane 4). Pure helpers
 // over the chat store's rows and inputs; thread.tsx moves to them in lane 4e.
-import type { ChatRow, InputInfo } from "./chat-stream";
+import { isRoomInvitation, type ChatRow, type InputInfo } from "./chat-stream";
 
 export type ComposerAction = "send" | "idle" | "queue" | "stop";
 
@@ -44,12 +44,14 @@ export function queuedInputs(rows: readonly ChatRow[], inputs: Readonly<Record<s
   const listed: QueuedInput[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    if (!isWaitingRow(row, inputs)) continue;
+    if (!isWaitingRow(row, inputs) || isRoomInvitation(row.id)) continue;
     listed.push({ id: row.id, text: rowText(row) });
     seen.add(row.id);
   }
   for (const input of Object.values(inputs)) {
-    if (input.state === "queued" && !seen.has(input.id)) listed.push({ id: input.id, text: "" });
+    if (input.state === "queued" && !seen.has(input.id) && !isRoomInvitation(input.id)) {
+      listed.push({ id: input.id, text: "" });
+    }
   }
   return listed;
 }
