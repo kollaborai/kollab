@@ -10,7 +10,6 @@ import {
   EyeSlashFilled,
   GalleryFilled,
   Hierarchy2Filled,
-  LinkCircleFilled,
   MessageAddFilled,
   MessageQuestionFilled,
   MessageTextFilled,
@@ -157,12 +156,6 @@ export const MENU_CARDS = {
     title: "Help",
     description: "Learn: short guides to Kollab, with the commands to run. What’s New: release notes for every version, newest first.",
     icon: MessageQuestionFilled,
-    color: MENU_COLORS.view,
-  },
-  prChain: {
-    title: "PR Chain",
-    description: "Read-only view of the pr-chain workflow: the newest PRs and issues it tracks, and what it did last.",
-    icon: LinkCircleFilled,
     color: MENU_COLORS.view,
   },
   // The composer's mic, in its two states.

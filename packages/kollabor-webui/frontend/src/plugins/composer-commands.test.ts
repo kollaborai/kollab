@@ -976,10 +976,12 @@ describe("early plugin command submission", () => {
     putLoadingThreadCommand("probe");
 
     renderToStaticMarkup(createElement(ThreadHarness, { commandCatalogStatus: "loading" }));
+    const setTimeout = vi.spyOn(window, "setTimeout");
 
     expect(invokeFormSubmit()).toBe(true);
     expect(sendCapture.queueRequests).toHaveLength(0);
     expect(sendCapture.text).toBe("/probe");
+    expect(setTimeout).not.toHaveBeenCalled();
   });
 
   it.each([

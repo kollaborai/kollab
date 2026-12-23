@@ -162,7 +162,9 @@ async def test_spawn_closes_dead_existing_handle_before_replacement():
     assert result is replacement
     assert pool._daemons["sess_stale"] is replacement
     stale.close.assert_awaited_once()
-    replacement.connect.assert_awaited_once_with("/tmp/kollab-stale.sock")
+    replacement.connect.assert_awaited_once()
+    assert replacement.connect.await_args.args == ("/tmp/kollab-stale.sock",)
+    assert 0 < replacement.connect.await_args.kwargs["timeout"] <= daemon_pool.SPAWN_TIMEOUT_SECONDS
 
 
 @pytest.mark.asyncio
@@ -283,7 +285,9 @@ async def test_spawn_attaches_to_the_daemon_in_its_own_folder(tmp_path):
         await pool.spawn("sess_here", identity="koordinator", workspace=str(here))
         await publisher
 
-    handle.connect.assert_awaited_once_with(str(tmp_path / "here.sock"))
+    handle.connect.assert_awaited_once()
+    assert handle.connect.await_args.args == (str(tmp_path / "here.sock"),)
+    assert 0 < handle.connect.await_args.kwargs["timeout"] <= daemon_pool.SPAWN_TIMEOUT_SECONDS
     assert handle.pid == 222
 
 

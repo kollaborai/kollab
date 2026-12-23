@@ -108,11 +108,21 @@ def free_port(used: set[int]) -> int:
             return port
 
 
+def scratch_parent(home: Path) -> Path:
+    """Keep Hub Unix sockets short even when a CI runner has a deep HOME."""
+    candidate = home / ".rv"
+    example_socket = candidate / "readme-shots-12345678" / "hs" / "0123456789ab" / "koordinator.sock"
+    if os.name != "nt" and len(os.fsencode(example_socket)) >= 104:
+        return Path("/tmp")
+    return candidate
+
+
 def environment(home: Path, project: Path, pythonpath: str) -> dict[str, str]:
     env = {key: os.environ[key] for key in (
         "PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "SHELL",
     ) if key in os.environ}
-    env.update({"HOME": str(home), "KOLLAB_PROJECT_ROOT": str(project), "KOLLAB_NO_KEYRING": "1",
+    env.update({"HOME": str(home), "KOLLAB_PROJECT_ROOT": str(project),
+                "KOLLAB_HUB_SOCKET_ROOT": str(home.parent / "hs"), "KOLLAB_NO_KEYRING": "1",
                 "KOLLAB_PICKER_WARM": "0", "KOLLAB_WEBUI_NO_BROWSER": "1",
                 # A source checkout runs agents in the dev channel; the engine and UI
                 # must read the same state folder to see their presence.
@@ -174,7 +184,20 @@ def script_story(
         if dialogs.count():
             print(f"story blocking dialog {dialogs.first.inner_text()[:1200]}", flush=True)
         dismiss_notices(page)
-        page.get_by_role("button", name="Koordinator").first.click(timeout=20000)
+        coordinator = page.get_by_role("button", name="Koordinator")
+        try:
+            coordinator.first.click(timeout=20000)
+        except Exception:
+            # Counts only: the scratch page may include text that must not be
+            # published to the job log.
+            print(
+                "story coordinator lookup "
+                f"buttons={coordinator.count()} "
+                f"text_matches={page.get_by_text('Koordinator', exact=False).count()} "
+                f"sidebar_rows={page.locator('[data-sidebar-agent-row]').count()}",
+                flush=True,
+            )
+            raise
         print("story waiting for all agents and a quiet chat", flush=True)
         deadline = time.monotonic() + 90
         quiet_since: float | None = None
@@ -459,7 +482,7 @@ def main() -> int:
             raise SystemExit(f"work directory must be empty except reusable caches: {unexpected}")
         cleanup_work = False
     else:
-        rv = Path.home() / ".rv"
+        rv = scratch_parent(Path.home())
         rv.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="readme-shots-", dir=rv))
         cleanup_work = not args.keep
@@ -541,10 +564,6 @@ def main() -> int:
             '  entry[0] = "Alex"; entry[5] = os.environ["HOME"]\n'
             '  return pwd.struct_passwd(entry)\n pwd.getpwuid = _sandbox_pwuid\n'
             'except (ImportError, AttributeError):\n pass\n'
-            'from kollabor_config import hub_paths\n'
-            # Sockets stay in the scratch folder but off the long state path: macOS
-            # caps a Unix socket path at 104 bytes and koordinator.sock overran it.
-            f'hub_paths.hub_socket_root = lambda: Path({str(work / "hs")!r})\n'
             'socket.gethostname = lambda: "laptop"\n'
             'socket.getfqdn = lambda name="": "laptop"\n'
             'platform.node = lambda: "laptop"\n', encoding="utf-8")

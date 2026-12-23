@@ -162,6 +162,8 @@ class QueueHandoffInput(TaggedInput):
 
     queue_request_id: str = ""
     attempt_id: str = ""
+    room_prompt: str | None = field(default=None, repr=False)
+    membership_context: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -2127,6 +2129,13 @@ class QueueProcessor:
 
                         if not messages:
                             while not self.processing_queue.empty():
+                                # A room answer must have exactly one source. Never join
+                                # it to a private input, a Hub wake or another send.
+                                if messages and (
+                                    getattr(messages[0], "room_prompt", None)
+                                    or getattr(self.processing_queue._queue[0], "room_prompt", None)
+                                ):
+                                    break
                                 message = await self.processing_queue.get()
                                 messages.append(message)
                                 self._drained_batch_messages = tuple(messages)
@@ -2512,17 +2521,18 @@ class QueueProcessor:
                 metadata["injected_context"] = note  # what the user's yes approved, model-only
 
             prompt_contexts = [
-                item.prompt_context
+                context
                 for item in messages
-                if isinstance(item, QueuedInput)
-                and isinstance(item.prompt_context, str)
-                and item.prompt_context
+                if (context := (
+                    item.prompt_context if isinstance(item, QueuedInput)
+                    else (item.room_prompt or item.membership_context) if isinstance(item, QueueHandoffInput) else None
+                )) and isinstance(context, str)
             ]
             if prompt_contexts:
                 prior = metadata.get("injected_context")
-                phone_context = "\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
+                prompt_context = "\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
                 metadata["injected_context"] = (
-                    f"{prior}\n\n---\n\n{phone_context}" if prior else phone_context
+                    f"{prior}\n\n---\n\n{prompt_context}" if prior else prompt_context
                 )
 
             # Operator provenance was authenticated at the coordinator's input
@@ -3175,8 +3185,34 @@ class QueueProcessor:
                 "authoritative_completion": 0,
                 "authoritative_cache_creation": 0,
                 "authoritative_cache_read": 0,
+                "cost_by_model": {},
                 "estimated": False,
             }
+
+            def accumulate_authoritative_cost_usage(usage: dict) -> None:
+                if getattr(self.api_service, "last_token_usage_is_estimated", False):
+                    return
+                identity = getattr(self.api_service, "last_call_identity", None)
+                if not isinstance(identity, tuple) or len(identity) != 2:
+                    # Lightweight service doubles and older call adapters do
+                    # not expose a request snapshot; retain their prior path.
+                    provider = getattr(
+                        self.api_service,
+                        "effective_provider_type",
+                        getattr(self.api_service, "provider_type", ""),
+                    )
+                    model = getattr(
+                        self.api_service,
+                        "effective_model",
+                        getattr(self.api_service, "model", "unknown"),
+                    )
+                else:
+                    provider, model = identity
+                key = (str(provider or ""), str(model or "unknown"))
+                bucket = accumulated_tokens["cost_by_model"].setdefault(key, [0, 0, 0])
+                bucket[0] += usage.get("prompt_tokens", 0)
+                bucket[1] += usage.get("completion_tokens", 0)
+                bucket[2] += usage.get("cache_read_tokens", 0)
 
             usage_fields_known = {"prompt_tokens": True, "completion_tokens": True}
 
@@ -3245,6 +3281,7 @@ class QueueProcessor:
                         accumulated_tokens[
                             "authoritative_cache_read"
                         ] += trunc_usage.get("cache_read_tokens", 0)
+                        accumulate_authoritative_cost_usage(trunc_usage)
 
                 logger.warning(
                     f"Response truncated (stop_reason=length), "
@@ -3351,6 +3388,7 @@ class QueueProcessor:
                     accumulated_tokens["authoritative_cache_read"] += token_usage.get(
                         "cache_read_tokens", 0
                     )
+                    accumulate_authoritative_cost_usage(token_usage)
 
                 # Finalize token I/O with actual counts
                 token_io = get_token_io_state()
@@ -3405,21 +3443,25 @@ class QueueProcessor:
                     )
 
                     # Estimated portions are excluded from billing totals.
-                    provider_type = getattr(self.api_service, "provider_type", "")
-                    model = getattr(self.api_service, "model", "unknown")
-                    turn_cost = calculate_cost(
-                        provider_type,
-                        model,
-                        authoritative_prompt,
-                        authoritative_completion,
-                        authoritative_cache_read,
+                    turn_cost = sum(
+                        calculate_cost(provider, model, prompt, completion, cached)
+                        for (provider, model), (prompt, completion, cached)
+                        in accumulated_tokens["cost_by_model"].items()
                     )
                     self.session_stats["cost_usd"] = turn_cost
+                    priced_models = sorted(
+                        f"{provider}/{model}"
+                        for provider, model in accumulated_tokens["cost_by_model"]
+                    )
+                    self.session_stats["last_cost_model"] = (
+                        priced_models[0] if len(priced_models) == 1 else "mixed"
+                    )
                     self.session_stats["total_cost_usd"] = (
                         self.session_stats.get("total_cost_usd", 0.0) + turn_cost
                     )
                 else:
                     self.session_stats["cost_usd"] = 0.0
+                    self.session_stats["last_cost_model"] = ""
 
                 logger.debug(
                     f"Token usage{' (estimated)' if usage_is_estimated else ''}: "
@@ -4466,6 +4508,8 @@ class QueueProcessor:
                 ingest_kwargs = {}
                 if file_content_hash:
                     ingest_kwargs["content_hash"] = file_content_hash
+                if kind == "file_read" and result.metadata.get("file_read_complete") is False:
+                    ingest_kwargs["file_read_complete"] = False
                 entry = context_svc.ingest_heavy_item(
                     kind=kind,
                     tool=tool_type,
