@@ -749,7 +749,7 @@ jobs:
   security-scan:
     name: ci/security-scan
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30  # it reads the history of every branch; 10 cut passing scans off (#3264)
     steps:
       - uses: actions/checkout@v7
         with:
