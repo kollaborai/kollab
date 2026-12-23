@@ -9,6 +9,12 @@ status: active
 note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
   directory entries. execution happens in packages/kollabor-agent/.
 
+### Web Search
+
+`web-search` reports an error when the search site returns a non-200 HTTP
+status. If the site blocks the request, use `web-fetch` to read a known URL.
+A successful search with no matches still reports that no results were found.
+
 ### Web Fetch
 
 `web-fetch` reads JSON-LD scripts whose media type is
@@ -174,7 +180,8 @@ Git writes. An empty repository has no history for `log` or `show`.
 
 The path must exist and be a directory. Relative paths resolve from the current
 workspace; after a successful switch, file operations and terminal commands
-without an explicit `cwd` use the new directory. The change is session-scoped
+without an explicit `cwd` use the new directory. File path access checks and
+automatic backup locations also use the new workspace. The change is session-scoped
 and requires the normal medium-risk tool approval.
 
 ### File Operations
