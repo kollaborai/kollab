@@ -1178,10 +1178,15 @@ class ResponseParser:
             call = _call(
                 name, opening.group(2) or "", content[position : closing.start()]
             )
-            if call is not None:
-                position = closing.end()
-                pieces += [content[copied : opening.start()], call]
-                copied = position
+            if call is None:
+                # These explicit prose containers keep examples inert.
+                if name in {"think", "note"}:
+                    position = closing.end()
+                continue
+
+            position = closing.end()
+            pieces += [content[copied : opening.start()], call]
+            copied = position
         return "".join(pieces) + content[copied:]
 
     @staticmethod
