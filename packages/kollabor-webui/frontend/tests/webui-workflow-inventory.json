@@ -813,6 +813,25 @@
       "limitation": "The host is checked on a fixture page; picking a character in Appearance is not part of this suite."
     },
     {
+      "name": "Gem Lab light hat gallery",
+      "controls": [
+        "Gem Lab hat gallery",
+        "pale hat outlines"
+      ],
+      "states": [
+        "light page",
+        "Bunny Ears, Glitter Tiara, Liberty Crown, Sailor, Chef, Propeller and Santa rendered",
+        "all seven hats have labels and nonblank canvases"
+      ],
+      "status": "automated",
+      "suites": [
+        "issue-2410-hats"
+      ],
+      "coverage": [
+        "tests/issue-2410-hats.browser.mjs renders the light Gem Lab gallery and saves hats-light.png."
+      ]
+    },
+    {
       "name": "Voice and PhoneLink",
       "controls": [
         "voice room",
