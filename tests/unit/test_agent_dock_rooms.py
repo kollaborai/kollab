@@ -278,6 +278,62 @@ async def test_optional_replies_require_new_speech_and_the_same_completed_questi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("peer_post", "message", "publish"), [
+    ("Use the blue cover.", "Agreed.", False),
+    ("Use the blue cover.", "Sounds good!", False),
+    ("Use the blue cover.", "Thanks, Ruby!", False),
+    ("Use the blue cover.", "👍", False),
+    ("Use the blue cover.", "Agreed. “Use the blue cover.”", False),
+    ("Use the blue cover.", "Use the blue cover.", False),
+    ("Use the blue cover.", "Agreed, but the title needs more contrast.", True),
+    ("Use the blue cover.", "Agreed. I'll send it to the printer.", True),
+    ("Use the blue cover.", "Agreed?", True),
+    ("Use x > 5.", "Use x < 5.", True),
+    ("Do you agree with the blue cover?", "Agreed.", True),
+    ("Please confirm the cover choice.", "Agreed.", True),
+])
+async def test_room_follow_up_skips_empty_agreement_before_publication(monkeypatch, peer_post, message, publish):
+    agents = {key: Agent() for key in ("jade", "ruby")}
+    for key, agent in agents.items():
+        agent.daemon.identity = key.title()
+    monkeypatch.setattr(stream, "get_session_registry", lambda: agents)
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server.create_app()), base_url="http://test"
+        ) as client:
+            async def send(target, peer, request):
+                return await client.post(f"/sessions/{target}/inputs", json={
+                    "id": request, "text": "Choose a cover" if request == FIRST else "Room follow-up",
+                    "room_peer": peer, "room_exchange": EXCHANGE,
+                })
+
+            await membership(client, "jade", "ruby")
+            for agent, peer in (("jade", "ruby"), ("ruby", "jade")):
+                assert (await send(agent, peer, FIRST)).status_code == 202
+                await agents[agent].drain()
+            jade = agents["jade"]
+            jade.finish(FIRST, "Agreed.")
+            agents["ruby"].finish(FIRST, peer_post)
+            follow = FIRST + "-reply-1"
+            assert (await send("jade", "ruby", follow)).status_code == 202
+            await jade.drain()
+            jade.finish(follow, message)
+            service = jade.state._event_bus.get_service("chat_stream")
+            rows = service._rows[service._conversation_uid()]
+            assert "room-post-" + FIRST in rows  # Human-directed responses are never filtered.
+            assert ("room-post-" + follow in rows) is publish
+            result = await send("ruby", "jade", FIRST + "-reply-2")
+            assert result.is_success is publish
+            if publish:
+                prompt = (await agents["ruby"].drain()).room_prompt
+                assert json.loads(prompt.rsplit("\n", 1)[1])["reply"] == message
+    finally:
+        for agent in agents.values():
+            await agent.runtime.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reason", ["stop", "expire", "different tab"])
 async def test_room_invitations_end_without_forgetting_membership(monkeypatch, reason):
     agents = {key: Agent() for key in ("jade", "ruby")}
