@@ -311,6 +311,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
   // A suite dropped or renamed in browserSuites would silently remove its
   // coverage from CI while everything stays green; this pins the list (#1022).
   const expected = [
+    { name: "issue-944-update-check", script: "tests/issue-944-update-check-browser-acceptance.mjs" },
     { name: "learn", script: "tests/learn-browser-acceptance.mjs" },
     { name: "learn-topics", script: "tests/learn-topics-browser-acceptance.mjs" },
     { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },

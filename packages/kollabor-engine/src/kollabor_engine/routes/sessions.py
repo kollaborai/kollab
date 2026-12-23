@@ -388,7 +388,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # Determine effective system prompt:
     # agent system_prompt wins over caller-supplied (already rendered, safe to use as-is)
     if agent_data:
-        effective_system_prompt = agent_data["system_prompt"] or body.system_prompt
+        effective_system_prompt = agent_data["system_prompt"] or _sanitize_system_prompt(body.system_prompt)
     else:
         # Sanitize user-provided system prompt to block command injection
         effective_system_prompt = _sanitize_system_prompt(body.system_prompt)
@@ -582,11 +582,12 @@ async def create_session(body: CreateSessionRequest, request: Request):
     if body.agent and agent_data and agent_data.get("_agent_object"):
         from kollabor_ai.prompt_renderer import canonical_provider_id
 
-        agent_data["system_prompt"] = agent_data["_agent_object"].get_full_system_prompt(
+        agent_data["system_prompt"] = await asyncio.to_thread(
+            agent_data["_agent_object"].get_full_system_prompt,
             agent_manager=agent_data["_agent_manager"],
             provider_id=canonical_provider_id(getattr(profile, "provider", None)),
         )
-        safe_system_prompt = agent_data["system_prompt"] or body.system_prompt
+        safe_system_prompt = agent_data["system_prompt"] or _sanitize_system_prompt(body.system_prompt)
 
     # Match the normal CLI's memorable session IDs. Reserve both caller-supplied
     # and generated IDs before constructing or spawning a daemon so concurrent
@@ -2049,7 +2050,7 @@ async def rebuild_system_prompt(session_id: str):
         from kollabor_ai.prompt_renderer import render_system_prompt
 
         # Wrap render in try/except for all possible exceptions
-        rendered = render_system_prompt(raw_prompt, timeout=5)
+        rendered = await asyncio.to_thread(render_system_prompt, raw_prompt, timeout=5)
 
     except ImportError:
         # Fallback: simple regex replacement for <trender> tags

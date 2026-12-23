@@ -18,7 +18,7 @@ async function main() {
     const respond = fixtures.respond;
     fixtures.respond = async (route) => {
       const request = route.request();
-      if (new URL(request.url()).pathname === "/api/update/apply") {
+      if (new URL(request.url()).pathname === "/update/apply") {
         fixtures.requests.push({ method: "POST", endpoint: "/update/apply", body: null });
         return route.fulfill({
           status: 200,

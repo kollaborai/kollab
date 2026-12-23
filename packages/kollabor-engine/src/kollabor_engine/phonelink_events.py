@@ -58,7 +58,7 @@ PHONE_DIAGNOSTIC_EVENTS = frozenset(
     }
 )
 
-_CLIENT_KINDS = frozenset({"webui", "cli", "api"})
+_CLIENT_KINDS = frozenset({"webui", "cli", "api", "phone"})
 _METHODS = frozenset({"GET", "POST", "DELETE"})
 _ROUTES = frozenset(
     {
@@ -197,7 +197,10 @@ def actor_from_request(request: Any, route: str) -> dict[str, Any]:
     headers = request.headers
     raw_kind = str(headers.get("x-kollab-client", "")).lower()
     user_agent = str(headers.get("user-agent", ""))
-    if raw_kind not in _CLIENT_KINDS:
+    if str(headers.get("x-kollab-plugin-remote", "")).strip() == "1":
+        # The engine sets this on every PhoneLink request and drops the phone's own headers (#3081).
+        raw_kind = "phone"
+    elif raw_kind not in _CLIENT_KINDS or raw_kind == "phone":
         if headers.get("origin") or headers.get("sec-fetch-site"):
             raw_kind = "webui"
         elif re.search(r"\bkollab(?:-cli)?/", user_agent, re.IGNORECASE):

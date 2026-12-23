@@ -162,6 +162,8 @@ another:
 When a hub agent comes online, its announcement includes the active model,
 provider, profile, and configured reasoning effort. The effort is shown as
 `default` when no explicit effort is configured.
+When the hub selects a bundle for an agent's role, its presence record also
+reflects that bundle's display name and division.
 
 For example:
 
@@ -386,6 +388,11 @@ Reference them from `.kollab/agents/my-agent/agent.json`:
 ```
 
 ## Web UI Agent Persistence
+
+Starting a Web UI agent allows up to 45 seconds for it to publish its socket
+and answer the initial attach. If it does not answer in time, startup fails
+with a timeout reason and the engine stops the agent. Attaching to an already
+running agent still allows 10 seconds for its reply.
 
 Agents created from the Web UI are owned by the Web UI session and survive a Web
 UI or engine restart. The next engine on the same port reattaches to the same

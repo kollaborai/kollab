@@ -51,7 +51,9 @@ consumers or the maintainer, rather than inventing them.
    contract being changed. If none exists, write one from
    `docs/specs/TEMPLATE.md` before coding; amend that spec in place with the
    implementation. Bug fixes use the `Fix brief` shape in
-   `docs/specs/FIX_BRIEF.md` in the issue or PR body. Record actual unresolved
+   `docs/specs/FIX_BRIEF.md` in the issue or PR body. Every PR body carries
+   `## Fix brief` (`Root cause:`, `Regression test:`) and `## How to see it`, or
+   review fails it. Record actual unresolved
    decisions without inventing another version of the design.
 5. For DNS, `/connect`, relay, A2A, or deployment work, read
    [relay-change-guide.md](references/relay-change-guide.md) before editing.
