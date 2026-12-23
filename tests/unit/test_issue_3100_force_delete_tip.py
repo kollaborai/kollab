@@ -62,3 +62,27 @@ async def test_force_delete_preserves_branch_checked_out_during_worktree_check(c
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "current_branch"
     assert _git(repo, "rev-parse", "refs/heads/topic").strip() == tip
+
+@pytest.mark.asyncio
+async def test_force_delete_rechecks_worktrees_before_ref_deletion(client, machine, monkeypatch):  # noqa: F811
+    repo = machine.repo
+    _git(repo, "branch", "topic")
+    tip = _git(repo, "rev-parse", "refs/heads/topic").strip()
+    worktree = machine.home / "late-linked-topic"
+    original_git = code_git._git
+    worktree_added = False
+
+    async def add_worktree_after_ref_check(root, args, **kwargs):
+        nonlocal worktree_added
+        result = await original_git(root, args, **kwargs)
+        if args[:2] == ["for-each-ref", "--format=%(worktreepath)"] and not worktree_added:
+            _git(repo, "worktree", "add", str(worktree), "topic")
+            worktree_added = True
+        return result
+
+    monkeypatch.setattr(code_git, "_git", add_worktree_after_ref_check)
+    response = await _act(client, machine, "delete_branch", branchName="topic", force=True, expectedTip=tip)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "current_branch"
+    assert _git(repo, "rev-parse", "refs/heads/topic").strip() == tip
