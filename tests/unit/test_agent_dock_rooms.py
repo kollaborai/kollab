@@ -1,6 +1,7 @@
 """Two room members through HTTP, RPC and the real web queue. No live model."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -107,6 +108,9 @@ async def test_a_missing_or_replaced_daemon_cannot_redirect_a_room_to_ordinary_c
 @pytest.mark.asyncio
 async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
     agents = {key: Agent() for key in ("a", "b", "outsider")}
+    names = {"a": "jade", "b": "ruby"}
+    for key, identity in names.items():
+        agents[key].daemon.identity = identity
     monkeypatch.setattr(server, "_sessions", agents)
     monkeypatch.setattr(stream, "get_session_registry", lambda: agents)
     monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
@@ -123,7 +127,7 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
             assert (await post(key, peer, FIRST)).status_code == 202
             initial = await agents[key].drain()
             assert initial.room_prompt and "answer from" not in initial.room_prompt
-            agents[key].finish(FIRST, "answer from " + key)
+            agents[key].finish(FIRST, f'answer from {key}\n"quoted"')
         assert (await post("a", "b", FIRST)).status_code == 202
         assert (await post("a", "b", FIRST, "changed")).status_code == 409
         assert (await post("a", "a", SECOND)).status_code == 422
@@ -140,6 +144,12 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
             assert ctx.request_id == SECOND
             assert "answer from " + peer in ctx.room_prompt
             assert "answer from " + key not in ctx.room_prompt
+            # The model needs a speaker, even when the user asks about the
+            # other agent by name. Both name and multiline answer stay data.
+            assert json.loads(ctx.room_prompt.rsplit("\n", 1)[1]) == {
+                "agent": names[peer],
+                "reply": f'answer from {peer}\n"quoted"',
+            }
             assert all(name.startswith("state.chat_stream.") for name in agents[key].calls)
 
         agents["a"].caller = RpcCallerContext.from_unix_peer(502)
