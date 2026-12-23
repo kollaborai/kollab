@@ -54,9 +54,10 @@ try {
   await probe.close();
 
   const names = ["Opal", "Jade", "Pearl"];
+  const models = ["private-model/" + "long-model-id-".repeat(5) + "latest", "private-model", undefined];
   const sessions = names.map((name, i) => ({
     session_id: "test-" + name, identity: name.toLowerCase(), name, instance: "test-" + i,
-    agent: "coder", active: true, workspace: "/demo/studio", model: "private-model",
+    agent: "coder", active: true, workspace: "/demo/studio", model: models[i],
     acp_waiting: name === "Pearl",
     profile: i === 1 ? "codex-cli" : "default", provider: ["openrouter", "acp", "anthropic"][i],
   }));
@@ -77,6 +78,17 @@ try {
   const portrait = (name) => agent(name).locator("[data-room-target]");
   await agent("Jade").getByAltText("Codex").waitFor();
   const card = page.locator('.dock-tag[data-state$="open"] .dock-type').first();
+  const checkModel = async (name) => {
+    const model = page.locator('.dock-tag[data-state$="open"] > .dock-tooltip .dock-model');
+    const expected = models[names.indexOf(name)];
+    assert.deepEqual(await model.allTextContents(), expected ? [expected] : []);
+    if (!expected) return;
+    assert.ok(await model.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return parseFloat(style.fontSize) < parseFloat(getComputedStyle(el.closest(".dock-tooltip")).fontSize) &&
+        Number(style.fontWeight) >= 700 && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+    }), "small, bold model name must wrap without clipping");
+  };
   assert.equal(await page.locator("[data-agent-type-glyph]").count(), 0);
   await page.waitForFunction(() => {
     const row = document.querySelector('[data-dock-key][aria-label="Jade"]');
@@ -88,6 +100,7 @@ try {
   await card.waitFor();
   assert.equal(await card.evaluate((el) => el.closest(".dock-tag").dataset.state), "instant-open");
   assert.equal(await card.innerText(), "Build Specialist");
+  await checkModel("Jade");
   await page.keyboard.press("Escape");
   assert.ok(!(await agent("Jade").innerText()).includes("private-model"));
   const size = () => agent("Jade").locator("[data-mascot-spot]").evaluate((el) => el.offsetWidth);
@@ -126,6 +139,7 @@ try {
   await card.waitFor();
   assert.equal(await card.evaluate((el) => el.closest(".dock-tag").dataset.state), "delayed-open");
   assert.equal(await card.innerText(), "Build Specialist");
+  await checkModel("Jade");
   assert.deepEqual(await label.boundingBox(), before, "hover must not shift the pin label");
   const shelf = await page.locator("[data-pin-shelf]").boundingBox();
   assert.ok((await card.boundingBox()).x > shelf.x + shelf.width, "card hides adjacent pins");
@@ -137,6 +151,7 @@ try {
     await next.waitFor();
     assert.equal(await next.getAttribute("data-state"), "instant-open");
     assert.equal(await page.locator(".dock-tag:visible").count(), 1);
+    await checkModel(name);
   }
   // Hold both SSE streams open. Lose the first response from only one
   // session, then verify the browser retries that recipient with the same id.
@@ -372,6 +387,10 @@ try {
   await agent("Jade").locator(".dock-star").waitFor();
   assert.equal(await agent("Jade").locator(".dock-provider").count(), 0);
   assert.ok((await agent("Jade").innerText()).includes("private-model"));
+  await agent("Jade").focus();
+  await card.waitFor();
+  await checkModel("Jade");
+  await page.keyboard.press("Escape");
   assert.equal(await agent("Opal").count(), 0);
   const folder = page.locator('button[title="/demo/studio"]');
   const waiting = '.dock-stack .dock-signal[aria-label="Waiting for Approval"]';
