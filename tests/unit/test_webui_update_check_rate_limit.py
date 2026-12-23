@@ -4,11 +4,29 @@ import asyncio
 import time
 
 import pytest
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from kollabor_webui import server
+from kollabor_engine.routes import update as update_routes
 
 from kollabor.updates.version_check_service import VersionCheckService
 from kollabor.version import __version__
+
+
+def _app(settings=None) -> FastAPI:
+    """The engine's update routes on their own, the way the engine mounts them."""
+    app = FastAPI()
+    app.include_router(update_routes.router)
+    update_routes.attach_update_settings(app, settings)
+    return app
+
+
+
+@pytest.fixture(autouse=True)
+def _scratch_home(tmp_path, monkeypatch):
+    """The update-notice read lives under the config folder; keep it off the real ~/.kollab (issue 3048)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("KOLLAB_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("KOLLAB_RUNTIME_CHANNEL", raising=False)
 
 
 class _Config:
@@ -104,10 +122,10 @@ async def test_concurrent_failed_requests_share_one_lookup(monkeypatch):
 
     monkeypatch.setattr(VersionCheckService, "_fetch_latest_release", fail)
     async with AsyncClient(
-        transport=ASGITransport(app=server.create_app()),
+        transport=ASGITransport(app=_app()),
         base_url="http://127.0.0.1",
     ) as client:
-        requests = [asyncio.create_task(client.get("/api/update/check")) for _ in range(3)]
+        requests = [asyncio.create_task(client.get("/update/check")) for _ in range(3)]
         await asyncio.wait_for(started.wait(), timeout=2)
         await asyncio.sleep(0)
         release_lookup.set()
@@ -122,11 +140,11 @@ def test_disabled_setting_is_loaded_by_the_app(monkeypatch):
         raise AssertionError("disabled update checks must not fetch releases")
 
     monkeypatch.setattr(VersionCheckService, "_fetch_latest_release", fail_if_called)
-    app = server.create_app(update_settings={"kollabor.updates.check_enabled": False})
+    app = _app({"kollabor.updates.check_enabled": False})
     from fastapi.testclient import TestClient
 
     with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
-        body = client.get("/api/update/check").json()
+        body = client.get("/update/check").json()
 
     assert body["status"] == "disabled"
     assert body["available"] is False
@@ -141,15 +159,15 @@ def test_unparseable_release_version_is_unknown_and_not_cached(monkeypatch):
         }
 
     monkeypatch.setattr(VersionCheckService, "_fetch_latest_release", latest)
-    app = server.create_app()
+    app = _app()
     from fastapi.testclient import TestClient
 
     with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
-        body = client.get("/api/update/check").json()
+        body = client.get("/update/check").json()
 
     assert body["status"] == "failed"
     assert body["last_successful_check"] is None
-    assert app.state.update_check_config.values == {}
+    assert app.state.update_runtime.config.values == {}
 
 
 @pytest.mark.asyncio
@@ -190,15 +208,15 @@ def test_filtered_prerelease_is_a_successful_current_result(monkeypatch):
         }
 
     monkeypatch.setattr(VersionCheckService, "_fetch_latest_release", latest)
-    app = server.create_app()
+    app = _app()
     from fastapi.testclient import TestClient
 
     with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
-        body = client.get("/api/update/check").json()
+        body = client.get("/update/check").json()
 
     assert body["status"] == "current"
     assert body["last_successful_check"]
-    assert app.state.update_check_config.values["kollabor.updates.cached_release_is_prerelease"] is True
+    assert app.state.update_runtime.config.values["kollabor.updates.cached_release_is_prerelease"] is True
 
 
 @pytest.mark.asyncio
@@ -316,12 +334,12 @@ async def test_forced_request_waiting_on_lookup_shares_its_result(monkeypatch):
 
     monkeypatch.setattr(VersionCheckService, "_fetch_latest_release", latest)
     async with AsyncClient(
-        transport=ASGITransport(app=server.create_app()),
+        transport=ASGITransport(app=_app()),
         base_url="http://127.0.0.1",
     ) as client:
-        ordinary = asyncio.create_task(client.get("/api/update/check"))
+        ordinary = asyncio.create_task(client.get("/update/check"))
         await asyncio.wait_for(started.wait(), timeout=2)
-        forced = asyncio.create_task(client.get("/api/update/check?refresh=true"))
+        forced = asyncio.create_task(client.get("/update/check?refresh=true"))
         await asyncio.sleep(0)
         release_lookup.set()
         responses = await asyncio.gather(ordinary, forced)
@@ -330,19 +348,22 @@ async def test_forced_request_waiting_on_lookup_shares_its_result(monkeypatch):
     assert all(response.json()["status"] == "current" for response in responses)
 
 
-def test_remote_client_cannot_apply_host_update(monkeypatch):
+def test_update_now_runs_the_updater_and_returns_its_result(monkeypatch):
+    from types import SimpleNamespace
+
     calls = 0
 
     def update():
         nonlocal calls
         calls += 1
+        return SimpleNamespace(success=True, changed=True, message="Updated.", method="pip")
 
     monkeypatch.setattr("kollabor.updates.run_auto_update", update)
-    monkeypatch.setattr(server, "_is_local", lambda _request: False)
     from fastapi.testclient import TestClient
 
-    with TestClient(server.create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
-        response = client.post("/api/update/apply")
+    with TestClient(_app(), base_url="http://127.0.0.1", client=("10.0.0.7", 12345)) as client:
+        response = client.post("/update/apply")
 
-    assert response.status_code == 403
-    assert calls == 0
+    assert response.status_code == 200
+    assert response.json() == {"success": True, "changed": True, "message": "Updated.", "method": "pip"}
+    assert calls == 1

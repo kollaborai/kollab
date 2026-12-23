@@ -255,7 +255,10 @@ class PluginJobs:
             else {"start_new_session": True}
         )
         creation = asyncio.create_task(asyncio.create_subprocess_exec(
-            sys.executable, "-m", "kollabor_engine.plugin_stage",
+            # Kollab.app's engine runs isolated (-I -B); without the same flags
+            # this helper imports ~/.local user-site packages and dies (#3052).
+            sys.executable, *(["-I", "-B"] if sys.flags.isolated else []),
+            "-m", "kollabor_engine.plugin_stage",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, env=env, **process_group,
         ))

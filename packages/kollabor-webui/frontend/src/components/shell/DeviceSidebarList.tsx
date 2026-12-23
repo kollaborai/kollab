@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowDownFilled } from "@aliimam/icons";
 import { DragDropContext, Draggable, Droppable, type DraggableProvided, type DraggableStateSnapshot } from "@hello-pangea/dnd";
 import { SidebarDragBoundary, SidebarDragContext } from "./SidebarDragBoundary";
 import { createSidebarDragRouter } from "./sidebar-drag-router";
@@ -8,11 +9,14 @@ import { cn } from "@/lib/utils";
 
 /** Each network moves whole device groups; its agent lists share the context but keep their own scope. */
 export function DeviceSidebarList<Device extends { device: string }>({
-  networkId, devices, count, children, onReorder, beginDrag,
+  networkId, devices, count, children, onReorder, beginDrag, folded, toggle, preview,
 }: {
   networkId: string;
+  folded?: Record<string, boolean>;
+  toggle?: (key: string) => () => void;
   devices: Device[];
   count: (device: Device) => number;
+  preview?: (device: Device) => ReactNode;
   children: (device: Device) => ReactNode;
   onReorder: (key: string, to: number, devices: Device[]) => void;
   beginDrag: () => () => void;
@@ -26,7 +30,10 @@ export function DeviceSidebarList<Device extends { device: string }>({
   useEffect(() => () => { releaseRef.current?.(); }, []);
 
   const item = (device: Device, provided: DraggableProvided, snapshot: DraggableStateSnapshot) => (
-    <DeviceSidebarItem device={device.device} count={count(device)} provided={provided} snapshot={snapshot}>
+    <DeviceSidebarItem device={device.device} count={count(device)} provided={provided} snapshot={snapshot}
+      collapsed={!!folded?.[deviceOrderKey(networkId, device.device)]}
+      preview={folded?.[deviceOrderKey(networkId, device.device)] && preview?.(device)}
+      onToggle={toggle?.(deviceOrderKey(networkId, device.device))}>
       {children(device)}
     </DeviceSidebarItem>
   );
@@ -100,7 +107,10 @@ export function DeviceSidebarList<Device extends { device: string }>({
   );
 }
 
-function DeviceSidebarItem({ device, count, children, provided, snapshot }: {
+function DeviceSidebarItem({ device, count, children, provided, snapshot, collapsed, onToggle, preview }: {
+  preview?: ReactNode;
+  collapsed: boolean;
+  onToggle?: () => void;
   device: string;
   count: number;
   children: ReactNode;
@@ -117,17 +127,24 @@ function DeviceSidebarItem({ device, count, children, provided, snapshot }: {
       data-dragging={snapshot.isDragging || undefined}
       className={cn("w-full min-w-0", snapshot.isDragging && "rounded-md bg-sidebar-accent shadow-lg")}
     >
-      <div
-        {...provided.dragHandleProps}
-        data-sidebar-device-handle={device}
-        aria-label={`Move device ${device}`}
-        title={provided.dragHandleProps ? `Drag ${device} to reorder devices` : device}
-        className={cn("text-muted-foreground flex h-6 items-center gap-2 rounded-md px-2 text-xs select-none", provided.dragHandleProps && "cursor-grab hover:bg-sidebar-accent focus-visible:bg-sidebar-accent focus-visible:outline-none", snapshot.isDragging && "cursor-grabbing")}
-      >
-        <span className="min-w-0 truncate">{device}</span>
-        <span className="ml-auto shrink-0 text-[0.625rem] tabular-nums">{count}</span>
+      <div className="flex items-center">
+        {onToggle && <button type="button" aria-expanded={!collapsed} aria-label={`Toggle ${device}`} onClick={onToggle}
+          className="text-muted-foreground hover:text-foreground grid size-8 place-items-center rounded-lg pointer-coarse:size-11">
+          <ArrowDownFilled className={cn("size-3 motion-safe:transition-transform", collapsed && "-rotate-90")} />
+        </button>}
+        <div
+          {...provided.dragHandleProps}
+          data-sidebar-device-handle={device}
+          aria-label={`Move device ${device}`}
+          title={provided.dragHandleProps ? `Drag ${device} to reorder devices` : device}
+          className={cn("text-muted-foreground flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md pr-2 text-xs select-none", provided.dragHandleProps && "cursor-grab hover:bg-sidebar-accent focus-visible:bg-sidebar-accent focus-visible:outline-none", snapshot.isDragging && "cursor-grabbing")}
+        >
+          <span className="min-w-0 flex-1 truncate">{device}</span>
+          {preview}
+          <span className="dock-count tabular-nums">{count}</span>
+        </div>
       </div>
-      {children}
+      {!collapsed && children}
     </div>
   );
 }
