@@ -71,7 +71,9 @@ function characterStageActivities(character: Record<string, unknown>) {
     });
 }
 
-const HAT_GROUPS = [...new Set(HAT_STYLES.map((hat) => hat.group))];
+const HAT_GROUPS = [...new Set(HAT_STYLES.map((hat) => hat.group))].sort(
+  (a, b) => SEASONS.findIndex((season) => season.label === a) - SEASONS.findIndex((season) => season.label === b),
+);
 const SCROLL_TAB = "any-pointer-coarse:min-h-[44px] any-pointer-coarse:min-w-[44px] h-auto flex-none self-stretch px-1.5 focus-visible:ring-inset";
 
 const toHex = (rgb: readonly number[]) =>
@@ -150,7 +152,7 @@ export function GemStudio({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          "flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0",
+          "flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0 max-sm:h-[100dvh] max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none max-sm:border-0 max-sm:pt-[var(--safe-top)] max-sm:pb-[var(--safe-bottom)] max-sm:[&>button]:top-[calc(1rem+var(--safe-top))]",
           focus ? "sm:max-w-[min(54rem,calc(100%-2rem))]" : "sm:max-w-[min(66rem,calc(100%-2rem))]",
         )}
       >
@@ -287,6 +289,9 @@ function StudioBody({
   const pick = (pool: readonly string[]) => pool[Math.floor(Math.random() * pool.length)];
   const season = draft.season ?? "auto";
   const phone = useIsMobile();
+  const compact = useIsMobile(640);
+  const compactStage = useIsMobile(1024);
+  const previewSize = compact ? 96 : phone ? 120 : compactStage ? 100 : 150;
   const revealFocused = (event: FocusEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLElement) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
@@ -373,8 +378,8 @@ function StudioBody({
 
           <section
             ref={stageRef}
-            style={character ? { minHeight: stageHeight } : undefined}
-            className="flex min-h-[19rem] min-w-0 shrink-0 flex-col items-center justify-center gap-4 px-4 py-10 sm:px-6"
+            style={character && !compactStage ? { minHeight: stageHeight } : undefined}
+            className="bg-background sticky top-0 z-10 flex max-h-[40vh] min-w-0 shrink-0 flex-col items-center gap-2 overflow-y-auto px-4 py-6 sm:px-6 lg:static lg:max-h-none lg:min-h-[19rem] lg:justify-center lg:gap-4 lg:overflow-visible lg:py-10"
           >
             {current ? (
               <Avatar
@@ -392,13 +397,12 @@ function StudioBody({
                 season="auto"
                 follow
                 animationPriority="active"
-                size={phone ? 120 : 150}
+                size={previewSize}
                 label={name}
               />
             ) : null}
-            {/* Gems and characters both draw past their box by the canvas overhang (a gem's routine props, a character's
-                feet); the name starts below it. gap-4 gives 1rem of it. */}
-            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
+            {/* Gems and characters draw past their box by the canvas overhang, so leave space before the name. */}
+            <div className="max-w-full break-words text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * previewSize) / 16 - (compactStage ? 0.5 : 1)}rem` }}>
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{character ? characterLabel : titleCase(current?.caste || "")}</p>
             </div>
@@ -481,7 +485,7 @@ function StudioBody({
                       missing={missingCharacter}
                       loadPoster={catalog ? (entry) => catalog.loadAsset(entry, "poster") : undefined}
                       onCharacter={(id) => {
-                        if (!character) setStageHeight(stageRef.current?.offsetHeight);
+                        if (!character && !compactStage) setStageHeight(stageRef.current?.offsetHeight);
                         set({ avatar: { kind: "mascot", id } });
                       }}
                     />
@@ -609,16 +613,19 @@ function StudioBody({
                         , so {name} wears the hat picked below. Pick another one.
                       </GoneNotice>
                     ) : null}
-                    <div className="flex flex-wrap gap-1.5">
-                      <Chip active={!gemHat && !target.hat} onClick={() => pickHat({ hat: undefined }, null)}>
-                        Born
-                      </Chip>
-                      <Chip active={!gemHat && target.hat === "auto"} onClick={() => pickHat({ hat: "auto" }, null)}>
-                        Auto
-                      </Chip>
+                    <div className="flex flex-col gap-1.5">
+                      <p className="text-muted-foreground text-[0.6875rem] font-medium">Hat selection</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Chip active={!gemHat && !target.hat} onClick={() => pickHat({ hat: undefined }, null)}>
+                          Born
+                        </Chip>
+                        <Chip active={!gemHat && target.hat === "auto"} onClick={() => pickHat({ hat: "auto" }, null)}>
+                          Auto
+                        </Chip>
+                      </div>
                     </div>
                     <p className="text-muted-foreground text-[0.6875rem]">
-                      Born hat: {bornHat ?? "None"}. Seasonal costumes cover it; Auto picks a hat for its caste.
+                      Born hat: {bornHat ?? "None"}. Seasonal costumes cover it; Auto picks a hat for its kind.
                     </p>
                     {HAT_GROUPS.map((group) => (
                       <div key={group} className="flex flex-col gap-1.5">

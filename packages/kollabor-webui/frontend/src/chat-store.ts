@@ -182,6 +182,8 @@ export type ChatSnapshot = {
   readonly connection: ConnectionState;
   readonly hasEarlier: boolean;
   readonly olderStatus: OlderStatus;
+  /** The stream can open before the server sends the first window of rows. */
+  readonly awaitingSnapshot?: boolean;
   /** The rows are the browser's saved copy: no snapshot has arrived yet. */
   readonly saved?: boolean;
 };
@@ -816,6 +818,7 @@ export class LiveChatStore implements LiveStore {
       connection: this.connectionState,
       hasEarlier: this.state.olderCursor !== null && this.state.lastSeq !== null,
       olderStatus: this.paging,
+      ...(!this.synced ? { awaitingSnapshot: true } : {}),
       ...(this.savedRows ? { saved: true } : {}),
     };
   }

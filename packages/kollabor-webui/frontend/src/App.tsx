@@ -1,5 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
+import { shouldShowUpdateNotice } from "./update-notice";
 import { refreshesSessionData } from "./session-refresh-events";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
@@ -13,6 +14,7 @@ import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
 import { RefreshFilled, AddFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
+import { useRooms } from "./components/shell/agent-rooms";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
 import { WebQueuePanelMount } from "./components/web-queue/WebQueuePanelMount";
@@ -31,6 +33,9 @@ const LearnDialog = lazy(() =>
 const GemStudio = lazy(() =>
   import("./components/gems/GemStudio").then((m) => ({ default: m.GemStudio })),
 );
+const RoomChat = lazy(() =>
+  import("./components/shell/AgentRooms").then((m) => ({ default: m.RoomChat })),
+);
 
 function ViewLoading() {
   return (
@@ -43,6 +48,8 @@ function ViewLoading() {
 import { AppsDialog } from "@/components/apps/AppsDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
+import { knockNotice } from "@/knock-notice";
+import { KnockCard } from "@/components/shell/KnockCard";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
 import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
@@ -249,6 +256,91 @@ function ChatRuntime({ api: engine, sessionId, store, children }: {
   );
 }
 
+function SessionControlsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label="Session Controls"
+      className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
+      onClick={onClick}
+    >
+      <Setting4Filled className="size-4" />
+      Session
+    </Button>
+  );
+}
+
+function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, daemonNotice }: {
+  session: Session;
+  shown: SessionView;
+  setView: (view: SessionView) => void;
+  refreshSignal: number;
+  agentIsCurrent: boolean;
+  daemonNotice: DaemonNoticeProps;
+}) {
+  const workspace = session.workspace ?? "";
+  const [visited, setVisited] = useState({ editor: false, terminal: false });
+  useEffect(() => {
+    // Code and Git are one editor (same tabs and panes) with a different sidebar
+    const key = shown === "code" || shown === "git" ? "editor" : shown === "terminal" ? "terminal" : null;
+    if (key) setVisited((seen) => (seen[key] ? seen : { ...seen, [key]: true }));
+  }, [shown]);
+  // Ctrl+` opens the terminal, and a second press goes back to Chat.
+  useEffect(() => {
+    if (!workspace) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "`") {
+        event.preventDefault();
+        setView(shown === "terminal" ? "chat" : "terminal");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [workspace, shown, setView]);
+  return <>
+    {shown === "trajectory" ? (
+      <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
+    ) : shown === "gallery" ? (
+      <GalleryView api={api} sessionId={session.session_id} />
+    ) : shown.startsWith("plugin:") ? (
+      <PluginViewHost viewKey={shown} session={session} />
+    ) : null}
+    {/* Opened once, then kept mounted and hidden, so open files and shells survive a switch to Chat. */}
+    {workspace && visited.editor ? (
+      <div className={shown === "code" || shown === "git" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <Suspense fallback={<ViewLoading />}>
+          <CodeEditorView
+            key={`${session.device ?? ""}:${workspace}`}
+            sessionId={session.session_id}
+            device={session.device ?? ""}
+            workspace={workspace}
+            active={shown === "code" || shown === "git"}
+            agentIsCurrent={agentIsCurrent}
+            daemonNotice={daemonNotice}
+            mode={shown === "git" ? "git" : "code"} />
+        </Suspense>
+      </div>
+    ) : null}
+    {workspace && visited.terminal ? (
+      <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <Suspense fallback={<ViewLoading />}>
+          <TerminalView
+            key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
+            sessionId={session.session_id}
+            device={session.device ?? ""}
+            workspace={workspace}
+            pollingEnabled={shown === "terminal"}
+            agentIsCurrent={agentIsCurrent}
+            daemonNotice={daemonNotice}
+          />
+        </Suspense>
+      </div>
+    ) : null}
+  </>;
+}
+
 function RuntimeShell({
   session,
   profiles,
@@ -269,6 +361,7 @@ function RuntimeShell({
   view,
   onViewChange: setView,
   locked,
+  composerNotice,
 }: {
   session: Session;
   profiles: Profile[];
@@ -297,6 +390,8 @@ function RuntimeShell({
   onViewChange: (view: SessionView) => void;
   /** Why the composer is closed while another chat starts or loads; empty when open. */
   locked: string;
+  /** Shown just above the composer, or atop the pane when another view is open (#3037). */
+  composerNotice?: ReactNode;
 }) {
   // The chat's store (ChatSession above this component): rows, inputs and the running state.
   const store = useChatStore();
@@ -318,24 +413,6 @@ function RuntimeShell({
   useEffect(() => {
     if (viewGone) setView("chat");
   }, [viewGone, setView]);
-  const [visited, setVisited] = useState({ editor: false, terminal: false });
-  useEffect(() => {
-    // Code and Git are one editor (same tabs and panes) with a different sidebar
-    const key = shown === "code" || shown === "git" ? "editor" : shown === "terminal" ? "terminal" : null;
-    if (key) setVisited((seen) => (seen[key] ? seen : { ...seen, [key]: true }));
-  }, [shown]);
-  // Ctrl+` opens the terminal, and a second press goes back to Chat.
-  useEffect(() => {
-    if (!workspace) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "`") {
-        event.preventDefault();
-        setView(shown === "terminal" ? "chat" : "terminal");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [workspace, shown, setView]);
   // An agent on another computer reads @names in that computer's mesh.
   // The #158 signature also narrows by network/workspace once rows carry them;
   // rows without those fields (pre-aggregate engines) ignore the filters.
@@ -423,17 +500,7 @@ function RuntimeShell({
         <span className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight" aria-label={sessionLabel}>
           {sessionLabel}
         </span>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label="Session Controls"
-          className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
-          onClick={() => setPanelSheetOpen(true)}
-        >
-          <Setting4Filled className="size-4" />
-          Session
-        </Button>
+        <SessionControlsButton onClick={() => setPanelSheetOpen(true)} />
       </ShellHeader>
       <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -451,6 +518,7 @@ function RuntimeShell({
             </details>
           )}
           <SupervisorAlertBanner events={supervisorEvents} />
+          {composerNotice && shown !== "chat" ? <div className="px-3 pt-2">{composerNotice}</div> : null}
           <div className="flex min-h-0 flex-1 flex-col">
             {shown === "chat" ? (
               <Thread
@@ -474,46 +542,12 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
+                composerNotice={composerNotice}
                 queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
-            ) : shown === "trajectory" ? (
-              <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
-            ) : shown === "gallery" ? (
-              <GalleryView api={api} sessionId={session.session_id} />
-            ) : shown.startsWith("plugin:") ? (
-              <PluginViewHost viewKey={shown} session={session} />
             ) : null}
-            {/* Opened once, then kept mounted and hidden, so open files and shells survive a switch to Chat. */}
-            {workspace && visited.editor ? (
-              <div className={shown === "code" || shown === "git" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                <Suspense fallback={<ViewLoading />}>
-                  <CodeEditorView
-                    key={`${session.device ?? ""}:${workspace}`}
-                    sessionId={session.session_id}
-                    device={session.device ?? ""}
-                    workspace={workspace}
-                    active={shown === "code" || shown === "git"}
-                    agentIsCurrent={agentIsCurrent}
-                    daemonNotice={daemonNotice}
-                    mode={shown === "git" ? "git" : "code"} />
-                </Suspense>
-              </div>
-            ) : null}
-            {workspace && visited.terminal ? (
-              <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                <Suspense fallback={<ViewLoading />}>
-                  <TerminalView
-                    key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
-                    sessionId={session.session_id}
-                    device={session.device ?? ""}
-                    workspace={workspace}
-                    pollingEnabled={shown === "terminal"}
-                    agentIsCurrent={agentIsCurrent}
-                    daemonNotice={daemonNotice}
-                  />
-                </Suspense>
-              </div>
-            ) : null}
+            <SessionViews session={session} refreshSignal={refreshSignal} shown={shown} setView={setView}
+              agentIsCurrent={agentIsCurrent} daemonNotice={daemonNotice} />
           </div>
         </div>
         <SessionPanel
@@ -633,6 +667,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // Settings (PanelHost): one open state for the sidebar button, the toolbar
   // button and the composer's /config-style commands.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarSettingsHost, setSidebarSettingsHost] = useState<HTMLDivElement | null>(null);
   const [settingsMode, setSettingsMode] = useState<"app" | "agent">("app");
   const [agentSettingsTab, setAgentSettingsTab] = useState<AgentSettingsTab>("session");
   const [agentSettingsFor, setAgentSettingsFor] = useState<string | null>(null);
@@ -663,11 +698,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     }
   }, [pageOpen]);
 
+  const rooms = useRooms(api);
+  const { setId: selectRoomId } = rooms;
   const returnToChat = useCallback(() => {
+    selectRoomId(undefined);
     if (readMainPageRoute(window.location).kind === "chat") return;
     window.history.pushState(null, "", pagePath("/", window.location.pathname));
     setPageRoute({ kind: "chat" });
-  }, []);
+  }, [selectRoomId]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("session");
   const [settingsIntent, setSettingsIntent] = useState<{
     action: PanelIntent;
@@ -860,6 +898,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A folder's own .kollab/agents add Types the others lack: ask again when the pick changes.
   useEffect(() => {
     let stale = false;
+    if (settingsOpen) return;
     const workspace = workspacePath.trim();
     api.listAgentBundles(workspace).then(
       (result) => {
@@ -876,7 +915,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       },
     );
     return () => { stale = true; };
-  }, [workspacePath]);
+  }, [workspacePath, settingsOpen]);
 
   // The session's event stream carries what the chat's own stream does not: supervisor alerts, compaction, agent
   // restarts, and the activity of a turn this page did not start. The chat itself follows its store (ChatSession).
@@ -1060,24 +1099,44 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [updateCheckError, setUpdateCheckError] = useState(false);
   const [updateRetryFailed, setUpdateRetryFailed] = useState(false);
   const [updateRetryWaiting, setUpdateRetryWaiting] = useState(false);
+  // A manual Check Again asked for the newest result; only then may a current or failed result show.
+  const [updateCheckRequested, setUpdateCheckRequested] = useState(false);
+  // Bumped whenever the notice is closed, so a manual check still in flight cannot bring it back.
+  const updateGeneration = useRef(0);
+  // Set when closing a release could not be recorded: the notice stays open and says so.
+  const [updateDismissFailure, setUpdateDismissFailure] = useState<string | null>(null);
   // The engine's own version (GET /version): what a chat's agent is compared with.
   const [engineVersion, setEngineVersion] = useState("");
   // One restart asked for from a chat's notice, until that agent publishes the engine's version.
   const [agentRestart, setAgentRestart] = useState<{ sessionId: string; waiting: boolean; failure: string; tooOld: boolean } | null>(null);
   // Notices put away for this page load, by chat and agent process.
   const [dismissedVersionNotices, setDismissedVersionNotices] = useState<ReadonlySet<string>>(() => new Set());
+  // Knocks on this device (#3037): the notice put away for this page load, by what it said.
+  const [dismissedKnockNotice, setDismissedKnockNotice] = useState("");
+  const knock = knockNotice(network);
+  const knockCard = knock && knock.key !== dismissedKnockNotice ? (
+    <KnockCard
+      notice={knock}
+      onOpen={() => {
+        // A knock rings on one folder's device: open Knocks on a chat there,
+        // not on whichever chat is open (or none) (#3037).
+        const there = activeSession?.workspace === knock.folder
+          ? activeSession
+          : sessions.find((item) => item.workspace === knock.folder && !item.device); // detached agents are external
+        openSettings({ tab: "network", intent: "knocks" });
+        if (there) setAppSettingsTarget(there);
+      }}
+      onDismiss={() => setDismissedKnockNotice(knock.key)}
+    />
+  ) : null;
 
   useEffect(() => {
     if (__KOLLAB_STORE_BUILD__) return;
     let active = true;
+    // A failed passive check on page load stays quiet: nothing the user can act on.
     void api.checkForUpdate().then((result) => {
       if (active) setUpdateInfo(result);
-    }).catch(() => {
-      if (active) {
-        setUpdateCheckError(true);
-        setUpdateInfo((previous) => previous ? { ...previous, status: "failed", available: false } : previous);
-      }
-    });
+    }).catch(() => undefined);
     return () => { active = false; };
   }, []);
 
@@ -1098,6 +1157,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [updateInfo?.retry_at]);
 
   useEffect(() => {
+    const snoozedUntil = updateInfo?.snoozed_until;
+    if (!snoozedUntil) return;
+    const delay = snoozedUntil * 1000 - Date.now();
+    const timer = window.setTimeout(() => {
+      setUpdateInfo((previous) => previous
+        ? { ...previous, snoozed_version: null, snoozed_until: null }
+        : previous);
+    }, Math.max(0, delay));
+    return () => window.clearTimeout(timer);
+  }, [updateInfo?.snoozed_until]);
+
+  useEffect(() => {
     const onDesktopUpdateProgress = (event: Event) => {
       const detail = (event as CustomEvent<DesktopUpdateProgress>).detail;
       if (detail?.stage === "cancelled") {
@@ -1112,15 +1183,40 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     return () => window.removeEventListener("kollab-update-progress", onDesktopUpdateProgress);
   }, []);
 
+  const hideUpdateNotice = () => {
+    updateGeneration.current += 1;
+    setUpdateDismissFailure(null);
+    setUpdateInfo(null);
+    setUpdateCheckError(false);
+    setUpdateRetryFailed(false);
+    setUpdateCheckRequested(false);
+    setUpdateCheckBusy(false);
+    setDesktopUpdateProgress(null);
+  };
+
+  // Hides the release for a day on this computer's engine; the notice returns after that.
+  const remindUpdateNoticeLater = () => {
+    const version = updateInfo?.release?.version;
+    if (!version) return;
+    setUpdateDismissFailure(null);
+    void api.remindUpdateLater(version).then(hideUpdateNotice, () => {
+      setUpdateDismissFailure("Couldn’t save that. Try Remind me later again.");
+    });
+  };
+
   const retryUpdateCheck = async () => {
+    const generation = updateGeneration.current;
+    setUpdateCheckRequested(true);
     setUpdateCheckBusy(true);
     setUpdateRetryFailed(false);
     try {
       const result = await api.checkForUpdate(true);
+      if (generation !== updateGeneration.current) return;
       setUpdateInfo(result);
       setUpdateCheckError(false);
       setUpdateRetryFailed(result.status === "failed");
     } catch {
+      if (generation !== updateGeneration.current) return;
       setUpdateCheckError(true);
       setUpdateInfo((previous) => previous ? { ...previous, status: "failed", available: false } : previous);
       setUpdateRetryFailed(true);
@@ -1192,9 +1288,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const agentIsCurrent = Boolean(activeAgent && engineVersion && activeAgent.version === engineVersion);
   const versionNoticeKeyHere = versionNoticeKey(activeSession?.session_id, activeAgent?.agent_id, chatOutdated);
   const restartHere = agentRestart && agentRestart.sessionId === activeId ? agentRestart : null;
-  const restartActiveAgent = async () => {
-    if (!activeSession) return;
-    const sessionId = activeSession.session_id;
+  const restartActiveAgent = async (sessionId = activeSession?.session_id) => {
+    if (!sessionId) return;
     setAgentRestart({ sessionId, waiting: false, failure: "", tooOld: false });
     try {
       const result = await api.restartAgent(sessionId);
@@ -1213,8 +1308,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
   // Once the agent runs the engine's version (or is gone from presence) the ask is over.
   useEffect(() => {
-    if (!versionNotice && agentRestart) setAgentRestart(null);
-  }, [versionNotice, agentRestart]);
+    if (!agentRestart) return;
+    const session = sessions.find((item) => item.session_id === agentRestart.sessionId);
+    if (agentRestart.sessionId === activeId ? !versionNotice :
+      !session || (engineVersion && liveAgentOf(session, liveAgents)?.version === engineVersion)) setAgentRestart(null);
+  }, [versionNotice, agentRestart, activeId, liveAgents, sessions, engineVersion]);
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -1613,8 +1711,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSettingsOpen(true);
   }, [activeId, activeSession]);
 
-  const openProperties = (sessionId: string, tab?: "chat") => {
-    const session = sessions.find((item) => item.session_id === sessionId);
+  const openProperties = (sessionId: string, tab?: "chat", target?: Session) => {
+    const session = target ?? sessions.find((item) => item.session_id === sessionId);
     if (!session?.identity) return;
     setAgentSettingsFor(sessionId);
     setAgentSettingsTarget(session);
@@ -1759,6 +1857,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       <MediaViewerProvider>
       <SidebarProvider className={`safe-top safe-sides bg-muted/40 dark:bg-black ${contained ? "h-full min-h-0" : "h-[var(--visual-viewport-height,100svh)] min-h-0 translate-y-[var(--visual-viewport-offset-top,0px)]"}`}>
         <AppSidebar
+          editingTypes={settingsOpen}
+          rooms={rooms.rooms}
+          roomId={rooms.active?.id}
+          onRoom={(room) => { returnToChat(); rooms.select(room); }}
+          onUpdateRoom={rooms.update}
+          onForgetRoom={rooms.forget}
           learnActive={learnRoute !== null}
           whatsNewActive={whatsNewActive}
           sessions={sessions}
@@ -1772,7 +1876,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
-          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined }))}
+          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined, type: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}
           workspacePath={workspacePath}
@@ -1805,7 +1909,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             setAgentLibraryInitialTab("teams");
             setAgentsOpen(true);
           }}
-          onSettings={() => openSettings()}
+          sidebarSettingsHost={sidebarSettingsHost}
+          onSettings={(tab) => openSettings(tab ? { tab } : undefined)}
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
           onLearn={() => navigateToLearn()}
           onWhatsNew={navigateToWhatsNew}
@@ -1887,6 +1992,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); setAppSettingsTarget(null); } }}
             tab={settingsTab}
             onTabChange={setSettingsTab}
+            sidebarSettingsRef={setSidebarSettingsHost}
             intent={settingsIntent}
             settingsJump={settingsJump}
             onChanged={() => {
@@ -1928,6 +2034,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {WELCOME_GUIDE_DISMISSED_NOTICE}
             </NoticeBar>
           ) : null}
+          {knockCard && (!activeSession || activeSession.halted) ? <div className="px-3 pt-2">{knockCard}</div> : null}
           {versionMismatch ? (
             <NoticeBar
               detail={`Page v${versionMismatch.page} · build ${versionMismatch.pageBuild} · engine v${versionMismatch.engine}`}
@@ -1937,7 +2044,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               This page does not match the running build. Reload to use the current Web UI.
             </NoticeBar>
           ) : null}
-          {versionNotice && !dismissedVersionNotices.has(versionNoticeKeyHere) ? (
+          {!rooms.active && versionNotice && !dismissedVersionNotices.has(versionNoticeKeyHere) ? (
             <AgentVersionNotice
               notice={versionNotice}
               busy={Boolean(restartHere) && !restartHere?.failure}
@@ -1961,7 +2068,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {!__KOLLAB_STORE_BUILD__ && (updateStatus || desktopUpdateProgress) ? (
+          {!__KOLLAB_STORE_BUILD__ && (shouldShowUpdateNotice({
+            status: updateStatus,
+            releaseVersion: updateInfo?.release?.version ?? null,
+            dismissedVersion: updateInfo?.dismissed_version ?? null,
+            snoozedVersion: updateInfo?.snoozed_version ?? null,
+            snoozedUntil: updateInfo?.snoozed_until ?? null,
+            checkRequested: updateCheckRequested,
+            checking: updateCheckBusy,
+          }) || desktopUpdateProgress) ? (
             <NoticeBar
               urgent={desktopUpdateProgress?.stage === "failed"}
               detail={
@@ -1985,7 +2100,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   </NoticeAction>
                 </>
               ) : updateStatus === "disabled" ? undefined : (
-                <>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 max-sm:basis-full">
                   <NoticeAction disabled={updateRetryBlocked || desktopUpdateActive} onClick={() => void retryUpdateCheck()}>
                     {updateCheckBusy ? "Checking…" : updateStatus === "failed" ? "Try Again" : "Check Again"}
                   </NoticeAction>
@@ -1997,18 +2112,28 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                       <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={() => void applyAvailableUpdate()}>
                         {updateBusy || desktopUpdateActive ? "Updating…" : "Update Now"}
                       </NoticeAction>
+                      <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={remindUpdateNoticeLater}>
+                        Remind me later
+                      </NoticeAction>
                     </>
                   ) : null}
-                </>
+                </div>
               )}
               onDismiss={desktopUpdateActive ? undefined : () => {
-                setUpdateInfo(null);
-                setUpdateCheckError(false);
-                setUpdateRetryFailed(false);
-                setDesktopUpdateProgress(null);
+                const version = updateInfo?.release?.version;
+                // Only a release the passive check reported is closed for good. A failed desktop install
+                // stays open to the next load, so Update Now is still there.
+                if (updateStatus === "available" && version && !desktopUpdateProgress) {
+                  setUpdateDismissFailure(null);
+                  void api.dismissUpdate(version).then(hideUpdateNotice, () => {
+                    setUpdateDismissFailure("Couldn’t save that this update is closed. Try again.");
+                  });
+                  return;
+                }
+                hideUpdateNotice();
               }}
             >
-              {desktopUpdateProgress?.stage === "failed"
+              {updateDismissFailure ? updateDismissFailure : desktopUpdateProgress?.stage === "failed"
                 ? `Couldn’t update Kollab. ${desktopUpdateProgress.error ?? "Check the release page and try again."}`
                   : desktopUpdateProgress?.stage
                   ? desktopUpdateStageText[desktopUpdateProgress.stage]
@@ -2035,7 +2160,31 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {error}
             </NoticeBar>
           ) : null}
-          {activeSession?.halted ? (
+          {rooms.active ? (
+            <Suspense fallback={<ViewLoading />}>
+              <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
+                onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
+                profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
+                onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}
+                onSelect={(id) => { returnToChat(); setSessionView("chat"); void selectSession(id); }}
+                renderViews={(target, shown, setView) => {
+                  const agent = liveAgentOf(target, liveAgents);
+                  const sessionId = target.session_id;
+                  const restart = agentRestart?.sessionId === sessionId ? agentRestart : null;
+                  return <MediaSessionProvider key={sessionId} api={api} sessionId={sessionId}>
+                    <SessionViews session={target} shown={shown} setView={setView} refreshSignal={refreshSignal}
+                      agentIsCurrent={Boolean(engineVersion && agent?.version === engineVersion)}
+                      daemonNotice={{
+                        notice: agentVersionNotice({ engineVersion, agent, restartAgents,
+                          chatOutdated: outdatedChats.has(sessionId), chatName: target.identity || target.agent || "" }),
+                        busy: Boolean(restart && !restart.failure), failure: restart?.failure ?? "",
+                        waiting: restart?.waiting ?? false, tooOld: restart?.tooOld ?? false,
+                        onRestart: () => void restartActiveAgent(sessionId),
+                      }} />
+                  </MediaSessionProvider>;
+                }} />
+            </Suspense>
+          ) : activeSession?.halted ? (
             <>
               <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 lg:hidden">
                 <SidebarTrigger className="-ml-1" />
@@ -2070,6 +2219,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   view={sessionView}
                   onViewChange={setSessionView}
                   locked={busy ? busyMessage || "Loading…" : ""}
+                  composerNotice={knockCard}
                 />
               </ChatSession>
             </VoiceRoomProvider>

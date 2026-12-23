@@ -1355,6 +1355,7 @@ class LLMService:
         # Wire up cancellation callback so tool executor can check for user cancellation
         self.tool_executor.set_cancel_callback(lambda: self.cancel_processing)
         self.tool_executor.set_operation_observer(self._observe_tool_operation)
+        self.tool_executor.register_plugin_handler("room_reply", self._room_reply)
         # Issue #202: tool loads change the dynamic scope inside the
         # executor; refresh the native API schemas so loaded tools are
         # callable in native mode immediately.
@@ -2065,6 +2066,21 @@ class LLMService:
 
         logger.info("Core LLM Service initialized and ready")
         return True
+
+    async def _room_reply(self, tool_data):
+        from kollabor_agent.tool_executor import ToolExecutionResult
+        from kollabor_tui.turn_context import current_turn
+
+        stream = self.event_bus.get_service("chat_stream")
+        turn = current_turn.get()
+        ids = turn.get("request_ids") or [turn.get("request_id")]
+        result = (stream.post_to_room(ids[0], tool_data.get("invitation"), tool_data.get("message"))
+                  if stream and len(ids) == 1 and isinstance(ids[0], str)
+                  else {"error": "No active room invitation."})
+        return ToolExecutionResult(
+            tool_id=tool_data.get("id", "unknown"), tool_type="room_reply",
+            success="result" in result, output=result.get("result", ""), error=result.get("error"),
+        )
 
     def _register_registry_tool_tags(self) -> None:
         """Register all registry ToolDefinitions as XML tags with the response parser.
@@ -2977,7 +2993,8 @@ class LLMService:
         )
         if batch_serial is None:
             batch_serial = self.claim_turn_serial()
-        if self._pending_agent_hud:
+        # Leave ambient Hub observations queued for a normal turn.
+        if self._pending_agent_hud and not any(getattr(m, "room_prompt", None) for m in messages):
             voice_inputs = [m for m in messages if isinstance(m, QueuedInput)]
             prompt_contexts = [
                 item.prompt_context
@@ -2986,6 +3003,9 @@ class LLMService:
                 and isinstance(item.prompt_context, str)
                 and item.prompt_context
             ]
+            prompt_contexts.extend(
+                item.membership_context for item in messages if getattr(item, "membership_context", None)
+            )
             operator_inputs = tuple(
                 record
                 for item in messages
@@ -3684,6 +3704,8 @@ class LLMService:
                 parent_uuid=row_uuid,
                 admission_serial=turn_serial,
                 queue_request_id=queue_handoff.request_id,
+                room_prompt=queue_handoff.room_prompt,
+                membership_context=queue_handoff.membership_context,
                 attempt_id=queue_handoff.attempt_id,
                 history_row_uuid=row_uuid,
             )

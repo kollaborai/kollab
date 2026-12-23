@@ -822,8 +822,13 @@ class ACPOrchestrator:
         kwargs = {"images": images} if images else {}
         if queue_handoff_batch is not None:
             kwargs["queue_handoff_batch"] = queue_handoff_batch
-        # Model-only context (the phone's locale, #2171) goes to the agent, never into the
-        # recorded or displayed user message.
+        # The handoff carries model-only room context separately from the
+        # recorded human text and the small locale hint supplied by a phone.
+        if queue_handoff is not None:
+            room_context = queue_handoff.room_prompt or getattr(queue_handoff, "membership_context", None)
+            prompt_context = "\n\n---\n\n".join(
+                part for part in (prompt_context, room_context) if part
+            )
         prompt = f"{prompt_context}\n\n---\n\n{text}" if prompt_context else text
         admission = self._runner.admit(
             prompt, request_id=request_id, source=source, thread_id=thread_id, origin=origin,

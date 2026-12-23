@@ -269,7 +269,8 @@ as `kollab_plugin_pr_chain` and two packages never collide.
 | `services.<name>` | `<name>` matches `^[a-z0-9][a-z0-9-]{0,39}$`; `command` (run from the plugin folder); `autostart`; `restart` (`on-failure` default, `always`, `never`); `stop_timeout_s` (default 30); `heartbeat_s` (optional); both must be numbers above 0 and at most 86400 seconds; `secrets` (granted secrets the wrapper puts in its environment) |
 | `web` | the entry module and stylesheet, both inside `web/dist/` |
 | `contributes` | everything the plugin adds: `menu` rows, `views`, `pages`, `modals`, `slash` commands and chat `renderers`. Each non-menu row has exactly one identity field (`id`, `name`, `tool` or `tag`); menu rows use `id`. Renderer rows must declare exactly one `{ "tool": "..." }` or `{ "tag": "..." }`; bare strings and `{ "id": ... }` or `{ "name": ... }` renderer rows are malformed and counted as omissions. Tag names use `[A-Za-z][A-Za-z0-9_-]*`. The sheet's Adds line and the app's rows come from here, so a row exists even when the bundle fails; the bundle's `k.*` calls bind to these ids, and an undeclared id is ignored with a warning |
-| `version`, `description` | strings |
+| `version`, `description` | strings; `description` is one plain sentence on what the plugin does, shown in Settings → Plugins |
+| `surface` | optional: `both` (the plugin acts in an agent session whichever screen is attached), `terminal` (it only does something in the terminal) or `web`. The review refuses any other value. Settings → Plugins shows it as "Works In"; a plugin that leaves it out shows no line |
 | `agents`, `skills`, `commands`, `hooks`, `mcp`, `settings` | paths inside the plugin, in the formats kollab already reads |
 | `uses` | see the next section |
 
@@ -292,6 +293,12 @@ the UI calls them Background Processes.
 | `run:<programs>` | run these programs | no |
 | `net:<hosts>` | talk to these hosts | no |
 | `files:<paths>` | read or write outside its data folder | no |
+
+Saving a granted secret from the web UI uses two engine routes (#2590). `GET /plugins/<id>/secrets`
+returns `[{"name", "saved"}]` for each secret the plugin was granted and never a value; it answers 409
+when the plugin is not approved. `PUT /plugins/<id>/secrets/<name>` with `{"value": "<text>"}` stores the
+value in that plugin's own slot and replies `{"name", "saved": true}`; it answers 422 for a body without a text
+`value`, an empty value, a name the plugin was not granted, or a secret store that cannot take it. The route publishes the plugin change event, and Settings > Plugins reloads the secret list after a save.
 
 The sheet's lines come from `uses`, `contributes` and each process's `secrets`; a process secret with no
 matching `secret:` entry is refused at add. Once agent-run support exists, requests through kollab without
@@ -592,7 +599,7 @@ adds or removes rows, tabs and pages without a reload.
 
 One React: the app build adds a `plugin-runtime` entry that re-exports the app's own `react`,
 `react-dom`, `react/jsx-runtime` and `@kollab/plugin`, and `index.html` carries an import map from those
-names to the built files. A plugin build marks them external. `add` and `dev` refuse a bundle that
+names to the built files. A plugin build marks them external. At load the page refuses a bundle that
 carries its own React (`web/dist/index.js bundles its own React: mark react as external`).
 
 The hello plugin template carries the dev loop: `package.json` with `npm run build` (Vite library build
@@ -621,17 +628,16 @@ background processes; the `python` part reaches agents when they restart.
   reports `state: "error"`), `Stopped` (a background process is `crash-stopped`), `Stopping` (without the
   minutes left); otherwise the plugin's own `{text, hint}`.
 - At load the page reads the entry file before importing it and refuses one that assigns React's internals
-  export, with the message above. Only the entry file is read, not the files it imports; `add` and `dev` do
-  not check yet.
+  export, with the message above. It also checks literal local imports and re-exports recursively within
+  the plugin web directory; `add` and `dev` do not check yet.
 - A module that arrives after the 5 s limit is never set up, and once a plugin fails, is replaced or goes
   off, its old `k` refuses `k.api` and `k.settings` (`<id> no longer runs on this page`) and adds nothing.
 - Page and modal tabs get kollab's own inset (as What's New); a view fills the main area like Code Editor.
   On a touch screen the 44 px minimum covers buttons, tabs, links, selects and text fields inside
   `[data-plugin]`; switches, checkboxes, radios and sliders keep their shape. `[data-plugin]` marks only
   plugin UI mounts (the plugin's stylesheet link carries `data-plugin-style`).
-- Open: `k.ui` dialogs, sheets, select lists and tooltips render in portals outside `[data-plugin]`, so the
-  touch size and a plugin's scoped CSS do not reach them yet; the fix is a portal container inside each
-  plugin mount.
+- `k.ui` dialogs, sheets, select lists and tooltips use a portal container inside their plugin mount, so
+  the touch size rules and plugin-scoped CSS reach them.
 - A manifest `icon` names one of a short list of lucide icons (`frontend/src/plugins/mount.tsx`); any
   other name shows a puzzle piece. A modal uses the Settings dialog surface until `dialog.tsx` has its
   full-screen phone variant.
@@ -683,7 +689,7 @@ The configuration menu's own scanner goes (`_discover_plugin_modules`, `_find_pl
 registry replaces it, and `GET /plugins` serves the same entries:
 
 ```
-PluginEntry = {id, name, version, kind: "built-in" | "installed" | "dev", source, commit, enabled, enable_order, shadowed,
+PluginEntry = {id, name, version, description, surface: "both" | "terminal" | "web" | null, kind: "built-in" | "installed" | "dev", source, commit, enabled, enable_order, shadowed,
                state: "ok" | "error" | "off" | "stopping" | "stop-failed" | "changed-on-disk" | "skipped", error, settings: [make_field fields],
                web: {entry, style, hash} | null, contributes: {menu, views, pages, modals, slash, renderers},
                services: [{name, state: "starting" | "running" | "backoff" | "stopping" | "stop-failed" | "exited" | "stopped"
@@ -695,7 +701,8 @@ PluginEntry = {id, name, version, kind: "built-in" | "installed" | "dev", source
 
 `kollabor_plugins.registry.plugin_entries()` lists what the loader found: the bundled `plugins/`, loose
 modules in `~/.kollab/plugins`, and every package, on or off. Nothing is matched by file name or class
-name. `settings` is the plugin's section turned into panel fields with the conversion the `config` panel
+name, and the `BasePlugin` class itself is never listed. A bundled plugin class sets `plugin_description` and
+`plugin_surface`; a package takes both from its manifest. `settings` is the plugin's section turned into panel fields with the conversion the `config` panel
 already applies to `get_config_widgets()` sections, with current values from the plugin's store. Fields
 that do not apply to a kind are `null`. The terminal's `/config` builds its Plugins part from it, the web
 reads it from `GET /plugins`, and the `config` panel stops adding plugin sections. `PluginConfigManager`

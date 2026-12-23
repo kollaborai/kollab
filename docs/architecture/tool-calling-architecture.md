@@ -90,6 +90,11 @@ format).
 registers the tools at session start and routes incoming tool_calls
 to `ToolExecutor`.
 
+When a reply includes both a native call and an equivalent XML tool tag,
+the native call executes once and the matching tag is hidden. Tags with
+different arguments still execute. Native-style `<tool_call>` and
+`<functions.NAME>` text blocks beside native calls remain suppressed.
+
 
 ## Complete tool inventory — XML mode
 
@@ -154,6 +159,7 @@ from typing import Optional, Dict, List
 
 With line range filter via `<lines>` sub-element (the tag is
 `lines="400-450"` in xml-speak; internally it's a `lines_spec`):
+The start line must not exceed the end line; a reversed range returns an error.
 
 ```
 ✓ Read 51 lines from plugins/hub/plugin.py (lines 400-450):
@@ -166,7 +172,9 @@ With line range filter via `<lines>` sub-element (the tag is
 ```
 
 With offset/limit (the `<offset>` + `<limit>` sub-elements, claude
-code style):
+code style): Both values must be non-negative integers. The offset is
+zero-indexed, and a limit of zero selects no lines. Negative values return an
+error.
 
 ```
 ✓ Read 100 lines from plugins/hub/plugin.py (lines 1-100):

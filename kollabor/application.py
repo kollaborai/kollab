@@ -830,13 +830,13 @@ class TerminalLLMChat:
                 if not request_id:
                     return
                 self._attach_permission_bridge.cancel_pending(request_id)
-                self.renderer.layout_manager.cancel_permission_prompt()
+                self.renderer.layout_manager.cancel_permission_prompt(request_id=request_id)
 
             def park_confirmation(tool_id: str, permission_id: str) -> None:
                 # Its turn went on: the terminal's prompt would answer the next
                 # message's keys, so it closes; the card stays open.
                 self._attach_permission_bridge.park(tool_id, permission_id)
-                self.renderer.layout_manager.cancel_permission_prompt()
+                self.renderer.layout_manager.cancel_permission_prompt(tool_id=tool_id, permission_id=permission_id)
 
             self.permission_manager.set_confirmation_callback(
                 confirmation_callback_wrapper,

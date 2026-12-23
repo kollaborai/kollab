@@ -21,6 +21,11 @@ When Kollab loads the system prompt from `system_prompt/default.md`, it:
 
 This happens **once** at startup, not on every message.
 
+Agent prompt files are trusted to contain dynamic tags. System prompts supplied
+directly to the engine when creating a session have those tags removed, including
+when an agent resolves to an empty prompt. Prompt rebuilding renders in the
+background so other engine requests can continue while a command runs.
+
 ## Usage
 
 ### Basic Syntax

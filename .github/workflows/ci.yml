@@ -187,27 +187,76 @@ jobs:
 
   agent_shell_sandbox_macos:
     name: ci/agent-shell-sandbox-macos
-    runs-on: macos-15
+    # Run repository-owned PRs and trusted events on the configured Mac. Forks use GitHub's
+    # hosted runners because they execute outside contributors' code. The hosted fallback is
+    # Intel on purpose: GitHub often has no free Apple silicon machine, cancels the job after
+    # 15 minutes, and the required ci/tests goes red with no test run (#3202).
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","kollab-ci-macos-arm64"]') || 'macos-15-intel' }}
     timeout-minutes: 15
     defaults:
       run:
         shell: zsh {0}
     steps:
+      - name: Prepare temporary checkout
+        id: checkout_path
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          mkdir "$RUNNER_TEMP/$name"
+          test ! -e "$GITHUB_WORKSPACE/$name"
+          test ! -L "$GITHUB_WORKSPACE/$name"
+          ln -s "$RUNNER_TEMP/$name" "$GITHUB_WORKSPACE/$name"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          clean: false
+          set-safe-directory: false
+          path: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - uses: actions/setup-python@v7
+        if: runner.environment == 'github-hosted'
         with:
           python-version: "3.14"
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Isolate the self-hosted job
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/kollab-home"
+          echo "HOME=$RUNNER_TEMP/kollab-home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$RUNNER_TEMP/kollab-home/.config/gh" >> "$GITHUB_ENV"
+          echo "UV_CACHE_DIR=$RUNNER_TEMP/kollab-uv-cache" >> "$GITHUB_ENV"
+          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/kollab-python" >> "$GITHUB_ENV"
+          echo "UV_PYTHON=3.14" >> "$GITHUB_ENV"
+          echo "UV_MANAGED_PYTHON=1" >> "$GITHUB_ENV"
 
       - name: Install workspace
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         run: uv sync --all-packages --extra dev
 
       - name: Run Seatbelt sandbox tests under zsh, bash, and sh
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1915_agent_shell_zsh_macos.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
+
+      - name: Remove temporary checkout link
+        if: ${{ always() && steps.checkout_path.outputs.created == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          link="$GITHUB_WORKSPACE/$name"
+          if [ -L "$link" ] && [ "$(readlink "$link")" = "$RUNNER_TEMP/$name" ]; then
+            unlink "$link"
+          elif [ -e "$link" ] || [ -L "$link" ]; then
+            echo "::error::Checkout link changed; preserving it."
+            exit 1
+          fi
 
   # The network-membership revocation tests run minutes each (one is ~140s on
   # a runner); hashed into shards they made whichever shard drew them the
@@ -403,7 +452,7 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,first-run-whats-new-2750
+            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,issue-944-update-check,first-run-whats-new-2750
           - lane: learn
             suites: learn,learn-loadouts,agent-model-restore-2312
           - lane: topics
@@ -702,7 +751,7 @@ jobs:
   security-scan:
     name: ci/security-scan
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30  # it reads the history of every branch; 10 cut passing scans off (#3264)
     steps:
       - uses: actions/checkout@v7
         with:
