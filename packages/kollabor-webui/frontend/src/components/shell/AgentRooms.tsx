@@ -338,7 +338,8 @@ export function RoomChat({
       title={member.location} onClick={() => { setSelected(i); setStatus(""); }}>
       {portrait(member, 38)}
       <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{member.name}</strong>
-        <span className="text-muted-foreground block truncate text-xs first-letter:uppercase">
+        <span className={cn("block truncate text-xs first-letter:uppercase",
+          i === selected ? "text-accent-foreground/80" : "text-muted-foreground")}>
           {connections[i] || (peers[i].snapshot.running ? "Working" : "Connected")}
         </span>
       </span>

@@ -10,9 +10,14 @@ export function useMascotHop() {
   const [flight, setFlight] = useState<Flight>();
   const selection = useRef(0);
   const finish = useCallback(() => setFlight(undefined), []);
-  function prepare(button: HTMLElement, agent: DockAgent, motion: boolean) {
-    const id = ++selection.current;
+  function cancel() {
+    // Invalidate opens still awaiting the session as well as visible jumps.
+    ++selection.current;
     finish();
+  }
+  function prepare(button: HTMLElement, agent: DockAgent, motion: boolean) {
+    cancel();
+    const id = selection.current;
     if (!motion || agent.active || window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
       typeof button.animate !== "function") return;
     const start = button.querySelector("[data-mascot-spot]")?.getBoundingClientRect();
@@ -21,7 +26,7 @@ export function useMascotHop() {
       if (id === selection.current) setFlight({ id, start, avatar: agent.avatar });
     };
   }
-  return { prepare, overlay: flight && createPortal(
+  return { prepare, cancel, overlay: flight && createPortal(
     <Jump key={flight.id} flight={flight} finish={finish} />, document.body,
   ) };
 }
@@ -31,10 +36,12 @@ function Jump({ flight, finish }: { flight: Flight; finish: () => void }) {
   const { start: source, avatar } = flight;
   useLayoutEffect(() => {
     const node = ref.current!;
+    // Stop polling if a broken stream never produces a destination.
+    const deadline = performance.now() + 30_000;
     let frame: number;
     let jump: Animation | undefined;
     function land() {
-      if (document.hidden) return finish();
+      if (document.hidden || performance.now() > deadline) return finish();
       // The thread chooses the landing spot once it has its first snapshot.
       const target = document.querySelector<HTMLElement>(
         '[data-thread-ready=true] :is([data-mascot-spot=greeting],[data-mascot-spot=composer])',

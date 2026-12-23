@@ -526,13 +526,13 @@ export function AppSidebar({
       setPin(key, 0);
     }
   };
-  const { prepare, overlay } = useMascotHop();
+  const { prepare, cancel: cancelHop, overlay } = useMascotHop();
   const actions = {
     prepare, options: dock.options, pins: dock.pins, busy, primary: pinned[0]?.key,
     newRoom: (key: string) => setPair([key]), settings: () => { close(); onSettings("sidebar"); }, setPin, close,
   };
   const matches = query ? [...entries.values()].filter((agent) => agentMatches(agent, query)) : [];
-  const openRoom = (room: Room) => { setPair(null); onRoom?.(room); close(); };
+  const openRoom = (room: Room) => { cancelHop(); setPair(null); onRoom?.(room); close(); };
   const toggle = (key: string) => () => fold(key, Boolean(folded[key]));
 
   return (
