@@ -63,13 +63,16 @@ consumers or the maintainer, rather than inventing them.
 - Follow the fields in `.github/ISSUE_TEMPLATE/bug_report.yml` or
   `feature_request.yml`. Include `docs/specs/FIX_BRIEF.md` for bug fixes or a
   concrete spec link and acceptance criteria for a feature. Record a priority.
-- When the issue is ready to be built by PR Chain, apply
-  `status/ready-for-agent` when creating it. Confirm the issue's requirements,
-  dependencies, and required approvals are satisfied. A stale
-  `status/blocked` label excludes it even if it is otherwise eligible.
-- For dependent work, record each unresolved prerequisite in the issue and as
-  a native GitHub blocked-by dependency, use `status/blocked`, and replace
-  that label with `status/ready-for-agent` when the prerequisites clear.
+- Check `bundles/skills/oss-maintainers/references/labels.json` and the current
+  GitHub label list before setting a status. Label creation or edits require a
+  human-approved taxonomy batch; do not create or assign a status label before
+  it exists. Until the required label is available, state the issue's readiness
+  in its body, keep it out of PR Chain's ready handoff, and record unresolved
+  prerequisites there and as native GitHub blocked-by dependencies.
+- Once available, set `status/ready-for-agent` only when the issue is buildable.
+  For dependent work, set `status/blocked` while prerequisites remain unresolved,
+  then replace it with `status/ready-for-agent` when they clear. A stale
+  `status/blocked` label excludes an issue even if it is otherwise eligible.
   Use `status/ready-for-human` only for an actual outstanding human gate.
 - Verify the issue's final GitHub labels and dependency links after creation or
   transition. Check existing PR/worktree ownership before handing a ready
