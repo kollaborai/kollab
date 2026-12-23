@@ -1,0 +1,12 @@
+{
+  "build": {
+    "beforeBuildCommand": "npm --prefix ../packages/kollabor-webui/frontend run build:store",
+    "frontendDist": "../mobile"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  }
+}
