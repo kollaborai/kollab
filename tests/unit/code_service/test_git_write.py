@@ -329,9 +329,9 @@ async def test_stash_create_apply_and_drop(client, machine):
     _git(machine.repo, "checkout", "--", "tracked.txt")
 
     dropped = await _act(client, machine, "drop_stash", stashCommit=commit)
-    assert dropped.status_code == 409
-    assert _error_code(dropped) == "stash_drop_unavailable"
-    assert len(_git(machine.repo, "stash", "list").splitlines()) == 1
+    assert dropped.status_code == 200
+    assert dropped.json()["data"]["ok"] is True
+    assert len(_git(machine.repo, "stash", "list").splitlines()) == 0
 
 
 @pytest.mark.asyncio

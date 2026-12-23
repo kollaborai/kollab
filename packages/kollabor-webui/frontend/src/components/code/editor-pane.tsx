@@ -57,6 +57,8 @@ function defineVoidTheme(monaco: typeof import("monaco-editor"), accent: string)
   const activePalette = editorThemeColors(document.documentElement.classList.contains("dark"), {
     background: toHex(style.getPropertyValue("--background").trim()),
     foreground: toHex(style.getPropertyValue("--foreground").trim()),
+    added: toHex(style.getPropertyValue("--highlight").trim()),
+    removed: toHex(style.getPropertyValue("--destructive").trim()),
   });
   const hexToRgb = (hex: string) => {
     const h = hex.replace('#', '');
@@ -137,6 +139,8 @@ const EXT_TO_LANG: Record<string, string> = {
   ".ini": "ini",
   ".conf": "ini",
   ".txt": "plaintext",
+  "diff": "diff",
+  ".diff": "diff",
 };
 
 /** The `error.message` of a `{ success: false, error }` body, or the fallback. */
@@ -206,6 +210,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   const [selectionLength, setSelectionLength] = useState(0);
   const [mdPreview, setMdPreview] = useState(true);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const patchDecorationIdsRef = useRef<string[]>([]);
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const pendingFragment = useRef<{ path: string; fragment: string } | null>(null);
@@ -315,9 +320,38 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
     return () => window.removeEventListener("keydown", handler);
   }, [handleSave, file, closeFileAction, setActiveFileAction, pane, paneId]);
 
+  const updatePatchLineColors = useCallback(
+    (editorInstance: editor.IStandaloneCodeEditor, currentFile: typeof file) => {
+      const model = editorInstance.getModel();
+      if (!model) return;
+
+      const decorations: editor.IModelDeltaDecoration[] = [];
+      if (currentFile?.virtual === true && (currentFile.ext === "diff" || currentFile.ext === ".diff")) {
+        model.getLinesContent().forEach((line, index) => {
+          if (line.startsWith("+++ ") || line.startsWith("--- ")) return;
+          const lineNumber = index + 1;
+          const range = {
+            startLineNumber: lineNumber,
+            startColumn: 1,
+            endLineNumber: lineNumber,
+            endColumn: model.getLineMaxColumn(lineNumber),
+          };
+          if (line.startsWith("+")) {
+            decorations.push({ range, options: { inlineClassName: "kollab-diff-added" } });
+          } else if (line.startsWith("-")) {
+            decorations.push({ range, options: { inlineClassName: "kollab-diff-removed" } });
+          }
+        });
+      }
+      patchDecorationIdsRef.current = editorInstance.deltaDecorations(patchDecorationIdsRef.current, decorations);
+    },
+    [],
+  );
+
   const handleEditorMount = useCallback(
     (editorInstance: editor.IStandaloneCodeEditor) => {
       editorRef.current = editorInstance;
+      updatePatchLineColors(editorInstance, file);
       editorInstance.onDidChangeCursorPosition((e) => {
         setCursorLine(e.position.lineNumber);
         setCursorColumn(e.position.column);
@@ -340,8 +374,12 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
         setPendingReveal(null);
       }
     },
-    [file, pendingReveal, setPendingReveal]
+    [file, pendingReveal, setPendingReveal, updatePatchLineColors]
   );
+
+  useEffect(() => {
+    if (editorRef.current) updatePatchLineColors(editorRef.current, file);
+  }, [file?.content, file?.ext, file?.path, file?.virtual, updatePatchLineColors]);
 
   // handle pending reveal when switching tabs (file path changes)
   useEffect(() => {
@@ -365,6 +403,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   }
 
   const language = EXT_TO_LANG[file.ext] ?? "plaintext";
+  const isPatch = file.virtual === true && language === "diff";
 
   const showMarkdownPreview = isMarkdown && mdPreview;
 
@@ -465,9 +504,9 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
                   cursorSmoothCaretAnimation: "on",
                   cursorBlinking: "phase",
                   roundedSelection: true,
-                  renderWhitespace: editorConfig.renderWhitespace,
+                  renderWhitespace: isPatch ? "none" : editorConfig.renderWhitespace,
                   tabSize: editorConfig.tabSize,
-                  wordWrap: editorConfig.wordWrap,
+                  wordWrap: file.virtual && language === "diff" ? "on" : editorConfig.wordWrap,
                   lineNumbers: editorConfig.lineNumbers,
                   overviewRulerBorder: false,
                   hideCursorInOverviewRuler: true,
@@ -483,7 +522,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
             variant="ghost"
             size="xs"
             onClick={() => setMdPreview((v) => !v)}
-            className="absolute top-2 right-4 z-10 font-mono text-[10px] text-muted-foreground"
+            className="absolute top-2 right-4 z-10 h-6 font-mono text-[10px] text-muted-foreground"
           >
             {mdPreview ? "edit" : "preview"}
           </Button>
@@ -491,18 +530,18 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
 
         {/* floating save indicator - offset right when md toggle is present */}
         {isDirty(file) && !saveError && (
-          <div className={`absolute top-2 z-10 flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground animate-in fade-in duration-300 ${statusRight}`}>
-            <span className="size-1 animate-pulse rounded-full bg-foreground/60" />
+          <div className={`absolute top-2 z-10 flex h-6 items-center gap-1.5 font-mono text-[10px] text-muted-foreground animate-in fade-in duration-300 ${statusRight}`}>
+            <span className="size-1 motion-safe:animate-pulse rounded-full bg-amber-500" />
             unsaved
           </div>
         )}
         {saving && (
-          <div className={`absolute top-2 z-10 font-mono text-[10px] text-muted-foreground ${statusRight}`}>
+          <div className={`absolute top-2 z-10 flex h-6 items-center font-mono text-[10px] text-muted-foreground ${statusRight}`}>
             saving...
           </div>
         )}
         {!saving && saveError && (
-          <div className={`absolute top-2 z-10 flex items-center gap-3 font-mono text-[10px] text-destructive ${statusRight}`}>
+          <div className={`absolute top-2 z-10 flex min-h-6 items-center gap-3 font-mono text-[10px] text-destructive ${statusRight}`}>
             <button
               type="button"
               title={saveError}

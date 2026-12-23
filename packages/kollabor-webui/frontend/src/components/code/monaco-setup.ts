@@ -1,4 +1,5 @@
 import { loader } from "@monaco-editor/react";
+import { DIFF_TOKENIZER } from "@/components/code/editor-theme";
 import * as monaco from "monaco-editor/editor/editor.api.js";
 import "monaco-editor/editor/editor.main.js";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker&inline";
@@ -88,6 +89,9 @@ export function defineKollabDarkTheme(): void {
     colors,
   });
 }
+
+monaco.languages.register({ id: "diff" });
+monaco.languages.setMonarchTokensProvider("diff", DIFF_TOKENIZER);
 
 loader.config({ monaco });
 // Editors wait on this same loader, so the theme exists before the first editor is created.

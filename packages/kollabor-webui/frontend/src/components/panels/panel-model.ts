@@ -5,6 +5,7 @@ export type SettingsTab =
   | "providers"
   | "session"
   | "configuration"
+  | "sidebar"
   | "network"
   | "phonelink"
   | "security"
@@ -15,12 +16,13 @@ export type SettingsTab =
   | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "agent-types" | "providers" | "phonelink" | "security" | "plugins" | "cron" | "goals"
+  "sidebar" | "session" | "agent-types" | "providers" | "phonelink" | "security" | "plugins" | "cron" | "goals"
 >;
 export type SettingsIconKey =
   | "agent-types"
   | "play-circle"
   | "setting-2"
+  | "sidebar"
   | "key"
   | "global"
   | "mobile"
@@ -52,6 +54,7 @@ export const SETTINGS_TABS: readonly {
     scope: "Saved to the Project or Global config file",
     icon: "setting-2",
   },
+  { id: "sidebar", label: "Sidebar Settings", scope: "Display and motion on this device", icon: "sidebar" },
   { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
   { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
   { id: "security", label: "Security", scope: "Protect the phone app and command approvals", icon: "key" },
@@ -339,8 +342,6 @@ export function sessionlessPanelName(tab: PanelTab, haltFolder: string): string 
 }
 
 /** The tabs a sessionless Settings mount offers. */
-export function sessionlessTabs(haltedFolder: boolean): readonly SettingsTab[] {
-  return haltedFolder
-    ? ["providers", "agent-types", "network", "plugins"]
-    : ["providers", "agent-types", "network", "plugins"];
+export function sessionlessTabs(_haltedFolder: boolean): readonly SettingsTab[] {
+  return ["providers", "agent-types", "sidebar", "network", "plugins"];
 }

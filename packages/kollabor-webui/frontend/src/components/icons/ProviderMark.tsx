@@ -37,14 +37,16 @@ export const hasMark = (id?: string | null): id is string => !!id && brandByKey.
 export const profileMarkKey = (profile: Profile) =>
   isHarness(profile) ? profile.acp_adapter : isCustom(profile) ? undefined : profile.provider;
 
-export function ProviderMark({ id, size = 16, decorative = false, className }: {
+export function ProviderMark({ id, size = 16, decorative = false, inverse = false, className }: {
   id?: string | null;
   size?: number;
   /** Set when a visible label already names the provider, so the image is skipped by screen readers. */
   decorative?: boolean;
+  /** For a tooltip or other surface with reversed foreground and background. */
+  inverse?: boolean;
   className?: string;
 }) {
   const brand = id ? brandByKey.get(id) : undefined;
   if (!brand) return null;
-  return <img src={marks[brand]} alt={decorative ? "" : names[brand]} width={size} height={size} className={cn("shrink-0", oneColor.has(brand) && "dark:invert", className)} />;
+  return <img src={marks[brand]} alt={decorative ? "" : names[brand]} width={size} height={size} className={cn("shrink-0", oneColor.has(brand) && (inverse ? "invert dark:invert-0" : "dark:invert"), className)} />;
 }
