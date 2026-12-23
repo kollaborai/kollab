@@ -3957,12 +3957,17 @@ def _run_async_main_with_sigterm_cleanup(detached_runtime: bool) -> None:
         async def _run_detached_async_main() -> None:
             nonlocal event_loop, main_task
             event_loop = asyncio.get_running_loop()
+            if os.name == "posix":
+                # Wake the selector even if SIGTERM arrives just before it
+                # blocks, before Python can run the startup handler. asyncio.run
+                # closes the loop and unregisters its wakeup fd on exit.
+                event_loop.add_signal_handler(signal_module.SIGTERM, _on_detached_sigterm)
             main_task = asyncio.current_task()
             if sigterm_received and main_task is not None:
                 event_loop.call_soon_threadsafe(main_task.cancel)
             await async_main()
 
-        def _on_detached_sigterm(signum, frame) -> None:
+        def _on_detached_sigterm(signum=None, frame=None) -> None:
             nonlocal sigterm_received
             if sigterm_received:
                 return
