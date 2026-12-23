@@ -326,7 +326,7 @@ class ChatStreamService:
         self._room_triggers: dict[tuple[str, str], str] = {}
         # Only the initiating tab has this key. It never enters a prompt,
         # transcript or saved membership. A retry cannot extend its deadline.
-        self._room_exchanges: dict[tuple[str, str], tuple[str, str, float]] = {}
+        self._room_exchanges: dict[tuple[str, str], tuple[str, str, float, str]] = {}
         self._input_text: dict[tuple[str, str], str] = {}
         self._input_attachments: dict[tuple[str, str], list[dict[str, str]]] = {}
         self._input_goal_reply_ids: dict[tuple[str, str], str | None] = {}
@@ -485,13 +485,13 @@ class ChatStreamService:
                 raise ValueError("room input unavailable")
             if source:
                 # Reject stale triggers and matching ids with different user
-                # text. Only the digest crosses the authenticated daemon link.
+                # text or images. Only the digest crosses the authenticated daemon link.
                 latest = next((
                     key for key in reversed(self._admission_inputs.get(uid, {}))
                     if key.startswith(f"web-{room_id}-") and "-reply-" not in key
                 ), None)
-                question = self._input_text.get((uid, root))
-                if latest != root or not question or not self.has_admitted_input(root, scope):
+                exchange = self._room_exchanges.get((uid, room_id))
+                if latest != root or not exchange or exchange[0] != root or not self.has_admitted_input(root, scope):
                     return None
                 if not receiving and reply["input_id"] != source:
                     return None
@@ -501,7 +501,7 @@ class ChatStreamService:
                     initial = completed_reply(room_id, input_id, *transcript, required=root)
                     if initial:
                         reply["earlier"] = initial["text"]
-                reply["question_digest"] = hashlib.sha256(question.encode()).hexdigest()
+                reply["question_digest"] = exchange[3]
             return reply
 
     async def room_reply(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -558,7 +558,8 @@ class ChatStreamService:
                 return {"error": "input was not admitted"}
             pair = (member, peer, scope)
             if (
-                attachments or goal_reply_id or text.lstrip().startswith("/")
+                (attachments and (room_source(input_id) or any("data_url" not in a for a in attachments)))
+                or goal_reply_id or text.lstrip().startswith("/")
                 or uid != self._conversation_uid()
                 or self._room_pairs.get((uid, room_id), pair) != pair
             ):
@@ -656,7 +657,12 @@ class ChatStreamService:
                 # Human messages (even with peer history attached) bypass the check.
                 self._room_triggers[(uid, input_id)] = reply["text"]
             else:
-                self._room_exchanges[(uid, room_id)] = (input_id, room["exchange"], _room_clock() + 300)
+                digest = hashlib.sha256()
+                for part in json.JSONEncoder(sort_keys=True).iterencode([text, attachments]):
+                    digest.update(part.encode())
+                self._room_exchanges[(uid, room_id)] = (
+                    input_id, room["exchange"], _room_clock() + 300, digest.hexdigest(),
+                )
         self._input_text[(uid, input_id)] = text
         self._input_attachments[(uid, input_id)] = copy.deepcopy(attachments)
         self._input_goal_reply_ids[(uid, input_id)] = goal_reply_id

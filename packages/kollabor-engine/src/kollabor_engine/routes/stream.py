@@ -1163,9 +1163,9 @@ async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
     peer_id = body.room_peer
     if (
         not peer_id or peer_id == session_id or not body.room_exchange or not ROOM_INPUT.fullmatch(body.id)
-        or body.attachments or body.goal_reply_id or body.text.lstrip().startswith("/")
+        or (body.attachments and "-reply-" in body.id) or body.goal_reply_id or body.text.lstrip().startswith("/")
     ):
-        raise HTTPException(422, "Rooms accept plain messages for two distinct agents.")
+        raise HTTPException(422, "Rooms accept messages and images from you for two distinct agents.")
     target, target_rpc = _get_rpc(session_id)
     peer, peer_rpc = _get_rpc(peer_id)
     if peer is target or peer.daemon is target.daemon or peer_rpc is target_rpc:
