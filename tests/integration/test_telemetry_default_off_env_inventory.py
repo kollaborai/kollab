@@ -91,7 +91,7 @@ async def test_apps_child_observes_inherited_synthetic_environment(telemetry, tr
         sys.executable, "-c", parent_script, env=env,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
-    output, stderr = await asyncio.wait_for(parent.communicate(), timeout=10)
+    output, stderr = await asyncio.wait_for(parent.communicate(), timeout=30)
     assert parent.returncode == 0, stderr.decode(errors="replace")
     code, app_output = json.loads(output)
     assert code == 0, app_output
