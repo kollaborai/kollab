@@ -4604,12 +4604,15 @@ class ToolExecutor:
                 async with session.post(
                     search_url, data=params, headers=headers, allow_redirects=True
                 ) as resp:
-                    if resp.status >= 400:
+                    if resp.status != 200:
+                        error = f"Search failed: HTTP {resp.status}"
+                        if resp.status == 202:
+                            error += "; the search site blocked the request. Use web-fetch to access known URLs."
                         return ToolExecutionResult(
                             tool_id=tool_id,
                             tool_type="web_search",
                             success=False,
-                            error=f"Search failed: HTTP {resp.status}",
+                            error=error,
                         )
                     html = await resp.text(errors="replace")
 
