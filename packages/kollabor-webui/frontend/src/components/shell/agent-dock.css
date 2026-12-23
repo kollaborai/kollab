@@ -136,8 +136,6 @@
 }
 .dock-grid[data-dock-drop=pin] > [data-pin-slot] {
   visibility: visible;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--highlight) 18%, transparent), color-mix(in srgb, var(--highlight) 5%, transparent));
-  box-shadow: inset 3px 0 var(--highlight);
   color: var(--highlight);
 }
 body:has(.dock-grid[data-pin-gap][data-dock-drop=pin]) [data-sidebar-agent-row][data-dragging] { opacity: 0; }

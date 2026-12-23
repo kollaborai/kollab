@@ -364,6 +364,10 @@ try {
   }, opal.x);
   assert.ok(Math.abs((await agent("Opal").boundingBox()).x - jade.x) < 1);
   assert.ok(Math.abs((await slot.boundingBox()).x - opal.x) < 1);
+  assert.deepEqual(await slot.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return [style.boxShadow, style.backgroundImage, style.borderLeftWidth];
+  }), ["none", "none", "0px"]);
   await page.mouse.up();
   await slot.waitFor({ state: "detached" });
   await agent("Opal").locator(".dock-star").waitFor();
