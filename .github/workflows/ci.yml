@@ -195,6 +195,18 @@ jobs:
       run:
         shell: zsh {0}
     steps:
+      - name: Prepare temporary checkout
+        id: checkout_path
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          mkdir "$RUNNER_TEMP/$name"
+          test ! -e "$GITHUB_WORKSPACE/$name"
+          test ! -L "$GITHUB_WORKSPACE/$name"
+          ln -s "$RUNNER_TEMP/$name" "$GITHUB_WORKSPACE/$name"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -229,6 +241,20 @@ jobs:
       - name: Run Seatbelt sandbox tests under zsh, bash, and sh
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1915_agent_shell_zsh_macos.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
+
+      - name: Remove temporary checkout link
+        if: ${{ always() && steps.checkout_path.outputs.created == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          link="$GITHUB_WORKSPACE/$name"
+          if [ -L "$link" ] && [ "$(readlink "$link")" = "$RUNNER_TEMP/$name" ]; then
+            unlink "$link"
+          elif [ -e "$link" ] || [ -L "$link" ]; then
+            echo "::error::Checkout link changed; preserving it."
+            exit 1
+          fi
 
   # The network-membership revocation tests run minutes each (one is ~140s on
   # a runner); hashed into shards they made whichever shard drew them the

@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import socket
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -75,3 +76,38 @@ def test_deep_runner_home_uses_a_short_private_scratch_directory():
         assert len(os.fsencode(endpoint)) < 104
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
             server.bind(str(endpoint))
+
+
+@pytest.mark.parametrize(
+    ("workflow_path", "job_name"),
+    [(".github/workflows/ci.yml", "agent_shell_sandbox_macos"), (".github/workflows/readme-shots.yml", "capture")],
+)
+def test_checkout_link_is_scoped_and_rejects_a_changed_target(tmp_path, workflow_path, job_name):
+    workflow = yaml.load((ROOT / workflow_path).read_text(), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"][job_name]["steps"]
+    prepare_step = next(step for step in steps if step.get("name") == "Prepare temporary checkout")
+    cleanup_step = next(step for step in steps if step.get("name") == "Remove temporary checkout link")
+    assert prepare_step["id"] == "checkout_path"
+    assert "steps.checkout_path.outputs.created == 'true'" in cleanup_step["if"]
+    prepare = prepare_step["run"]
+    cleanup = cleanup_step["run"]
+    workspace, runner_temp = tmp_path / "workspace", tmp_path / "temp"
+    workspace.mkdir()
+    runner_temp.mkdir()
+    env = {**os.environ, "GITHUB_WORKSPACE": str(workspace), "RUNNER_TEMP": str(runner_temp),
+           "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": job_name,
+           "GITHUB_OUTPUT": str(tmp_path / "outputs")}
+    link = workspace / f"ci-123-1-{job_name}"
+    target = runner_temp / link.name
+    subprocess.run(["bash", "-c", prepare], env=env, check=True)
+    assert link.is_symlink() and link.resolve() == target
+    assert (tmp_path / "outputs").read_text() == "created=true\n"
+    link.unlink()
+    link.symlink_to(workspace)
+    rejected = subprocess.run(["bash", "-c", cleanup], env=env, capture_output=True)
+    assert rejected.returncode != 0
+    assert link.is_symlink() and link.resolve() == workspace
+    link.unlink()
+    link.symlink_to(target)
+    subprocess.run(["bash", "-c", cleanup], env=env, check=True)
+    assert not link.exists() and target.is_dir()

@@ -69,6 +69,18 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","kollab-ci-macos-arm64"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
+      - name: Prepare temporary checkout
+        id: checkout_path
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          mkdir "$RUNNER_TEMP/$name"
+          test ! -e "$GITHUB_WORKSPACE/$name"
+          test ! -L "$GITHUB_WORKSPACE/$name"
+          ln -s "$RUNNER_TEMP/$name" "$GITHUB_WORKSPACE/$name"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -155,6 +167,20 @@ jobs:
           path: ${{ runner.temp }}/readme-shots
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Remove temporary checkout link
+        if: ${{ always() && steps.checkout_path.outputs.created == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          link="$GITHUB_WORKSPACE/$name"
+          if [ -L "$link" ] && [ "$(readlink "$link")" = "$RUNNER_TEMP/$name" ]; then
+            unlink "$link"
+          elif [ -e "$link" ] || [ -L "$link" ]; then
+            echo "::error::Checkout link changed; preserving it."
+            exit 1
+          fi
 
   propose:
     name: readme-shots/propose
