@@ -199,7 +199,11 @@ async def test_room_tools_cannot_contact_hub_even_when_prompt_asks():
     token = current_turn.set({"request_ids": [FIRST]})
     try:
         for name, handler in vars(HubPlugin).items():
-            if not name.startswith(("_handle_hub_", "_handle_task_")) or not name.endswith("_tool"):
+            if not name.startswith("_handle_") or not name.endswith("_tool"):
+                continue
+            # Only the three private context-ledger handlers are independent
+            # of Hub coordination, tasks, feeds and vaults.
+            if name in {"_handle_curate_tool", "_handle_context_query_tool", "_handle_evict_tool"}:
                 continue
             result = await handler(hub, {"to": "outsider", "message": "secret", "peer": "outsider"})
             assert not result.success and "room" in result.error, name
@@ -207,6 +211,28 @@ async def test_room_tools_cannot_contact_hub_even_when_prompt_asks():
         current_turn.reset(token)
     hub._solo = True
     assert "off the hub" in (await HubPlugin._handle_hub_msg_tool(hub, {})).error
+
+
+@pytest.mark.asyncio
+async def test_room_does_not_publish_file_notifications_or_write_shared_state():
+    from kollabor_tui.turn_context import current_turn
+
+    feed = Mock()
+    feed.get_subscribers_for.return_value = []
+    hub = SimpleNamespace(_change_feed=feed, _identity=SimpleNamespace(identity="one"), _scratchpad=Mock())
+    token = current_turn.set({"request_ids": [FIRST]})
+    try:
+        for handler in (HubPlugin._handle_file_changed_tool, HubPlugin._handle_scratchpad_tool):
+            result = await handler(hub, {"path": "example.txt", "content": "private"})
+            assert not result.success and "room" in result.error
+        feed.record_change.assert_not_called()
+        hub._scratchpad.write.assert_not_called()
+    finally:
+        current_turn.reset(token)
+    assert (await HubPlugin._handle_file_changed_tool(hub, {"path": "example.txt"})).success
+    feed.record_change.assert_called_once_with("one", "example.txt", "edited")
+    assert (await HubPlugin._handle_scratchpad_tool(hub, {"content": "direct"})).success
+    hub._scratchpad.write.assert_called_once_with("direct")
 
 
 @pytest.mark.asyncio
