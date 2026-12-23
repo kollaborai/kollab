@@ -941,6 +941,56 @@ class ResponseParser:
         fixed_content = content
         corrections_made = []
 
+        # Native function names are sometimes emitted as XML. Repair only
+        # complete outer calls: their bodies may contain literal XML examples.
+        native_tags = {
+            f"file_{name}": name for name in (
+                "read", "edit", "create", "create_overwrite", "delete", "move",
+                "copy", "copy_overwrite", "append", "insert_after",
+                "insert_before", "mkdir", "rmdir", "grep",
+            )
+        }
+        native_tags["file_find"] = "file-find"
+        tokens = re.compile(
+            r"@@@FILE\s+\S+/\S+\n.*?@@@END|"
+            r"<(content|find|replace|command)>.*?</\1\s*>|"
+            r"<(?P<close>/)?(?P<name>[\w.-]+)(?P<attrs>\s+[^<>]*?)?\s*(?P<self>/)?>",
+            re.DOTALL | re.IGNORECASE,
+        )
+        stack = []
+        replacements = []
+        for match in tokens.finditer(fixed_content):
+            name = match.group("name")
+            if name is None:  # @@@FILE content is opaque.
+                continue
+            name = name.lower()
+            if match.group("self"):
+                continue
+            if not match.group("close"):
+                stack.append((name, match))
+            elif stack and name == stack[-1][0]:
+                _, opening = stack.pop()
+                if stack:
+                    continue
+                if name in native_tags and not opening.group("attrs"):
+                    tag = native_tags[name]
+                    replacements.extend([
+                        (opening.start(), opening.end(), f"<{tag}>"),
+                        (match.start(), match.end(), f"</{tag}>"),
+                    ])
+                elif name == "terminal":
+                    body = fixed_content[opening.end():match.start()]
+                    wrapped = re.fullmatch(
+                        r"\s*<command>(.*?)</command>\s*",
+                        body,
+                        re.DOTALL | re.IGNORECASE,
+                    )
+                    if wrapped:
+                        replacements.append((opening.end(), match.start(), wrapped.group(1)))
+
+        for start, end, replacement in reversed(replacements):
+            fixed_content = fixed_content[:start] + replacement + fixed_content[end:]
+
         # Pattern: <terminal>OPERATION><file> (where OPERATION is a file operation)
         # File operations: read, edit, create, create_overwrite, delete, move, copy,
         #                  copy_overwrite, append, insert_after, insert_before,

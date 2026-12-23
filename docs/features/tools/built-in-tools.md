@@ -9,6 +9,10 @@ status: active
 note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
   directory entries. execution happens in packages/kollabor-agent/.
 
+File operations also accept native function names as outer XML tags, such as
+`<file_read><file>notes.md</file></file_read>` in place of `<read>`. Native
+name tags inside other tags or code spans remain literal text.
+
 ### Web Fetch
 
 `web-fetch` reads JSON-LD scripts whose media type is
@@ -36,6 +40,9 @@ XML tag syntax:
 ```
 <terminal>ls -la</terminal>
 ```
+
+A terminal body consisting of `<command>ls -la</command>` is also accepted;
+the command wrapper is removed before execution.
 
 Background execution:
 ```
