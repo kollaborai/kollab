@@ -38,10 +38,14 @@ connections. A custom endpoint can have no matching logo.
 
 The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
 
+On narrow screens, the gem preview stays visible as you scroll through appearance options in Agent Settings or Gem Studio.
+
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
 | Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+
+Within Gem Studio, the Hat tab lists holiday groups in the same order as the Season choices.
 
 ## Version and build identity
 

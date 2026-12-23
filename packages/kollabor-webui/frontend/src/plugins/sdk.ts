@@ -60,11 +60,17 @@ export type PluginService = {
   error?: string | null;
 };
 
+export type PluginSurface = "both" | "terminal" | "web";
+
 /** One row of `GET /plugins` (`kollabor_plugins.registry.plugin_entries()`). */
 export type PluginEntry = {
   id: string;
   name: string;
   version?: string | null;
+  /** One plain sentence on what the plugin does. */
+  description?: string | null;
+  /** Where the plugin works; null when it does not say. */
+  surface?: PluginSurface | null;
   kind: "built-in" | "installed" | "dev";
   source?: string | null;
   commit?: string | null;

@@ -104,6 +104,31 @@
       ]
     },
     {
+      "name": "Update notice and manual checks",
+      "controls": [
+        "update notice",
+        "Check Again",
+        "Try Again",
+        "close",
+        "Remind me later"
+      ],
+      "states": [
+        "passive current and failed checks stay quiet",
+        "available release appears",
+        "manual current, failed, disabled and rate-limited results",
+        "closed release stays closed after reload",
+        "reminder stays hidden until engine time passes",
+        "refused close and remind leave the notice open"
+      ],
+      "status": "automated",
+      "suites": [
+        "issue-944-update-check"
+      ],
+      "coverage": [
+        "tests/issue-944-update-check-browser-acceptance.mjs"
+      ]
+    },
+    {
       "name": "Learn retry and model guidance",
       "controls": [
         "retry guidance",
@@ -875,6 +900,7 @@
       "src/App.tsx:NoticeAction:3",
       "src/App.tsx:NoticeAction:4",
       "src/App.tsx:NoticeAction:5",
+      "src/App.tsx:NoticeAction:6",
       "src/App.tsx:NoticeBar:1",
       "src/App.tsx:NoticeBar:2",
       "src/App.tsx:NoticeBar:3",
@@ -2324,13 +2350,13 @@
       "src/components/panels/PhoneLinkPanel.tsx:Button:8",
       "src/components/panels/PhoneLinkPanel.tsx:Button:9",
       "src/components/panels/PhoneLinkPanel.tsx:CopyFilled:1",
-      "src/components/panels/PhoneLinkPanel.tsx:DesktopPhoneLinkPanel:1",
       "src/components/panels/PhoneLinkPanel.tsx:HoverHelp:1",
       "src/components/panels/PhoneLinkPanel.tsx:Input:1",
       "src/components/panels/PhoneLinkPanel.tsx:ManagedOnComputer:1",
       "src/components/panels/PhoneLinkPanel.tsx:ManagedOnComputer:2",
       "src/components/panels/PhoneLinkPanel.tsx:MobileFilled:1",
-      "src/components/panels/PhoneLinkPanel.tsx:PhoneComputersPanel:1",
+      "src/components/panels/PhoneLinkPanel.tsx:PairedComputerSection:1",
+      "src/components/panels/PhoneLinkPanel.tsx:PhoneLinkManager:1",
       "src/components/panels/PhoneLinkPanel.tsx:ScanFilled:1",
       "src/components/panels/PhoneLinkPanel.tsx:TickCircleFilled:1",
       "src/components/panels/PhoneLinkPanel.tsx:a:1",
