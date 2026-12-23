@@ -389,6 +389,11 @@ Reference them from `.kollab/agents/my-agent/agent.json`:
 
 ## Web UI Agent Persistence
 
+Starting a Web UI agent allows up to 45 seconds for it to publish its socket
+and answer the initial attach. If it does not answer in time, startup fails
+with a timeout reason and the engine stops the agent. Attaching to an already
+running agent still allows 10 seconds for its reply.
+
 Agents created from the Web UI are owned by the Web UI session and survive a Web
 UI or engine restart. The next engine on the same port reattaches to the same
 local daemon and restores its sidebar entry and conversation history. The engine
