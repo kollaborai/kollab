@@ -327,7 +327,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "gallery", script: "tests/gallery-browser-acceptance.mjs" },
     { name: "scrollbar-chrome", script: "tests/scrollbar-chrome-browser-acceptance.mjs" },
     { name: "terminal-request-transport", script: "tests/terminal-request-transport-1896-browser-proof.mjs" },
-    { name: "agent-sidebar", script: "tests/agent-sidebar-glyph-browser-acceptance.mjs" },
+    { name: "agent-sidebar", script: "tests/agent-sidebar-types-browser-acceptance.mjs" },
     { name: "agent-settings-mcp", script: "tests/agent-settings-mcp-2129-browser-acceptance.mjs" },
     { name: "sidebar-footer", script: "tests/sidebar-footer-touch-target-browser-acceptance.mjs" },
     { name: "team-launch", script: "tests/team-launch-browser-acceptance.mjs" },
