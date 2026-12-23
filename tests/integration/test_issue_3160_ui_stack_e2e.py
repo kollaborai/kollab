@@ -170,7 +170,7 @@ def test_commit_opens_as_a_diff(page):
 
 
 def test_only_the_stacks_own_agent_is_listed(page):
-    expect(page.locator("[data-agent-type-glyph]")).to_have_count(1, timeout=30_000)
+    expect(page.locator("[data-sidebar-agent-row]")).to_have_count(1, timeout=30_000)
 
 
 @pytest.mark.parametrize("width", [390, 820])
