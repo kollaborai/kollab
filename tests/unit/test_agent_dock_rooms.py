@@ -51,12 +51,12 @@ class Agent:
             self.state.is_processing = True
         return self.state.dispatches[-1][1]
 
-    def finish(self, input_id, text, stop="end_turn", *, public=True):
+    def finish(self, input_id, text, stop="end_turn", *, public=True, final="."):
         tap = self.state._event_bus.get_service("display_tap")
         stream_service = self.state._event_bus.get_service("chat_stream")
         for fields in [
             {"type": "turn_start", "input_source": "web"},
-            {"type": "token", "text": "private solo answer"},
+            {"type": "token", "text": final},
             {"type": "turn_complete", "stop_reason": stop},
         ]:
             for listener in tap.listeners:
@@ -178,7 +178,7 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", [None, "cancelled", "empty", "different", "superseded"])
+@pytest.mark.parametrize("failure", [None, "cancelled", "empty", "different", "superseded", "private"])
 async def test_optional_replies_require_new_speech_and_the_same_completed_question(monkeypatch, failure):
     agents = {key: Agent() for key in ("jade", "ruby")}
     for key, agent in agents.items():
@@ -210,7 +210,18 @@ async def test_optional_replies_require_new_speech_and_the_same_completed_questi
             agents["ruby"].finish(
                 FIRST, "  " if failure == "empty" else "ruby answer",
                 "cancelled" if failure == "cancelled" else "end_turn",
+                final="private solo answer" if failure == "private" else ".",
             )
+            if failure == "private":
+                # A model can accidentally both call the tool and answer
+                # privately. A private answer must cancel the staged post.
+                assert (await send("jade", "ruby")).is_error
+                assert (await send("ruby", "jade")).status_code == 202
+                await agents["ruby"].drain()
+                assert (await send("jade", "ruby", SECOND, "Next question")).status_code == 202
+                context = (await agents["jade"].drain()).room_prompt
+                assert "ruby answer" not in context and "private solo answer" not in context
+                return
             if failure == "superseded":
                 assert (await send("jade", "ruby", SECOND, "New question")).status_code == 202
             if failure:
@@ -291,7 +302,7 @@ async def test_membership_is_model_context_and_only_explicit_posts_are_public(mo
             solo = await jade.drain()
             assert "Design review" in solo.membership_context and "ruby" in solo.membership_context
             assert not solo.room_prompt
-            jade.finish("web-solo", "", public=False)
+            jade.finish("web-solo", "", public=False, final="private solo answer")
             await membership(client, "jade", "ruby", "New name")
             response = await client.post(path, json={"id": FIRST, "text": "Compare", "room_peer": "ruby"})
             assert response.status_code == 202
