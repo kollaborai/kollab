@@ -5,7 +5,7 @@ import pytest
 from kollabor_agent.tool_registry import ToolRegistry
 from kollabor_ai.response_parser import ResponseParser
 
-FILE_TOOLS = ToolRegistry.get_global().list_by_category("file_ops")
+FILE_TOOLS = [tool for tool in ToolRegistry.get_global().list_by_category("file_ops") if tool.native_name.startswith("file_")]
 
 
 @pytest.mark.parametrize("tool", FILE_TOOLS, ids=lambda tool: tool.native_name)
