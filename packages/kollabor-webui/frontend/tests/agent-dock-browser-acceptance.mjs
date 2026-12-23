@@ -655,11 +655,20 @@ try {
     await tile(name).waitFor({ state: "detached" });
   };
   const hiddenButton = dock.locator("[data-sidebar-hide-target]");
+  // Dragging past the right edge can auto-scroll even an overflow-hidden
+  // shelf. Row order alone won't catch all the pins sliding sideways.
+  const pinShelf = dock.locator("[data-pin-shelf]");
+  await dock.evaluate(() => document.fonts.ready);
+  const pinBoxes = () => board.locator("[data-pin=true]").evaluateAll((pins) =>
+    pins.map((pin) => pin.getBoundingClientRect().toJSON()));
+  const beforeHide = await pinBoxes();
+  assert.equal(await pinShelf.evaluate((el) => el.scrollWidth - el.clientWidth), 0, "pin shelf has horizontal scroll range");
   await hidePin("Ruby");
   await hiddenButton.click();
   await dock.getByRole("button", { name: "Show Ruby" }).click();
   await tile("Ruby").waitFor();
   assert.deepEqual(await arrangement(), mixed);
+  assert.deepEqual(await pinBoxes(), beforeHide, "Show must restore the exact pin positions");
   await dock.keyboard.press("Escape");
   await hidePin("Jade");
   await hidePin("Opal");
@@ -667,6 +676,7 @@ try {
   await dock.getByRole("button", { name: "Show All" }).click();
   await dock.getByText("No hidden agents.").waitFor();
   assert.deepEqual(await arrangement(), mixed);
+  assert.deepEqual(await pinBoxes(), beforeHide, "Show All must restore the exact pin positions");
   assert.equal(writes.length, 1);
   let hidden = [];
   for (const delivery of deliveries) {
