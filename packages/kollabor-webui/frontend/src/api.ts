@@ -548,6 +548,7 @@ export type AgentPoolResponse = {
 };
 
 export type AgentBundleEntry = {
+  type?: string;
   name: string;
   description?: string;
   display_name?: string;
@@ -2387,10 +2388,14 @@ export class EngineApi {
     });
   }
 
-  listHubCronJobs(refresh = false) {
-    return this.json<HubCronJobsView>(
+  async listHubCronJobs(refresh = false) {
+    const view = await this.json<HubCronJobsView>(
       `/hub/cron-jobs${refresh ? "?refresh=true" : ""}`,
     );
+    if (!Array.isArray(view?.jobs) || !Array.isArray(view.agents_responded) || !Array.isArray(view.agents_unavailable)) {
+      throw new Error("Could not load scheduled jobs. Try refreshing the list.");
+    }
+    return view;
   }
 
   listSchedules() {

@@ -176,16 +176,25 @@ the `openai-oauth` provider profile. `lapis` is not an agent bundle, and
 `research` is not automatically a live hub identity just because a `research`
 bundle exists.
 
-## Sidebar Type Marks
+## Sidebar Agent Details
 
-The Web UI Agents sidebar places a small, muted glyph after each local-session or
-offline agent name to identify its bundle (for example, coder `▸`, research `◈`, or
-default `●`). Hovering the mark shows the full bundle name, which is also exposed to
-screen readers. An unknown custom bundle gets a generic mark labeled with its actual
-type; when type metadata is missing, no mark is shown. Network/remote rows are also
-unmarked because their data does not include a bundle type; matching a remote name to
-a local roster entry could show the wrong type. The mark does not change identity,
-workspace grouping, or row actions.
+Pause over a sidebar agent to see its type, recent activity and workspace.
+Move directly between pins to switch cards without waiting again.
+Keyboard focus shows the card immediately.
+The provider logo beside the name identifies the connection. **App Settings → Sidebar Settings**
+controls which details appear. You can also search by agent type with **Find Agent**.
+
+Drag between pins to preview their new order. Release in the highlighted slot
+to place the agent, or press Escape to cancel. The first pin gets the star.
+Drop on the center of another agent’s portrait to name a room.
+
+Use the three-dot button beside a room or right-click its row. Choose **Rename Room**
+to change its name without opening it. Choose **Remove Room** and then **Confirm Removal**
+to take it out of this browser’s sidebar. Both agents and their chat histories stay intact.
+
+The sidebar uses the bundle running in that workspace and its assigned type.
+For remote agents it uses only the type reported by the remote device. When no
+type is available, the card omits it.
 
 Remote directory rows ignore fields a peer does not recognize and skip a malformed
 row without hiding the other agents reported by that device.

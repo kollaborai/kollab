@@ -1,0 +1,1 @@
+- Keep mascot bodies visible alongside their hats when the browser restores its graphics context.

@@ -279,7 +279,7 @@ export const Thread: FC<ThreadProps> = ({
   harness = false,
 }) => {
   const store = useChatStore();
-  const isEmpty = isNewChatView(store.rows, store.connection);
+  const isEmpty = !store.awaitingSnapshot && isNewChatView(store.rows, store.connection);
 
   return (
     <SendNowAllowedContext.Provider value={!harness}>
@@ -422,6 +422,7 @@ const ThreadRoot: FC<{
         }}
         onScroll={(event) => requestLoadOlder(event.currentTarget)}
         data-slot="aui_thread-viewport"
+        data-thread-ready={!store.awaitingSnapshot && (isEmpty || store.rows.length > 0) || undefined}
         className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll"
       >
         <div className="mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-4 pt-4">

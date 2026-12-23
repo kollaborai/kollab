@@ -302,12 +302,23 @@ the engine it started) and starts both again, e.g. after an update. For separate
 development loops, see the [engine README](https://github.com/kollaborai/kollab/blob/main/packages/kollabor-engine/README.md)
 and [web UI README](https://github.com/kollaborai/kollab/blob/main/packages/kollabor-webui/README.md).
 
-The sidebar groups local agents by workspace; remote agents remain nested by
-network and computer, then workspace. Move Up and Move Down in an agent row's
-menu set its order within that workspace, and the engine shares it across clients
-and restarts. Claude Code and Codex agents open like any other, with their tool
-calls and file changes as tool and diff cards. New Session has a folder picker,
-and the layout fits a phone.
+The sidebar groups agents by computer and workspace, with remote computers under
+their networks. Fold a group or use **Find Agent** to search across folders.
+Drag a row to sort its workspace across clients. Drag it to the top to pin it
+as your primary, or use **Pin Agent** from its menu. Drag between pins to see
+where the agent will land. The star marks the first pin. It has no effect
+on agent permissions or coordinator roles.
+
+Hover or focus an agent to see its type and activity. Scroll over a mascot to
+resize the portraits. Use **App Settings → Sidebar Settings** to show or hide names, last
+activity, provider icons and model names, or to turn off dock motion.
+
+Drop one running agent on the center of another's portrait or choose **New Room** from its
+menu. Name the room, then send a message to both existing sessions. Each
+agent retains its own chat and permissions. Use **Quote** to include a reply
+in the next message. Pins, display preferences and the room list stay in
+this browser. Use the room's three-dot menu to select **Rename Room** or
+**Remove Room** and then **Confirm Removal**. Both chats stay intact.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/kollaborai/kollab/main/docs/media/shot-roster-dark.webp" alt="The Kollab sidebar: four agents on one computer (Koordinator, Claude Code, Codex, Lapis) with harness labels." width="53%">

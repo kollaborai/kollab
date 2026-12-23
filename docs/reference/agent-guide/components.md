@@ -43,6 +43,14 @@ cache. The ID-derived title and an empty division are the defaults. The engine's
 use the title for the applicable folder; IDs still drive commands, settings,
 and launches. Division grouping is separate from this metadata contract.
 
+The bundle response also carries an explicit `type` assignment. The sidebar
+resolves this per workspace and reads the type name and description from `/agent-types`.
+`AppSidebar` uses scoped row keys for pins. `AgentDock` presents those rows and
+the pin shelf. `AgentRooms` connects two existing `LiveChatStore` instances.
+A room shows only inputs carrying its random ID and replies whose turn contains
+only those inputs. It neither stores transcripts in browser preferences nor
+creates a new agent. See `docs/specs/agent-dock.md`.
+
 ### Workspace filename discovery (`kollabor_agent`)
 
 Workspace filename discovery uses the agent package's `file-find` tool and

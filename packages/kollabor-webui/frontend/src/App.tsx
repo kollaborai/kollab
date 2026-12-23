@@ -13,6 +13,8 @@ import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
 import { RefreshFilled, AddFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
+import { RoomChat } from "./components/shell/AgentRooms";
+import { useRooms } from "./components/shell/agent-rooms";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
 import { WebQueuePanelMount } from "./components/web-queue/WebQueuePanelMount";
@@ -633,6 +635,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // Settings (PanelHost): one open state for the sidebar button, the toolbar
   // button and the composer's /config-style commands.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarSettingsHost, setSidebarSettingsHost] = useState<HTMLDivElement | null>(null);
   const [settingsMode, setSettingsMode] = useState<"app" | "agent">("app");
   const [agentSettingsTab, setAgentSettingsTab] = useState<AgentSettingsTab>("session");
   const [agentSettingsFor, setAgentSettingsFor] = useState<string | null>(null);
@@ -663,11 +666,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     }
   }, [pageOpen]);
 
+  const rooms = useRooms();
+  const { setId: selectRoomId } = rooms;
   const returnToChat = useCallback(() => {
+    selectRoomId(undefined);
     if (readMainPageRoute(window.location).kind === "chat") return;
     window.history.pushState(null, "", pagePath("/", window.location.pathname));
     setPageRoute({ kind: "chat" });
-  }, []);
+  }, [selectRoomId]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("session");
   const [settingsIntent, setSettingsIntent] = useState<{
     action: PanelIntent;
@@ -860,6 +866,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A folder's own .kollab/agents add Types the others lack: ask again when the pick changes.
   useEffect(() => {
     let stale = false;
+    if (settingsOpen) return;
     const workspace = workspacePath.trim();
     api.listAgentBundles(workspace).then(
       (result) => {
@@ -876,7 +883,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       },
     );
     return () => { stale = true; };
-  }, [workspacePath]);
+  }, [workspacePath, settingsOpen]);
 
   // The session's event stream carries what the chat's own stream does not: supervisor alerts, compaction, agent
   // restarts, and the activity of a turn this page did not start. The chat itself follows its store (ChatSession).
@@ -1759,6 +1766,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       <MediaViewerProvider>
       <SidebarProvider className={`safe-top safe-sides bg-muted/40 dark:bg-black ${contained ? "h-full min-h-0" : "h-[var(--visual-viewport-height,100svh)] min-h-0 translate-y-[var(--visual-viewport-offset-top,0px)]"}`}>
         <AppSidebar
+          editingTypes={settingsOpen}
+          rooms={rooms.rooms}
+          roomId={rooms.active?.id}
+          onRoom={(room) => { returnToChat(); rooms.select(room); }}
+          onUpdateRoom={rooms.update}
+          onForgetRoom={rooms.forget}
           learnActive={learnRoute !== null}
           whatsNewActive={whatsNewActive}
           sessions={sessions}
@@ -1772,7 +1785,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
-          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined }))}
+          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined, type: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}
           workspacePath={workspacePath}
@@ -1805,7 +1818,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             setAgentLibraryInitialTab("teams");
             setAgentsOpen(true);
           }}
-          onSettings={() => openSettings()}
+          sidebarSettingsHost={sidebarSettingsHost}
+          onSettings={(tab) => openSettings(tab ? { tab } : undefined)}
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
           onLearn={() => navigateToLearn()}
           onWhatsNew={navigateToWhatsNew}
@@ -1887,6 +1901,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); setAppSettingsTarget(null); } }}
             tab={settingsTab}
             onTabChange={setSettingsTab}
+            sidebarSettingsRef={setSidebarSettingsHost}
             intent={settingsIntent}
             settingsJump={settingsJump}
             onChanged={() => {
@@ -2035,7 +2050,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {error}
             </NoticeBar>
           ) : null}
-          {activeSession?.halted ? (
+          {rooms.active ? (
+            <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
+              onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
+              onSelect={(id) => { returnToChat(); void selectSession(id); }} />
+          ) : activeSession?.halted ? (
             <>
               <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 lg:hidden">
                 <SidebarTrigger className="-ml-1" />

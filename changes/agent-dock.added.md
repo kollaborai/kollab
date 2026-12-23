@@ -1,0 +1,1 @@
+- Pin agents, choose a primary, fold and search folders, choose which sidebar details to show, and send a message to two agents in a named room.
