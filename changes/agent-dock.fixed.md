@@ -1,2 +1,3 @@
 - Keep mascot bodies visible alongside their hats when the browser restores its graphics context.
 - Keep Settings open and show an error when Prompts or Schedules receives incomplete data.
+- Keep pins in the same spot after dragging an agent out and choosing Show (#3259).

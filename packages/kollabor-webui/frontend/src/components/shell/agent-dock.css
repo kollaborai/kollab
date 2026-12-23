@@ -62,8 +62,13 @@
   max-height: min(42dvh, 27rem);
   flex: none;
   overflow-y: auto;
-  padding-inline: .5rem;
   scroll-padding-top: 3.25rem;
+}
+/* Keep portrait overhang inside the gutter so dragging to hide can't
+   auto-scroll the shelf sideways. Vertical scrolling stays on the shelf. */
+.dock-shelf > .dock-folder {
+  padding-inline: .5rem;
+  overflow-x: clip;
 }
 .dock-folder > .dock-heading {
   position: sticky;
