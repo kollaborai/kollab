@@ -1,0 +1,41 @@
+# pr-gates: per-PR quality gates (#724). `enabled` turns the definition-of-done
+# check on or off. See
+# docs/operations/pr-gates-dod.md for what each key does and the enable steps.
+
+[pr_gates.dod]
+enabled = true
+# Name of the single check run posted on each PR (configurable).
+check_name = "dod/ready-for-review"
+# Which checks run; remove or comment out entries to toggle a check off.
+checks = [
+  # signed_commits stays out until agent commits are signed (#755): it would fail
+  # every agent PR.
+  "docs_paths",
+  "threads_resolved",
+  "base_current",
+  "conventional_title",
+  "linked_issue",
+  "regression_test",
+  "spec_or_fix_brief",
+]
+spec_or_fix_brief_mode = "warn"
+# Fail base_current when the PR merge-base is older than this threshold.
+base_max_age_hours = 48
+# Dependency-update bots open PRs without a separate tracking issue.
+linked_issue_exempt_authors = ["dependabot[bot]", "renovate[bot]"]
+# Non-fork merge-flow/ batch PRs opened by the merger account may land dependency-only PRs.
+linked_issue_exempt_batch_authors = ["kollaborai"]
+
+# Maps a regex over changed paths to the docs that must also be updated in
+# the same PR. Un-comment to require e.g. CHANGELOG.md for package changes.
+[pr_gates.dod.docs_paths]
+# "^packages/" = ["CHANGELOG.md"]
+
+# Regression reference hygiene and independent review (#721). Finding IDs
+# must appear in changed test text unless a trusted reviewer explicitly exempts
+# the exact occurrence. Active findings also require a current-head approval
+# after their latest revision. This gate does not certify red-first execution.
+[pr_gates.dod.regression_profile]
+finding_id_pattern = "\\bF\\d+\\b"
+test_paths = ["tests/"]
+trusted_reviewers = ["kollaborai", "maarco"]
