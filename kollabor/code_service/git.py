@@ -662,6 +662,12 @@ async def _delete_branch(
             raise GitRequestError(409, "git_failed", "Could not verify the branch worktree; branch was not deleted.")
         if checked_out.stdout.strip():
             return _fail(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
+        # A worktree can check out the branch while the first checks run; verify again immediately before deletion.
+        worktrees = await _git(root, ["worktree", "list", "--porcelain"])
+        if worktrees.returncode != 0:
+            raise GitRequestError(409, "git_failed", "Could not recheck worktrees; branch was not deleted.")
+        if f"branch {ref}" in worktrees.stdout.splitlines():
+            raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
         proc = await _git(root, ["update-ref", "-d", ref, tip], read=False)
         if proc.returncode != 0:
             current = await _git(root, ["rev-parse", "--verify", ref])
