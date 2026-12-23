@@ -268,6 +268,14 @@ def test_every_blocking_suite_is_covered_by_the_repeat_job() -> None:
     assert blocking - repeated == set()
 
 
+def test_ui_stack_job_fails_when_no_browser_tests_are_collected() -> None:
+    steps = _workflow(".github/workflows/ci.yml")["jobs"]["ui_stack"]["steps"]
+    runs = [step["run"] for step in steps if "test_issue_3160_ui_stack_e2e.py" in step.get("run", "")]
+
+    assert len(runs) == 2
+    assert all('|| [ "$?" -eq 5 ]' not in command for command in runs)
+
+
 def test_a_failing_quarantine_suite_does_not_skip_the_next_ones() -> None:
     steps = _workflow(".github/workflows/ci.yml")["jobs"]["quarantine"]["steps"]
     runs = [step for step in steps if "-m quarantine" in step.get("run", "")]
