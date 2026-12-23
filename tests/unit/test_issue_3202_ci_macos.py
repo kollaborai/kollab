@@ -24,6 +24,10 @@ def test_sandbox_job_routes_forks_to_hosted_and_isolates_the_host():
     assert "|| 'macos-15'" in route
     assert job["name"] == "ci/agent-shell-sandbox-macos"
     steps = job["steps"]
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["clean"] == "false"
+    assert checkout["with"]["set-safe-directory"] == "false"
+    assert "github.run_attempt" in checkout["with"]["path"]
     hosted_setup = next(step for step in steps if step.get("uses", "").startswith("actions/setup-python@"))
     assert hosted_setup["if"] == "runner.environment == 'github-hosted'"
     isolated = next(step for step in steps if step.get("name") == "Isolate the self-hosted job")
@@ -39,6 +43,10 @@ def test_screenshot_job_uses_self_hosted_without_modifying_host_packages():
         (ROOT / ".github/workflows/readme-shots.yml").read_text(), Loader=yaml.BaseLoader
     )
     job = workflow["jobs"]["capture"]
+    checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["clean"] == "false"
+    assert checkout["with"]["set-safe-directory"] == "false"
+    assert "github.run_attempt" in checkout["with"]["path"]
     route = job["runs-on"]
     assert "github.event.pull_request.head.repo.full_name == github.repository" in route
     assert "kollab-ci-macos-arm64" in route

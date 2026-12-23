@@ -198,6 +198,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          clean: false
+          set-safe-directory: false
+          path: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - uses: actions/setup-python@v7
         if: runner.environment == 'github-hosted'
@@ -220,9 +223,11 @@ jobs:
           echo "UV_MANAGED_PYTHON=1" >> "$GITHUB_ENV"
 
       - name: Install workspace
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         run: uv sync --all-packages --extra dev
 
       - name: Run Seatbelt sandbox tests under zsh, bash, and sh
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1915_agent_shell_zsh_macos.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
 
   # The network-membership revocation tests run minutes each (one is ~140s on

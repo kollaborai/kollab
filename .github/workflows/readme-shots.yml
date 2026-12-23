@@ -72,6 +72,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          clean: false
+          set-safe-directory: false
+          path: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - uses: actions/setup-python@v7
         if: runner.environment == 'github-hosted'
@@ -108,10 +111,11 @@ jobs:
           echo "UV_MANAGED_PYTHON=1" >> "$GITHUB_ENV"
 
       - name: Install workspace
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         run: uv sync --all-packages --extra dev
 
       - name: Install frontend dependencies
-        working-directory: packages/kollabor-webui/frontend
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/packages/kollabor-webui/frontend
         run: npm ci
 
       - name: Install video encoder
@@ -119,6 +123,7 @@ jobs:
         run: brew install ffmpeg tesseract
 
       - name: Capture
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         env:
           KOLLAB_NO_KEYRING: "1"
         run: |
