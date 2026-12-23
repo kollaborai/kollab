@@ -23,6 +23,8 @@ Successful panel actions and the Session connected indicator use the theme highl
 
 A change that is not saved yet is marked "changed" on its field; closing the dialog with unsaved changes asks first.
 
+On phones, Gem Studio opens as a full-screen sheet with a compact preview and a scrolling column of controls.
+
 ## Sidebar Settings
 
 Open **App Settings → Sidebar Settings**. The shortcut in an agent's
@@ -45,6 +47,8 @@ On narrow screens, the gem preview stays visible as you scroll through appearanc
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
 | Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+
+A gem finishing a longer task completes its celebration before showing resumed work. Errors and offline status appear immediately.
 
 Within Gem Studio, the Hat tab lists holiday groups in the same order as the Season choices.
 

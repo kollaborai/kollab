@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useAuthenticatedImage } from "@/components/media/media-view";
 import { ToolFallbackResult } from "@/components/assistant-ui/tool-fallback";
+import { PluginTaggedMarkdown } from "@/plugins/renderers";
 import {
   RecoveredPermissionPrompt,
   RecoveredPermissionToolCall,
@@ -268,7 +269,11 @@ export function RecoveredChatPart({
     case "hub-note":
       return (
         <div className="space-y-1 text-xs">
-          {typeof part.text === "string" ? <p className="whitespace-pre-wrap">{part.text}</p> : null}
+          {typeof part.text === "string" ? (
+            <div className="text-xs">
+              <PluginTaggedMarkdown text={part.text} />
+            </div>
+          ) : null}
           <details>
             <summary>Hub message fields</summary>
             <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{partJson(part)}</pre>
