@@ -62,6 +62,49 @@ class Agent:
 
 
 @pytest.mark.asyncio
+async def test_a_missing_or_replaced_daemon_cannot_redirect_a_room_to_ordinary_chat(monkeypatch):
+    from kollabor_rpc import RpcMethodNotFound
+
+    async def no_room(*args, **kwargs):
+        raise RpcMethodNotFound("Room admission unavailable")
+
+    def agent(call):
+        return SimpleNamespace(daemon=SimpleNamespace(rpc=SimpleNamespace(call=call)), send_message=AsyncMock())
+
+    target = agent(AsyncMock(side_effect=no_room))
+    peer = agent(AsyncMock(return_value={"reply": None}))
+    agents = {"a": target, "b": peer}
+    monkeypatch.setattr(stream, "get_session_registry", lambda: agents)
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=server.create_app()), base_url="http://test"
+    ) as client:
+
+        async def send(**fields):
+            return await client.post(
+                "/sessions/a/inputs", json={"id": FIRST, "text": "Check", "room_peer": "b", **fields}
+            )
+
+        assert (await send(room_peer=None)).status_code == 422
+        assert (await send(room_prompt="injected")).status_code == 422
+        assert (await send()).status_code == 426
+        target.send_message.assert_not_awaited()
+        replacement = agent(AsyncMock())
+        original = target.daemon
+
+        async def swap(*args, **kwargs):
+            target.daemon = replacement.daemon
+            return {"reply": {"text": "private", "input_id": SECOND}}
+
+        peer.daemon.rpc.call.side_effect = swap
+        assert (await send()).status_code == 409
+        replacement.daemon.rpc.call.assert_not_awaited()
+        target.daemon = original
+        agents["b"] = SimpleNamespace()
+        assert (await send()).status_code == 503
+
+
+@pytest.mark.asyncio
 async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
     agents = {key: Agent() for key in ("a", "b", "outsider")}
     monkeypatch.setattr(server, "_sessions", agents)
