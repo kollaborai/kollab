@@ -16162,6 +16162,14 @@ class HubPlugin(BasePlugin):
                 self._change_feed.release(
                     resolved_identity, f"hub_identity:{resolved_identity}"
                 )
+            agents = getattr(orch.orchestrator, "agents", {})
+            session = agents.get(resolved_identity)
+            if session is not None and session.is_alive:
+                workspace = getattr(session, "workspace", "") or "unknown folder"
+                return (
+                    f"Agent '{resolved_identity}' is already running "
+                    f"(started in: {workspace}). Use hub_msg to send work instead."
+                )
             return f"Failed to create agent (identity: {resolved_identity}, type: {effective_agent_type})"
 
         if not await self._wait_for_spawn_presence(resolved_identity):
@@ -16192,6 +16200,7 @@ class HubPlugin(BasePlugin):
                 f"error: agent '{resolved_identity}' (agent type: "
                 f"{effective_agent_type}) did not join the Hub roster within "
                 f"{self.SPAWN_PRESENCE_TIMEOUT_SECONDS:g}s. "
+                "The agent may still be starting; check its status before retrying. "
                 f"Startup output: {startup_detail}"
             )
 
