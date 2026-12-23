@@ -16,9 +16,9 @@ def test_bundled_model_catalog_contains_current_reviewed_values():
             "pricing_cached_in": 0.015,
         },
         "deepseek/deepseek-v4-pro": {
-            "pricing_in": 0.8812,
-            "pricing_out": 1.5082,
-            "pricing_cached_in": 0.2,
+            "pricing_in": 0.644,
+            "pricing_out": 1.5722,
+            "pricing_cached_in": 0.21,
         },
         "deepseek/deepseek-v4-pro-0813": {
             "pricing_in": 0.66,
