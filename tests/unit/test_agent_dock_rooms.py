@@ -163,6 +163,8 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
             assert "answer from " + peer in ctx.room_prompt
             assert "private solo answer" not in ctx.room_prompt
             assert "answer from " + key not in ctx.room_prompt
+            assert "Never sleep or poll" in ctx.room_prompt
+            assert "only after you finish" in ctx.room_prompt
             # The model needs a speaker, even when the user asks about the
             # other agent by name. Both name and multiline answer stay data.
             assert json.loads(ctx.room_prompt.rsplit("\n", 1)[1]) == {
@@ -262,6 +264,7 @@ async def test_optional_replies_require_new_speech_and_the_same_completed_questi
                 assert "Replying is optional" in ctx.room_prompt
                 assert "Never mention" in ctx.room_prompt
                 assert "Skip acknowledgments" in ctx.room_prompt and "disagreement" in ctx.room_prompt
+                assert "Never sleep or poll" in ctx.room_prompt
                 assert agents[key].state.dispatches[-1][0] == "Room activity"
                 previous = f"idea {i}" if i < 8 else "."
                 agents[key].finish(follow, previous)
@@ -318,9 +321,11 @@ async def test_room_skips_empty_agreement_before_publication(monkeypatch, questi
             agents["ruby"].finish(FIRST, peer_post)
             follow = FIRST + "-reply-1"
             assert (await send("jade", "ruby", follow)).status_code == 202
-            await jade.drain()
+            ctx = await jade.drain()
+            assert "Never sleep or poll" in ctx.room_prompt
             jade.finish(follow, message)
             service = jade.state._event_bus.get_service("chat_stream")
+            assert not service._room_triggers
             rows = service._rows[service._conversation_uid()]
             assert "room-post-" + FIRST in rows  # Human-directed responses are never filtered.
             assert ("room-post-" + follow in rows) is publish
