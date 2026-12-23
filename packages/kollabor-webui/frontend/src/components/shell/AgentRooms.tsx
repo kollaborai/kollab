@@ -158,7 +158,7 @@ export function NewRoom({ entries, pair, onCreate, onClose }: {
 
 function matchesMember(session: Session, member: RoomMember) {
   return session.session_id === member.id && (!session.identity || session.identity === member.gem)
-    && (!member.instance || session.instance === member.instance)
+    && (!member.instance || !session.instance || session.instance === member.instance)
     && (session.device || "") === (member.device || "")
     && (!member.device || !session.network || member.network === session.network);
 }
@@ -183,7 +183,9 @@ function useMember(api: EngineApi, member: RoomMember, sessions: Session[]) {
     return () => { current = false; store.dispose(); };
   }, [store, api, member]);
   const current = sessions.find((item) => item.session_id === member.id) ?? (member.device ? attached : undefined);
+  // The detail response omits instance. Require an exact match on the live roster.
   const session = attached && current && matchesMember(current, member) &&
+    (!member.instance || current.instance === member.instance) &&
     current.active !== false && !current.halted && !error && snapshot.connection === "live" ? current : undefined;
   return { store, snapshot, error, session, setAttached };
 }
@@ -438,7 +440,7 @@ export function RoomChat({
         onSessionUpdated={(session) => {
           if (!matchesMember(session, room.members[selected])) return;
           peers[selected].setAttached(session);
-          onSessionUpdated(session);
+          onSessionUpdated({ ...session, instance: session.instance ?? target.instance });
         }} />
       <MobileDrawerHandles sessionOpen={sheet} onSessionOpenChange={setSheet} />
     </>}

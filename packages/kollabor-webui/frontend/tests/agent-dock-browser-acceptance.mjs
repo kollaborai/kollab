@@ -174,7 +174,8 @@ try {
         data.rows.push({
           id: user ? id : "reply-" + id, seq, role, turn_id,
           kind: user ? "input" : "reply", status: "completed",
-          parts: [{ type: "text", text: user ? message.body.text : "private text for the user" }],
+          parts: [{ type: "text", text: user ? message.body.text : "private text for the user" },
+            ...(user ? (message.body.attachments ?? []).map(({ data_url }) => ({ type: "image", url: data_url })) : [])],
           created_at: new Date(1700000000000 + seq).toISOString(),
         });
       }
@@ -216,7 +217,8 @@ try {
         }
         return Response.json({}, { status: 202 });
       }
-      if (path.endsWith("/" + entry.session.session_id)) return Response.json(entry.session);
+      // The live engine includes instance only on the roster.
+      if (path.endsWith("/" + entry.session.session_id)) return Response.json({ ...entry.session, instance: undefined });
       return original(input, init);
     };
   }, sessions.slice(0, 2).map((session) => ({ session, event: streamSnapshot(session.session_id, []) })));
@@ -243,6 +245,7 @@ try {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await roomView.getByRole("heading", { name: "Review" }).first().waitFor();
   const composer = page.getByLabel("Message Both Agents");
+  await composer.fill("Unsent draft");
   const panel = page.getByRole("complementary", { name: "Session Controls" });
   await panel.waitFor({ timeout: 5000 });
   const member = (name) => panel.getByRole("button", { name: "Controls for " + name });
@@ -253,6 +256,11 @@ try {
       assert.ok(await panel.getByRole("button", { name: label, exact: true }).isVisible(), label);
     }
     assert.equal(await panel.getByRole("button", { name: "New Chat" }).count(), 0);
+    const media = page.waitForRequest((r) => new URL(r.url()).pathname.endsWith("/media"));
+    await panel.getByRole("button", { name: "Gallery", exact: true }).click();
+    assert.equal(new URL((await media).url()).searchParams.get("session_id"), "test-" + name);
+    await panel.getByRole("button", { name: "Chat", exact: true }).click();
+    assert.equal(await composer.inputValue(), "Unsent draft");
   }
   const sendRoom = roomView.getByRole("button", { name: "Send", exact: true });
   assert.ok(await sendRoom.locator("svg").isVisible());
@@ -260,6 +268,8 @@ try {
   assert.equal(await page.evaluate(() => window.roomPosts.length), 0);
   await composer.fill("/quit");
   assert.ok(await sendRoom.isDisabled());
+  await composer.press("Enter");
+  assert.equal(await composer.inputValue(), "/quit");
   await composer.fill("Check both sides");
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"), roomView.getByRole("button", { name: "Add Attachment" }).click(),
@@ -293,6 +303,7 @@ try {
   const question = posts[0].body.id;
   await finish(question, "test-Jade");
   await log.getByText("test-Jade answered").waitFor();
+  await log.getByAltText("Recovered chat image").waitFor();
   assert.equal(await page.evaluate(() => window.roomPosts.length), 3);
   await finish(question, "test-Opal", "completed", "**Opal answered** ![remote](/should-not-load.png)");
   await log.locator("strong").filter({ hasText: "Opal answered" }).waitFor();
@@ -300,6 +311,7 @@ try {
   for (let i = 1; i <= 5; i++) {
     await page.waitForFunction((n) => window.roomPosts.length >= n, 3 + i);
     const pending = await page.evaluate(() => window.roomPosts.slice(3));
+    assert.ok(pending.every(({ body }) => !body.attachments));
     assert.equal(pending.length, i, "only one pending invitation");
     const { target, body } = pending.at(-1);
     const follow = question + "-reply-" + i;
