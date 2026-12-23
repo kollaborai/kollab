@@ -676,9 +676,10 @@ class ResponseParser:
             r"<functions\.([\w-]+)>(.*?)</functions\.\1>", re.DOTALL
         )
 
-        # An opening tag, or the start of an @@@FILE block (_read_function_name_tags)
+        # An opening tag, or the start of an @@@FILE block (_read_function_name_tags).
+        # A stray quote after the name (<file_grep">) is let through.
         self.opening_tag_pattern = re.compile(
-            r"@@@FILE\s|<([a-z][\w-]*)((?:\s[^<>]*)?)>", re.IGNORECASE
+            r'@@@FILE\s|<([a-z][\w-]*)"?((?:\s[^<>]*)?)>', re.IGNORECASE
         )
 
         # File operations parser

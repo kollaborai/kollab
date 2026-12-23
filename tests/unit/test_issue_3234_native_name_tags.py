@@ -181,3 +181,10 @@ def test_a_closing_tag_that_never_comes_is_looked_for_once(monkeypatch) -> None:
 
     assert looked_for.count("</li>") == 1
     assert "<functions.file_read>" in rewritten
+
+
+def test_a_stray_quote_after_the_name_is_let_through() -> None:
+    (call,) = _calls(
+        '<file_grep"><file>a.md</file><pattern>lock-in</pattern></file_grep>'
+    )
+    assert (call["type"], call["file"], call["pattern"]) == ("file_grep", "a.md", "lock-in")
