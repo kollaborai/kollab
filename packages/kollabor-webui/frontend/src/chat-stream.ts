@@ -62,6 +62,10 @@ export type ChatStreamPermissionPromptPreviewEnvelope = {
   marker: ChatStreamPartPreviewMarker;
 };
 
+// Session streams include real user messages as well as private peer invitations.
+export const isRoomInput = (id: string) => /^web-room-[a-f0-9]{24}-[a-f0-9]{24}(-reply-[1-9][0-9]*)?$/.test(id);
+export const isRoomInvitation = (id: string) => isRoomInput(id) && id.includes("-reply-");
+
 export type ChatPart =
   | {
       type: "text";
@@ -140,6 +144,10 @@ export function chatStreamCursorAfter(event: ChatStreamEvent): ChatStreamCursor 
 export type InputRequest = {
   id: string;
   text: string;
+  /** The other attached session. Its daemon supplies completed room replies. */
+  room_peer?: string;
+  /** Held only by the tab initiating an exchange, never written to chat history. */
+  room_exchange?: string;
   attachments?: readonly { name: string; content_type: string; data_url: string }[];
   /** Client-private capability for polling and cancelling this goal command. Never part of a stream row. */
   goal_reply_id?: string;
