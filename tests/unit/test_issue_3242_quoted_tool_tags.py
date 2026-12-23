@@ -156,6 +156,16 @@ def test_a_real_call_is_not_hidden(parser, text) -> None:
     assert "terminal" in _types(parser, text)
 
 
+def test_a_function_name_call_inside_an_unknown_wrapper_runs(parser) -> None:
+    text = (
+        "<answer><file_create><file>x</file><content>y</content>"
+        "</file_create></answer>"
+    )
+    (call,) = parser.get_all_tools(parser.parse_response(text))
+    assert call["type"] == "file_create"
+    assert call["arguments"] == {"file": "x", "content": "y"}
+
+
 def test_a_tag_quoted_inside_a_quoted_tag_does_not_run(parser) -> None:
     text = (
         '<vault_write keywords="a">Never nest: <edit><find><edit><file>a</file>'
