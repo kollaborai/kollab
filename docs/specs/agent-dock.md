@@ -106,6 +106,11 @@ room button visible even before hover. Rename Room and Remove Room act on
 that specific room without switching the active chat. Use the same actions in
 the room header. A separate close icon returns to chat without removing the room.
 Require confirmation for removal and preserve both agents and their chats.
+Share the chat input, image picker and up arrow. Show the two existing
+mascots beside the input when space allows. Use the regular session panel
+or phone sheet to select the member whose tools and settings are shown.
+Switching tools preserves the room and its draft. Opening a direct chat
+leaves the room without clearing the member's conversation.
 Show the normal sidebar as soon as the sessions arrive. Reuse the bundle list
 per folder. No history polling or stream per sidebar row. An open room uses
 two concurrent chat streams with the existing snapshot and paging bounds.
@@ -130,7 +135,7 @@ land on the greeting and conversations with history land beside the composer.
 Reuse scoped sidebar order keys, Agent Types and workspace bundle metadata.
 Keep room membership bound to session IDs. Use the existing authenticated
 session streams, dedicated room admission, unique room input IDs and turn linkage. Do not infer
-membership from similar names. Agent replies never trigger automatic reply loops.
+membership from similar names. Only a new public post can invite a peer response.
 
 ## Configuration
 Per-browser pins, folds, rooms and display switches. Show names, activity and provider
@@ -144,14 +149,16 @@ Core shell, existing renderer, drag library and bundled provider marks.
 
 ## Security and privacy
 No credentials, conversation text or tool arguments in dock settings. Only
-explicit Send dispatches user text. No new relay grants. A room uses the existing
+an explicit send dispatches user text and images. No new relay grants. A room uses the existing
 chats and their context. Explain this before creation. Keep the browser
 out of peer reply selection. Authenticate both existing queue scopes,
 check for daemon changes during lookup and require a prior common input.
 Only take an explicit room post from a completed single-input turn, up to
 8,000 characters. A delivery ID links to a particular post in the shared
 conversation. Require both daemons to recognize the same latest question ID
-and text. Each Send also creates a key in the initiating tab, shared with
+and a matching digest of text and images. Only human inputs accept images,
+never a peer invitation or a reference to a stored file. Each send creates
+a key in the initiating tab, shared with
 both daemons and omitted from saved history, tool arguments and prompts.
 Retries keep the original key, message ID and deadline. Stop, Close and
 completion release the key on both sessions. If a tab disappears without
@@ -196,7 +203,7 @@ No site publication in this worktree.
 ## Interface checks
 
 - [Desktop room](../screenshots/agent-dock-1440.png) shows a discussion
-  between two temporary Codex agents using the engine and session queues.
+  between two temporary DeepSeek agents using the normal Web UI and engine.
 - [Tablet display preferences](../screenshots/agent-dock-820.png) shows the
   preview and five switches in App Settings.
 - [Phone room menu](../screenshots/agent-dock-390.png) shows the two actions

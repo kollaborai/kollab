@@ -185,17 +185,24 @@ Keyboard focus shows the card immediately.
 The provider logo beside the name identifies the connection. **App Settings → Sidebar Settings**
 controls which details appear. You can also search by agent type with **Find Agent**.
 
-Drag between pins to preview their new order. Release in the highlighted slot
+Drag between pins to preview their new order. Release in the space that opens
 to place the agent, or press Escape to cancel. The first pin gets the star.
 Drop on the center of another agent’s portrait to name a room.
 
-Choose two running agents you trust to share answers. Each **Send** goes to both
+Choose two running agents you trust to share answers. Each message goes to both
 existing sessions. They retain their own histories, tools and permissions.
 Joining adds the room name and partner to the agent’s private HUD on its next
 input. It sends no message. If you ask Jade and Ruby to review a plan, both
 see your request as yours. When Ruby posts a concern, Jade gets a separate
 update naming the room and Ruby. Jade can answer Ruby in the room, reply to
 you privately or stay quiet. You can ask Jade about Ruby’s concern in solo chat.
+
+Use the same up arrow or Enter as in a direct chat. When both agents support
+images, the paperclip attaches an image for both. On the right, pick a member
+to view their trajectory, workspace, gallery or settings. On a phone, tap
+**Session** first. **Chat** returns to the room with your draft intact.
+Changing the selected member never changes the recipients. **Open Direct Chat**
+leaves the room and opens the selected agent’s existing conversation.
 
 Keep the room open for the discussion. Agents with the `room_reply` tool
 can share up to 8,000 characters per post. Ordinary answers stay in each

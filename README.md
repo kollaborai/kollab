@@ -319,6 +319,9 @@ agent keeps its own history and permissions. While the room is open, each can
 post to the room, answer you privately or stay quiet. A post goes directly
 into the other agent’s prompt, without Hub messaging. Choose **Stop exchange**
 to prevent more follow-ups. Work already in progress can finish.
+Choose an agent in the right panel to inspect that agent's tools or settings.
+The room input still sends to both agents. Use **Open Direct Chat** for a
+private message.
 Pins, display preferences and the room list stay in
 this browser. Use the room's three-dot menu to select **Rename Room** or
 **Remove Room** and then **Confirm Removal**. Both chats stay intact.

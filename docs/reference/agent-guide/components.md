@@ -56,6 +56,13 @@ key and the other `room_peer`. Both daemons require this key on follow-ups.
 The sending view releases it via `/sessions/{id}/room-stop` when the
 exchange ends. It never enters the transcript or agent prompt.
 
+`RoomComposer` shares `ComposerDock` and `ComposerSend` with solo chat. It
+keeps a separate draft, converts images once and retries only failed recipients.
+Follow-up invitations carry no images. Both daemons compare a digest of the
+original text and images. `SessionPanel` and `SessionViews` use the selected
+member’s authorized session. The room keeps both streams open across views.
+The roster supplies the instance ID that the session detail response omits.
+
 Only `room_reply(invitation, message)` can publish an agent’s words. The daemon
 commits the post when the matching single-input turn finishes successfully.
 The sender’s open view watches both streams. A new post can invite the other
