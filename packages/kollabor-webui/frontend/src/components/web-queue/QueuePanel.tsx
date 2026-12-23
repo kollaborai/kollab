@@ -78,7 +78,7 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
   const sendNowAccessibleName = sendNowDisabled
     ? `Send Now unavailable: ${sendNowBlockedReason ?? "queue is idle"}`
     : "Send 1 queued message now";
-  const sendNowTitle = sendNowBlockedReason ?? "Adds the earliest queued batch at the next agent step";
+  const sendNowTitle = sendNowBlockedReason ?? "Sends the next queued message at the next step";
 
   return (
     <section
@@ -87,17 +87,17 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
       aria-relevant="all"
       aria-atomic="false"
       aria-busy={pendingAction !== null}
-      className="rounded-2xl bg-card/80 px-3 py-3 sm:px-3.5"
+      className="bg-muted dark:bg-card rounded-lg px-3 py-2"
       data-slot="web-queue-panel"
       data-stale={stale ? "true" : "false"}
     >
-      <div className="flex items-start gap-2.5">
+      <div className="flex items-center gap-2.5">
         <div className="min-w-0 flex-1">
-          <h2 id="web-queue-title" className="text-sm font-semibold tracking-tight">
-            Queued messages <span className="text-muted-foreground font-normal">· {queued.length}</span>
+          <h2 id="web-queue-title" className="text-xs font-semibold tracking-tight">
+            Queued messages <span className="text-muted-foreground font-normal tabular-nums">· {queued.length}</span>
           </h2>
           <p
-            className="mt-0.5 text-muted-foreground text-xs leading-4"
+            className="text-muted-foreground text-xs leading-4"
             role={stale ? "alert" : "status"}
             aria-live={stale ? "assertive" : "polite"}
           >
@@ -108,7 +108,7 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
           <Button
             type="button"
             size="sm"
-            className="h-8 shrink-0 rounded-lg bg-highlight px-3 text-highlight-foreground hover:bg-highlight/90"
+            className="h-7 shrink-0 rounded-md bg-highlight px-2.5 text-xs text-highlight-foreground hover:bg-highlight/90"
             aria-label={sendNowAccessibleName}
             data-slot="web-queue-send-now"
             title={sendNowTitle}
@@ -125,7 +125,7 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
         ) : null}
       </div>
 
-      <ol aria-label="Queued messages" className="mt-2.5 grid gap-1">
+      <ol aria-label="Queued messages" className="mt-2 grid gap-1">
         {queued.map((input, index) => {
           const ordinal = index + 1;
           const removeKey = `remove:${input.id}`;
@@ -135,11 +135,11 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
           return (
             <li
               key={input.id}
-              className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2 rounded-lg bg-background/35 px-2 py-2"
+              className="grid min-w-0 grid-cols-[1.125rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md bg-background dark:bg-background/60 px-2.5 py-1.5"
               data-slot="web-queue-item"
               data-status="queued"
             >
-              <span aria-hidden="true" className="pt-px text-muted-foreground text-xs tabular-nums">
+              <span aria-hidden="true" className="text-muted-foreground text-xs tabular-nums">
                 {ordinal}
               </span>
               <div className="min-w-0">
@@ -153,16 +153,16 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
                   Queued
                 </p>
                 {preview ? (
-                  <p className="mt-0.5 line-clamp-2 break-words text-sm leading-5">{preview}</p>
+                  <p className="line-clamp-2 break-words text-xs leading-5">{preview}</p>
                 ) : (
-                  <p className="mt-0.5 text-muted-foreground text-sm leading-5">Queued message</p>
+                  <p className="text-muted-foreground text-xs leading-5">Queued message</p>
                 )}
               </div>
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-7 self-center px-1.5 text-muted-foreground text-xs underline underline-offset-2 hover:text-foreground"
+                className="h-7 self-center px-1.5 text-muted-foreground text-xs hover:text-foreground"
                 aria-label={`Remove queued message ${ordinal}`}
                 disabled={!canRemove}
                 onClick={() => void perform(removeKey, () => chat.cancel(input.id))}
