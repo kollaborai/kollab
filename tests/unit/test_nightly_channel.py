@@ -238,9 +238,10 @@ def test_a_cache_from_the_other_channel_is_not_trusted(install):
 
 
 def test_the_web_ui_update_check_follows_the_channel(install, tmp_path, monkeypatch):
-    # The web server keeps no update cache, but the channel is the user's setting.
+    # The engine's update routes keep no update cache, but the channel is the user's setting in config.json.
+    from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from kollabor_webui import server
+    from kollabor_engine.routes import update as update_routes
 
     import kollabor.version
 
@@ -257,12 +258,10 @@ def test_the_web_ui_update_check_follows_the_channel(install, tmp_path, monkeypa
         return newest_release(RELEASES) if self.include_prereleases else published(f"v{STABLE}")
 
     monkeypatch.setattr(VersionCheckService, "_fetch_latest_release", fetch)
-    with TestClient(
-        server.create_app(update_settings={"kollabor.updates.include_prereleases": True}),
-        base_url="http://127.0.0.1",
-        client=("127.0.0.1", 12345),
-    ) as client:
-        body = client.get("/api/update/check").json()
+    app = FastAPI()
+    app.include_router(update_routes.router)  # no settings attached: the engine reads the channel from config.json
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
+        body = client.get("/update/check").json()
     assert channels == [True]
     assert body["available"] is True and body["release"]["version"] == NIGHTLY
 
