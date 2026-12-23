@@ -254,7 +254,7 @@ function ToolFallbackRoot({
       open={isOpen}
       onOpenChange={handleOpenChange}
       className={cn(
-        "aui-tool-fallback-root group/tool-fallback-root w-full",
+        "aui-tool-fallback-root group/tool-fallback-root -mx-1.5 w-[calc(100%+0.75rem)] [[data-slot=tool-group-content]_&]:mx-0 [[data-slot=tool-group-content]_&]:w-full",
         className,
       )}
       style={
@@ -381,25 +381,25 @@ function ToolFallbackTrigger({
     <CollapsibleTrigger
       data-slot="tool-fallback-trigger"
       className={cn(
-        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-full min-w-0 max-w-full origin-left items-center gap-2 overflow-hidden py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground hover:bg-muted/50 flex w-full min-w-0 max-w-full origin-left items-start gap-2 overflow-hidden rounded-md px-1.5 py-1 text-xs transition-[color,background-color,scale] active:scale-[0.99] pointer-coarse:min-h-11 pointer-coarse:py-2.5",
         className,
       )}
       {...props}
     >
       {isRunning ? (
         <MetaballLoader
-          size={16}
+          size={14}
           data-slot="tool-fallback-trigger-icon"
-          className="shrink-0"
+          className="mt-[0.1875rem] shrink-0"
           aria-hidden="true"
         />
       ) : (
         <Icon
           data-slot="tool-fallback-trigger-icon"
+          aria-hidden="true"
           className={cn(
-            "aui-tool-fallback-trigger-icon size-4 shrink-0",
-            isCancelled && "text-muted-foreground",
-            isFailed && "text-destructive",
+            "aui-tool-fallback-trigger-icon mt-[0.1875rem] size-3.5 shrink-0",
+            isCancelled ? "text-muted-foreground/60" : isFailed ? "text-destructive" : "text-muted-foreground/75",
           )}
         />
       )}
@@ -415,19 +415,19 @@ function ToolFallbackTrigger({
           <span className="font-medium text-foreground/90">{summary}</span>
         </span>
         {detail && (
-          <span data-slot="tool-fallback-trigger-status" className="block truncate text-xs" title={detail}>
+          <span data-slot="tool-fallback-trigger-status" className="block truncate text-[0.7rem]" title={detail}>
             {detail}
           </span>
         )}
         {asked && (
-          <span data-slot="tool-fallback-trigger-asked" className="block truncate text-xs">
+          <span data-slot="tool-fallback-trigger-asked" className="block truncate text-[0.7rem]">
             Asked for your OK
           </span>
         )}
         {isFailed && (
           <span
             data-slot="tool-fallback-trigger-error"
-            className="text-destructive block truncate text-xs"
+            className="text-destructive block truncate text-[0.7rem]"
           >
             {errorLine}
           </span>
@@ -443,12 +443,12 @@ function ToolFallbackTrigger({
           </span>
         )}
       </span>
-      <ToolFallbackDuration running={isRunning} />
+      <ToolFallbackDuration running={isRunning} className="leading-5" />
       <ArrowDownFilled
         data-slot="tool-fallback-trigger-chevron"
+        aria-hidden="true"
         className={cn(
-          "aui-tool-fallback-trigger-chevron size-4 shrink-0",
-          "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+          "aui-tool-fallback-trigger-chevron mt-1 size-3 shrink-0 opacity-50 transition-[transform,opacity] duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] group-hover/trigger:opacity-100 motion-reduce:transition-none",
           "-rotate-90",
           "group-data-open/trigger:rotate-0",
           "group-data-panel-open/trigger:rotate-0",
@@ -481,7 +481,7 @@ function ToolFallbackContent({
     >
       <div
         className={cn(
-          "flex flex-col gap-2 ps-6 pt-1 pb-2 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
+          "flex flex-col gap-2 ps-7 pe-1.5 pt-1 pb-2 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
           "group-data-open/collapsible-content:animate-in group-data-open/collapsible-content:fade-in-0 group-data-open/collapsible-content:blur-in-[2px] group-data-open/collapsible-content:slide-in-from-top-1",
           "group-data-closed/collapsible-content:animate-out group-data-closed/collapsible-content:fade-out-0 group-data-closed/collapsible-content:blur-out-[2px] group-data-closed/collapsible-content:slide-out-to-top-1",
           "group-data-closed/collapsible-content:duration-(--animation-duration) group-data-open/collapsible-content:duration-(--animation-duration)",
@@ -756,20 +756,30 @@ function ToolFallbackResult({
   const output = card?.rawOutput ?? asRecord(result)?.output;
   if (card && !content.length && (output === undefined || output === null || output === "")) return null;
 
+  const diffOnlyCard = Boolean(
+    card &&
+      !isError &&
+      !asked &&
+      content.length > 0 &&
+      content.every((value) => asRecord(value)?.type === "diff"),
+  );
+
   return (
     <div
       data-slot="tool-fallback-result"
       className={cn("aui-tool-fallback-result", className)}
       {...props}
     >
-      <p
-        className={cn(
-          "aui-tool-fallback-result-header text-xs font-medium",
-          isError && !asked ? "text-destructive" : "text-muted-foreground",
-        )}
-      >
-        {asked ? "Not Run:" : isError ? "Error:" : card ? "Output:" : "Result:"}
-      </p>
+      {diffOnlyCard ? null : (
+        <p
+          className={cn(
+            "aui-tool-fallback-result-header text-xs font-medium",
+            isError && !asked ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {asked ? "Not Run:" : isError ? "Error:" : card ? "Output:" : "Result:"}
+        </p>
+      )}
       {card && content.length > 0 ? content.map((value, index) => {
         const block = asRecord(value);
         const nested = asRecord(block?.content);
@@ -782,19 +792,21 @@ function ToolFallbackResult({
         }
         if (block?.type === "diff" && typeof block.newText === "string") {
           return (
-            <div key={index} data-slot="tool-fallback-diff" className="mt-1 min-w-0 max-w-full space-y-1">
+            <div key={index} data-slot="tool-fallback-diff" className="mt-1 min-w-0 max-w-full space-y-1.5">
               {typeof block.path === "string" && (
-                <p className="text-muted-foreground truncate text-xs" title={block.path}>{block.path}</p>
+                <p className="text-muted-foreground truncate font-mono text-[0.7rem]" title={block.path}>{block.path}</p>
               )}
-              {typeof block.oldText === "string" && (
-                <div>
-                  <p className="text-muted-foreground text-xs">Before</p>
-                  <pre className="bg-destructive/10 text-foreground/90 max-w-full rounded-md p-2.5 text-xs whitespace-pre-wrap wrap-anywhere">{block.oldText}</pre>
+              <div className="overflow-hidden rounded-md">
+                {typeof block.oldText === "string" && (
+                  <div className="bg-destructive/12 px-2.5 py-2">
+                    <p className="text-destructive mb-1 text-[0.6875rem] font-medium">Before</p>
+                    <pre className="text-foreground/90 max-w-full text-xs whitespace-pre-wrap wrap-anywhere">{block.oldText}</pre>
+                  </div>
+                )}
+                <div className="bg-highlight/12 px-2.5 py-2">
+                  <p className="text-highlight mb-1 text-[0.6875rem] font-medium">After</p>
+                  <pre className="text-foreground/90 max-w-full text-xs whitespace-pre-wrap wrap-anywhere">{block.newText}</pre>
                 </div>
-              )}
-              <div>
-                <p className="text-muted-foreground text-xs">After</p>
-                <pre className="bg-emerald-500/10 text-foreground/90 max-w-full rounded-md p-2.5 text-xs whitespace-pre-wrap wrap-anywhere">{block.newText}</pre>
               </div>
             </div>
           );
@@ -832,7 +844,7 @@ function ToolFallbackError({
   if (!errorText) return null;
 
   const isCancelled = status.reason === "cancelled";
-  const headerText = isCancelled ? "Cancelled reason:" : "Error:";
+  const headerText = isCancelled ? "Reason cancelled:" : "Error:";
 
   return (
     <div
@@ -1114,7 +1126,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
       ? isHubTool
         ? humanizeToolName(cardTitle)
         : cardTitle
-      : displayKind || "Tool"
+      : displayKind || (toolName ? summarizeToolCall(toolName, argsText) : "Tool")
     : undefined;
   const lastStatus = cardStatus ? harnessStatusLabels[cardStatus] : undefined;
   const turnEnded = status?.type === "incomplete" && status.reason === "cancelled"

@@ -8,12 +8,16 @@ sides test against packages/kollabor-webui/frontend/tests/fixtures/chat-stream/.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable, TypedDict
 
 ROW_KINDS = frozenset({"input", "reply", "tool", "note", "prompt", "marker"})
 ROLES = frozenset({"user", "assistant", "system"})
 INPUT_STATES = frozenset({"queued", "started", "joined", "ended"})
 OUTCOMES = frozenset({"completed", "failed", "cancelled"})
+# One idempotency key per incoming message. The suffix identifies its
+# predecessor in the conversation. It is not a turn budget.
+ROOM_INPUT = re.compile(r"web-(room-[a-f0-9]{24})-[a-f0-9]{24}(?:-reply-([1-9][0-9]*))?")
 
 
 def outcome_for_stop_reason(stop_reason: Any) -> str:
