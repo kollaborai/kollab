@@ -48,6 +48,8 @@ On narrow screens, the gem preview stays visible as you scroll through appearanc
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
 | Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
 
+The built-in gem hats include outlines on pale details so their shapes remain visible against light backgrounds.
+
 A gem finishing a longer task completes its celebration before showing resumed work. Errors and offline status appear immediately.
 
 Within Gem Studio, the Hat tab lists holiday groups in the same order as the Season choices.
