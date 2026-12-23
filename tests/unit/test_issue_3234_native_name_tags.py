@@ -9,12 +9,12 @@ the second handed the literal ``<command>`` tag to the shell.
 import re
 
 import pytest
+
 from kollabor_agent.tool_call_contract import (
     is_text_written_call,
     resolve_text_tool_call,
 )
 from kollabor_agent.tool_registry import get_registry
-
 from kollabor_ai.response_parser import ResponseParser
 
 
@@ -163,3 +163,21 @@ def test_a_code_span_inside_an_argument_survives() -> None:
         "<file_edit><file>a.md</file><find>`old`</find><replace>`new`</replace></file_edit>"
     )
     assert (call["find"], call["replace"]) == ("`old`", "`new`")
+
+
+def test_a_closing_tag_that_never_comes_is_looked_for_once(monkeypatch) -> None:
+    """Looking again for each opening tag took minutes on a 200 KB reply."""
+    parser = ResponseParser()
+    looked_for = []
+    compile_pattern = re.compile
+
+    def counting(pattern, *args, **kwargs):
+        looked_for.append(pattern)
+        return compile_pattern(pattern, *args, **kwargs)
+
+    monkeypatch.setattr(re, "compile", counting)
+    text = "<li>item\n" * 500 + "<file_read><file>a.md</file></file_read>"
+    rewritten = parser._read_function_name_tags(text)
+
+    assert looked_for.count("</li>") == 1
+    assert "<functions.file_read>" in rewritten
