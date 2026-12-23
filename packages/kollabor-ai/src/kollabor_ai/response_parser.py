@@ -1178,8 +1178,8 @@ class ResponseParser:
             call = _call(
                 name, opening.group(2) or "", content[position : closing.start()]
             )
-            position = closing.end()
             if call is not None:
+                position = closing.end()
                 pieces += [content[copied : opening.start()], call]
                 copied = position
         return "".join(pieces) + content[copied:]
