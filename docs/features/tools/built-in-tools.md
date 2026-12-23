@@ -107,6 +107,10 @@ to agent launches started from a tool shell.
 `<hub_spawn>` reports success only after the child appears in Hub presence. It
 waits up to five seconds for startup; if the child does not join, the tool
 returns an error with the identity, agent type, and captured startup output.
+The agent may still be starting after a timeout, so check its status before
+retrying. A spawned agent joins its parent's Hub and works in the parent's
+current workspace, even when that workspace has changed. Repeating a spawn for
+a running agent reports its starting folder.
 
 When this setting is enabled, the terminal tool's shell-text guard scans
 commands before quote context is lost. Quoted command and process-substitution
