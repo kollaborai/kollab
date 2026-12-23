@@ -11,7 +11,7 @@ import mimetypes
 import os
 import posixpath
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from email.utils import formatdate
 from pathlib import Path
@@ -78,34 +78,6 @@ class _StaticGZipMiddleware(GZipMiddleware):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
-
-
-class _UpdateConfig:
-    """Per-app in-memory settings and successful update-check cache."""
-
-    SETTING_DEFAULTS = {
-        "kollabor.updates.check_enabled": True,
-        "kollabor.updates.check_interval_hours": 24,
-        "kollabor.updates.github_repo": "kollaborai/kollab",
-        "kollabor.updates.timeout_seconds": 5,
-        "kollabor.updates.include_prereleases": False,
-    }
-    SETTING_KEYS = tuple(SETTING_DEFAULTS)
-
-    def __init__(self, settings: Mapping[str, object] | None = None):
-        self.values: dict[str, object] = {}
-        self.settings = {
-            key: settings[key]
-            for key in self.SETTING_KEYS
-            if settings is not None and key in settings
-        }
-
-    def get(self, key: str, default=None):
-        return self.values.get(key, self.settings.get(key, default))
-
-    def save_key(self, key: str, value, **_kwargs) -> bool:
-        self.values[key] = value
-        return True
 
 
 def _is_local(request: Request) -> bool:
@@ -176,7 +148,6 @@ def create_app(
     transport: httpx.AsyncBaseTransport | None = None,
     *,
     bind_hosts: Sequence[str] | None = None,
-    update_settings: Mapping[str, object] | None = None,
 ) -> FastAPI:
     # Refuse an invalid explicit selection before allocating clients or serving
     # any page; it must never become permission to use an older bundle.
@@ -214,12 +185,7 @@ def create_app(
         try:
             yield
         finally:
-            try:
-                update_service = getattr(app.state, "update_service", None)
-                if update_service:
-                    await update_service.shutdown()
-            finally:
-                await app.state.engine.aclose()
+            await app.state.engine.aclose()
 
     app = FastAPI(title="Kollab WebUI", docs_url=None, redoc_url=None, lifespan=lifespan)
 
@@ -236,9 +202,6 @@ def create_app(
         return schema
 
     app.openapi = openapi_with_channel_identity
-    app.state.update_check_config = _UpdateConfig(update_settings)
-    app.state.update_service = None
-    app.state.update_service_lock = asyncio.Lock()
     app.add_middleware(
         _StaticGZipMiddleware,
         minimum_size=500,
@@ -298,60 +261,6 @@ def create_app(
         response.headers.setdefault("Content-Security-Policy", "script-src 'self'")
         response.headers.setdefault("X-Frame-Options", "DENY")
         return response
-
-
-    @app.get("/api/update/check")
-    async def check_update(refresh: bool = False):
-        """Return the latest release and local changelog notes, if available."""
-        from kollabor.updates import VersionCheckService
-        from kollabor.updates.release_notes import load_recent_release_notes
-        from kollabor.version import __version__
-
-        async with app.state.update_service_lock:
-            service = app.state.update_service
-            if service is None:
-                service = VersionCheckService(
-                    app.state.update_check_config, __version__
-                )
-                app.state.update_service = service
-        result = await service.check_status(force=refresh)
-        release = result.release
-        return {
-            "current_version": __version__,
-            "status": result.status,
-            "available": result.status == "available",
-            "release": ({
-                "version": release.version,
-                "tag_name": release.tag_name,
-                "name": release.name,
-                "url": release.url,
-                "is_prerelease": release.is_prerelease,
-            } if release else None),
-            "checked_at": result.checked_at,
-            "last_successful_check": result.last_successful_check,
-            "retry_after_seconds": result.retry_after_seconds,
-            "retry_at": result.retry_at,
-            "retry_reason": result.retry_reason,
-            "notes": [
-                {"version": item.version, "date": item.date,
-                 "sections": [{"title": s.title, "items": s.items} for s in item.sections]}
-                for item in load_recent_release_notes(limit=1)
-            ],
-        }
-
-    @app.post("/api/update/apply")
-    async def apply_update(request: Request):
-        """Run the existing safe updater without blocking the web server."""
-        if not _is_local(request):
-            return JSONResponse(
-                {"detail": "Updates are available only on the computer running Kollab."},
-                status_code=403,
-                headers=NO_STORE_HEADERS,
-            )
-        from kollabor.updates import run_auto_update
-        result = await asyncio.to_thread(run_auto_update)
-        return {"success": result.success, "changed": result.changed,
-                "message": result.message, "method": result.method}
 
 
     # API proxy config endpoint. Ships the engine's bearer token to the page so

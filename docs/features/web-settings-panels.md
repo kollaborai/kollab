@@ -5,6 +5,7 @@ The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app
 Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-unified-config.md).
 
 Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
+Successful panel actions and the Session connected indicator use the theme highlight; failed actions show an error color.
 
 ## App Settings areas
 
@@ -24,10 +25,14 @@ A change that is not saved yet is marked "changed" on its field; closing the dia
 
 The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings opens on Session from an agent row or a live agent's gem. Session is the first area. Edits go to the agent it was opened for, even while another chat is active.
 
+On narrow screens, the gem preview stays visible as you scroll through appearance options in Agent Settings or Gem Studio.
+
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
 | Session | That agent's model and profile override, and its Hub switch. The model picker offers profiles, model search, favorites and effort choices, including harness models. Picks apply immediately. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+
+Within Gem Studio, the Hat tab lists holiday groups in the same order as the Season choices.
 
 ## Version and build identity
 

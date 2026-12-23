@@ -1,7 +1,5 @@
 "use client";
 
-import "@assistant-ui/react-markdown/styles/dot.css";
-
 import {
   type CodeHeaderProps,
   MarkdownTextPrimitive,
@@ -52,11 +50,18 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
   };
 
   return (
-    <div className="aui-code-header-root bg-muted/50 mt-3 flex items-center justify-between rounded-t-xl px-3.5 py-1.5 text-xs">
-      <span className="aui-code-header-language text-muted-foreground font-medium lowercase">
-        {language}
+    <div className="aui-code-header-root bg-muted/70 dark:bg-popover/70 mt-3.5 flex items-center justify-between rounded-t-lg px-3.5 py-1.5 text-xs">
+      <span className="aui-code-header-language text-muted-foreground font-mono text-[0.7rem] font-medium lowercase">
+        {language || "code"}
       </span>
-      <TooltipIconButton tooltip="Copy" onClick={onCopy}>
+      <TooltipIconButton
+        tooltip={isCopied ? "Copied" : "Copy"}
+        onClick={onCopy}
+        className={cn(
+          "text-muted-foreground hover:text-foreground",
+          isCopied && "text-highlight hover:text-highlight",
+        )}
+      >
         {!isCopied && (
           <CopyFilled className="animate-in zoom-in-75 fade-in duration-150" />
         )}
@@ -96,7 +101,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   h1: ({ className, ...props }) => (
     <h1
       className={cn(
-        "aui-md-h1 mt-5 mb-2 scroll-m-20 text-xl font-semibold first:mt-0 last:mb-0",
+        "aui-md-h1 mt-5 mb-2 scroll-m-20 text-xl font-semibold tracking-tight text-balance first:mt-0 last:mb-0",
         className,
       )}
       {...props}
@@ -105,7 +110,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   h2: ({ className, ...props }) => (
     <h2
       className={cn(
-        "aui-md-h2 mt-5 mb-2 scroll-m-20 text-lg font-semibold first:mt-0 last:mb-0",
+        "aui-md-h2 mt-5 mb-2 scroll-m-20 text-lg font-semibold tracking-tight text-balance first:mt-0 last:mb-0",
         className,
       )}
       {...props}
@@ -114,7 +119,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   h3: ({ className, ...props }) => (
     <h3
       className={cn(
-        "aui-md-h3 mt-4 mb-1.5 scroll-m-20 text-base font-semibold first:mt-0 last:mb-0",
+        "aui-md-h3 mt-4 mb-1.5 scroll-m-20 text-base font-semibold tracking-tight text-balance first:mt-0 last:mb-0",
         className,
       )}
       {...props}
@@ -150,7 +155,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   p: ({ className, ...props }) => (
     <p
       className={cn(
-        "aui-md-p my-3 leading-relaxed whitespace-pre-wrap first:mt-0 last:mb-0",
+        "aui-md-p my-2.5 leading-[1.6] text-pretty whitespace-pre-wrap first:mt-0 last:mb-0",
         className,
       )}
       {...props}
@@ -161,7 +166,7 @@ export const defaultComponents = memoizeMarkdownComponents({
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        "aui-md-a text-primary hover:text-primary/80 underline underline-offset-2",
+        "aui-md-a text-highlight hover:text-highlight/80 underline decoration-highlight/40 underline-offset-2 transition-colors",
         className,
       )}
       {...props}
@@ -170,7 +175,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   blockquote: ({ className, ...props }) => (
     <blockquote
       className={cn(
-        "aui-md-blockquote bg-muted/40 text-muted-foreground my-3 rounded-md px-4 py-2",
+        "aui-md-blockquote bg-muted/50 dark:bg-card/70 text-muted-foreground my-3.5 rounded-lg px-4 py-2.5",
         className,
       )}
       {...props}
@@ -179,9 +184,9 @@ export const defaultComponents = memoizeMarkdownComponents({
   ul: ({ className, ...props }) => (
     <ul
       className={cn(
-        "aui-md-ul marker:text-muted-foreground my-3 ms-5 list-disc [&>li]:mt-1",
-        // A checklist's boxes replace the bullets.
-        "[&.contains-task-list]:ms-0 [&.contains-task-list]:list-none",
+        "aui-md-ul marker:text-muted-foreground/70 my-2.5 ms-5 list-disc [&>li]:mt-1",
+        // A checklist's icons replace the bullets.
+        "[&.contains-task-list]:ms-0 [&.contains-task-list]:list-none [&.contains-task-list>li]:flex [&.contains-task-list>li]:items-start [&.contains-task-list>li]:gap-2",
         className,
       )}
       {...props}
@@ -193,14 +198,12 @@ export const defaultComponents = memoizeMarkdownComponents({
         role="img"
         aria-label={checked ? "Done" : "Not done"}
         className={cn(
-          "aui-md-checkbox me-2 inline-flex size-3.5 translate-y-0.5 items-center justify-center rounded-[4px]",
-          checked
-            ? "bg-primary text-primary-foreground"
-            : "bg-muted-foreground/30",
+          "aui-md-checkbox mt-1 inline-flex size-3.5 shrink-0 items-center justify-center",
+          checked ? "text-highlight" : "bg-foreground/25 rounded-[4px]",
           className,
         )}
       >
-        {checked ? <TickCircleFilled className="size-2.5" strokeWidth={3} /> : null}
+        {checked ? <TickCircleFilled className="size-3.5" aria-hidden="true" /> : null}
       </span>
     ) : (
       <input className={className} type={type} checked={checked} {...props} />
@@ -208,7 +211,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   ol: ({ className, ...props }) => (
     <ol
       className={cn(
-        "aui-md-ol marker:text-muted-foreground my-3 ms-5 list-decimal [&>li]:mt-1",
+        "aui-md-ol marker:text-muted-foreground/70 my-2.5 ms-5 list-decimal [&>li]:mt-1",
         className,
       )}
       {...props}
@@ -216,23 +219,30 @@ export const defaultComponents = memoizeMarkdownComponents({
   ),
   hr: ({ className, ...props }) => (
     <hr
-      className={cn("aui-md-hr bg-muted my-4 h-1 rounded-full border-0", className)}
+      className={cn("aui-md-hr bg-foreground/10 my-5 h-px border-0", className)}
       {...props}
     />
   ),
   table: ({ className, ...props }) => (
-    <table
-      className={cn(
-        "aui-md-table my-3 w-full border-separate border-spacing-0 overflow-y-auto",
-        className,
-      )}
-      {...props}
-    />
+    <div
+      role="region"
+      aria-label="Table"
+      tabIndex={0}
+      className="aui-md-table-wrap bg-muted/35 dark:bg-card/60 my-3.5 w-full max-w-full overflow-x-auto rounded-lg"
+    >
+      <table
+        className={cn(
+          "aui-md-table w-full border-separate border-spacing-0 text-[0.8125rem]",
+          className,
+        )}
+        {...props}
+      />
+    </div>
   ),
   th: ({ className, ...props }) => (
     <th
       className={cn(
-        "aui-md-th bg-muted px-3 py-1.5 text-start font-medium first:rounded-ss-lg last:rounded-se-lg [[align=center]]:text-center [[align=right]]:text-right",
+        "aui-md-th bg-muted/80 dark:bg-popover/60 text-muted-foreground px-3 py-2 text-start text-xs font-medium whitespace-nowrap [[align=center]]:text-center [[align=right]]:text-right",
         className,
       )}
       {...props}
@@ -241,7 +251,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   td: ({ className, ...props }) => (
     <td
       className={cn(
-        "aui-md-td px-3 py-1.5 text-start [[align=center]]:text-center [[align=right]]:text-right",
+        "aui-md-td px-3 py-2 text-start align-top [[align=center]]:text-center [[align=right]]:text-right",
         className,
       )}
       {...props}
@@ -250,7 +260,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   tr: ({ className, ...props }) => (
     <tr
       className={cn(
-        "aui-md-tr m-0 p-0 even:bg-muted/30 [&:last-child>td:first-child]:rounded-es-lg [&:last-child>td:last-child]:rounded-ee-lg",
+        "aui-md-tr m-0 p-0 even:bg-muted/40 dark:even:bg-background/30",
         className,
       )}
       {...props}
@@ -258,7 +268,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   ),
   li: ({ className, ...props }) => (
     <li
-      className={cn("aui-md-li whitespace-normal leading-relaxed [&>p:first-child]:mt-0 [&>p:last-child]:mb-0", className)}
+      className={cn("aui-md-li whitespace-normal leading-[1.6] [&>p:first-child]:mt-0 [&>p:last-child]:mb-0", className)}
       {...props}
     />
   ),
@@ -277,7 +287,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   pre: ({ className, ...props }) => (
     <pre
       className={cn(
-        "aui-md-pre bg-muted/30 overflow-x-auto rounded-t-none rounded-b-xl p-3.5 text-[0.8125rem] leading-relaxed",
+        "aui-md-pre bg-muted/45 dark:bg-card overflow-x-auto rounded-lg p-3.5 text-[0.8125rem] leading-relaxed",
         className,
       )}
       {...props}
@@ -289,7 +299,7 @@ export const defaultComponents = memoizeMarkdownComponents({
       <code
         className={cn(
           !isCodeBlock &&
-            "aui-md-inline-code bg-muted rounded-md px-1.5 py-0.5 font-mono text-[0.85em]",
+            "aui-md-inline-code bg-muted/80 dark:bg-card rounded-sm px-1.5 py-0.5 font-mono text-[0.84em] [td_&]:whitespace-nowrap",
           className,
         )}
         {...props}

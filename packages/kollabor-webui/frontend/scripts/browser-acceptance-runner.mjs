@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const browserSuites = Object.freeze([
+  { name: "issue-944-update-check", script: "tests/issue-944-update-check-browser-acceptance.mjs" },
   { name: "learn", script: "tests/learn-browser-acceptance.mjs" },
   { name: "learn-topics", script: "tests/learn-topics-browser-acceptance.mjs" },
   { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },

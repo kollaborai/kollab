@@ -54,11 +54,16 @@ function pathArgument(command: string): string | undefined {
   return candidates.at(-1);
 }
 
+function isShellPreamble(step: string): boolean {
+  return /^(?:cd|export|unset|set\s+-[a-zA-Z]+)\b/.test(step.trim());
+}
+
 function summarizeTerminalCommand(command: string): string {
   const steps = commandSteps(command);
   if (!steps.length) return "Run Command";
 
-  const first = steps[0] ?? command;
+  // Compound commands routinely open with `cd /repo && ...`; summarize the first real action instead of "Change Directory".
+  const first = steps.find((step) => !isShellPreamble(step)) ?? steps[0] ?? command;
   const count = steps.length;
   const normalized = first.trim();
 
@@ -106,7 +111,7 @@ function summarizeTerminalCommand(command: string): string {
       show: "Git Show",
       status: "Git Status",
     };
-    const label = labels[action] ?? `Git ${action}`;
+    const label = labels[action] ?? `Git ${action.charAt(0).toUpperCase()}${action.slice(1)}`;
     const target = action === "diff" || action === "show" ? pathArgument(normalized) : undefined;
     return withStepCount(
       target ? `${label} · ${basename(target)}` : label,
@@ -161,8 +166,16 @@ export function humanizeToolName(toolName: string): string {
     hub_reply: "Hub Reply",
     hub_work: "Hub Work",
     file_read: "Read File",
+    read_file: "Read File",
     file_write: "Write File",
+    write_file: "Write File",
+    file_edit: "Edit File",
+    edit_file: "Edit File",
     terminal: "Run Command",
+    terminal_read: "Run Command",
+    shell: "Run Command",
+    run_shell: "Run Command",
+    bash: "Run Command",
   };
   const normalized = normalizeHubMcpToolName(toolName) || "tool";
   const identifier = normalized.replaceAll("-", "_");
@@ -191,7 +204,14 @@ export function summarizeToolCall(toolName: string, argsText?: string): string {
   if (/\s|[/\\]/.test(toolTitle)) return toolTitle;
   const normalizedName = toolTitle.replaceAll("-", "_");
 
-  if (normalizedName === "terminal" && typeof args.command === "string") {
+  if (
+    (normalizedName === "terminal" ||
+      normalizedName === "terminal_read" ||
+      normalizedName === "shell" ||
+      normalizedName === "run_shell" ||
+      normalizedName === "bash") &&
+    typeof args.command === "string"
+  ) {
     return summarizeTerminalCommand(args.command);
   }
 

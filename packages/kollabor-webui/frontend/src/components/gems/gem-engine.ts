@@ -585,25 +585,40 @@ class GemEngine {
     return !this.failed && this.ensureRenderer();
   }
 
+  private configureRenderer(renderer: WebGLRenderer) {
+    renderer.setPixelRatio(1);
+    renderer.setClearColor(0x000000, 0);
+    renderer.autoClear = false;
+    renderer.outputColorSpace = SRGBColorSpace;
+    renderer.setSize(this.atlas, this.atlas, false);
+    renderer.setScissorTest(true);
+  }
+
   private ensureRenderer(): boolean {
     if (this.renderer) return true;
     if (this.failed || typeof document === "undefined") return false;
     try {
       const canvas = document.createElement("canvas");
       const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
-      renderer.setPixelRatio(1);
-      renderer.setClearColor(0x000000, 0);
-      renderer.autoClear = false;
-      renderer.outputColorSpace = SRGBColorSpace;
-      renderer.setSize(this.atlas, this.atlas, false);
-      renderer.setScissorTest(true);
+      this.configureRenderer(renderer);
       canvas.addEventListener("webglcontextlost", (event) => {
         event.preventDefault();
         this.lost = true;
+        cancelAnimationFrame(this.raf);
+        this.raf = 0;
+        this.lastTick = 0;
       });
       canvas.addEventListener("webglcontextrestored", () => {
         this.lost = false;
-        this.avatars.forEach((avatar) => (avatar.dirty = true));
+        // Three.js recreates WebGLState on context restore, which resets
+        // GL_SCISSOR_TEST to false; without re-enabling it, each gem's clear()
+        // wipes the entire shared atlas and erases earlier gems in the batch.
+        this.configureRenderer(renderer);
+        this.avatars.forEach((avatar) => {
+          avatar.dirty = true;
+          avatar.lastRender = 0;
+          avatar.bounds = null;
+        });
         this.kick();
       });
       this.camera.position.set(0, 0, CAMERA_DISTANCE);
@@ -946,6 +961,11 @@ class GemEngine {
   private tick = (now: number) => {
     this.raf = 0;
     if (this.lost || !this.renderer || document.hidden) return;
+    if (this.renderer.getContext?.().isContextLost?.()) {
+      this.lost = true;
+      this.lastTick = 0;
+      return;
+    }
     const t = now / 1000;
     const dt = this.lastTick ? Math.min(0.1, t - this.lastTick) : 1 / 60;
     this.lastTick = t;
@@ -1379,6 +1399,7 @@ class GemEngine {
     // WebGL counts rows from the bottom.
     renderer.setViewport(sx, this.atlas - sy - px, px, px);
     renderer.setScissor(sx, this.atlas - sy - px, px, px);
+    renderer.setScissorTest(true);
     renderer.clear();
     renderer.render(this.scene, this.camera);
 
@@ -1457,6 +1478,10 @@ class GemEngine {
   private flush(batch: Pending[]) {
     const renderer = this.renderer;
     if (!batch.length || !renderer) return;
+    if (this.lost || renderer.getContext?.().isContextLost?.()) {
+      batch.length = 0;
+      return;
+    }
     let rows = 0;
     for (const p of batch) rows = Math.max(rows, p.sy + p.avatar.px);
     if (!this.atlasCopy) this.atlasCopy = document.createElement("canvas").getContext("2d");

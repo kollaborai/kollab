@@ -60,6 +60,9 @@ full message history so the LLM has context from the previous session. Use
 `/branch <session_id> <message_index>` to create a new session from a saved
 conversation at a specific message.
 
+Session previews include assistant text from all text blocks, including text
+following tool calls, with longer previews shortened to 100 characters.
+
 ### Reading History in the Web UI
 
 While reading a long conversation, loading older pages and reconciling compacted history preserves the visible messages and their scroll position.

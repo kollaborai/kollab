@@ -4,6 +4,7 @@ This module provides comprehensive layout management for terminal rendering,
 including area management, adaptive sizing, and thinking animation support.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -357,6 +358,10 @@ class LayoutManager:
         self._permission_view: Optional[Any] = None
         self._permission_response_event: Optional[Any] = None
         self._permission_response: Optional[Any] = None
+        self._permission_lock = asyncio.Lock()
+        self._permission_waiters: Dict[Any, Dict[str, Any]] = {}
+        self._permission_cancelled_waiters: set[Any] = set()
+        self._permission_details: Optional[Dict[str, Any]] = None
         self._render_loop: Optional[Any] = None
 
         # Initialize standard areas
@@ -765,48 +770,55 @@ class LayoutManager:
         Returns:
             User's confirmation response (ConfirmationResponse)
         """
-        import asyncio
-
         from kollabor_events.permissions_models import ConfirmationResponse
         from kollabor_tui.status.permission_status_view import PermissionStatusView
+        from kollabor_tui.turn_context import current_turn
 
-        self._permission_response_event = asyncio.Event()
-        self._permission_response = None
-
-        def on_response(response: ConfirmationResponse) -> None:
-            self._permission_response = response
-            self._permission_response_event.set()  # type: ignore[union-attr]
-
-        self._permission_view = PermissionStatusView(
-            confirmation_details=confirmation_details,
-            on_response=on_response,
-            confirmation_response_enum=ConfirmationResponse,
-        )
-
-        # Replace thinking area content with permission prompt
-        lines = self._permission_view.render()
-        self.update_area_content("thinking", lines)
-
-        # Trigger layout dirty flag
-        self._dirty = True
-        self._request_render()
-
+        owner = confirmation_details.get("request_id") or current_turn.get().get("request_id")
+        task = asyncio.current_task()
+        owner_details = {**confirmation_details, "request_id": owner}
+        self._permission_waiters[task] = owner_details
         try:
-            # CRITICAL: Yield to event loop to allow render loop to display the prompt
-            # Without this, we block before the UI can render, causing a deadlock
-            await asyncio.sleep(0.1)  # Give render loop time to update screen
+            async with self._permission_lock:
+                if confirmation_details.get("parked"):
+                    return ConfirmationResponse.CANCEL
+                event = asyncio.Event()
+                self._permission_response_event = event
+                self._permission_response = None
+                self._permission_details = owner_details
 
-            # Wait for user keypress
-            await self._permission_response_event.wait()
+                def on_response(response: ConfirmationResponse) -> None:
+                    if self._permission_response_event is event and not event.is_set():
+                        self._permission_response = response
+                        event.set()
+
+                self._permission_view = PermissionStatusView(
+                    confirmation_details=confirmation_details,
+                    on_response=on_response,
+                    confirmation_response_enum=ConfirmationResponse,
+                )
+                try:
+                    self.update_area_content("thinking", self._permission_view.render())
+                    self._dirty = True
+                    self._request_render()
+                    await event.wait()
+                    return self._permission_response
+                finally:
+                    self._permission_view = None
+                    self._permission_response_event = None
+                    self._permission_details = None
+                    self.update_area_content("thinking", [])
+                    self._dirty = True
+                    self._request_render()
+
+        except asyncio.CancelledError:
+            if task not in self._permission_cancelled_waiters or task.cancelling() != 1:
+                raise
+            task.uncancel()
+            return ConfirmationResponse.CANCEL
         finally:
-            # Clear permission view, restore normal status. A wait the hook's
-            # 5 min timeout cancels left it up, catching keys.
-            self._permission_view = None
-            self.update_area_content("thinking", [])
-            self._dirty = True
-            self._request_render()
-
-        return self._permission_response
+            self._permission_waiters.pop(task, None)
+            self._permission_cancelled_waiters.discard(task)
 
     def handle_permission_keypress(self, key_char: str) -> bool:
         """Route keypress to permission view if active.
@@ -821,13 +833,27 @@ class LayoutManager:
             return bool(self._permission_view.handle_keypress(key_char))
         return False
 
-    def cancel_permission_prompt(self) -> None:
+    def cancel_permission_prompt(
+        self, *, request_id: str | None = None, tool_id: str | None = None, permission_id: str | None = None
+    ) -> None:
         """Cancel any active permission prompt.
 
         This is called when the user sends a new message while a permission
         prompt is waiting, preventing lockup.
         """
-        if self._permission_view:
+        filters = (("request_id", request_id), ("tool_id", tool_id), ("permission_id", permission_id))
+        # A scoped cancellation also removes matching requests waiting for the lock.
+        if any(value is not None for _, value in filters):
+            for task, details in tuple(self._permission_waiters.items()):
+                if details is not self._permission_details and all(
+                    value is None or details.get(key) == value for key, value in filters
+                ) and not task.done() and not task.cancelling():
+                    self._permission_cancelled_waiters.add(task)
+                    task.cancel()
+        details = self._permission_details or {}
+        if any(value is not None and details.get(key) != value for key, value in filters):
+            return
+        if self._permission_view and self._permission_response_event and not self._permission_response_event.is_set():
             logger.info("Cancelling active permission prompt")
             from kollabor_events.permissions_models import ConfirmationResponse
 
