@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import ast
+import asyncio
 import json
 from pathlib import Path
 
@@ -11,18 +11,35 @@ import pytest
 
 from plugins.hub.messenger import AgentMessenger
 
-
 ROOT = Path(__file__).resolve().parents[2]
 MESSENGER = ROOT / "plugins/hub/messenger.py"
 
 # This is the complete action inventory in AgentSocketServer._handle_connection.
 # The final three were added after the original review snapshot.
 KNOWN_ACTIONS = {
-    "message", "ping", "get_context", "roster_update", "get_output",
-    "subscribe", "attach", "get_status", "cron_jobs", "schedules_save",
-    "shutdown_generation_check", "shutdown", "network_status", "health_status",
-    "connect_proxy", "network_send", "network_attach", "rpc_request",
-    "peer_forward", "peer_secure", "acp_hub_call", "acp_hub_status", "turn_end",
+    "message",
+    "ping",
+    "get_context",
+    "roster_update",
+    "get_output",
+    "subscribe",
+    "attach",
+    "get_status",
+    "cron_jobs",
+    "schedules_save",
+    "shutdown_generation_check",
+    "shutdown",
+    "network_status",
+    "health_status",
+    "connect_proxy",
+    "network_send",
+    "network_attach",
+    "rpc_request",
+    "peer_forward",
+    "peer_secure",
+    "acp_hub_call",
+    "acp_hub_status",
+    "turn_end",
 }
 NEW_CONTROL_PLANE_ACTIONS = {"cron_jobs", "schedules_save", "shutdown_generation_check"}
 ACTION_CLASSIFICATION = {
@@ -66,8 +83,14 @@ def _dispatcher_actions() -> set[str]:
         for value in values:
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
                 found.add(value.value)
-        if isinstance(node.ops[0], (ast.In, ast.NotIn)) and node.comparators and isinstance(node.comparators[0], (ast.Tuple, ast.List)):
-            found.update(v.value for v in node.comparators[0].elts if isinstance(v, ast.Constant) and isinstance(v.value, str))
+        if (
+            isinstance(node.ops[0], (ast.In, ast.NotIn))
+            and node.comparators
+            and isinstance(node.comparators[0], (ast.Tuple, ast.List))
+        ):
+            found.update(
+                v.value for v in node.comparators[0].elts if isinstance(v, ast.Constant) and isinstance(v.value, str)
+            )
     return found
 
 
@@ -124,17 +147,17 @@ async def test_agent_messenger_control_requests_emit_real_production_frames(monk
         assert lines, method
         frame = json.loads(lines[0])
         assert frame["action"] == action, method
-        assert not ({"otel", "otel_trust", "traceparent", "tracestate", "trace_id", "span_id", "telemetry", "baggage"} & frame.keys()), method
+        assert not (
+            {"otel", "otel_trust", "traceparent", "tracestate", "trace_id", "span_id", "telemetry", "baggage"}
+            & frame.keys()
+        ), method
 
 
 @pytest.mark.asyncio
 async def test_shutdown_sender_serializes_both_frames_without_contacting_a_service(monkeypatch) -> None:
     writer = _Writer()
     reader = asyncio.StreamReader()
-    reader.feed_data(
-        b'{"type":"generation_ok","agent_id":"agent","pid":41,"started_at":9.5}\n'
-        b'{"type":"ack"}\n'
-    )
+    reader.feed_data(b'{"type":"generation_ok","agent_id":"agent","pid":41,"started_at":9.5}\n{"type":"ack"}\n')
     reader.feed_eof()
 
     async def open_fake(*_args, **_kwargs):
@@ -142,14 +165,23 @@ async def test_shutdown_sender_serializes_both_frames_without_contacting_a_servi
 
     monkeypatch.setattr(AgentMessenger, "_open", staticmethod(open_fake))
     assert await AgentMessenger.signal_shutdown(
-        "synthetic-socket", "test", expected_agent_id="agent", expected_pid=41,
+        "synthetic-socket",
+        "test",
+        expected_agent_id="agent",
+        expected_pid=41,
         expected_started_at=9.5,
     )
     frames = [json.loads(line) for line in bytes(writer.data).splitlines()]
     assert [frame["action"] for frame in frames] == ["shutdown_generation_check", "shutdown"]
     assert frames[0]["expected_pid"] == 41
     assert frames[1]["reason"] == "test"
-    assert all(not ({"otel", "otel_trust", "traceparent", "tracestate", "trace_id", "span_id", "telemetry", "baggage"} & frame.keys()) for frame in frames)
+    assert all(
+        not (
+            {"otel", "otel_trust", "traceparent", "tracestate", "trace_id", "span_id", "telemetry", "baggage"}
+            & frame.keys()
+        )
+        for frame in frames
+    )
 
 
 def _assert_no_telemetry(value) -> None:
@@ -189,7 +221,9 @@ async def test_acp_socket_producers_emit_clean_production_frames(monkeypatch, tm
         assert path == "synthetic-local-socket"
         writer = Writer()
         frames.append(writer)
-        response = {"type": "acp_hub_status", "roster": []} if len(frames) == 1 else {"type": "acp_hub_call", "result": None}
+        response = (
+            {"type": "acp_hub_status", "roster": []} if len(frames) == 1 else {"type": "acp_hub_call", "result": None}
+        )
         return Reader(response), writer
 
     monkeypatch.setattr(mcp_hub.local_ipc, "connect", connect)
@@ -198,7 +232,13 @@ async def test_acp_socket_producers_emit_clean_production_frames(monkeypatch, tm
     observed = [json.loads(bytes(writer.data).splitlines()[0]) for writer in frames]
     assert observed == [
         {"action": "acp_hub_status", "token": "synthetic-token", "generation": "generation-7"},
-        {"action": "acp_hub_call", "name": "hub_status", "arguments": {"timeout": 1}, "token": "synthetic-token", "generation": "generation-7"},
+        {
+            "action": "acp_hub_call",
+            "name": "hub_status",
+            "arguments": {"timeout": 1},
+            "token": "synthetic-token",
+            "generation": "generation-7",
+        },
     ]
     for frame in observed:
         _assert_no_telemetry(frame)
@@ -259,10 +299,12 @@ async def test_engine_schedule_routes_use_real_hub_bridge_serializer(monkeypatch
 
     # Exercise route fan-out and the real HubBridge query_socket serializer.
     from kollabor_engine.hub_bridge import HubBridge
+
     bridge = object.__new__(HubBridge)
     bridge.get_agents = lambda *, use_cache: [agent]
     bridge._fresh_agent = lambda agent_id: {**agent, "socket_path": str(socket_path)}
     monkeypatch.setattr(hub_routes, "_bridge", bridge)
+
     async def open_fake(path):
         assert path == str(socket_path)
         return Reader(), Writer()
@@ -274,8 +316,10 @@ async def test_engine_schedule_routes_use_real_hub_bridge_serializer(monkeypatch
     monkeypatch.setattr(hub_routes, "_schedules_dir", lambda: tmp_path)
     # Make the fake response match the operation being queried.
     original_reader = Reader.readline
+
     async def schedule_reader(self):
         return b'{"type":"schedules_save","ok":true,"via":"local"}\n'
+
     Reader.readline = schedule_reader
     try:
         await hub_routes._save_schedule_rows([])
@@ -298,6 +342,7 @@ async def test_attach_client_run_emits_production_readonly_frame(monkeypatch) ->
     reader = asyncio.StreamReader()
     reader.feed_data(b'{"type":"attach_ack","uptime":0}\n')
     reader.feed_eof()
+
     async def connect(path):
         assert path == "synthetic-socket"
         return reader, writer
@@ -321,7 +366,8 @@ def test_roster_update_is_receiver_only_and_dispatcher_builds_real_message() -> 
     server = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AgentSocketServer")
     handler = next(n for n in server.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_handle_connection")
     branches = [
-        node for node in ast.walk(handler)
+        node
+        for node in ast.walk(handler)
         if isinstance(node, ast.If)
         and isinstance(node.test, ast.Compare)
         and isinstance(node.test.left, ast.Name)
@@ -330,6 +376,6 @@ def test_roster_update_is_receiver_only_and_dispatcher_builds_real_message() -> 
     ]
     assert len(branches) == 1
     branch_source = ast.get_source_segment(MESSENGER.read_text(encoding="utf-8"), branches[0])
-    assert "content=json.dumps(msg_data.get(\"agents\", []))" in branch_source
+    assert 'content=json.dumps(msg_data.get("agents", []))' in branch_source
     assert 'from_identity="hub"' in branch_source
     assert "await self._on_message(" in branch_source

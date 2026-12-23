@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,10 +19,10 @@ from plugins.hub.messenger import AgentMessenger
 from plugins.hub.models import HubMessage
 from plugins.hub.relay_client import RelayClient
 from plugins.hub.relay_conversations import validate_message
+
 from ._telemetry_default_off_helpers import run_paired_observation
 
-
-_WIRE_OBSERVER = r'''import asyncio, json, tempfile, time
+_WIRE_OBSERVER = r"""import asyncio, json, tempfile, time
 from pathlib import Path
 from types import SimpleNamespace
 from kollabor_rpc.client import RpcClient
@@ -39,7 +39,10 @@ def normalize(value, path=()):
     if isinstance(value, dict):
         volatile = {"id", "thread_id", "timestamp", "sent_at", "expires_at", "nonce", "request_id",
                     "session_id", "from_session", "to_session"}
-        return {k: "<normalized>" if len(path) <= 1 and k in volatile else normalize(v, path + (k,)) for k, v in value.items()}
+        return {
+            k: "<normalized>" if len(path) <= 1 and k in volatile else normalize(v, path + (k,))
+            for k, v in value.items()
+        }
     if isinstance(value, list): return [normalize(v, path) for v in value]
     return value
 async def main():
@@ -58,14 +61,18 @@ async def main():
     rpc_writer=Writer(); client=RpcClient(rpc_writer, default_timeout=1)
     task=asyncio.create_task(client.call("wire.probe", {"value":7}, timeout=1))
     while not rpc_writer.data: await asyncio.sleep(0)
-    rpc=json.loads(bytes(rpc_writer.data).partition(b"\n")[0]); client.close(); await asyncio.gather(task, return_exceptions=True)
+    rpc=json.loads(bytes(rpc_writer.data).partition(b"\n")[0])
+    client.close()
+    await asyncio.gather(task, return_exceptions=True)
     from nacl.public import Box
     from nacl.signing import SigningKey
     plaintext=[]; original=Box.encrypt
     def capture(box, value, *args, **kwargs): plaintext.append(bytes(value)); return original(box,value,*args,**kwargs)
     Box.encrypt=capture
     local=SigningKey(bytes(range(32))); remote=SigningKey(bytes(range(32,64))); peer=remote.verify_key.encode().hex()
-    relay=RelayClient.__new__(RelayClient); relay.public_key=local.verify_key.encode().hex(); relay._store=SimpleNamespace(key=local)
+    relay=RelayClient.__new__(RelayClient)
+    relay.public_key=local.verify_key.encode().hex()
+    relay._store=SimpleNamespace(key=local)
     relay._session_id="local-session"; relay._peers={peer:"peer-session"}; relay.state=SimpleNamespace(approvals={peer})
     relay._state="online"; relay._binding=lambda _:"room-binding"
     async def send_frame(*args, **kwargs): pass
@@ -77,7 +84,7 @@ async def main():
     validate_message(relay_envelope["payload"],peer_key=peer,workspace_id=workspace,local_key=local.verify_key.encode().hex())
     print("__W0_OBSERVATION__"+json.dumps({"socket":normalize(socket_line),"mailbox":normalize(mailbox),"rpc":normalize(rpc),"relay":normalize(relay_envelope)},sort_keys=True))
 asyncio.run(main())
-'''
+"""
 
 
 @pytest.mark.parametrize("ambient", [False, True], ids=["clean-env", "ambient-env"])
@@ -211,25 +218,44 @@ async def test_relay_captures_production_plaintext_before_encryption(monkeypatch
 
     client._send_frame = send_frame
     payload = {
-        "id": "b" * 32, "thread_id": "c" * 32, "reply_to": "",
+        "id": "b" * 32,
+        "thread_id": "c" * 32,
+        "reply_to": "",
         "from": f"relay:{peer}:{'d' * 32}:wire-source",
         "to": f"relay:{local.verify_key.encode().hex()}:{'d' * 32}:wire-target",
-        "from_identity": "wire-source", "from_coordinator": False,
-        "to_identity": "wire-target", "to_coordinator": False,
-        "content": "probe", "kind": "message", "expires_at": int(time.time()) + 300,
+        "from_identity": "wire-source",
+        "from_coordinator": False,
+        "to_identity": "wire-target",
+        "to_coordinator": False,
+        "content": "probe",
+        "kind": "message",
+        "expires_at": int(time.time()) + 300,
     }
     await client._send_encrypted(peer, "message", payload, "a" * 32)
 
     assert len(captured) == 1 and len(sent) == 1
     observed = json.loads(captured[0])
-    from plugins.hub.relay_conversations import validate_message
 
     validated = validate_message(
-        observed["payload"], peer_key=peer, workspace_id="d" * 32,
+        observed["payload"],
+        peer_key=peer,
+        workspace_id="d" * 32,
         local_key=local.verify_key.encode().hex(),
     )
     assert validated == observed["payload"]
-    assert set(observed) == {"v", "from", "to", "from_session", "to_session", "room", "id", "sent_at", "expires_at", "kind", "payload"}
+    assert set(observed) == {
+        "v",
+        "from",
+        "to",
+        "from_session",
+        "to_session",
+        "room",
+        "id",
+        "sent_at",
+        "expires_at",
+        "kind",
+        "payload",
+    }
     assert observed["kind"] == "message"
     assert observed["payload"] == payload
     assert observed["room"] == "room-binding"

@@ -18,13 +18,14 @@ from types import SimpleNamespace
 
 import httpx
 import openai
+from nacl.public import Box
+from nacl.signing import SigningKey
+
 from kollabor_agent.mcp_integration import MCPServerConnection
 from kollabor_agent.shell_executor import ShellExecutor
 from kollabor_ai.providers.models import OpenAIConfig
 from kollabor_ai.providers.openai_provider import OpenAIProvider
 from kollabor_rpc.client import RpcClient
-from nacl.public import Box
-from nacl.signing import SigningKey
 from plugins.hub.messenger import AgentMessenger
 from plugins.hub.models import HubMessage
 from plugins.hub.relay_client import RelayClient
@@ -47,21 +48,42 @@ class Writer:
 
 def normalize(value, *, envelope=False):
     if isinstance(value, dict):
-        random_fields = {"id", "thread_id", "timestamp", "sent_at", "expires_at", "nonce",
-                         "request_id", "session_id", "from_session", "to_session"} if envelope else set()
-        return {key: "<normalized>" if key in random_fields else normalize(item)
-                for key, item in value.items()}
+        random_fields = (
+            {
+                "id",
+                "thread_id",
+                "timestamp",
+                "sent_at",
+                "expires_at",
+                "nonce",
+                "request_id",
+                "session_id",
+                "from_session",
+                "to_session",
+            }
+            if envelope
+            else set()
+        )
+        return {key: "<normalized>" if key in random_fields else normalize(item) for key, item in value.items()}
     if isinstance(value, list):
         return [normalize(item) for item in value]
     return value
 
 
 async def main():
-    observations = {"socket": [], "provider": [], "rpc": None, "relay": [],
-                    "mcp_tools": [], "mcp_result": None, "child": None}
+    observations = {
+        "socket": [],
+        "provider": [],
+        "rpc": None,
+        "relay": [],
+        "mcp_tools": [],
+        "mcp_result": None,
+        "child": None,
+    }
     with tempfile.TemporaryDirectory(prefix="kollab-w0-session-") as directory:
         root = Path(directory)
         import plugins.hub.messenger as messenger_module
+
         messenger_module.get_messages_dir = lambda: root / "mailbox"
         socket_path = root / "agents.sock"
 
@@ -84,13 +106,19 @@ async def main():
             return
         try:
             for sender, recipient in (("agent-alpha", "agent-beta"), ("agent-beta", "agent-alpha")):
-                msg = HubMessage(action="message", from_identity=sender, to=recipient,
-                                 content=f"{sender} scripted turn")
+                msg = HubMessage(
+                    action="message", from_identity=sender, to=recipient, content=f"{sender} scripted turn"
+                )
                 assert await AgentMessenger.send_to_agent(str(socket_path), msg)
                 assert await AgentMessenger.send_to_file(recipient, msg)
             assert await AgentMessenger.send_turn_end(
-                str(socket_path), thread_id="e" * 32, reply_to="f" * 32,
-                replies=1, failed=False, outcome="end_turn", text="synthetic done",
+                str(socket_path),
+                thread_id="e" * 32,
+                reply_to="f" * 32,
+                replies=1,
+                failed=False,
+                outcome="end_turn",
+                text="synthetic done",
                 from_identity="agent-alpha",
             )
             await asyncio.sleep(0)
@@ -102,8 +130,10 @@ async def main():
 
         mcp_fixture = Path(__file__).with_name("_telemetry_default_off_mcp_fixture.py")
         mcp = MCPServerConnection(
-            "w0-synthetic", f"{sys.executable} {mcp_fixture}",
-            request_timeout=5, startup_timeout=5,
+            "w0-synthetic",
+            f"{sys.executable} {mcp_fixture}",
+            request_timeout=5,
+            startup_timeout=5,
         )
         assert await mcp.connect()
         try:
@@ -117,26 +147,56 @@ async def main():
 
         os.environ["W0_CHILD_VALUE"] = "synthetic-child-value"
         child = await ShellExecutor().run_argv(
-            [sys.executable, "-c", "import json, os; print(json.dumps({k: os.environ.get(k) for k in ('TRACEPARENT', 'TRACESTATE', 'BAGGAGE', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'W0_CHILD_VALUE')}))"],
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import json, os; print(json.dumps({k: os.environ.get(k) for k in ("
+                    "'TRACEPARENT', 'TRACESTATE', 'BAGGAGE', 'OTEL_EXPORTER_OTLP_ENDPOINT', "
+                    "'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', "
+                    "'W0_CHILD_VALUE')}))"
+                ),
+            ],
             cwd=root,
             timeout=5,
         )
         observations["child"] = {
-            "success": child.success, "exit_code": child.exit_code,
-            "stdout": json.loads(child.stdout), "stderr": child.stderr,
+            "success": child.success,
+            "exit_code": child.exit_code,
+            "stdout": json.loads(child.stdout),
+            "stderr": child.stderr,
         }
 
         def provider_capture(request):
-            observations["provider"].append({
-                "method": request.method, "path": request.url.path,
-                "headers": {key.lower(): value for key, value in request.headers.items()
-                            if key.lower() in {"traceparent", "tracestate", "baggage"}},
-                "body": json.loads(request.content),
-            })
-            return httpx.Response(200, json={"id": "fixture", "object": "chat.completion",
-                "created": 1, "model": "fixture-model", "choices": [{"index": 0,
-                "message": {"role": "assistant", "content": "fixture reply"}, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}})
+            observations["provider"].append(
+                {
+                    "method": request.method,
+                    "path": request.url.path,
+                    "headers": {
+                        key.lower(): value
+                        for key, value in request.headers.items()
+                        if key.lower() in {"traceparent", "tracestate", "baggage"}
+                    },
+                    "body": json.loads(request.content),
+                }
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "fixture",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": "fixture-model",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "fixture reply"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+                },
+            )
 
         original_client = openai.AsyncOpenAI
 
@@ -145,8 +205,9 @@ async def main():
             return original_client(**kwargs)
 
         openai.AsyncOpenAI = client_factory
-        provider = OpenAIProvider(OpenAIConfig(api_key="synthetic", model="fixture-model",
-            base_url="https://fixture.invalid/v1"))
+        provider = OpenAIProvider(
+            OpenAIConfig(api_key="synthetic", model="fixture-model", base_url="https://fixture.invalid/v1")
+        )
         await provider.initialize()
         try:
             response = await provider.call([{"role": "user", "content": "agent-alpha asks agent-beta"}])
@@ -191,12 +252,18 @@ async def main():
             workspace = "d" * 32
             local_key = local.verify_key.encode().hex()
             payload = {
-                "id": "b" * 32, "thread_id": "c" * 32, "reply_to": "",
+                "id": "b" * 32,
+                "thread_id": "c" * 32,
+                "reply_to": "",
                 "from": f"relay:{peer}:{workspace}:agent-alpha",
                 "to": f"relay:{local_key}:{workspace}:agent-beta",
-                "from_identity": "agent-alpha", "from_coordinator": False,
-                "to_identity": "agent-beta", "to_coordinator": False,
-                "content": "handoff", "kind": "message", "expires_at": int(time.time()) + 300,
+                "from_identity": "agent-alpha",
+                "from_coordinator": False,
+                "to_identity": "agent-beta",
+                "to_coordinator": False,
+                "content": "handoff",
+                "kind": "message",
+                "expires_at": int(time.time()) + 300,
             }
             await relay._send_encrypted(peer, "message", payload, "a" * 32)
             for envelope in observations["relay"]:
@@ -206,14 +273,16 @@ async def main():
         finally:
             Box.encrypt = encrypt
 
-        result = {"socket": [normalize(item, envelope=True) for item in observations["socket"]],
-                  "mailbox": [normalize(item, envelope=True) for item in mailbox],
-                  "provider": normalize(observations["provider"]),
-                  "rpc": normalize(observations["rpc"], envelope=True),
-                  "relay": [normalize(item, envelope=True) for item in observations["relay"]],
-                  "mcp_tools": observations["mcp_tools"],
-                  "mcp_result": observations["mcp_result"],
-                  "child": observations["child"]}
+        result = {
+            "socket": [normalize(item, envelope=True) for item in observations["socket"]],
+            "mailbox": [normalize(item, envelope=True) for item in mailbox],
+            "provider": normalize(observations["provider"]),
+            "rpc": normalize(observations["rpc"], envelope=True),
+            "relay": [normalize(item, envelope=True) for item in observations["relay"]],
+            "mcp_tools": observations["mcp_tools"],
+            "mcp_result": observations["mcp_result"],
+            "child": observations["child"],
+        }
         print("__W0_OBSERVATION__" + json.dumps(result, sort_keys=True))
 
 

@@ -20,8 +20,7 @@ import pytest
 
 from ._telemetry_default_off_helpers import NOOP_FACADE_SOURCE
 
-
-_CHILD = r'''
+_CHILD = r"""
 import json, os, re, signal, socket, sys, threading, time, logging
 from pathlib import Path
 
@@ -52,7 +51,11 @@ def record_path(event, value):
         if p == directory or directory in p.parents:
             relative = p.relative_to(directory).as_posix()
             if label == '<HOME>':
-                relative = re.sub(r'(^\.kollab-dev/Library/LaunchAgents/ai\.kollabor\.kollab-project-)[0-9a-f]{8}(-dev\.plist$)', r'\1<PROJECT_ID>\2', relative)
+                pattern = (
+                    r'(^\.kollab-dev/Library/LaunchAgents/ai\.kollabor\.kollab-project-)'
+                    r'[0-9a-f]{8}(-dev\.plist$)'
+                )
+                relative = re.sub(pattern, r'\1<PROJECT_ID>\2', relative)
             audited.append((event, label + '/' + relative))
             return
 
@@ -82,9 +85,16 @@ os.stat = observed_stat
 socket.socket.listen = observed_listen
 before_modules = set(sys.modules)
 before_threads = {t.ident: t.name for t in threading.enumerate()}
-before_signals = {int(s): signal.getsignal(s).__name__ if callable(signal.getsignal(s)) else str(signal.getsignal(s)) for s in signal.valid_signals()}
+before_signals = {
+    int(s): signal.getsignal(s).__name__ if callable(signal.getsignal(s)) else str(signal.getsignal(s))
+    for s in signal.valid_signals()
+}
 before_fds = len(os.listdir('/dev/fd')) if os.path.isdir('/dev/fd') else None
-before_sockets = [(fd, os.readlink('/proc/self/fd/'+fd)) for fd in os.listdir('/proc/self/fd') if os.path.exists('/proc/self/fd/'+fd) and 'socket:' in os.readlink('/proc/self/fd/'+fd)] if os.path.isdir('/proc/self/fd') else []
+before_sockets = [
+    (fd, os.readlink('/proc/self/fd/' + fd))
+    for fd in os.listdir('/proc/self/fd')
+    if os.path.exists('/proc/self/fd/' + fd) and 'socket:' in os.readlink('/proc/self/fd/' + fd)
+] if os.path.isdir('/proc/self/fd') else []
 from kollabor_cli_main import cli_main
 sys.argv = ['kollab', 'service', 'status']
 if os.environ.get('W0_MUTATE_THREAD') == '1':
@@ -102,8 +112,15 @@ except SystemExit as exc:
 else:
     exit_code = 0
 after_threads = {t.ident: t.name for t in threading.enumerate()}
-after_signals = {int(s): signal.getsignal(s).__name__ if callable(signal.getsignal(s)) else str(signal.getsignal(s)) for s in signal.valid_signals()}
-after_sockets = [(fd, os.readlink('/proc/self/fd/'+fd)) for fd in os.listdir('/proc/self/fd') if os.path.exists('/proc/self/fd/'+fd) and 'socket:' in os.readlink('/proc/self/fd/'+fd)] if os.path.isdir('/proc/self/fd') else []
+after_signals = {
+    int(s): signal.getsignal(s).__name__ if callable(signal.getsignal(s)) else str(signal.getsignal(s))
+    for s in signal.valid_signals()
+}
+after_sockets = [
+    (fd, os.readlink('/proc/self/fd/' + fd))
+    for fd in os.listdir('/proc/self/fd')
+    if os.path.exists('/proc/self/fd/' + fd) and 'socket:' in os.readlink('/proc/self/fd/' + fd)
+] if os.path.isdir('/proc/self/fd') else []
 print('__W0_CAPTURE__' + json.dumps({
     'exit_code': exit_code,
     'threads_added': sorted(after_threads[k] for k in set(after_threads)-set(before_threads)),
@@ -117,10 +134,12 @@ print('__W0_CAPTURE__' + json.dumps({
     'connections': connections,
     'socket_events': socket_events,
 }, sort_keys=True))
-'''
+"""
 
 
-def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = False, config_variant: dict | None = None) -> dict:
+def _run(
+    tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = False, config_variant: dict | None = None
+) -> dict:
     suffix = "hostile" if config_variant is not None else "plain"
     root = tmp_path / f"{'ambient' if ambient else 'clean'}-{'b' if stub else 'a'}-{suffix}"
     home = root / "home"
@@ -134,10 +153,29 @@ def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = Fal
     prelude = NOOP_FACADE_SOURCE if stub else ""
     # Keep the child detached from real user configuration, secrets, and any
     # inherited Kollab telemetry switch. Only synthetic values enter the probe.
-    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL") if key in os.environ}
-    env.update({"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": os.pathsep.join([str(Path.cwd()), *sys.path]), "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL")
+        if key in os.environ
+    }
+    env.update(
+        {
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "PYTHONPATH": os.pathsep.join([str(Path.cwd()), *sys.path]),
+            "PYTHONNOUSERSITE": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+    )
     if ambient:
-        env.update({"TRACEPARENT":"00-11111111111111111111111111111111-2222222222222222-01", "TRACESTATE":"vendor=value", "BAGGAGE":"tenant=fixture", "OTEL_EXPORTER_OTLP_HEADERS":"x-fixture=value"})
+        env.update(
+            {
+                "TRACEPARENT": "00-11111111111111111111111111111111-2222222222222222-01",
+                "TRACESTATE": "vendor=value",
+                "BAGGAGE": "tenant=fixture",
+                "OTEL_EXPORTER_OTLP_HEADERS": "x-fixture=value",
+            }
+        )
     else:
         for key in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"):
             env.pop(key, None)
@@ -145,11 +183,27 @@ def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = Fal
         env["W0_MUTATE_THREAD"] = "1"
     else:
         env.pop("W0_MUTATE_THREAD", None)
-    result = subprocess.run([sys.executable, "-c", prelude + _CHILD, "--help"], cwd=project, env=env, text=True, capture_output=True, timeout=20)
-    marker = next((line[len("__W0_CAPTURE__"):] for line in result.stdout.splitlines() if line.startswith("__W0_CAPTURE__")), None)
-    assert marker is not None, f"real CLI entrypoint emitted no capture; rc={result.returncode}; stderr={result.stderr[-2000:]}"
+    result = subprocess.run(
+        [sys.executable, "-c", prelude + _CHILD, "--help"],
+        cwd=project,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=20,
+    )
+    marker = next(
+        (line[len("__W0_CAPTURE__") :] for line in result.stdout.splitlines() if line.startswith("__W0_CAPTURE__")),
+        None,
+    )
+    assert marker is not None, (
+        f"real CLI entrypoint emitted no capture; rc={result.returncode}; stderr={result.stderr[-2000:]}"
+    )
     capture = json.loads(marker)
-    capture["stdout"] = "\n".join(line for line in result.stdout.replace(str(home), "<HOME>").replace(str(project), "<PROJECT>").splitlines() if not line.startswith("__W0_CAPTURE__"))
+    capture["stdout"] = "\n".join(
+        line
+        for line in result.stdout.replace(str(home), "<HOME>").replace(str(project), "<PROJECT>").splitlines()
+        if not line.startswith("__W0_CAPTURE__")
+    )
     capture["stderr"] = result.stderr.replace(str(home), "<HOME>").replace(str(project), "<PROJECT>")
     capture["returncode"] = result.returncode
     capture["home_paths"] = sorted(str(p.relative_to(home)) for p in home.rglob("*") if p.is_file())
@@ -157,7 +211,9 @@ def _run(tmp_path: Path, *, stub: bool, ambient: bool, mutate_thread: bool = Fal
     for label, config_path in (("global", home / ".kollab/config.json"), ("project", project / ".kollab/config.json")):
         configs[label] = sorted(json.loads(config_path.read_text(encoding="utf-8"))) if config_path.exists() else []
     capture["config_keys"] = configs
-    capture["text_log_lines"] = sum(len(p.read_text(errors="replace").splitlines()) for p in home.rglob("*.log") if p.is_file())
+    capture["text_log_lines"] = sum(
+        len(p.read_text(errors="replace").splitlines()) for p in home.rglob("*.log") if p.is_file()
+    )
     return capture
 
 
@@ -181,11 +237,16 @@ def test_default_off_paired_real_cli_baseline(tmp_path: Path) -> None:
             for event, path in normal["audited"]
             if Path(path).name in {"telemetry.disabled", "telemetry.json"}
         ]
-        assert all(path in {"<HOME>/.kollab/telemetry.disabled", "<HOME>/.kollab/telemetry.json"} for _, path in telemetry_probes)
+        assert all(
+            path in {"<HOME>/.kollab/telemetry.disabled", "<HOME>/.kollab/telemetry.json"}
+            for _, path in telemetry_probes
+        )
         assert all(event == "os.stat" for event, _ in telemetry_probes)
         assert len(telemetry_probes) <= 2
         assert not any(Path(path).name == "install_key" for _, path in normal["audited"])
-        assert not any(Path(path).name in {"telemetry", "telemetry.json", "install_key"} for path in normal["home_paths"])
+        assert not any(
+            Path(path).name in {"telemetry", "telemetry.json", "install_key"} for path in normal["home_paths"]
+        )
 
 
 def test_default_off_harness_detects_extra_thread_mutation(tmp_path: Path) -> None:
@@ -193,11 +254,15 @@ def test_default_off_harness_detects_extra_thread_mutation(tmp_path: Path) -> No
     assert mutated["threads_added"] == ["OtelBatchSpanProcessor"]
 
 
-@pytest.mark.parametrize("variant", [
-    {"kollabor.telemetry.enabled": True},
-    {"telemetry": {"enabled": True, "endpoint": "http://127.0.0.1:4318"}},
-    {"kollabor.telemetry.content": "true", "telemetry.disabled": False},
-], ids=["legacy-flat", "nested-hostile", "mixed-types"])
+@pytest.mark.parametrize(
+    "variant",
+    [
+        {"kollabor.telemetry.enabled": True},
+        {"telemetry": {"enabled": True, "endpoint": "http://127.0.0.1:4318"}},
+        {"kollabor.telemetry.content": "true", "telemetry.disabled": False},
+    ],
+    ids=["legacy-flat", "nested-hostile", "mixed-types"],
+)
 def test_default_off_ignores_hostile_config_keys_and_keeps_log_observation(tmp_path: Path, variant: dict) -> None:
     baseline = _run(tmp_path, stub=False, ambient=False)
     hostile = _run(tmp_path, stub=False, ambient=False, config_variant=variant)
@@ -219,7 +284,7 @@ def test_default_off_sigterm_idle_exit_matches_stub(tmp_path: Path) -> None:
 
     # The real detached CLI signal runner enters a controlled async workload.
     # Its readiness is observed after the handler is installed and the task runs.
-    script = r'''import asyncio, json, signal, threading, time
+    script = r"""import asyncio, json, signal, threading, time
 from kollabor import cli
 before = signal.getsignal(signal.SIGTERM)
 threads = {t.ident for t in threading.enumerate()}
@@ -237,26 +302,37 @@ print('__W0_EXIT__' + json.dumps({
     'cleanup_finished': time.monotonic(),
     'threads_added': sorted(t.name for t in threading.enumerate() if t.ident not in threads),
 }), flush=True)
-'''
+"""
 
     def run(stub: bool) -> tuple[float, dict]:
         home = tmp_path / f"sigterm-{'stub' if stub else 'normal'}"
         home.mkdir()
-        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL") if key in os.environ}
-        env.update({
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "PYTHONPATH": os.pathsep.join([str(Path.cwd()), *sys.path]),
-            "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
-            "KOLLAB_NO_KEYRING": "1",
-        })
+        env = {
+            key: os.environ[key]
+            for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL")
+            if key in os.environ
+        }
+        env.update(
+            {
+                "HOME": str(home),
+                "USERPROFILE": str(home),
+                "PYTHONPATH": os.pathsep.join([str(Path.cwd()), *sys.path]),
+                "PYTHONNOUSERSITE": "1",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "KOLLAB_NO_KEYRING": "1",
+            }
+        )
         for key in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"):
             env.pop(key, None)
         prelude = NOOP_FACADE_SOURCE if stub else ""
         proc = subprocess.Popen(
             [sys.executable, "-c", prelude + script],
-            cwd=Path.cwd(), env=env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+            cwd=Path.cwd(),
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
         )
         try:
             assert proc.stdout is not None

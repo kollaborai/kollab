@@ -10,22 +10,20 @@ import io
 import json
 import os
 import sys
-from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
-from unittest.mock import AsyncMock
+from kollabor_engine.daemon_pool import DaemonPool
 
 from kollabor.daemon import restart_env
 from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
 from kollabor_agent.mcp_integration import MCPServerConnection
 from kollabor_agent.process_manager import SubprocessStrategy
 from kollabor_agent.shell_executor import ShellExecutor
-from kollabor_engine.daemon_pool import DaemonPool
-from plugins.agent_orchestrator.orchestrator import AgentOrchestrator
-from plugins.terminal_plugin import _filter_env as terminal_filter_env
 from kollabor_plugins import packages as plugin_packages
 from kollabor_plugins import services as plugin_services
-
+from plugins.agent_orchestrator.orchestrator import AgentOrchestrator
+from plugins.terminal_plugin import _filter_env as terminal_filter_env
 
 AMBIENT = {
     "PATH": "/bin:/usr/bin",
@@ -66,13 +64,13 @@ def test_process_manager_filter_is_exact_and_does_not_add_keys(telemetry):
 @pytest.mark.asyncio
 async def test_apps_child_observes_inherited_synthetic_environment(telemetry, tracing):
     """AppsService._run_argv starts catalog commands without an env override."""
-    env = {k: v for k, v in AMBIENT.items() if k not in {
-        "TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"
-    }}
+    env = {
+        k: v
+        for k, v in AMBIENT.items()
+        if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}
+    }
     if tracing:
-        env.update({k: AMBIENT[k] for k in (
-            "TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"
-        )})
+        env.update({k: AMBIENT[k] for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS")})
     if telemetry is not None:
         env["KOLLAB_TELEMETRY"] = telemetry
     env["PATH"] = os.defpath
@@ -88,8 +86,12 @@ async def test_apps_child_observes_inherited_synthetic_environment(telemetry, tr
         "print(json.dumps(asyncio.run(_run_argv([sys.executable,'-c'," + repr(child_script) + "]))))"
     )
     parent = await asyncio.create_subprocess_exec(
-        sys.executable, "-c", parent_script, env=env,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        sys.executable,
+        "-c",
+        parent_script,
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
     output, stderr = await asyncio.wait_for(parent.communicate(), timeout=30)
     assert parent.returncode == 0, stderr.decode(errors="replace")
@@ -102,13 +104,13 @@ async def test_apps_child_observes_inherited_synthetic_environment(telemetry, tr
 @pytest.mark.parametrize("tracing", [False, True], ids=["no-ambient-tracing", "ambient-tracing"])
 def test_terminal_plugin_filter_keeps_ambient_tracing_and_telemetry(telemetry, tracing):
     """Terminal sessions use their own filter, which keeps these non-secret keys."""
-    env = {k: v for k, v in AMBIENT.items() if k not in {
-        "TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"
-    }}
+    env = {
+        k: v
+        for k, v in AMBIENT.items()
+        if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}
+    }
     if tracing:
-        env.update({k: AMBIENT[k] for k in (
-            "TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"
-        )})
+        env.update({k: AMBIENT[k] for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS")})
     if telemetry is not None:
         env["KOLLAB_TELEMETRY"] = telemetry
 
@@ -148,7 +150,9 @@ async def test_mcp_stdio_builder_passes_ambient_environment_exactly(monkeypatch,
 def test_acp_safe_env_builder_preserves_current_non_provider_environment(monkeypatch, telemetry):
     env = {**AMBIENT, **({"KOLLAB_TELEMETRY": telemetry} if telemetry is not None else {})}
     monkeypatch.setattr(os, "environ", env)
-    runner = ACPRunner(ACPProfile("inventory", ("/bin/echo",), env={"ACP_MARKER": "yes"}), persist_profile_resolution=False)
+    runner = ACPRunner(
+        ACPProfile("inventory", ("/bin/echo",), env={"ACP_MARKER": "yes"}), persist_profile_resolution=False
+    )
     _command, actual, _cwd = runner.profile.resolve(persist_cache=False)
     expected = {**env, "ACP_MARKER": "yes"}
     # _resolve_command owns PATH construction; it is the only ambient value changed.
@@ -174,7 +178,11 @@ async def test_config_hook_subprocess_inherits_only_the_synthetic_ambient_enviro
     env = {**AMBIENT, **({"KOLLAB_TELEMETRY": telemetry} if telemetry is not None else {})}
     env.update({"PYTHONPATH": os.pathsep.join(sys.path), "PYTHONNOUSERSITE": "1", "KOLLAB_NO_KEYRING": "1"})
     names = sorted(set(AMBIENT) | {"KOLLAB_TELEMETRY"})
-    child_source = "import json,os; print(json.dumps({'keys':sorted(os.environ),'synthetic':{k:os.environ.get(k) for k in " + repr(names) + "}}))"
+    child_source = (
+        "import json,os; print(json.dumps({'keys':sorted(os.environ),'synthetic':{k:os.environ.get(k) for k in "
+        + repr(names)
+        + "}}))"
+    )
     parent_source = """import asyncio, json, os, shlex, sys
 from kollabor.config_hooks import ConfigHookLoader
 async def main():
@@ -192,7 +200,9 @@ async def main():
 asyncio.run(main())
 """
     source = "CHILD_SOURCE = " + repr(child_source) + "\n" + parent_source
-    proc = await asyncio.create_subprocess_exec(sys.executable, "-c", source, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", source, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
     stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
     assert proc.returncode == 0, stderr.decode(errors="replace")
     observation = json.loads(stdout)
@@ -205,7 +215,11 @@ asyncio.run(main())
 @pytest.mark.parametrize("telemetry", [None, "0"], ids=["default-off", "explicit-off"])
 @pytest.mark.parametrize("tracing", [False, True], ids=["no-ambient-tracing", "ambient-tracing"])
 async def test_daemon_pool_spawn_captures_real_child_environment(monkeypatch, tmp_path, telemetry, tracing):
-    env = {k: v for k, v in AMBIENT.items() if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}}
+    env = {
+        k: v
+        for k, v in AMBIENT.items()
+        if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}
+    }
     if tracing:
         env.update({k: AMBIENT[k] for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS")})
     if telemetry is not None:
@@ -216,7 +230,9 @@ async def test_daemon_pool_spawn_captures_real_child_environment(monkeypatch, tm
     pool = DaemonPool()
     pool._assign_identity = lambda *_args: "inventory"
     monkeypatch.setattr("kollabor.binary.kollab_argv", lambda: ["kollab"])
-    monkeypatch.setattr("kollabor_config.proc_ctl.start_child", lambda *args, **kwargs: (captured.update(kwargs) or process))
+    monkeypatch.setattr(
+        "kollabor_config.proc_ctl.start_child", lambda *args, **kwargs: captured.update(kwargs) or process
+    )
     monkeypatch.setattr(pool, "_await_socket", AsyncMock(return_value="inventory.sock"))
     monkeypatch.setattr("kollabor_engine.daemon_pool.DaemonHandle.connect", AsyncMock(return_value=None))
     await pool.spawn("inventory", workspace=str(tmp_path))
@@ -227,20 +243,30 @@ async def test_daemon_pool_spawn_captures_real_child_environment(monkeypatch, tm
 @pytest.mark.parametrize("telemetry", [None, "0"], ids=["default-off", "explicit-off"])
 @pytest.mark.parametrize("tracing", [False, True], ids=["no-ambient-tracing", "ambient-tracing"])
 async def test_acp_runner_start_captures_resolved_child_environment(monkeypatch, telemetry, tracing):
-    env = {k: v for k, v in AMBIENT.items() if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}}
+    env = {
+        k: v
+        for k, v in AMBIENT.items()
+        if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}
+    }
     if tracing:
         env.update({k: AMBIENT[k] for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS")})
     if telemetry is not None:
         env["KOLLAB_TELEMETRY"] = telemetry
     monkeypatch.setattr(os, "environ", env)
     captured = {}
-    runner = ACPRunner(ACPProfile("inventory", ("/bin/echo",), env={"ACP_MARKER": "yes"}), persist_profile_resolution=False)
+    runner = ACPRunner(
+        ACPProfile("inventory", ("/bin/echo",), env={"ACP_MARKER": "yes"}), persist_profile_resolution=False
+    )
 
     async def create(*args, **kwargs):
         captured.update(args=args, kwargs=kwargs)
+
         async def wait():
             return 0
-        return type("Proc", (), {"pid": 98765, "returncode": None, "stdin": None, "stdout": None, "stderr": None, "wait": wait})()
+
+        return type(
+            "Proc", (), {"pid": 98765, "returncode": None, "stdin": None, "stdout": None, "stderr": None, "wait": wait}
+        )()
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
     monkeypatch.setattr(runner, "_read_exec_status", AsyncMock(return_value=None))
@@ -248,10 +274,14 @@ async def test_acp_runner_start_captures_resolved_child_environment(monkeypatch,
     monkeypatch.setattr(runner, "_live_owned_processes", lambda: [])
     monkeypatch.setattr(runner, "_owned_process_group_exists", lambda: False)
     monkeypatch.setattr(runner, "_recover_session_processes", lambda: None)
-    connection = type("Connection", (), {
-        "initialize": AsyncMock(return_value=type("Init", (), {"session_id": "inventory"})()),
-        "new_session": AsyncMock(return_value=type("Session", (), {"sessionId": "inventory"})()),
-    })()
+    connection = type(
+        "Connection",
+        (),
+        {
+            "initialize": AsyncMock(return_value=type("Init", (), {"session_id": "inventory"})()),
+            "new_session": AsyncMock(return_value=type("Session", (), {"sessionId": "inventory"})()),
+        },
+    )()
     monkeypatch.setattr("kollabor.llm.acp_bridge.acp.connect_to_agent", lambda *_args: connection)
     monkeypatch.setattr(runner, "_drain_queue", AsyncMock())
     monkeypatch.setattr(runner, "_terminate_process", AsyncMock())
@@ -266,7 +296,11 @@ async def test_acp_runner_start_captures_resolved_child_environment(monkeypatch,
 @pytest.mark.parametrize("telemetry", [None, "0"], ids=["default-off", "explicit-off"])
 @pytest.mark.parametrize("tracing", [False, True], ids=["no-ambient-tracing", "ambient-tracing"])
 async def test_agent_orchestrator_start_child_captures_real_child_environment(monkeypatch, telemetry, tracing):
-    env = {k: v for k, v in AMBIENT.items() if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}}
+    env = {
+        k: v
+        for k, v in AMBIENT.items()
+        if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}
+    }
     if tracing:
         env.update({k: AMBIENT[k] for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS")})
     if telemetry is not None:
@@ -278,15 +312,23 @@ async def test_agent_orchestrator_start_child_captures_real_child_environment(mo
     orch.session_init_delay = 0
     monkeypatch.setattr(orch, "_find_kollab_command", lambda: ["kollab"])
     fake = type("Proc", (), {"pid": 98765, "stdout": io.BytesIO(b""), "poll": lambda self: 0})()
-    monkeypatch.setattr("kollabor_config.proc_ctl.start_child", lambda *args, **kwargs: (captured.update(kwargs) or fake))
+    monkeypatch.setattr("kollabor_config.proc_ctl.start_child", lambda *args, **kwargs: captured.update(kwargs) or fake)
     await orch._create_session("inventory-agent", agent_name="agent")
-    assert captured["env"] == env | {"KOLLAB_ROOT_SOCKET": "inventory", "KOLLAB_AGENT_NAME": "agent", "KOLLAB_DETACHED_CHILD": "1"}
+    assert captured["env"] == env | {
+        "KOLLAB_ROOT_SOCKET": "inventory",
+        "KOLLAB_AGENT_NAME": "agent",
+        "KOLLAB_DETACHED_CHILD": "1",
+    }
 
 
 @pytest.mark.parametrize("telemetry", [None, "0"], ids=["default-off", "explicit-off"])
 @pytest.mark.parametrize("tracing", [False, True], ids=["no-ambient-tracing", "ambient-tracing"])
 def test_plugin_git_archive_child_inherits_synthetic_environment(tmp_path, telemetry, tracing):
-    env = {k: v for k, v in AMBIENT.items() if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}}
+    env = {
+        k: v
+        for k, v in AMBIENT.items()
+        if k not in {"TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS"}
+    }
     if tracing:
         env.update({k: AMBIENT[k] for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS")})
     if telemetry is not None:
@@ -301,7 +343,11 @@ def test_plugin_git_archive_child_inherits_synthetic_environment(tmp_path, telem
     subprocess.run([real_git, "init", "-q", str(repo)], env=env, check=True)
     (repo / "marker.txt").write_text("archive")
     for args in (["add", "marker.txt"], ["commit", "-qm", "fixture"]):
-        subprocess.run([real_git, "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args], env=env, check=True)
+        subprocess.run(
+            [real_git, "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+            env=env,
+            check=True,
+        )
     commit = subprocess.check_output([real_git, "-C", str(repo), "rev-parse", "HEAD"], env=env, text=True).strip()
 
     # Observe the actual inherited environment inside the git archive child,
@@ -323,7 +369,11 @@ def test_plugin_git_archive_child_inherits_synthetic_environment(tmp_path, telem
     env["KOLLAB_NO_KEYRING"] = "1"
     parent = (
         "import io,pathlib; from kollabor_plugins.packages import _write_bounded_git_archive; "
-        "output=io.BytesIO(); _write_bounded_git_archive(pathlib.Path(" + repr(str(repo)) + ")," + repr(commit) + ",output); "
+        "output=io.BytesIO(); _write_bounded_git_archive(pathlib.Path("
+        + repr(str(repo))
+        + "),"
+        + repr(commit)
+        + ",output); "
         "assert b'marker.txt' in output.getvalue()"
     )
     subprocess.run([sys.executable, "-c", parent], env=env, check=True, timeout=15)
@@ -333,8 +383,14 @@ def test_plugin_git_archive_child_inherits_synthetic_environment(tmp_path, telem
 @pytest.mark.parametrize("telemetry", [None, "0"], ids=["default-off", "explicit-off"])
 @pytest.mark.parametrize("tracing", [False, True], ids=["no-ambient-tracing", "ambient-tracing"])
 def test_plugin_service_child_captures_allowlisted_environment(monkeypatch, tmp_path, telemetry, tracing):
-    env = {"HOME": str(tmp_path), "KOLLAB_NO_KEYRING": "1", "USER": "synthetic-user", "LANG": "C", "KOLLAB_PLUGIN_TOKEN": "ambient-untrusted-token",
-           "UNDECLARED_SECRET": "ambient-secret"}
+    env = {
+        "HOME": str(tmp_path),
+        "KOLLAB_NO_KEYRING": "1",
+        "USER": "synthetic-user",
+        "LANG": "C",
+        "KOLLAB_PLUGIN_TOKEN": "ambient-untrusted-token",
+        "UNDECLARED_SECRET": "ambient-secret",
+    }
     if tracing:
         env.update({k: AMBIENT[k] for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "OTEL_EXPORTER_OTLP_HEADERS")})
     if telemetry is not None:
@@ -343,15 +399,44 @@ def test_plugin_service_child_captures_allowlisted_environment(monkeypatch, tmp_
     home = tmp_path / ".kollab"
     root = home / "plugins" / "demo"
     root.mkdir(parents=True)
-    (root / "kollab-plugin.json").write_text(json.dumps({"services": {"worker": {"command": [sys.executable, "-c", "pass"], "restart": "never", "secrets": ["PLUGIN_TEST_TOKEN"]}}}))
-    (home / "plugins.json").write_text(json.dumps({"plugins": {"demo": {"enabled": True, "enabled_path": "/bin", "granted": ["secret:PLUGIN_TEST_TOKEN"], "files_sha256": plugin_packages.files_sha256(root)}}, "dev": {}}))
+    (root / "kollab-plugin.json").write_text(
+        json.dumps(
+            {
+                "services": {
+                    "worker": {
+                        "command": [sys.executable, "-c", "pass"],
+                        "restart": "never",
+                        "secrets": ["PLUGIN_TEST_TOKEN"],
+                    }
+                }
+            }
+        )
+    )
+    (home / "plugins.json").write_text(
+        json.dumps(
+            {
+                "plugins": {
+                    "demo": {
+                        "enabled": True,
+                        "enabled_path": "/bin",
+                        "granted": ["secret:PLUGIN_TEST_TOKEN"],
+                        "files_sha256": plugin_packages.files_sha256(root),
+                    }
+                },
+                "dev": {},
+            }
+        )
+    )
     from kollabor_ai.profile_manager import _keyring_set
+
     assert _keyring_set("\x1fplugin:demo:PLUGIN_TEST_TOKEN", "synthetic-declared-secret")
     captured = {}
     real_start = plugin_services.proc_ctl.start_child
+
     def capture(*args, **kwargs):
         captured["env"] = kwargs["env"].copy()
         return real_start(*args, **kwargs)
+
     monkeypatch.setattr(plugin_services.proc_ctl, "start_child", capture)
     assert plugin_services.run_service("demo", "worker", "abcdef0123456789") == 0
     child_env = captured["env"]
@@ -374,8 +459,24 @@ def test_plugin_service_wrapper_captures_wrapper_environment(monkeypatch, tmp_pa
     home = tmp_path / ".kollab"
     root = home / "plugins" / "demo"
     root.mkdir(parents=True)
-    (root / "kollab-plugin.json").write_text(json.dumps({"services": {"worker": {"command": [sys.executable, "-c", "pass"], "autostart": True}}}))
-    (home / "plugins.json").write_text(json.dumps({"plugins": {"demo": {"enabled": True, "enabled_path": "/bin", "granted": [], "files_sha256": plugin_packages.files_sha256(root)}}, "dev": {}}))
+    (root / "kollab-plugin.json").write_text(
+        json.dumps({"services": {"worker": {"command": [sys.executable, "-c", "pass"], "autostart": True}}})
+    )
+    (home / "plugins.json").write_text(
+        json.dumps(
+            {
+                "plugins": {
+                    "demo": {
+                        "enabled": True,
+                        "enabled_path": "/bin",
+                        "granted": [],
+                        "files_sha256": plugin_packages.files_sha256(root),
+                    }
+                },
+                "dev": {},
+            }
+        )
+    )
     monkeypatch.setattr("kollabor.binary.kollab_argv", lambda: ["kollab"])
     monkeypatch.setattr(plugin_services, "_recorded_process_alive", lambda *_: False)
     captured = {}

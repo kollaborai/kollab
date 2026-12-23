@@ -10,10 +10,10 @@ import pytest
 
 from kollabor_ai.providers.models import OpenAIConfig
 from kollabor_ai.providers.openai_provider import OpenAIProvider
+
 from ._telemetry_default_off_helpers import run_paired_observation
 
-
-_PROVIDER_OBSERVER = r'''import asyncio, json
+_PROVIDER_OBSERVER = r"""import asyncio, json
 import httpx
 import openai
 from kollabor_ai.providers.models import OpenAIConfig
@@ -42,7 +42,7 @@ async def main():
     finally: await provider.shutdown()
     print("__W0_OBSERVATION__" + json.dumps(seen, sort_keys=True))
 asyncio.run(main())
-'''
+"""
 
 
 @pytest.mark.parametrize("ambient", [False, True], ids=["clean-env", "ambient-env"])
