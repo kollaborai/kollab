@@ -162,6 +162,8 @@ class QueueHandoffInput(TaggedInput):
 
     queue_request_id: str = ""
     attempt_id: str = ""
+    room_prompt: str | None = field(default=None, repr=False)
+    membership_context: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -2127,6 +2129,13 @@ class QueueProcessor:
 
                         if not messages:
                             while not self.processing_queue.empty():
+                                # A room answer must have exactly one source. Never join
+                                # it to a private input, a Hub wake or another send.
+                                if messages and (
+                                    getattr(messages[0], "room_prompt", None)
+                                    or getattr(self.processing_queue._queue[0], "room_prompt", None)
+                                ):
+                                    break
                                 message = await self.processing_queue.get()
                                 messages.append(message)
                                 self._drained_batch_messages = tuple(messages)
@@ -2512,17 +2521,18 @@ class QueueProcessor:
                 metadata["injected_context"] = note  # what the user's yes approved, model-only
 
             prompt_contexts = [
-                item.prompt_context
+                context
                 for item in messages
-                if isinstance(item, QueuedInput)
-                and isinstance(item.prompt_context, str)
-                and item.prompt_context
+                if (context := (
+                    item.prompt_context if isinstance(item, QueuedInput)
+                    else (item.room_prompt or item.membership_context) if isinstance(item, QueueHandoffInput) else None
+                )) and isinstance(context, str)
             ]
             if prompt_contexts:
                 prior = metadata.get("injected_context")
-                phone_context = "\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
+                prompt_context = "\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
                 metadata["injected_context"] = (
-                    f"{prior}\n\n---\n\n{phone_context}" if prior else phone_context
+                    f"{prior}\n\n---\n\n{prompt_context}" if prior else prompt_context
                 )
 
             # Operator provenance was authenticated at the coordinator's input

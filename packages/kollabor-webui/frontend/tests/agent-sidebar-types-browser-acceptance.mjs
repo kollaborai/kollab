@@ -73,12 +73,12 @@ function sidebarFixtures() {
     identity: type,
     agent: type,
     profile: "default",
-    workspace: index < 8 ? "/glyph-demo/alpha" : "/glyph-demo/beta",
+    workspace: index < 8 ? "/sidebar-demo/alpha" : "/sidebar-demo/beta",
     active: true,
   }));
   const offline = agentTypes.slice(12).map((type) => ({
     identity: type,
-    workspace: "/glyph-demo/beta",
+    workspace: "/sidebar-demo/beta",
     last_ran: 1_760_000_000,
   }));
   const remoteOnlyAgent = {
@@ -109,7 +109,7 @@ function sidebarFixtures() {
     display_name: "Offline Without Type",
     avatar: { kind: "gem" },
     color: [120, 120, 120],
-    workspace: "/glyph-demo/beta",
+    workspace: "/sidebar-demo/beta",
     last_ran: 1_760_000_001,
   };
   return makeFixtures({
@@ -154,111 +154,49 @@ async function main() {
           await view.page.evaluate(() => document.documentElement.classList.remove("dark"));
         }
         const trigger = view.page.locator('[data-sidebar="trigger"]');
-        const glyphsLocator = view.page.locator("[data-agent-type-glyph]");
         if (capture.width < 1024) {
           await trigger.waitFor({ state: "visible" });
           await trigger.click();
         }
-        await glyphsLocator.first().waitFor({ state: "visible" });
+        const rows = view.page.locator("[data-dock-key]");
+        const claims = rows.filter({ hasText: "Claims Specialist" });
+        await claims.waitFor();
+        await rows.filter({ hasText: "Offline Without Type" }).waitFor();
         const expectedTypes = agentTypes.map(displayName);
-        await view.page.waitForFunction((expected) => {
-          const labels = Array.from(document.querySelectorAll("[data-agent-type-glyph]"))
-            .map((glyph) => glyph.getAttribute("aria-label"));
-          return expected.every((type) => labels.includes(type));
-        }, expectedTypes);
-        const claimsGlyph = view.page.locator('[data-agent-type-glyph][aria-label="Claims Specialist"]');
-        await claimsGlyph.waitFor({ state: "visible" });
-        const claimsRowLabel = await claimsGlyph.evaluate((glyph) =>
-          glyph.parentElement?.querySelector(":scope > span")?.textContent?.trim() ?? "",
-        );
-        assert.equal(
-          claimsRowLabel,
-          "Claims Specialist",
-          "the remote row visibly uses its role display name while retaining the claims-agent ID",
-        );
-
-        const glyphs = await glyphsLocator.evaluateAll((nodes) => nodes.map((node) => ({
-          type: node.getAttribute("aria-label"),
-          title: node.getAttribute("title"),
-          role: node.getAttribute("role"),
-          glyph: node.textContent,
-          parent: node.parentElement,
-        })).map(({ type, title, role, glyph, parent }) => {
-          const name = parent?.querySelector(":scope > span");
-          const nameRect = name?.getBoundingClientRect();
-          const glyphRect = parent?.lastElementChild?.getBoundingClientRect();
-          const row = parent?.closest("button");
+        const details = await rows.evaluateAll((buttons) => buttons.map((row) => {
+          const label = row.parentElement.querySelector(":scope > span[hidden][id]");
           return {
-            type,
-            title,
-            role,
-            glyph,
-            nameHeight: nameRect?.height ?? 0,
-            glyphLeft: glyphRect?.left ?? 0,
-            nameRight: nameRect?.right ?? 0,
-            rowHeight: row?.getBoundingClientRect().height ?? 0,
+            name: row.querySelector(".dock-name")?.textContent,
+            role: label?.textContent ?? null,
+            referenced: label && row.getAttribute("aria-describedby")?.split(" ")[0] === label.id,
+            remote: row.title.includes(" on remote-build"),
           };
         }));
-        const labels = glyphs.map((glyph) => glyph.type);
+        const labels = details.map((row) => row.role);
+        assert.ok(details.every((row) => !row.role || row.referenced));
         for (const type of expectedTypes) {
-          assert.ok(labels.includes(type), `${type} glyph missing at ${capture.width}px`);
+          assert.ok(labels.includes(type), type + " missing at " + capture.width + "px");
         }
-        // The local rows' types, plus the one remote row whose device reported its type.
-        assert.equal(glyphs.length, expectedTypes.length + 1, `unexpected glyph count at ${capture.width}px`);
+        assert.equal(labels.filter(Boolean).length, expectedTypes.length + 1);
+        assert.equal(await view.page.locator("[data-agent-type-glyph]").count(), 0);
+        const remote = Object.fromEntries(details.filter((row) => row.remote).map((row) => [row.name, row.role]));
+        assert.deepEqual(remote, {
+          "Remote Coordinator": null,
+          "Remote Only Agent": null,
+          "Claims Specialist": "Claims Specialist",
+        }, "use only the remote device's role, even when a local name matches");
 
-        const remoteRows = await view.page
-          .locator('[data-sidebar="sidebar"] button[title*=" on remote-build"]')
-          .evaluateAll((rows) =>
-            rows.map((row) => ({
-              title: row.getAttribute("title"),
-              glyphCount: row.querySelectorAll("[data-agent-type-glyph]").length,
-              glyphType: row.querySelector("[data-agent-type-glyph]")?.getAttribute("aria-label") ?? null,
-            })),
-          );
-        assert.deepEqual(
-          remoteRows.map(({ title }) => title).sort(),
-          [
-            "Open Remote Coordinator on remote-build",
-            "Open Remote Only Agent on remote-build",
-            "Open Claims Specialist on remote-build",
-          ].sort(),
-          "the colliding, remote-only and typed remote rows should be present",
-        );
-        assert.deepEqual(
-          Object.fromEntries(remoteRows.map(({ title, glyphType }) => [title, glyphType])),
-          {
-            "Open Remote Coordinator on remote-build": null,
-            "Open Remote Only Agent on remote-build": null,
-            "Open Claims Specialist on remote-build": "Claims Specialist",
-          },
-          "a remote row shows the role title its device reported and never one inferred from local roster names",
-        );
-
-        const untypedOfflineRows = view.page
-          .locator('[data-sidebar="sidebar"] button')
-          .filter({ hasText: "Offline Without Type" });
-        assert.equal(await untypedOfflineRows.count(), 1, "offline-only persona should be present");
-        assert.equal(
-          await untypedOfflineRows.locator("[data-agent-type-glyph]").count(),
-          0,
-          "offline persona without type metadata must not be assigned an inferred glyph",
-        );
-        const nonGlyphRowHeight = await untypedOfflineRows.evaluate((row) =>
-          row.getBoundingClientRect().height,
-        );
-        assert.ok(nonGlyphRowHeight > 0, "offline baseline row must have a measurable height");
-
-        for (const glyph of glyphs) {
-          assert.equal(
-            glyph.rowHeight,
-            nonGlyphRowHeight,
-            `glyph row height changed for ${glyph.type} at ${capture.width}px`,
-          );
-          assert.equal(glyph.title, glyph.type, `title mismatch for ${glyph.type}`);
-          assert.equal(glyph.role, "img", `missing image role for ${glyph.type}`);
-          assert.equal(Array.from(glyph.glyph ?? "").length, 1, `glyph is not one character for ${glyph.type}`);
-          assert.ok(glyph.nameHeight <= 22, `name line wrapped for ${glyph.type} at ${capture.width}px`);
-          assert.ok(glyph.glyphLeft >= glyph.nameRight - 1, `glyph is not after its name for ${glyph.type}`);
+        const untyped = rows.filter({ hasText: "Offline Without Type" });
+        assert.equal(details.find((row) => row.name === "Offline Without Type")?.role, null);
+        const baseline = (await untyped.boundingBox()).height;
+        assert.ok(baseline > 0);
+        const sizes = await rows.evaluateAll((buttons) => buttons.map((row) => ({
+          height: row.getBoundingClientRect().height,
+          nameHeight: row.querySelector(".dock-name")?.getBoundingClientRect().height,
+        })));
+        for (const { height, nameHeight } of sizes) {
+          assert.equal(height, baseline, "metadata must not change row height");
+          assert.ok(nameHeight > 0 && nameHeight <= 22, "row name must stay on one line");
         }
 
         const sidebarText = await view.page.locator('[data-sidebar="sidebar"]').innerText();
@@ -273,23 +211,37 @@ async function main() {
           documentWidth: document.documentElement.scrollWidth,
         }));
         assert.ok(dimensions.documentWidth <= dimensions.width + 1, `horizontal overflow at ${capture.width}px`);
-        await claimsGlyph.scrollIntoViewIfNeeded();
+        await view.page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.allSettled(document.getAnimations()
+            .filter((animation) => animation.effect?.getTiming().iterations === 1)
+            .map((animation) => animation.finished));
+        });
+        await claims.scrollIntoViewIfNeeded();
+        // Scrolling dismisses a tooltip. Let the drawer finish scrolling before focus.
+        await view.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (!capture.isMobile) {
+          await claims.focus();
+          const card = view.page.locator('.dock-tag[data-state$="open"] .dock-type').first();
+          await card.waitFor({ timeout: 6000 });
+          assert.equal(await card.innerText({ timeout: 3000 }), "Claims Specialist");
+        }
         await view.page.evaluate(async () => {
           await document.fonts.ready;
           await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         });
         fs.mkdirSync(screenshotDir, { recursive: true });
-        const screenshot = `agent-sidebar-glyph-${theme}-${capture.width}.png`;
+        const screenshot = `agent-sidebar-types-${theme}-${capture.width}.png`;
         await view.page.screenshot({ path: path.join(screenshotDir, screenshot), animations: "disabled" });
         assert.deepEqual(view.pageErrors, [], view.pageErrors.join(" | "));
         assert.deepEqual(view.consoleErrors, [], view.consoleErrors.join(" | "));
         assert.equal(view.externalRequests.length, 0, "browser attempted an external API request");
-        console.log(`Captured ${theme} ${capture.width}x${capture.height}: ${screenshot} (${glyphs.length} glyphs)`);
+        console.log(`Captured ${theme} ${capture.width}x${capture.height}: ${screenshot} (${labels.length} agents)`);
       } finally {
         await view.context.close();
       }
     }
-    console.log("Sidebar glyph browser acceptance passed with mocked API data.");
+    console.log("Sidebar type browser acceptance passed with mocked API data.");
   } finally {
     await browser?.close();
     await server.close();

@@ -609,6 +609,12 @@ class GemEngine {
         this.lastTick = 0;
       });
       canvas.addEventListener("webglcontextrestored", () => {
+        // Three recreates its GL state on restore. Without the scissor test,
+        // clearing one slot erases every other body in the batch, leaving
+        // only the hats drawn on the separate 2D canvases.
+        renderer.setClearColor(0x000000, 0);
+        renderer.setScissorTest(true);
+        this.atlasCopy = null;
         this.lost = false;
         // Three.js recreates WebGLState on context restore, which resets
         // GL_SCISSOR_TEST to false; without re-enabling it, each gem's clear()
@@ -1484,7 +1490,14 @@ class GemEngine {
     }
     let rows = 0;
     for (const p of batch) rows = Math.max(rows, p.sy + p.avatar.px);
-    if (!this.atlasCopy) this.atlasCopy = document.createElement("canvas").getContext("2d");
+    // Keep the previous portraits intact until the GL context is restored.
+    if (renderer.getContext().isContextLost()) {
+      batch.length = 0;
+      return;
+    }
+    if (!this.atlasCopy || this.atlasCopy.isContextLost?.()) {
+      this.atlasCopy = document.createElement("canvas").getContext("2d");
+    }
     const copy = this.atlasCopy;
     if (!copy) return;
     if (copy.canvas.width < this.atlas || copy.canvas.height < this.atlas) {

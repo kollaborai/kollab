@@ -31,7 +31,8 @@ The positions and bounds are:
 |---|---|---:|---:|
 | `greeting` | Home screen's next-agent gem and session welcome gem | 112 px | 3× base |
 | `composer` | Gem beside the message box | 56 px | 3× base |
-| `sidebar` | Local, offline, remote, and contact rows | 40 px | 2× base |
+| `sidebar` | Local, offline, remote, and contact rows | 56 px | 2× base |
+| `pinned` | Pinned agent portraits, scaled down on narrow shelves | 76 px | 1.35× base |
 
 Each spot persists its rounded pixel size as `kollab.mascot-size.<spot>` in browser local storage. On load, a missing, invalid, or non-positive value starts at the base size; a saved value is clamped to that spot's bounds. Mounted avatars with the same spot synchronize within the current window through the `kollab:mascot-size` custom event.
 
@@ -42,7 +43,7 @@ Owning UI files: `packages/kollabor-webui/frontend/src/components/agents/Avatar.
 ## Scenarios
 
 - If a person hovers the greeting gem and scrolls up, then it grows from 112 px up to 336 px; scrolling down returns it toward 112 px.
-- If a person scrolls over any sidebar row, then all mounted sidebar mascot rows use the same updated size, capped at 80 px.
+- If a person scrolls over any sidebar row, then all mounted sidebar mascot rows use the same updated size, capped at 112 px. Pins resize together independently of rows.
 - If a person scrolls over the composer gem, then only the `composer` spot changes, from 56 px up to 168 px or back toward 56 px.
 - If Ctrl is held during a wheel gesture, then mascot sizing does not consume the gesture and browser zoom remains available.
 - If the pointer is outside a mascot, or its size is already at the bound in the requested direction, then the wheel can scroll the page or list normally.
