@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled, SearchNormal1Filled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
@@ -16,7 +16,6 @@ import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { agentMatches, dockRow, DockFolder, SidebarSettings, FoldedAgents, usePinShelf, type DockAgent } from "./AgentDock";
 import { currentTask, placePin, providerKey, useDockActivity, useDockSettings, useDockTypes } from "./agent-dock";
-import { RoomList, NewRoom } from "./AgentRooms";
 import type { Room } from "./agent-rooms";
 import "./agent-dock.css";
 import { useMascotHop } from "./mascot-hop";
@@ -78,6 +77,13 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar";
+
+const RoomList = lazy(() =>
+  import("./AgentRooms").then((module) => ({ default: module.RoomList })),
+);
+const NewRoom = lazy(() =>
+  import("./AgentRooms").then((module) => ({ default: module.NewRoom })),
+);
 
 /**
  * kollab session sidebar, built from the same shadcn `Sidebar` primitives the
@@ -738,8 +744,12 @@ export function AppSidebar({
           </AgentSidebarList>
           {!matches.length && <p role="status" className="text-muted-foreground px-2 text-sm">No matching agents.</p>}
         </SidebarGroup> : <>
-        {onUpdateRoom && onForgetRoom && <RoomList rooms={rooms} entries={entries} activeId={roomId} open={openRoom}
-          onUpdate={onUpdateRoom} onForget={onForgetRoom} />}
+        {rooms.length > 0 && onUpdateRoom && onForgetRoom ? (
+          <Suspense fallback={null}>
+            <RoomList rooms={rooms} entries={entries} activeId={roomId} open={openRoom}
+              onUpdate={onUpdateRoom} onForget={onForgetRoom} />
+          </Suspense>
+        ) : null}
         <FoldGroup
           label={
             <>
@@ -874,7 +884,9 @@ export function AppSidebar({
         ) : null}
         </>}
       </SidebarContent>
-      {pair && <NewRoom entries={entries} pair={pair} onClose={() => setPair(null)} onCreate={openRoom} />}
+      {pair ? <Suspense fallback={null}>
+        <NewRoom entries={entries} pair={pair} onClose={() => setPair(null)} onCreate={openRoom} />
+      </Suspense> : null}
 
       <SidebarFooter className="@container p-2 md:px-1.5">
         {hiddenError && !hiddenOpen ? (

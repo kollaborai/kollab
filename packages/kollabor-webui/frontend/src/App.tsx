@@ -14,7 +14,6 @@ import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
 import { RefreshFilled, AddFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
-import { RoomChat } from "./components/shell/AgentRooms";
 import { useRooms } from "./components/shell/agent-rooms";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
@@ -33,6 +32,9 @@ const LearnDialog = lazy(() =>
 );
 const GemStudio = lazy(() =>
   import("./components/gems/GemStudio").then((m) => ({ default: m.GemStudio })),
+);
+const RoomChat = lazy(() =>
+  import("./components/shell/AgentRooms").then((m) => ({ default: m.RoomChat })),
 );
 
 function ViewLoading() {
@@ -2133,27 +2135,29 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             </NoticeBar>
           ) : null}
           {rooms.active ? (
-            <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
-              onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
-              profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
-              onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}
-              onSelect={(id) => { returnToChat(); setSessionView("chat"); void selectSession(id); }}
-              renderViews={(target, shown, setView) => {
-                const agent = liveAgentOf(target, liveAgents);
-                const sessionId = target.session_id;
-                const restart = agentRestart?.sessionId === sessionId ? agentRestart : null;
-                return <MediaSessionProvider key={sessionId} api={api} sessionId={sessionId}>
-                  <SessionViews session={target} shown={shown} setView={setView} refreshSignal={refreshSignal}
-                    agentIsCurrent={Boolean(engineVersion && agent?.version === engineVersion)}
-                    daemonNotice={{
-                      notice: agentVersionNotice({ engineVersion, agent, restartAgents,
-                        chatOutdated: outdatedChats.has(sessionId), chatName: target.identity || target.agent || "" }),
-                      busy: Boolean(restart && !restart.failure), failure: restart?.failure ?? "",
-                      waiting: restart?.waiting ?? false, tooOld: restart?.tooOld ?? false,
-                      onRestart: () => void restartActiveAgent(sessionId),
-                    }} />
-                </MediaSessionProvider>;
-              }} />
+            <Suspense fallback={<ViewLoading />}>
+              <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
+                onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
+                profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
+                onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}
+                onSelect={(id) => { returnToChat(); setSessionView("chat"); void selectSession(id); }}
+                renderViews={(target, shown, setView) => {
+                  const agent = liveAgentOf(target, liveAgents);
+                  const sessionId = target.session_id;
+                  const restart = agentRestart?.sessionId === sessionId ? agentRestart : null;
+                  return <MediaSessionProvider key={sessionId} api={api} sessionId={sessionId}>
+                    <SessionViews session={target} shown={shown} setView={setView} refreshSignal={refreshSignal}
+                      agentIsCurrent={Boolean(engineVersion && agent?.version === engineVersion)}
+                      daemonNotice={{
+                        notice: agentVersionNotice({ engineVersion, agent, restartAgents,
+                          chatOutdated: outdatedChats.has(sessionId), chatName: target.identity || target.agent || "" }),
+                        busy: Boolean(restart && !restart.failure), failure: restart?.failure ?? "",
+                        waiting: restart?.waiting ?? false, tooOld: restart?.tooOld ?? false,
+                        onRestart: () => void restartActiveAgent(sessionId),
+                      }} />
+                  </MediaSessionProvider>;
+                }} />
+            </Suspense>
           ) : activeSession?.halted ? (
             <>
               <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 lg:hidden">

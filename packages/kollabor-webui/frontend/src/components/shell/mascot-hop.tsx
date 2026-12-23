@@ -31,11 +31,10 @@ function Jump({ flight, finish }: { flight: Flight; finish: () => void }) {
   const { start: source, avatar } = flight;
   useLayoutEffect(() => {
     const node = ref.current!;
-    const until = performance.now() + 1000;
     let frame: number;
     let jump: Animation | undefined;
     function land() {
-      if (document.hidden || performance.now() > until) return finish();
+      if (document.hidden) return finish();
       // The thread chooses the landing spot once it has its first snapshot.
       const target = document.querySelector<HTMLElement>(
         '[data-thread-ready=true] :is([data-mascot-spot=greeting],[data-mascot-spot=composer])',

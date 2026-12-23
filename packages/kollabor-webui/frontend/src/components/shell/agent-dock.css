@@ -351,7 +351,7 @@ body:has([data-agent-drag]) .dock-tag { visibility: hidden; }
 }
 .dock-jump[data-jumping] { opacity: 1; }
 /* Hide the destination from its first paint, including the frames spent
-   measuring it. Removing the portal also reveals it on cancel or timeout. */
+   measuring it. Removing the portal also reveals it on cancel. */
 body:has(> .dock-jump) [data-thread-ready] :is([data-mascot-spot=greeting], [data-mascot-spot=composer]) {
   opacity: 0;
 }
