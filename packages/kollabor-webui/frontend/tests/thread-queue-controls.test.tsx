@@ -180,6 +180,28 @@ const byLabel = (container: HTMLElement, label: string) =>
   container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
 describe("composer send, queue, Stop and Send Now on the chat store", () => {
+  it("renders only one activity indicator beside a running tool row", () => {
+    const toolRow: ChatRow = {
+      id: "running-tool-row",
+      seq: 1,
+      kind: "tool",
+      role: "assistant",
+      turn_id: "turn-1",
+      status: "running",
+      parts: [
+        { type: "text", text: "Working" },
+        { type: "tool-call", tool_call_id: "call-running", tool_name: "run_shell", args: { command: "pwd" } },
+      ],
+      created_at: "2026-11-25T00:00:00Z",
+    };
+    const { live } = fakeStore([toolRow], {}, true);
+    const container = mount(live, spies());
+
+    expect(container.querySelector('[data-has-active-activity="true"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-slot="aui_assistant-message-indicator"]')).toHaveLength(0);
+    expect(container.textContent).toContain("Working");
+  });
+
   it("renders and answers the actual system/prompt row shape in the thread", async () => {
     const promptData = {
       tool_id: "daemon-shell-1",
