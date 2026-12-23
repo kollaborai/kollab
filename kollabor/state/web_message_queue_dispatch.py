@@ -161,6 +161,12 @@ class WebMessageQueueDispatcher:
             goal_reply_id=goal_reply_id,
             room_prompt=payload.get("room_prompt"),
         )
+        if not context.room_prompt:
+            service = getattr(getattr(self._state_service, "_event_bus", None), "get_service", None)
+            stream = service("chat_stream") if callable(service) else None
+            hud = getattr(stream, "membership_hud", None)
+            if callable(hud):
+                context.membership_context = hud(request.conversation_uid, request.request_id) or None
         submit = getattr(self._state_service, "submit_queue_message", None)
         if not callable(submit):
             return self._rejected(request, "queue_admission_unavailable")

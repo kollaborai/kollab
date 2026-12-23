@@ -96,9 +96,9 @@ Use Agents > Teams > Configure & Launch when the work divides into roles.
 
 For two running agents, choose **New Room** in an agent’s sidebar menu.
 Pick a partner, name the room and send a message. Keep the room open.
-Both agents answer you, then reply to each other once and stop.
-Use **Stop exchange** before both answers arrive to skip the replies.
-The exchange stays out of Hub messaging.
+Each agent can post to the room, answer you privately or stay quiet.
+Room posts go into the other agent’s prompt without Hub messaging.
+Use **Stop exchange** to prevent further invitations.
 Use **App Settings → Sidebar Settings** to change which details appear
 in this browser. Preview the changes, then select **Save**.
 

@@ -190,14 +190,21 @@ Drop on the center of another agent’s portrait to name a room.
 
 Choose two running agents you trust to share answers. Each **Send** goes to both
 existing sessions. They retain their own histories, tools and permissions.
-Keep the room open while both agents answer. Once both answers are complete,
-each agent gets the other’s answer in its prompt and replies once. That ends
-the exchange after at most four agent turns. Only ordinary answer text is
-shared, up to 8,000 characters. Both rounds stay off Hub messaging.
+Joining adds the room name and partner to the agent’s private HUD on its next
+input. It sends no message. If you ask Jade and Ruby to review a plan, both
+see your request as yours. When Ruby posts a concern, Jade gets a separate
+update naming the room and Ruby. Jade can answer Ruby in the room, reply to
+you privately or stay quiet. You can ask Jade about Ruby’s concern in solo chat.
 
-Select **Stop exchange** during the first round to skip the second. Leaving
-the room, reloading, disconnecting or waiting five minutes for answers also
-stops pending follow-ups. Work already submitted can finish. Reopening the room
+Keep the room open for the discussion. Agents with the `room_reply` tool
+can share up to 8,000 characters per post. Ordinary answers stay in each
+agent’s own chat. Room traffic stays off the Hub. Existing Hub settings
+for ordinary direct-chat inputs still apply.
+
+The agents decide when to stop. There is no turn count. **Stop exchange**,
+leaving the room, reloading, a lost connection, repeated contributions or
+five minutes of elapsed time stop new invitations. Work already submitted
+can finish. Reopening the room
 never starts work. A new message can include the partner’s last shared answer
 as context. Send slash commands in a direct chat.
 If delivery fails, **Retry** contacts only the missing recipient with the same

@@ -143,7 +143,8 @@ try {
   await page.evaluate((members) => {
     const original = window.fetch.bind(window);
     window.roomPosts = [];
-    window.finishRoom = (id, target, outcome = "completed") => {
+    window.memberships = [];
+    window.finishRoom = (id, target, outcome = "completed", contribution = target + " answered") => {
       const entry = members.find(({ session }) => session.session_id === target);
       const turn_id = "turn-" + id;
       const event = entry.event;
@@ -157,9 +158,13 @@ try {
         data.rows.push({
           id: user ? id : "reply-" + id, seq, role, turn_id,
           kind: user ? "input" : "reply", status: "completed",
-          parts: [{ type: "text", text: user ? message.body.text : target + " answered" }],
+          parts: [{ type: "text", text: user ? message.body.text : "private text for the user" }],
           created_at: new Date(1700000000000 + seq).toISOString(),
         });
+      }
+      if (contribution && outcome === "completed") {
+        data.rows.push({ ...data.rows.at(-1), id: "room-post-" + id, seq: ++event.seq,
+          parts: [{ type: "text", text: contribution }] });
       }
       event.seq++;
       data.next_seq = event.seq + 1;
@@ -170,6 +175,11 @@ try {
       const path = new URL(request.url).pathname;
       const entry = members.find(({ session }) => path.includes("/sessions/" + session.session_id));
       if (!entry) return original(input, init);
+      if (path.endsWith("/room-membership")) {
+        const data = await request.json();
+        window.memberships.push(data);
+        return Response.json({ joined: data.name !== null });
+      }
       if (path.endsWith("/stream")) {
         return new Response(new ReadableStream({
           start(controller) {
@@ -218,25 +228,31 @@ try {
     assert.equal(body.text, "Check both sides");
     assert.equal(body.room_peer, target === "test-Opal" ? "test-Jade" : "test-Opal");
   }
-  const finish = (id, target, outcome) =>
-    page.evaluate((args) => window.finishRoom(...args), [id, target, outcome]);
+  const finish = (id, target, outcome, contribution) =>
+    page.evaluate((args) => window.finishRoom(...args), [id, target, outcome, contribution]);
   const log = page.getByRole("log");
   const question = posts[0].body.id;
   await finish(question, "test-Jade");
   await log.getByText("test-Jade answered").waitFor();
   assert.equal(await page.evaluate(() => window.roomPosts.length), 3);
-  await finish(question, "test-Opal");
-  await page.waitForFunction(() => window.roomPosts.length >= 5);
-  const follow = question + "-reply";
-  const replies = await page.evaluate(() => window.roomPosts.slice(3));
-  assert.deepEqual(replies.map((post) => post.target).sort(), ["test-Jade", "test-Opal"]);
-  for (const { target, body } of replies) {
+  await finish(question, "test-Opal", "completed", "**Opal answered** ![remote](/should-not-load.png)");
+  await log.locator("strong").filter({ hasText: "Opal answered" }).waitFor();
+  assert.equal(await log.locator("img[src*=should-not-load]").count(), 0);
+  for (let i = 1; i <= 5; i++) {
+    await page.waitForFunction((n) => window.roomPosts.length >= n, 3 + i);
+    const pending = await page.evaluate(() => window.roomPosts.slice(3));
+    assert.equal(pending.length, i, "only one pending invitation");
+    const { target, body } = pending.at(-1);
+    const follow = question + "-reply-" + i;
     assert.deepEqual(body, { id: follow, text: "Room follow-up", room_peer: target === "test-Opal" ? "test-Jade" : "test-Opal" });
-    await finish(follow, target);
+    if (i > 1) assert.notEqual(target, pending.at(-2).target);
+    await finish(follow, target, "completed", i === 5 ? null : "Idea " + i);
   }
-  await log.getByText("to Opal", { exact: true }).waitFor();
-  await log.getByText("to Jade", { exact: true }).waitFor();
-  assert.equal(await log.locator("article").count(), 5);
+  await page.getByRole("button", { name: "Stop exchange" }).waitFor({ state: "hidden" });
+  assert.equal(await log.getByText("to Opal", { exact: true }).count(), 2);
+  assert.equal(await log.getByText("to Jade", { exact: true }).count(), 2);
+  assert.equal(await log.locator("article").count(), 7);
+  assert.equal(await log.getByText("private text for the user").count(), 0);
   assert.equal(await log.getByText("Quote", { exact: true }).count(), 0);
   assert.equal(await log.getByText("Room follow-up").count(), 0);
   for (const reason of ["stop", "cancelled"]) {
@@ -244,19 +260,19 @@ try {
     await sendRoom.click();
     const stop = page.getByRole("button", { name: "Stop exchange" });
     await stop.waitFor();
-    await page.waitForFunction((reason) => window.roomPosts.length >= (reason === "stop" ? 7 : 9), reason);
+    await page.waitForFunction((reason) => window.roomPosts.length >= (reason === "stop" ? 10 : 12), reason);
     if (reason === "stop") await stop.click();
     const id = await page.evaluate(() => window.roomPosts.at(-1).body.id);
     await finish(id, "test-Opal");
     await finish(id, "test-Jade", reason === "stop" ? "completed" : "cancelled");
     await stop.waitFor({ state: "hidden" });
   }
-  assert.equal(await page.evaluate(() => window.roomPosts.length), 9);
+  assert.equal(await page.evaluate(() => window.roomPosts.length), 12);
   await agent("Pearl").click();
   await page.locator('[data-dock-key][aria-label="Pearl"][data-active=true]').waitFor();
   await room.click();
-  await log.locator("article").nth(10).waitFor();
-  assert.equal(await page.evaluate(() => window.roomPosts.length), 9, "reopening cannot trigger another turn");
+  await log.locator("article").nth(11).waitFor();
+  assert.equal(await page.evaluate(() => window.roomPosts.length), 12, "reopening cannot trigger another turn");
   await agent("Pearl").click();
   await page.locator('[data-dock-key][aria-label="Pearl"][data-active=true]').waitFor();
   const menu = page.getByRole("button", { name: "Actions for Review", exact: true });
@@ -276,6 +292,8 @@ try {
     assert.equal(await agent("Pearl").getAttribute("data-active"), "true");
   }
   await room.waitFor({ state: "detached" });
+  await page.waitForFunction(() => window.memberships.filter((m) => m.name === null).length === 2);
+  assert.deepEqual(await page.evaluate(() => window.memberships.filter((m) => m.name === "Release Review").map((m) => m.peer).sort()), ["test-Jade", "test-Opal"]);
   assert.equal(await page.evaluate(() => localStorage.getItem("kollab.sidebar.rooms")), "[]");
   assert.ok(!fixtures.requests.some((r) => r.method === "DELETE" || r.endpoint.endsWith("/inputs")));
 

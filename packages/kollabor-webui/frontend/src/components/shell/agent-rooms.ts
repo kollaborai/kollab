@@ -1,6 +1,7 @@
 import { useState } from "react";
+import type { EngineApi } from "@/api";
 import type { ChatSnapshot, LiveStore } from "@/chat-store";
-import { newInputId, type ChatRow } from "@/chat-stream";
+import { isRoomInput, newInputId, type ChatRow } from "@/chat-stream";
 
 export type RoomMember = {
   id: string; name: string; gem: string; location: string; instance?: string; device?: string; network?: string;
@@ -21,7 +22,27 @@ export function readRooms(raw: string | null): Room[] {
   } catch { return []; }
 }
 
-export function useRooms() {
+// Keep join, rename and removal in order even when the user closes a
+// room while its initial registration is still being acknowledged.
+const membershipChanges = new Map<string, Promise<void>>();
+export function syncMembership(api: EngineApi, room: Room, remove = false) {
+  const previous = membershipChanges.get(room.id) ?? Promise.resolve();
+  const change = previous.catch(() => {}).then(async () => {
+    const results = await Promise.allSettled(room.members.map((member, i) =>
+      api.request("/sessions/" + encodeURIComponent(member.id) + "/room-membership", {
+        method: "POST",
+        body: JSON.stringify({ room_id: room.id, name: remove ? null : room.name, peer: room.members[1 - i].id }),
+      })));
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
+  }).finally(() => {
+    if (membershipChanges.get(room.id) === change) membershipChanges.delete(room.id);
+  });
+  membershipChanges.set(room.id, change);
+  return change;
+}
+
+export function useRooms(api: EngineApi) {
   const [rooms, setRooms] = useState(() => {
     try { return readRooms(localStorage.getItem(roomKey)); } catch { return []; }
   });
@@ -36,8 +57,13 @@ export function useRooms() {
   };
   return {
     rooms, active: rooms.find((room) => room.id === id), select, setId,
-    update: (room: Room) => save(rooms.map((item) => item.id === room.id ? room : item)),
+    update: (room: Room) => {
+      save(rooms.map((item) => item.id === room.id ? room : item));
+      if (room.id !== id) void syncMembership(api, room).catch(() => { /* Reconciled on open. */ });
+    },
     forget: (roomId: string) => {
+      const room = rooms.find((item) => item.id === roomId);
+      if (room) void syncMembership(api, room, true).catch(() => { /* An offline session may be gone. */ });
       save(rooms.filter((room) => room.id !== roomId));
       if (id === roomId) setId(undefined);
     },
@@ -49,41 +75,76 @@ export const roomInput = (room: Room) => newInputId("web-" + room.id);
 export type RoomLine = { key: string; at: string; author: number | null; text: string; input: string };
 const visibleText = (row: ChatRow) => row.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n");
 
-/** Observe only the two answers to a send made by this view. Replayed
- * history never arms another exchange. The daemon verifies both turns too. */
-export function waitForRoomAnswers(stores: LiveStore[], id: string, signal: AbortSignal) {
-  return new Promise<boolean>((resolve) => {
-    if (signal.aborted) return resolve(false);
-    const finish = (ok: boolean) => {
-      clearTimeout(timer);
+export type RoomAnswer = { speaker: number; text: string; at: string };
+const silence = (text: string) => !text.trim() || text.trim() === ".";
+
+/** Only a local Send waits on stream events. Reopening a room, fetching
+ * older messages or replaying a snapshot cannot start a conversation. */
+export function waitForRoomAnswers(stores: LiveStore[], id: string, targets: number[], signal: AbortSignal) {
+  return new Promise<RoomAnswer[] | null>((resolve) => {
+    if (signal.aborted) return resolve(null);
+    const finish = (answers: RoomAnswer[] | null) => {
       signal.removeEventListener("abort", stop);
       for (const unsubscribe of subscriptions) unsubscribe();
-      resolve(ok);
+      resolve(answers);
     };
-    const stop = () => finish(false);
+    const stop = () => finish(null);
     const check = () => {
-      let ready = true;
-      for (const store of stores) {
-        const snapshot = store.getSnapshot();
-        if (snapshot.connection !== "live") return stop();
+      const snapshots = stores.map((store) => store.getSnapshot());
+      if (snapshots.some((snapshot) => snapshot.connection !== "live")) return stop();
+      const answers: RoomAnswer[] = [];
+      for (const speaker of targets) {
+        const snapshot = snapshots[speaker];
         const input = snapshot.inputs[id];
-        if (input?.state !== "ended") {
-          ready = false;
-          continue;
-        }
+        if (input?.state !== "ended") return;
         const turn = input.turn_id && snapshot.turns?.[input.turn_id];
         if (input.outcome !== "completed" || !turn || turn.state !== "ended" ||
-          turn.input_ids.length !== 1 || turn.input_ids[0] !== id ||
-          !snapshot.rows.some((row) => row.turn_id === turn.turn_id && row.kind === "reply" &&
-            row.role === "assistant" && row.status === "completed" && visibleText(row).trim())) return stop();
+          turn.input_ids.length !== 1 || turn.input_ids[0] !== id) return stop();
+        const replies = snapshot.rows.filter((row) => row.id === "room-post-" + id && row.turn_id === turn.turn_id && row.kind === "reply" &&
+          row.role === "assistant" && row.status === "completed");
+        const text = replies.map(visibleText).join("\n").trim();
+        if (!silence(text)) answers.push({ speaker, text, at: replies[0].created_at });
       }
-      if (ready) finish(true);
+      finish(answers.sort((a, b) => a.at.localeCompare(b.at)));
     };
-    const timer = setTimeout(stop, 5 * 60_000);
     const subscriptions = stores.map((store) => store.subscribe(check));
     signal.addEventListener("abort", stop, { once: true });
     check();
   });
+}
+
+/** Each new contribution invites its recipient once. If two contributions
+ * from the same speaker are pending, the daemon supplies both together. */
+export async function continueRoom(
+  id: string,
+  answers: RoomAnswer[],
+  signal: AbortSignal,
+  invite: (input: string, recipient: number) => Promise<RoomAnswer[] | null>,
+) {
+  const pending = new Map<number, string>();
+  const seen = new Set<string>();
+  const remember = (source: string, { speaker, text }: RoomAnswer) => {
+    const key = text.normalize("NFKC").toLowerCase().replace(/[\p{P}\s]+/gu, " ").trim();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    pending.set(speaker, source);
+    return true;
+  };
+  for (const answer of answers) {
+    if (!remember(id, answer)) return "repeated";
+  }
+  while (pending.size && !signal.aborted) {
+    const [speaker, source] = pending.entries().next().value!;
+    pending.delete(speaker);
+    const [root, predecessor = "0"] = source.split("-reply-");
+    const next = root + "-reply-" + (Number(predecessor) + 1);
+    const contributions = await invite(next, 1 - speaker);
+    if (!contributions) return "interrupted";
+    for (const answer of contributions) {
+      if (!remember(next, answer)) return "repeated";
+    }
+  }
+  return "quiet";
 }
 
 /** Only human inputs with our exact room prefix and replies to exclusively room-owned turns.
@@ -91,21 +152,21 @@ export function waitForRoomAnswers(stores: LiveStore[], id: string, signal: Abor
 export function roomLines(room: Room, snapshots: ChatSnapshot[]): RoomLine[] {
   const lines = new Map<string, RoomLine>();
   const prefix = "web-" + room.id + "-";
-  const owns = (id: string) => id.startsWith(prefix) && /^[a-f0-9]{24}(-reply)?$/.test(id.slice(prefix.length));
+  const owns = (id: string) => id.startsWith(prefix) && isRoomInput(id);
   snapshots.forEach((snapshot, index) => {
     const turns = new Map<string, string>();
     for (const turn of Object.values(snapshot.turns ?? {})) {
-      if (turn.input_ids.length && turn.input_ids.every(owns)) turns.set(turn.turn_id, turn.input_ids[0]);
+      if (turn.input_ids.length === 1 && owns(turn.input_ids[0])) turns.set(turn.turn_id, turn.input_ids[0]);
     }
     for (const row of snapshot.rows) {
-      if (row.kind === "input" && row.role === "user" && owns(row.id) && !row.id.endsWith("-reply")) {
+      if (row.kind === "input" && row.role === "user" && owns(row.id) && !row.id.includes("-reply-")) {
         if (!lines.has(row.id)) lines.set(row.id, {
           key: row.id, input: row.id, at: row.created_at, author: null, text: visibleText(row),
         });
       } else if (row.kind === "reply" && row.role === "assistant" && row.turn_id) {
         const input = turns.get(row.turn_id);
         const text = visibleText(row);
-        if (!input || !text) continue;
+        if (!input || row.id !== "room-post-" + input || row.status !== "completed" || silence(text)) continue;
         const key = index + ":" + row.id;
         lines.set(key, { key, input, at: row.created_at, author: index, text });
       }

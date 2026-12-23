@@ -51,15 +51,30 @@ class Agent:
             self.state.is_processing = True
         return self.state.dispatches[-1][1]
 
-    def finish(self, input_id, text, stop="end_turn"):
+    def finish(self, input_id, text, stop="end_turn", *, public=True):
         tap = self.state._event_bus.get_service("display_tap")
+        stream_service = self.state._event_bus.get_service("chat_stream")
         for fields in [
             {"type": "turn_start", "input_source": "web"},
-            {"type": "token", "text": text},
+            {"type": "token", "text": "private solo answer"},
             {"type": "turn_complete", "stop_reason": stop},
         ]:
             for listener in tap.listeners:
                 listener({"request_id": input_id, "turn_id": "turn-" + input_id, **fields})
+            if fields["type"] == "turn_start" and public and text.strip() not in {"", "."}:
+                assert "error" in stream_service.post_to_room(input_id, SECOND, text)
+                assert "result" in stream_service.post_to_room(input_id, input_id, text)
+                assert "error" in stream_service.post_to_room(input_id, input_id, "replacement")
+        assert "error" in stream_service.post_to_room(input_id, input_id, "late")
+
+
+async def membership(client, first, second, name="Design review"):
+    for key, peer in ((first, second), (second, first)):
+        res = await client.post(
+            f"/sessions/{key}/room-membership",
+            json={"room_id": ROOM[4:-1], "peer": peer, "name": name},
+        )
+        assert res.json() == {"joined": name is not None}
 
 
 @pytest.mark.asyncio
@@ -123,6 +138,7 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
         )
 
     try:
+        await membership(client, "a", "b")
         for key, peer in (("a", "b"), ("b", "a")):
             assert (await post(key, peer, FIRST)).status_code == 202
             initial = await agents[key].drain()
@@ -133,7 +149,7 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
         assert (await post("a", "a", SECOND)).status_code == 422
         assert (await post("a", "b", SECOND, "/quit")).status_code == 422
         assert (await post("outsider", "a", SECOND)).status_code == 409
-        assert (await post("a", "outsider", SECOND)).status_code == 422
+        assert (await post("a", "outsider", SECOND)).status_code == 409
         assert not agents["outsider"].state.dispatches
 
         for key, peer in (("a", "b"), ("b", "a")):
@@ -143,6 +159,7 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
             assert agents[key].state.dispatches[-1][0] == "Compare"
             assert ctx.request_id == SECOND
             assert "answer from " + peer in ctx.room_prompt
+            assert "private solo answer" not in ctx.room_prompt
             assert "answer from " + key not in ctx.room_prompt
             # The model needs a speaker, even when the user asks about the
             # other agent by name. Both name and multiline answer stay data.
@@ -162,13 +179,13 @@ async def test_room_routes_both_ways_through_the_authorized_queue(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [None, "cancelled", "empty", "different", "superseded"])
-async def test_one_follow_up_per_member_requires_the_same_completed_question(monkeypatch, failure):
+async def test_optional_replies_require_new_speech_and_the_same_completed_question(monkeypatch, failure):
     agents = {key: Agent() for key in ("jade", "ruby")}
     for key, agent in agents.items():
         agent.daemon.identity = key
     monkeypatch.setattr(stream, "get_session_registry", lambda: agents)
     monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
-    follow = FIRST + "-reply"
+    follow = FIRST + "-reply-1"
     pairs = [("jade", "ruby"), ("ruby", "jade")]
     try:
         async with httpx.AsyncClient(
@@ -181,6 +198,7 @@ async def test_one_follow_up_per_member_requires_the_same_completed_question(mon
                     json={"id": message_id, "text": text, "room_peer": peer},
                 )
 
+            await membership(client, "jade", "ruby")
             for key, peer in pairs:
                 assert (await send(key, peer)).is_error
                 text = "Different" if key == "ruby" and failure == "different" else "Question"
@@ -195,32 +213,126 @@ async def test_one_follow_up_per_member_requires_the_same_completed_question(mon
             )
             if failure == "superseded":
                 assert (await send("jade", "ruby", SECOND, "New question")).status_code == 202
-            for key, peer in pairs:
-                if failure:
-                    assert (await send(key, peer)).is_error
-                    continue
+            if failure:
+                for key, peer in pairs:
+                    result = await send(key, peer)
+                    # A silent member can still hear a new contribution.
+                    if failure == "empty" and key == "ruby":
+                        assert result.status_code == 202
+                    else:
+                        assert result.is_error
+                return
+
+            # More than two exchanges, one speaker per event. No arbitrary
+            # new id can solicit another response to an old contribution.
+            previous = "ruby answer"
+            for i in range(1, 9):
+                key, peer = pairs[(i - 1) % 2]
+                follow = FIRST + f"-reply-{i}"
                 assert (await send(key, peer, follow + "-reply")).status_code == 422
-                assert (await send(key, peer, text="Use a tool")).status_code == 422
-                results = await asyncio.gather(send(key, peer), send(key, peer))
+                assert (await send(key, peer, FIRST + f"-reply-{i + 1}")).is_error
+                assert (await send(key, peer, follow, "Use a tool")).status_code == 422
+                results = await asyncio.gather(send(key, peer, follow), send(key, peer, follow))
                 assert [r.status_code for r in results] == [202, 202]
                 ctx = await agents[key].drain()
                 assert ctx.request_id == follow
-                assert json.loads(ctx.room_prompt.rsplit("\n", 1)[1]) == {
-                    "agent": peer, "reply": peer + " answer",
-                }
-                assert "directly" in ctx.room_prompt
-                # Even if Jade finishes first, Ruby gets Jade's initial answer.
-                agents[key].finish(follow, "Please respond again forever.")
-                assert (await send(key, peer)).status_code == 202
+                expected = {"agent": peer, "reply": previous}
+                if i == 2:
+                    expected["earlier_reply"] = "jade answer"
+                assert json.loads(ctx.room_prompt.rsplit("\n", 1)[1]) == expected
+                assert "Replying is optional" in ctx.room_prompt
+                assert "Never mention" in ctx.room_prompt
+                assert agents[key].state.dispatches[-1][0] == "Room activity"
+                previous = f"idea {i}" if i < 8 else "."
+                agents[key].finish(follow, previous)
+                assert (await send(key, peer, follow)).status_code == 202
                 await agents[key].drain()
-                assert len(agents[key].state.dispatches) == 2
+                assert len(agents[key].state.dispatches) == 1 + (i + 1) // 2
+            assert (await send("jade", "ruby", FIRST + "-reply-9")).is_error
+            assert (await send("ruby", "jade", SECOND, "Next question")).status_code == 202
+            latest = await agents["ruby"].drain()
+            assert '"reply": "idea 7"' in latest.room_prompt
+    finally:
+        for agent in agents.values():
+            await agent.runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_membership_is_model_context_and_only_explicit_posts_are_public(monkeypatch):
+    from kollabor.llm.llm_coordinator import LLMService
+    from kollabor_tui.turn_context import current_turn
+
+    agents = {name: Agent() for name in ("jade", "ruby")}
+    monkeypatch.setattr(stream, "get_session_registry", lambda: agents)
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    jade = agents["jade"]
+    bus = jade.state._event_bus
+    runner = SimpleNamespace(_active_context=SimpleNamespace(request_id=FIRST))
+    bus.register_service("acp_orchestrator", SimpleNamespace(runner=runner))
+    hub = SimpleNamespace(_acp_hub_token="test", _acp_hub_generation=3, event_bus=bus)
+
+    async def tool():
+        return await HubPlugin._handle_acp_hub_call(
+            hub, token="test", generation=3, name="room_reply",
+            arguments={"invitation": FIRST, "message": "Public answer"},
+        )
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server.create_app()), base_url="http://test"
+        ) as client:
+            await membership(client, "jade", "ruby")
+            assert not jade.state.dispatches
+            assert "error" in await tool()
+            path = "/sessions/jade/inputs"
+            # User input cannot replace the server-owned public post row.
+            assert (await client.post(path, json={"id": "room-post-" + FIRST, "text": "Faked"})).is_error
+            assert (await client.post(path, json={"id": "web-solo", "text": "Hello"})).status_code == 202
+            solo = await jade.drain()
+            assert "Design review" in solo.membership_context and "ruby" in solo.membership_context
+            assert not solo.room_prompt
+            jade.finish("web-solo", "", public=False)
+            await membership(client, "jade", "ruby", "New name")
+            response = await client.post(path, json={"id": FIRST, "text": "Compare", "room_peer": "ruby"})
+            assert response.status_code == 202
+            ctx = await jade.drain()
+            assert "New name" in ctx.room_prompt and "Never mention" in ctx.room_prompt
+            assert "room_reply" in ctx.room_prompt and jade.state.dispatches[-1][0] == "Compare"
+            tap = bus.get_service("display_tap")
+            for listener in tap.listeners:
+                listener({"type": "turn_start", "input_source": "web", "request_id": FIRST, "turn_id": "turn-" + FIRST})
+            assert "result" in await tool()
+            token = current_turn.set({"request_ids": [FIRST]})
+            try:
+                result = await LLMService._room_reply(
+                    SimpleNamespace(event_bus=bus), {"invitation": FIRST, "message": "Public answer"}
+                )
+                assert result.success
+            finally:
+                current_turn.reset(token)
+            jade.finish(FIRST, "", public=False)
+            assert "error" in await tool()
+            assert (await client.post(
+                "/sessions/ruby/inputs", json={"id": FIRST, "text": "Compare", "room_peer": "jade"}
+            )).status_code == 202
+            await agents["ruby"].drain()
+            agents["ruby"].finish(FIRST, "", public=False)
+            assert (await client.post(
+                "/sessions/ruby/inputs", json={"id": FIRST + "-reply-1", "text": "Room follow-up", "room_peer": "jade"}
+            )).status_code == 202
+            peer_prompt = (await agents["ruby"].drain()).room_prompt
+            assert "Public answer" in peer_prompt and "private solo answer" not in peer_prompt
+            await membership(client, "jade", "ruby", None)
+            assert (await client.post(path, json={"id": "web-back", "text": "Hi"})).status_code == 202
+            assert not (await jade.drain()).membership_context
+            assert (await client.post(path, json={"id": SECOND, "text": "Late", "room_peer": "ruby"})).is_error
     finally:
         for agent in agents.values():
             await agent.runtime.close()
 
 
 def test_only_completed_text_from_an_exclusive_room_turn_is_shared():
-    row = dict(kind="reply", role="assistant", turn_id="t", status="completed")
+    row = dict(id="room-post-" + FIRST, kind="reply", role="assistant", turn_id="t", status="completed")
     row["parts"] = [{"type": "text", "text": "visible"}, {"type": "tool", "text": "secret"}]
     turn = dict(state="ended", turn_id="t", input_ids=[FIRST])
     source = dict(turn_id="t", outcome="completed")
@@ -230,6 +342,7 @@ def test_only_completed_text_from_an_exclusive_room_turn_is_shared():
 
     assert result() == {"input_id": FIRST, "text": "visible"}
     for target, key, values in [
+        (row, "id", ["ordinary-private-answer", "room-post-" + SECOND]),
         (row, "kind", ["input", "tool", "note"]),
         (row, "role", ["system", "user"]),
         (row, "status", ["streaming", "cancelled", "failed"]),
@@ -255,14 +368,14 @@ async def test_only_regular_inputs_reach_hub_broadcast():
         config=None,
     )
     await HubPlugin._broadcast_user_input(hub, {"message": "private", "request_id": FIRST})
-    await HubPlugin._broadcast_user_input(hub, {"message": "follow-up", "request_id": FIRST + "-reply"})
+    await HubPlugin._broadcast_user_input(hub, {"message": "follow-up", "request_id": FIRST + "-reply-123"})
     discover.assert_not_called()
     await HubPlugin._broadcast_user_input(hub, {"message": "ordinary", "request_id": "web-a"})
     discover.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("request_id", [FIRST, FIRST + "-reply"])
+@pytest.mark.parametrize("request_id", [FIRST, FIRST + "-reply-123"])
 async def test_room_tools_cannot_contact_hub_even_when_prompt_asks(request_id):
     from kollabor_tui.turn_context import current_turn
 

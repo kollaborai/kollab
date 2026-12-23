@@ -56,6 +56,14 @@ class InputRequest(BaseModel):
     )
 
 
+class RoomMembership(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    room_id: StrictStr = Field(pattern=r"^room-[a-f0-9]{24}$")
+    peer: StrictStr = Field(min_length=1, max_length=512)
+    name: StrictStr | None = Field(min_length=1, max_length=80)
+
+
 class GoalReplyPollRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1115,6 +1123,25 @@ async def chat_stream(
     )
 
 
+@router.post("/{session_id}/room-membership")
+async def room_membership(session_id: str, body: RoomMembership):
+    """Membership is a scoped HUD update, never a synthetic user turn."""
+    target, target_rpc = _get_rpc(session_id)
+    partner = None
+    if body.name is not None:
+        peer, peer_rpc = _get_rpc(body.peer)
+        if peer is target or peer.daemon is target.daemon or peer_rpc is target_rpc:
+            raise HTTPException(409, "Choose two different running agents.")
+        partner = getattr(peer.daemon, "identity", None) or body.peer
+    result = await _call_daemon(session_id, "state.chat_stream.room_membership", {
+        "room_id": body.room_id, "member": session_id, "peer": body.peer,
+        "partner": partner[:128] if isinstance(partner, str) else None, "name": body.name,
+    })
+    if not isinstance(result, dict) or result.get("joined") is not (body.name is not None):
+        raise HTTPException(409, "Room membership changed. Check both agents.")
+    return result
+
+
 async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
     """Resolve only an attached peer. Never accept peer output from the client."""
     peer_id = body.room_peer
@@ -1143,16 +1170,14 @@ async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
         or "reply" not in reply
     ):
         raise HTTPException(409, "Room membership changed. Create a new room.")
-    previous = reply["reply"]
-    if isinstance(previous, dict):
-        # Attribute the quote to the verified peer, never to a name supplied
-        # by the client or embedded in the assistant's response.
-        previous = {**previous, "agent": getattr(peer.daemon, "identity", None)}
-    return {"member": session_id, "peer": peer_id, "reply": previous}
+    # The recipient already knows its partner from authenticated membership.
+    return {"member": session_id, "peer": peer_id, "reply": reply["reply"]}
 
 
 @router.post("/{session_id}/inputs", status_code=202)
 async def add_input(session_id: str, body: InputRequest):
+    if body.id.startswith("room-post-"):
+        raise HTTPException(422, "Reserved room post ID.")
     room = None
     if body.room_peer is not None or body.id.startswith("web-room-"):
         room = await _room_params(session_id, body)

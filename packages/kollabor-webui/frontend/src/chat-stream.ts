@@ -62,6 +62,10 @@ export type ChatStreamPermissionPromptPreviewEnvelope = {
   marker: ChatStreamPartPreviewMarker;
 };
 
+// Session streams include real user messages as well as private peer invitations.
+export const isRoomInput = (id: string) => /^web-room-[a-f0-9]{24}-[a-f0-9]{24}(-reply-[1-9][0-9]*)?$/.test(id);
+export const isRoomInvitation = (id: string) => isRoomInput(id) && id.includes("-reply-");
+
 export type ChatPart =
   | {
       type: "text";

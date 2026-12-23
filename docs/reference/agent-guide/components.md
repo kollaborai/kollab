@@ -47,20 +47,21 @@ The bundle response also carries an explicit `type` assignment. The sidebar
 resolves this per workspace and reads the type name and description from `/agent-types`.
 `AppSidebar` uses scoped row keys for pins. `AgentDock` presents those rows and
 the pin shelf. `AgentRooms` connects two existing `LiveChatStore` instances.
-A room shows only inputs carrying its random ID and replies whose turn contains
-only those inputs. It neither stores transcripts in browser preferences nor
-creates a new agent. The browser posts a matching input ID and the other
-session's `room_peer` ID to each existing `/sessions/{id}/inputs` route.
-The engine fetches eligible text via `state.chat_stream.room_reply` and uses
-`state.chat_stream.add_room_input` for admission. The queue binds both
-participants to the authenticated principal and conversation. Only a shared
-previous input can contribute reply text. Native turns use injected context.
-ACP turns prepend the peer answer to the prompt. Neither changes the human text.
-While the room stays open, the sender waits on the two original input IDs
-for completed answers. A single follow-up per session uses that ID plus
-`-reply`. Both daemons verify the same latest question and completed turns.
-The room hides the internal input and labels each follow-up with its recipient.
-No reply is armed by loading history or by completing the second round.
+The browser registers the two existing sessions at `/sessions/{id}/room-membership`.
+Each daemon binds the room, peer, conversation and authenticated queue owner.
+The agent sees its membership in the HUD on the next input. No extra agent
+or model request is created. A shared user message goes to both existing
+`/sessions/{id}/inputs` routes with the same ID and the other `room_peer`.
+
+Only `room_reply(invitation, message)` can publish an agent’s words. The daemon
+commits the post when the matching single-input turn finishes successfully.
+The sender’s open view watches both streams. A new post can invite the other
+agent through `state.chat_stream.room_reply` and `state.chat_stream.add_room_input`.
+Both daemons check the original question and the engine supplies the speaker.
+Native and ACP prompts receive the attributed text separately from user input.
+Ordinary final answers stay in the session. Loading history never invites a turn.
+Silence, repetition, Stop, disconnect, leaving the room or the five-minute
+deadline disarm follow-ups. There is no counter limiting the discussion.
 An agent without room RPC support returns HTTP 426. See `docs/specs/agent-dock.md`.
 
 ### Workspace filename discovery (`kollabor_agent`)

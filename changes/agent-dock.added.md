@@ -1,1 +1,1 @@
-- Pin agents, choose a primary, search and fold folders, and customize the sidebar in App Settings. Two agents in an open room answer your message and reply to each other once, without posting to the Hub.
+- Pin agents, choose a primary, search and fold folders, and customize the sidebar in App Settings. Two existing agents can discuss your request in a room, reply privately or stay quiet. Room posts stay off the Hub.

@@ -19395,6 +19395,16 @@ class HubPlugin(BasePlugin):
         acp = self.event_bus.get_service("acp_orchestrator") if self.event_bus else None
         active = getattr(getattr(acp, "runner", None), "_active_context", None)
         # ACP tool calls arrive over a separate socket without current_turn.
+        if name == "room_reply":
+            # Only the local authenticated harness adapter is shared with
+            # Hub. Deliver to the session stream, never to the mesh.
+            stream = self.event_bus.get_service("chat_stream") if self.event_bus else None
+            if not stream or not isinstance(arguments, dict):
+                return {"error": "No active room invitation."}
+            return stream.post_to_room(
+                str(getattr(active, "request_id", "")),
+                arguments.get("invitation"), arguments.get("message"),
+            )
         if ROOM_INPUT.fullmatch(str(getattr(active, "request_id", ""))):
             return {"error": _ROOM_DENIAL}
         origin = getattr(active, "origin", None) or {}

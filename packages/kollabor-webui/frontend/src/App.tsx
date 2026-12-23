@@ -667,7 +667,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     }
   }, [pageOpen]);
 
-  const rooms = useRooms();
+  const rooms = useRooms(api);
   const { setId: selectRoomId } = rooms;
   const returnToChat = useCallback(() => {
     selectRoomId(undefined);

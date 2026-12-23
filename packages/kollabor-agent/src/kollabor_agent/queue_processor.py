@@ -163,6 +163,7 @@ class QueueHandoffInput(TaggedInput):
     queue_request_id: str = ""
     attempt_id: str = ""
     room_prompt: str | None = field(default=None, repr=False)
+    membership_context: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -2524,7 +2525,7 @@ class QueueProcessor:
                 for item in messages
                 if (context := (
                     item.prompt_context if isinstance(item, QueuedInput)
-                    else item.room_prompt if isinstance(item, QueueHandoffInput) else None
+                    else (item.room_prompt or item.membership_context) if isinstance(item, QueueHandoffInput) else None
                 )) and isinstance(context, str)
             ]
             if prompt_contexts:

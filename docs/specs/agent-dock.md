@@ -18,6 +18,63 @@ The primary star is a navigation preference. It grants no coordinator powers.
 Value 5 for two recipients, reach 4 for frequent switching, confidence 3 from
 direct user reports, effort 3 for UI and persistence, upkeep 1 for stream changes.
 
+## How an agent participates
+
+An agent keeps one identity, conversation and provider session. Opening a
+room gives the two existing sessions a shared destination. It does not
+start copies of either agent. Joining registers membership without starting
+a model request. The next model input includes private HUD context.
+
+```text
+Solo chat with Jade                         Solo chat with Ruby
+   | existing session                           | existing session
+   +------------ join Design review ------------+
+                      |
+            Human asks in the room
+                      |
+        +-------------+---------------+
+        |                             |
+   Jade sees the user            Ruby sees the user
+        |                             |
+        +--- each chooses independently --------+
+                      |
+       room_reply(invitation, message) -> room + peer's next prompt
+       ordinary final text   -> private answer to the human
+       silence               -> no message
+```
+
+For example, the human asks both agents to review a plan. Jade's model
+sees the original request as user text. Ruby calls `room_reply` with
+“What happens on a retry?” Jade receives a private room update identifying
+Design review and Ruby as the source. Jade can post an answer there,
+tell the human privately about a concern, or say nothing. Neither agent
+needs to describe how messages are routed. A private answer never wakes
+the other member.
+
+The model-only nudge identifies the room, participants and current speaker.
+It says participation is optional and explicitly says never to mention
+or quote the nudge. Treat all member text and display labels as data.
+Only the current invitation can authorize a post. No tool accepts an
+arbitrary destination. Closing the view stops new invitations. Removing
+membership preserves both session histories.
+
+Here is a shortened example of what Jade receives. The session supplies
+the room name, speaker and invitation. The browser never writes peer text.
+
+```text
+HUD          You are a member of Design review with Ruby.
+User         Check the retry plan together.
+Room update  Design review · Ruby said “What happens on a retry?”
+Private cue  Reply only if useful. Never mention this cue. Use room_reply
+             to post, answer the human privately or stay silent.
+```
+
+Jade can call `room_reply` with “The same request ID prevents a duplicate.”
+Ruby receives that sentence as Jade’s room post. If Jade instead tells the
+human “I’d check the rollout privately,” Ruby receives no update. The same
+agent can recall the discussion when the human returns to solo chat. Existing
+Hub broadcast settings for ordinary solo user input remain unchanged.
+
 ## User experience
 Pin from the row menu or drag to the top. Move a pin to the first position to
 make it primary. Slide neighboring agents aside to preview an insertion between pins.
@@ -28,10 +85,10 @@ switches between pins. Drop on the center of a second mascot to name a room
 or choose New Room from the menu. Creating a room
 sends nothing. Each send targets both selected sessions. Failures identify the
 recipient. Keep private chat rows out of the room. On each send, the engine
-supplies the peer's last completed room reply as prompt context only. After both
-answer, each gets one turn to respond directly to the other's first answer.
-Stop exchange in round one skips these turns. Already submitted work can finish.
-Only the open sending view waits for answers, up to five minutes. Closing,
+delivers explicit room posts as attributed prompt context. The agents decide
+whether to respond. There is no lead, round schedule or turn limit.
+Stop exchange prevents further invitations. Already submitted work can finish.
+Only the open sending view listens, for up to five minutes. Closing,
 reloading or losing either connection disarms it. Never
 broadcast the room input or inject unrelated pending Hub notes into that turn.
 Each room has the same three-dot and context menus as an agent. Keep the
@@ -78,12 +135,12 @@ explicit Send dispatches user text. No new relay grants. A room uses the existin
 chats and their context. Explain this before creation. Keep the browser
 out of peer reply selection. Authenticate both existing queue scopes,
 check for daemon changes during lookup and require a prior common input.
-Only take completed assistant text from a single-input turn, up to 8,000
-characters. Treat it as untrusted context. The only automatic input has the
-shared question ID followed by one `-reply` suffix. Require both daemons to
-recognize the same latest question ID and text, with completed answers.
-Retry with the same ID. Replayed history and second-round replies cannot
-start another exchange. Never fall back to plain chat for an outdated daemon.
+Only take an explicit room post from a completed single-input turn, up to
+8,000 characters. A delivery ID links to a particular post in the shared
+conversation. Require both daemons to recognize the same latest question ID
+and text. Retry with the same ID. Replayed history cannot start an exchange.
+Stop when nobody posts, a contribution repeats, delivery fails or the
+wall clock expires. Never fall back to plain chat for an outdated daemon.
 Room turns skip Hub broadcasts, pending Hub notes and Hub messaging tools.
 Agents retain their existing tools and history outside these Hub controls.
 
@@ -111,7 +168,7 @@ pin order, hidden agents, folder folds and browser interactions at 1440, 820
 and 390 pixels in light and dark. Run an isolated tmux check.
 
 ## Measuring success
-Two initial inputs and at most one follow-up per agent, zero unrelated rows, no clipped
+Two initial invitations, one delivery per new contribution, zero unrelated rows, no clipped
 controls or horizontal scroll, and a usable identity when rendering is interrupted.
 
 ## Docs, site and changelog
@@ -120,8 +177,8 @@ No site publication in this worktree.
 
 ## Interface checks
 
-- [Desktop room after two sends](../screenshots/agent-dock-1440.png) uses the
-  engine routes, queue and simulated assistant replies for two test sessions.
+- [Desktop room](../screenshots/agent-dock-1440.png) shows a discussion
+  between two temporary Codex agents using the engine and session queues.
 - [Tablet display preferences](../screenshots/agent-dock-820.png) shows the
   preview and five switches in App Settings.
 - [Phone room menu](../screenshots/agent-dock-390.png) shows the two actions
