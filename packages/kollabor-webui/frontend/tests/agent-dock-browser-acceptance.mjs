@@ -143,6 +143,7 @@ try {
   await page.evaluate((members) => {
     const original = window.fetch.bind(window);
     window.roomPosts = [];
+    window.roomStops = [];
     window.memberships = [];
     window.finishRoom = (id, target, outcome = "completed", contribution = target + " answered") => {
       const entry = members.find(({ session }) => session.session_id === target);
@@ -175,6 +176,10 @@ try {
       const path = new URL(request.url).pathname;
       const entry = members.find(({ session }) => path.includes("/sessions/" + session.session_id));
       if (!entry) return original(input, init);
+      if (path.endsWith("/room-stop")) {
+        window.roomStops.push(await request.json());
+        return Response.json({ stopped: true });
+      }
       if (path.endsWith("/room-membership")) {
         const data = await request.json();
         window.memberships.push(data);
@@ -222,6 +227,9 @@ try {
   const posts = await page.evaluate(() => window.roomPosts);
   assert.equal(posts.length, 3);
   assert.equal(new Set(posts.map((post) => post.body.id)).size, 1);
+  const exchange = posts[0].body.room_exchange;
+  assert.match(exchange, /^exchange-[a-f0-9]{24}$/);
+  assert.ok(posts.every((post) => post.body.room_exchange === exchange));
   assert.match(posts[0].body.id, /^web-room-[a-f0-9]{24}-[a-f0-9]{24}$/);
   assert.deepEqual(posts[2], posts.slice(0, 2).find((post) => post.target === "test-Opal"));
   for (const { target, body } of posts) {
@@ -244,7 +252,8 @@ try {
     assert.equal(pending.length, i, "only one pending invitation");
     const { target, body } = pending.at(-1);
     const follow = question + "-reply-" + i;
-    assert.deepEqual(body, { id: follow, text: "Room follow-up", room_peer: target === "test-Opal" ? "test-Jade" : "test-Opal" });
+    assert.deepEqual(body, { id: follow, text: "Room follow-up", room_exchange: exchange,
+      room_peer: target === "test-Opal" ? "test-Jade" : "test-Opal" });
     if (i > 1) assert.notEqual(target, pending.at(-2).target);
     await finish(follow, target, "completed", i === 5 ? null : "Idea " + i);
   }
@@ -262,6 +271,10 @@ try {
     await stop.waitFor();
     await page.waitForFunction((reason) => window.roomPosts.length >= (reason === "stop" ? 10 : 12), reason);
     if (reason === "stop") await stop.click();
+    if (reason === "stop") {
+      await page.waitForFunction(() => window.roomStops.filter((stop) =>
+        stop.exchange === window.roomPosts.at(-1).body.room_exchange).length === 2);
+    }
     const id = await page.evaluate(() => window.roomPosts.at(-1).body.id);
     await finish(id, "test-Opal");
     await finish(id, "test-Jade", reason === "stop" ? "completed" : "cancelled");

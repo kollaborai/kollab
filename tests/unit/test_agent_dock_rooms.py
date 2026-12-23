@@ -20,6 +20,7 @@ from .test_web_message_queue_dispatch_integration import _real_local_state
 ROOM = "web-room-" + "a" * 24 + "-"
 FIRST = ROOM + "1" * 24
 SECOND = ROOM + "2" * 24
+EXCHANGE = "exchange-" + "c" * 24
 
 
 class Agent:
@@ -212,6 +213,12 @@ async def test_optional_replies_require_new_speech_and_the_same_completed_questi
                 "cancelled" if failure == "cancelled" else "end_turn",
                 final="private solo answer" if failure == "private" else ".",
             )
+            if failure is None:
+                # Session IDs and transcript rows alone cannot arm another turn.
+                replay = await client.post("/sessions/jade/inputs", json={
+                    "id": follow, "text": "Room follow-up", "room_peer": "ruby",
+                })
+                assert replay.is_error
             if failure == "private":
                 # A model can accidentally both call the tool and answer
                 # privately. A private answer must cancel the staged post.
@@ -263,6 +270,45 @@ async def test_optional_replies_require_new_speech_and_the_same_completed_questi
             assert (await send("ruby", "jade", SECOND, "Next question")).status_code == 202
             latest = await agents["ruby"].drain()
             assert '"reply": "idea 7"' in latest.room_prompt
+    finally:
+        for agent in agents.values():
+            await agent.runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["stop", "expire", "different tab"])
+async def test_room_invitations_end_without_forgetting_membership(monkeypatch, reason):
+    agents = {key: Agent() for key in ("jade", "ruby")}
+    monkeypatch.setattr(stream, "get_session_registry", lambda: agents)
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server.create_app()), base_url="http://test"
+        ) as client:
+            await membership(client, "jade", "ruby")
+            for target, peer in (("jade", "ruby"), ("ruby", "jade")):
+                result = await client.post(f"/sessions/{target}/inputs", json={
+                    "id": FIRST, "text": "Hello", "room_peer": peer, "room_exchange": EXCHANGE,
+                })
+                assert result.status_code == 202
+                await agents[target].drain()
+                agents[target].finish(FIRST, target + " posted")
+            if reason == "stop":
+                result = await client.post("/sessions/ruby/room-stop", json={
+                    "room_id": ROOM[4:-1], "exchange": EXCHANGE,
+                })
+                assert result.status_code == 200
+            elif reason == "expire":
+                monkeypatch.setattr("kollabor.state.chat_stream._room_clock", lambda: float("inf"))
+            for target, peer in (("jade", "ruby"), ("ruby", "jade")):
+                result = await client.post(f"/sessions/{target}/inputs", json={
+                    "id": FIRST + "-reply-1", "text": "Room follow-up", "room_peer": peer,
+                    "room_exchange": "exchange-" + "d" * 24 if reason == "different tab" else EXCHANGE,
+                })
+                assert result.status_code == 409
+                assert len(agents[target].state.dispatches) == 1
+            assert (await client.post("/sessions/jade/inputs", json={"id": "web-direct", "text": "Hi"})).status_code == 202
+            assert "Design review" in (await agents["jade"].drain()).membership_context
     finally:
         for agent in agents.values():
             await agent.runtime.close()
