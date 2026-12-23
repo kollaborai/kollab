@@ -105,6 +105,18 @@ def test_a_call_tagged_with_its_function_name_quotes_too(parser) -> None:
     assert call["arguments"] == {"file": "doc.md", "content": body}
 
 
+def test_a_function_name_call_inside_an_unknown_wrapper_survives(parser) -> None:
+    calls = parser.get_all_tools(
+        parser.parse_response(
+            "<answer><file_create><file>x</file><content>y</content>"
+            "</file_create></answer>"
+        )
+    )
+
+    assert [call.get("name") or call.get("type") for call in calls] == ["file_create"]
+    assert calls[0]["arguments"] == {"file": "x", "content": "y"}
+
+
 def test_a_quote_that_opens_a_tag_does_not_reach_the_next_call(parser) -> None:
     text = (
         '<vault_write keywords="a">start with <terminal> alone</vault_write>\n'
