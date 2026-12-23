@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 class ContextServicePlugin(BasePlugin):
     """Plugin wrapper for ContextService lifecycle and config."""
 
+    plugin_description = "Helps your agent manage large pieces of information and retrieve relevant context."
+    plugin_surface = "both"
+
     def __init__(self, name: str, event_bus: Any, renderer: Any, config: Any) -> None:
         self.name = name
         self.event_bus = event_bus

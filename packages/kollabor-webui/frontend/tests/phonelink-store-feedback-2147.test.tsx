@@ -47,7 +47,9 @@ describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
       : undefined;
     expect(startupCheck).toBeTruthy();
     expect(startupCheck).toMatch(/if\s*\(__KOLLAB_STORE_BUILD__\)\s*return/);
-    expect(app).toMatch(/\{!__KOLLAB_STORE_BUILD__ && \(updateStatus \|\| desktopUpdateProgress\) \?/);
+    expect(app).toMatch(/\{!__KOLLAB_STORE_BUILD__ && \(shouldShowUpdateNotice\(\{[\s\S]*?\}\) \|\| desktopUpdateProgress\) \?/);
+    expect(app).toContain("dismissedVersion: updateInfo?.dismissed_version ?? null");
+    expect(app).toContain("snoozedVersion: updateInfo?.snoozed_version ?? null");
   });
 
   it("keeps the app hidden while the store connection is offline", () => {
