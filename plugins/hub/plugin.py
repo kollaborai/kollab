@@ -629,6 +629,9 @@ class HubPlugin(BasePlugin):
     sharing findings.
     """
 
+    plugin_description = "Connects agents so they can exchange messages, coordinate work and share tasks."
+    plugin_surface = "both"
+
     # The `--as roster/name` the agent was launched with, if any.
     _persona_ref = ""
     SPAWN_PRESENCE_TIMEOUT_SECONDS = 5.0
