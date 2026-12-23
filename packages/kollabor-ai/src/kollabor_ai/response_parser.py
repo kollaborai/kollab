@@ -7,7 +7,7 @@ MCP tool calls, and file operations from LLM responses with clean architecture.
 import json
 import logging
 import re
-from html import unescape
+from html import escape, unescape
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, overload
 
 logger = logging.getLogger(__name__)
@@ -82,6 +82,25 @@ class FileOperationParser:
         self.agent_files_pattern = re.compile(
             r"@@@FILE\s+(\S+/\S+)\n(.*?)@@@END", re.DOTALL
         )
+
+        # The function name each file tool has in the request -> its block parser.
+        self.native_block_parsers: Dict[str, Callable[[str], Dict[str, Any]]] = {
+            "file_edit": self._parse_edit_block,
+            "file_create": self._parse_create_block,
+            "file_create_overwrite": self._parse_create_overwrite_block,
+            "file_delete": self._parse_delete_block,
+            "file_move": self._parse_move_block,
+            "file_copy": self._parse_copy_block,
+            "file_copy_overwrite": self._parse_copy_overwrite_block,
+            "file_append": self._parse_append_block,
+            "file_insert_after": self._parse_insert_after_block,
+            "file_insert_before": self._parse_insert_before_block,
+            "file_mkdir": self._parse_mkdir_block,
+            "file_rmdir": self._parse_rmdir_block,
+            "file_read": self._parse_read_block,
+            "file_grep": self._parse_grep_block,
+            "file_find": self._parse_file_find_block,
+        }
 
         logger.debug("File operation parser initialized with 15 operation patterns")
 
@@ -657,6 +676,12 @@ class ResponseParser:
             r"<functions\.([\w-]+)>(.*?)</functions\.\1>", re.DOTALL
         )
 
+        # An opening tag, or the start of an @@@FILE block (_read_function_name_tags).
+        # A stray quote after the name (<file_grep">) is let through.
+        self.opening_tag_pattern = re.compile(
+            r'@@@FILE\s|<([a-z][\w-]*)"?((?:\s[^<>]*)?)>', re.IGNORECASE
+        )
+
         # File operations parser
         self.file_ops_parser = FileOperationParser()
 
@@ -796,6 +821,7 @@ class ResponseParser:
         raw_response, spoken_text = protect_response_channels(raw_response, _code_restore)
         # Display data cannot be interpreted or repaired as executable tool calls.
         raw_response = self._fix_malformed_tool_calls(raw_response)
+        raw_response = self._read_function_name_tags(raw_response)
 
         # DIAGNOSTIC: McKinsey Phase 2 - Root cause analysis
         opening_count = raw_response.count("<think>")
@@ -978,6 +1004,87 @@ class ResponseParser:
             )
 
         return fixed_content
+
+    def _read_function_name_tags(self, content: str) -> str:
+        """Rewrite a tool call tagged with its function name as <functions.NAME>.
+
+        The request lists tools by function name (file_edit) and the prompt
+        teaches short tags (<edit>), so some models write <file_edit>...
+        </file_edit> or <terminal><command>...</command></terminal> (#3234).
+        <functions.NAME> is the form for a native call written as text: it
+        reaches the named tool, and never runs beside the native call it echoes.
+        """
+        file_tools = self.file_ops_parser.native_block_parsers
+        other_tools = {"terminal_status", "terminal_output", "terminal_kill"} | {
+            tag["tool_type"] for tag in self._plugin_tags if "-" in tag["name"]
+        }
+
+        def _call(name: str, attributes: str, body: str) -> Optional[str]:
+            arguments: Dict[str, Any]
+            if name in file_tools:
+                try:
+                    arguments = file_tools[name](body)
+                    del arguments["type"]
+                except ValueError:
+                    # A missing field: the tool's own error tells the model.
+                    arguments = self._nested_arguments(body)
+            elif name in other_tools:
+                arguments = self._nested_arguments(body)
+            elif name == "terminal" and re.match(r"\s*<command>", body, re.IGNORECASE):
+                arguments = self._nested_arguments(body)
+                for option in ("name", "timeout", "cwd"):
+                    value = self._parse_str_attr(attributes, option, None)
+                    if value is not None:
+                        arguments.setdefault(option, value)
+                background = arguments.get("background")
+                arguments["background"] = (
+                    background.lower() in ("true", "1", "yes")
+                    if background is not None
+                    else self._parse_bool_attr(attributes, "background", False)
+                )
+            else:
+                return None
+            logger.info("Read <%s> tag as a call to that tool", name)
+            # Escaped, so no tag inside an argument is read as a call. The
+            # <functions.*> reader unescapes it.
+            payload = escape(json.dumps(arguments), quote=False)
+            return f"<functions.{name}>{payload}</functions.{name}>"
+
+        # One forward scan over whole tags, outermost first, so a tag quoted
+        # inside another one (file content, a hub message, thinking) is passed
+        # over with it. A name with no closing tag ahead is looked for once.
+        pieces: List[str] = []
+        unclosed: set[str] = set()
+        copied = position = 0
+        while opening := self.opening_tag_pattern.search(content, position):
+            position = opening.end()
+            name = (opening.group(1) or "").lower()
+            if name in unclosed:
+                continue
+            closing = re.compile(
+                f"</{re.escape(name)}>" if name else "@@@END", re.IGNORECASE
+            ).search(content, position)
+            if closing is None:
+                unclosed.add(name)
+                continue
+            call = _call(
+                name, opening.group(2) or "", content[position : closing.start()]
+            )
+            position = closing.end()
+            if call is not None:
+                pieces += [content[copied : opening.start()], call]
+                copied = position
+        return "".join(pieces) + content[copied:]
+
+    @staticmethod
+    def _nested_arguments(body: str) -> Dict[str, Any]:
+        """Read <name>value</name> pairs as a tool call's arguments."""
+        return {
+            name: unescape(value.strip())
+            for name, value in re.findall(
+                r"<([a-z_]+)>(.*?)</\1>", body, re.DOTALL | re.IGNORECASE
+            )
+        }
 
     def _extract_terminal_commands(self, content: str) -> List[Dict[str, Any]]:
         """Extract terminal command blocks with attributes.
