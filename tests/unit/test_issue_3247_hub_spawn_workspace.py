@@ -46,7 +46,10 @@ async def test_spawn_after_workspace_set_preserves_hub_and_working_folder(tmp_pa
 class _Bus:
     def __init__(self, orchestrator):
         self.orchestrator = SimpleNamespace(orchestrator=orchestrator)
-        self.profile = SimpleNamespace(active_profile_name="openai-oauth")
+        self.profile = SimpleNamespace(
+            active_profile_name="openai-oauth",
+            get_profile=lambda _: SimpleNamespace(provider="openai", get_provider=lambda: "openai"),
+        )
         self.agent = SimpleNamespace(get_agent=lambda _: SimpleNamespace(profile=""))
 
     def get_service(self, name):
