@@ -74,7 +74,7 @@ describe("panel success colors (#3057)", () => {
     const model = host.querySelector('button[aria-label="Model"]');
     expect(model, "the model is selected with the shared picker").toBeTruthy();
     await act(async () => (model as HTMLButtonElement).click());
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => {});
     const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.getAttribute("aria-label") === choice.model);
     expect(option, "the picker offers the selected model").toBeTruthy();
     await act(async () => (option as HTMLElement).click());
