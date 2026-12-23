@@ -100,6 +100,7 @@ function Details({ agent, options }: { agent: DockAgent; options: DockOptions })
         <span className="min-w-0">{agent.name}</span>
       </strong>
       {role && <span aria-hidden="true" className="dock-type font-medium opacity-75">{role}</span>}
+      {agent.model?.trim() && <span className="dock-model">{agent.model.trim()}</span>}
     </div>
     {agent.description && <span className="line-clamp-3 opacity-80">{agent.description}</span>}
     {(agent.waiting || agent.unread) && <span className="flex items-center gap-1.5 font-medium">
@@ -107,7 +108,6 @@ function Details({ agent, options }: { agent: DockAgent; options: DockOptions })
       {agent.waiting ? "Waiting for Approval" : "New Activity"}
     </span>}
     {showActivity && <span className="line-clamp-2 font-medium">{agent.activity}</span>}
-    {options.models && agent.model && <span className="line-clamp-2">{agent.model}</span>}
     {agent.location && <span className="line-clamp-2 text-xs opacity-70">{agent.location}</span>}
   </div>;
 }

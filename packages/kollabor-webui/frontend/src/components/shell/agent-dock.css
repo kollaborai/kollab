@@ -279,6 +279,7 @@ body:has([data-dock-drop=room]) [data-dragging] :is(.dock-copy, [data-sidebar=me
 .dock-tooltip { overflow-wrap: anywhere; font-size: .875rem; line-height: 1.4; text-wrap: pretty; }
 .dock-tooltip strong { font-size: .96rem; }
 .dock-type { font-size: .875rem; }
+.dock-model { flex-basis: 100%; min-width: 0; font-size: .6875rem; font-weight: 700; opacity: .8; }
 body:has([data-agent-drag]) .dock-tag { visibility: hidden; }
 [data-agent-drag] [data-sidebar=header] { position: relative; }
 [data-agent-drag] [data-sidebar=header]::after,

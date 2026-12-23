@@ -110,7 +110,9 @@ pipe, Hub protocol or agent launch changes. Remote attachment rules still apply.
 Pinned, Make Primary, New Room and Sidebar Settings. Keep the provider logo
 beside the identity. Show the role as text in the hover card and expose it to
 screen readers. The card opens beyond the pins when the window has room.
-Hide model names by default. Display task or tool activity and approval status
+Show the session's model in small bold text beneath the name and role when
+known. Model Names controls the rows and pins only and defaults to off.
+Display task or tool activity and approval status
 when available. Preserve real error messages and empty states.
 Wait for the first chat snapshot before aiming the hop. Empty conversations
 land on the greeting and conversations with history land beside the composer.
