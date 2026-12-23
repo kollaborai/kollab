@@ -1,7 +1,12 @@
 """The required macOS jobs use the configured runner for repository-owned work."""
 
+import importlib.util
+import os
+import socket
+import tempfile
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,3 +51,19 @@ def test_screenshot_job_uses_self_hosted_without_modifying_host_packages():
     isolated = next(step for step in job["steps"] if step.get("name") == "Isolate the self-hosted job")
     assert isolated["if"] == "runner.environment == 'self-hosted'"
     assert 'node_bin="$HOME/.nvm/versions/node/v24.18.0/bin"' in isolated["run"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix socket paths")
+def test_deep_runner_home_uses_a_short_private_scratch_directory():
+    spec = importlib.util.spec_from_file_location("readme_shots_runner", ROOT / "scripts/readme_shots/run.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    long_home = Path("/Users/runner") / ("a" * 90)
+    assert runner.scratch_parent(long_home) == Path("/tmp")
+    assert runner.scratch_parent(Path("/Users/runner")) == Path("/Users/runner/.rv")
+    with tempfile.TemporaryDirectory(prefix="readme-shots-", dir=runner.scratch_parent(long_home)) as work:
+        endpoint = Path(work) / "hs" / "0123456789ab" / "koordinator.sock"
+        endpoint.parent.mkdir(parents=True)
+        assert len(os.fsencode(endpoint)) < 104
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind(str(endpoint))

@@ -108,6 +108,15 @@ def free_port(used: set[int]) -> int:
             return port
 
 
+def scratch_parent(home: Path) -> Path:
+    """Keep Hub Unix sockets short even when a CI runner has a deep HOME."""
+    candidate = home / ".rv"
+    example_socket = candidate / "readme-shots-12345678" / "hs" / "0123456789ab" / "koordinator.sock"
+    if os.name != "nt" and len(os.fsencode(example_socket)) >= 104:
+        return Path("/tmp")
+    return candidate
+
+
 def environment(home: Path, project: Path, pythonpath: str) -> dict[str, str]:
     env = {key: os.environ[key] for key in (
         "PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "SHELL",
@@ -473,7 +482,7 @@ def main() -> int:
             raise SystemExit(f"work directory must be empty except reusable caches: {unexpected}")
         cleanup_work = False
     else:
-        rv = Path.home() / ".rv"
+        rv = scratch_parent(Path.home())
         rv.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="readme-shots-", dir=rv))
         cleanup_work = not args.keep
