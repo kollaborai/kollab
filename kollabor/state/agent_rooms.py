@@ -137,6 +137,8 @@ def room_prompt(room_id: str, input_id: str, reply: Any, *, name: str, partner: 
         "For a public contribution call room_reply once with your natural message and "
         f'invitation="{input_id}", then finish with only a period (.). '
         "Any other answer text cancels your post. To stay silent, just return a period without calling a tool. "
+        "New partner posts can reach you only after you finish this turn. Never sleep or poll for them. "
+        "If waiting for your partner, finish silently now. A new post arrives as a separate input. "
         "Never use Hub messages. Do not share private conversation details without permission."
     )
     instruction = room_hud(name, partner) + "\n" + instruction
@@ -157,7 +159,9 @@ def room_prompt(room_id: str, input_id: str, reply: Any, *, name: str, partner: 
     else:
         instruction += (
             "\nThe human is speaking to the room. Respect whom they addressed and where they want a reply. "
-            "Your partner sees this request too. Contribute your part without repeating their assignment. "
+            "Both of you receive this request at the same time. Do only your own part. "
+            "If a joint answer depends on your partner's input, share only your part now and finish. "
+            "Never guess their contribution or substitute their name for it. "
             "Replying is optional if you have nothing relevant to add. Any earlier peer text below is history only."
         )
     if reply is None and not automatic:
