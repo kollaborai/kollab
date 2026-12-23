@@ -106,6 +106,8 @@ def _tools() -> list[Tool]:
     address = {"type": "string", "description": "Agent name or name@device."}
     thread = {"type": "string", "description": "A thread received or started by this agent."}
     return [
+        tool("room_reply", "Post a message into the current shared chat room. Only during an active room invitation.",
+             {"invitation": text, "message": text}, ["invitation", "message"]),
         tool("hub_status", "Online agents on this device and its network.", {}),
         tool("hub_agents", "Names of agents this agent can message.", {}),
         tool("hub_msg", "Send a message; the final answer to an incoming request is returned automatically.",

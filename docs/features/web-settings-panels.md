@@ -11,6 +11,8 @@ Successful panel actions and the Session connected indicator use the theme highl
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
+| Sidebar Settings | Preview agent names, activity, provider icons, models and dock motion. | **Save** applies the display preferences in this browser. |
+| Agent Types | Shared role names, prompt sections, tools and skills. | **Save Agent Type** writes a new version on the selected engine. |
 | Configuration | Core configuration fields, in collapsed sections with a count per section. Plugin settings have their own Plugins area. Checkboxes, sliders, dropdowns and text fields; managed settings are read-only. | The footer saves to **Project** (`.kollab/config.json` in the workspace) or **Globally** (`~/.kollab/config.json`). The two real paths are printed on the buttons. Only values that differ from the defaults are written. |
 | Providers | Provider connections and model catalogs, plus Profiles assigned to Default, Voice and Utility jobs. Add Provider opens the connection flow; existing providers can be inspected, refreshed and edited. Set a model as default in its Models list before switching off the previous default; Edit Provider also lets you enter the default model. | The engine's provider profile and job APIs. |
 | Network | Overview shows the network and this device. Access contains trust, device name, join requests, and New Join Code. Knocks contains incoming and outgoing knocks, missed knocks, blocked routes, contacts, and who may knock. | The network state the terminal `/connect` and `/connect knocks` use. |
@@ -20,6 +22,18 @@ Successful panel actions and the Session connected indicator use the theme highl
 | Plugins | Installed, development and built-in plugins, their declared uses, background processes and settings. PhoneLink shows a read-only view; install and management actions require a local page. | The engine plugin registry and each plugin's settings store. |
 
 A change that is not saved yet is marked "changed" on its field; closing the dialog with unsaved changes asks first.
+
+## Sidebar Settings
+
+Open **App Settings → Sidebar Settings**. The shortcut in an agent's
+actions menu opens the same page. Preview **Agent Names**, **Last Activity**,
+**Provider Icons**, **Model Names** and **Dock Motion**. Select **Save** to
+keep them in this browser, even when viewing an agent on another device.
+**Reset Display** previews the defaults. Select **Save** to apply them.
+Pins, folders and rooms stay in place.
+The blue dot marks new activity observed while another chat was open.
+Amber indicates an approval is waiting. Provider icons identify recognized
+connections. A custom endpoint can have no matching logo.
 
 ## Agent Settings
 
