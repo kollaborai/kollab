@@ -455,6 +455,8 @@ def aggregate_network_snapshot(
             target["folder"] = answer["folder"]
         if text(answer, "trust") and not target.get("trust"):
             target["trust"] = answer["trust"]
+        if isinstance(answer.get("knocks"), dict):
+            target["knocks"] = answer["knocks"]  # who is knocking on this device (#3037)
         _ingest_remote_rows(
             blocks,
             answer.get("remote") or [],

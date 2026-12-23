@@ -380,6 +380,8 @@ CONNECT_OWNED_ELSEWHERE = (
 )
 # What an attached window says when its daemon predates knocks as calls.
 CONNECT_NO_KNOCK_DAEMON = "connect: the kollab on this computer needs an update for knocks"
+# The engine asks network_status with a 3 s budget; the knock summary gets part of it.
+KNOCK_SUMMARY_TIMEOUT = 1.5
 _KNOCK_USAGE = 'connect: use /connect knock <route> "text"'
 # The @ menus' broadcast targets (TUI and web) and their reach: this project,
 # every project folder on this computer, and every computer on the network.
@@ -10522,6 +10524,31 @@ class HubPlugin(BasePlugin):
                         assigned_task_id = str(card.id)
 
 
+        # Completion reports answer the matching request even while this agent
+        # is busy and the report is buffered rather than waking a new turn.
+        if (
+            self._task_ledger and self._identity and message.metadata
+            and message.metadata.get("task_complete")
+            and message.to == self._identity.identity
+        ):
+            completed_task = str(message.metadata.get("task_id") or "").strip()
+            if completed_task:
+                try:
+                    for reply in self._task_ledger.pending_replies():
+                        if (
+                            reply.get("task_id") == completed_task
+                            and reply.get("assignee") == message.from_identity
+                            and reply.get("requested_by") == self._identity.identity
+                        ):
+                            self._task_ledger.resolve_pending_reply(
+                                reply.get("message_id", ""),
+                                reason="task completion reported",
+                                terminal_status="qa_review",
+                                resolved_by_message_id=message.id,
+                            )
+                except Exception:
+                    logger.exception("failed to resolve completed task reply")
+
         # Auto-approve task_complete reports addressed to this agent.
         # When a worker calls task_complete, the report is sent to the
         # coordinator/reviewer with metadata task_complete=True. Instead
@@ -10918,7 +10945,10 @@ class HubPlugin(BasePlugin):
                         pending_replies = []
                         if self._task_ledger:
                             try:
-                                pending_replies = self._task_ledger.pending_replies()
+                                pending_replies = [
+                                    reply for reply in self._task_ledger.pending_replies()
+                                    if reply.get("requested_by") == my_name
+                                ]
                             except Exception as e:
                                 logger.debug(
                                     "failed to load pending hub replies: %s", e
@@ -10949,8 +10979,7 @@ class HubPlugin(BasePlugin):
                             _lines.insert(
                                 0,
                                 f"{_total} pending ({_total - len(_sorted)} more hidden). "
-                                f"Entries >24h old are stale — if not actionable, "
-                                f"clean up with: resolve_reply or clear from ledger.",
+                                "Entries expire after 24 hours.",
                             )
                             llm_service.queue_agent_hud(
                                 section="hub",
@@ -13044,8 +13073,15 @@ class HubPlugin(BasePlugin):
             # message that rides along with the agent's NEXT natural turn.
             # They never spawn turns themselves (that caused wake-from-park
             # loops -- agent says "..", the nudge wakes it again, loop).
-            peers_online = len(self._roster) if self._roster else 0
-            nudge = self._nudge_engine.evaluate(identity, peers_online)
+            peers_working = len(
+                {
+                    peer.get("identity")
+                    for peer in (self._roster or [])
+                    if peer.get("state") == "working"
+                    and peer.get("identity") != identity
+                }
+            )
+            nudge = self._nudge_engine.evaluate(identity, peers_working)
             if nudge:
                 if "loop detected" in nudge.lower():
                     self._loop_metrics["loop_nudges_fired"] += 1
@@ -16238,6 +16274,14 @@ class HubPlugin(BasePlugin):
                 self._change_feed.release(
                     resolved_identity, f"hub_identity:{resolved_identity}"
                 )
+            agents = getattr(orch.orchestrator, "agents", {})
+            session = agents.get(resolved_identity)
+            if session is not None and session.is_alive:
+                workspace = getattr(session, "workspace", "") or "unknown folder"
+                return (
+                    f"Agent '{resolved_identity}' is already running "
+                    f"(started in: {workspace}). Use hub_msg to send work instead."
+                )
             return f"Failed to create agent (identity: {resolved_identity}, type: {effective_agent_type})"
 
         if not await self._wait_for_spawn_presence(resolved_identity):
@@ -16268,6 +16312,7 @@ class HubPlugin(BasePlugin):
                 f"error: agent '{resolved_identity}' (agent type: "
                 f"{effective_agent_type}) did not join the Hub roster within "
                 f"{self.SPAWN_PRESENCE_TIMEOUT_SECONDS:g}s. "
+                "The agent may still be starting; check its status before retrying. "
                 f"Startup output: {startup_detail}"
             )
 
@@ -19567,7 +19612,34 @@ class HubPlugin(BasePlugin):
         except Exception as e:
             logger.debug("network_status: device/trust unavailable: %s", e)
 
-        return {"network": network, "device": device, "trust": trust, "agents": agents}
+        answer = {"network": network, "device": device, "trust": trust, "agents": agents}
+        knocks = await self._knock_summary()
+        if knocks:
+            answer["knocks"] = knocks
+        return answer
+
+    async def _knock_summary(self) -> Dict[str, Any]:
+        """Who is knocking on this device, for the web UI's notice (#3037).
+
+        Knock lines reach only the relay owner's terminal, so the engine reads
+        this with the network status it asks for every few seconds. Empty when
+        nothing waits or knocks are unavailable; it never holds up the status.
+        """
+        try:
+            # Shielded: this call can be the one that makes this process the
+            # relay owner, and a timeout must stop the wait, never that work.
+            result = await asyncio.wait_for(
+                asyncio.shield(self._knocks("summary", {})), KNOCK_SUMMARY_TIMEOUT
+            )
+        except Exception as e:
+            logger.debug("network_status: knock summary unavailable: %s", e)
+            return {}
+        summary = result.get("summary") if isinstance(result, dict) else None
+        if not isinstance(summary, dict) or not any(
+            summary.get(name) for name in ("ringing", "missed", "notices")
+        ):
+            return {}
+        return summary
 
     async def _handle_network_attach_request(self, to: str, *, quiet: bool = False) -> dict:
         """Answer a local `network_attach`: a one-shot socket to agent@device.
