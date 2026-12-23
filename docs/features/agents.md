@@ -188,6 +188,15 @@ Drag between pins to preview their new order. Release in the highlighted slot
 to place the agent, or press Escape to cancel. The first pin gets the star.
 Drop on the center of another agent’s portrait to name a room.
 
+Choose two running agents you trust to share answers. Each **Send** goes to both
+existing sessions. They retain their own histories, tools and permissions.
+On your next send, each agent gets up to 8,000 characters of the other’s latest
+completed answer to a shared room message. Only ordinary answer text is included.
+The agents do not trigger extra turns by answering or post the exchange to the Hub.
+Use **Quote** to include an older answer. Send slash commands in a direct chat.
+If delivery fails, **Retry** contacts only the missing recipient with the same
+message ID. Update and restart older agents before using rooms.
+
 Use the three-dot button beside a room or right-click its row. Choose **Rename Room**
 to change its name without opening it. Choose **Remove Room** and then **Confirm Removal**
 to take it out of this browser’s sidebar. Both agents and their chat histories stay intact.

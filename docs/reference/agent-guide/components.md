@@ -49,7 +49,14 @@ resolves this per workspace and reads the type name and description from `/agent
 the pin shelf. `AgentRooms` connects two existing `LiveChatStore` instances.
 A room shows only inputs carrying its random ID and replies whose turn contains
 only those inputs. It neither stores transcripts in browser preferences nor
-creates a new agent. See `docs/specs/agent-dock.md`.
+creates a new agent. The browser posts a matching input ID and the other
+session's `room_peer` ID to each existing `/sessions/{id}/inputs` route.
+The engine fetches eligible text via `state.chat_stream.room_reply` and uses
+`state.chat_stream.add_room_input` for admission. The queue binds both
+participants to the authenticated principal and conversation. Only a shared
+previous input can contribute reply text. Native turns use injected context,
+ACP turns prepend the quote to the prompt. Neither changes the human text.
+An agent without room RPC support returns HTTP 426. See `docs/specs/agent-dock.md`.
 
 ### Workspace filename discovery (`kollabor_agent`)
 

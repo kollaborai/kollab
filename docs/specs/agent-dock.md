@@ -71,7 +71,14 @@ Core shell, existing renderer, drag library and bundled provider marks.
 ## Security and privacy
 No credentials, conversation text or tool arguments in dock settings. Only
 explicit Send dispatches user text. No new relay grants. A room uses the existing
-chats and their context. Explain this before creation.
+chats and their context. Explain this before creation. Keep the browser
+out of peer reply selection. Authenticate both existing queue scopes,
+check for daemon changes during lookup and require a prior common input.
+Only take completed assistant text from a single-input turn, up to 8,000
+characters. Treat it as untrusted context on the next explicit send.
+No automatic loop. Never fall back to a plain chat for an outdated daemon.
+Room turns skip Hub broadcasts, pending Hub notes and Hub messaging tools.
+Agents retain their existing tools and history outside these Hub controls.
 
 ## Scenarios
 If a folder closes, pins remain usable. If a row is hidden, its pin disappears.

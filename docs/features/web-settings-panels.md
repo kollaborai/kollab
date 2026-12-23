@@ -11,6 +11,7 @@ Successful panel actions and the Session connected indicator use the theme highl
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
+| Sidebar Settings | Preview agent names, activity, provider icons, models and dock motion. | **Save** applies the display preferences in this browser. |
 | Agent Types | Shared role names, prompt sections, tools and skills. | **Save Agent Type** writes a new version on the selected engine. |
 | Configuration | Core configuration fields, in collapsed sections with a count per section. Plugin settings have their own Plugins area. Checkboxes, sliders, dropdowns and text fields; managed settings are read-only. | The footer saves to **Project** (`.kollab/config.json` in the workspace) or **Globally** (`~/.kollab/config.json`). The two real paths are printed on the buttons. Only values that differ from the defaults are written. |
 | Providers | Provider connections and model catalogs, plus Profiles assigned to Default, Voice and Utility jobs. Add Provider opens the connection flow; existing providers can be inspected, refreshed and edited. Set a model as default in its Models list before switching off the previous default; Edit Provider also lets you enter the default model. | The engine's provider profile and job APIs. |

@@ -94,6 +94,13 @@ Agents in the sidebar footer to inspect rosters and teams. To start one agent,
 use Session Options beside +, choose Agent, Model and Workspace, then Start Session.
 Use Agents > Teams > Configure & Launch when the work divides into roles.
 
+For two running agents, choose **New Room** in an agent’s sidebar menu.
+Pick a partner, name the room and send a message. Wait for both answers.
+On the next send each agent sees the other’s last completed room answer
+in its prompt. The exchange stays out of Hub messaging.
+Use **App Settings → Sidebar Settings** to change which details appear
+in this browser. Preview the changes, then select **Save**.
+
 Example: ask a coding agent to update a named component, add a regression test,
 and report the exact test command and result.
 
