@@ -12968,9 +12968,13 @@ class HubPlugin(BasePlugin):
             # message that rides along with the agent's NEXT natural turn.
             # They never spawn turns themselves (that caused wake-from-park
             # loops -- agent says "..", the nudge wakes it again, loop).
-            peers_working = sum(
-                1 for peer in (self._roster or [])
-                if peer.get("state") == "working" and peer.get("identity") != identity
+            peers_working = len(
+                {
+                    peer.get("identity")
+                    for peer in (self._roster or [])
+                    if peer.get("state") == "working"
+                    and peer.get("identity") != identity
+                }
             )
             nudge = self._nudge_engine.evaluate(identity, peers_working)
             if nudge:
