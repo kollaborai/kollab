@@ -1123,18 +1123,24 @@ async def _room_params(session_id: str, body: InputRequest) -> dict[str, Any]:
         or body.attachments or body.goal_reply_id or body.text.lstrip().startswith("/")
     ):
         raise HTTPException(422, "Rooms accept plain messages for two distinct agents.")
-    target = _get_session(session_id)
-    peer = _get_session(peer_id)
-    if peer is target or peer.daemon is target.daemon:
+    target, target_rpc = _get_rpc(session_id)
+    peer, peer_rpc = _get_rpc(peer_id)
+    if peer is target or peer.daemon is target.daemon or peer_rpc is target_rpc:
         raise HTTPException(409, "Choose two different running agents.")
     reply = await _call_daemon(
         peer_id,
         "state.chat_stream.room_reply",
         {"id": body.id, "member": peer_id, "peer": session_id},
     )
+    # EngineSession can be retained across a daemon restart. Recheck both
+    # endpoints after awaiting the peer, before any reply leaves the engine.
     if (
-        _get_session(session_id) is not target or _get_session(peer_id) is not peer
-        or not isinstance(reply, dict) or "reply" not in reply
+        _get_session(session_id) is not target
+        or _get_session(peer_id) is not peer
+        or _get_rpc(session_id)[1] is not target_rpc
+        or _get_rpc(peer_id)[1] is not peer_rpc
+        or not isinstance(reply, dict)
+        or "reply" not in reply
     ):
         raise HTTPException(409, "Room membership changed. Create a new room.")
     return {"member": session_id, "peer": peer_id, "reply": reply["reply"]}

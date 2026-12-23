@@ -1,7 +1,7 @@
 // Run with node tests/agent-dock-browser-acceptance.mjs from the frontend.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-import { makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
+import { makeFixtures, openPage, openVite, streamSnapshot } from "./learn-browser-acceptance.mjs";
 
 const { server, baseUrl } = await openVite();
 const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
@@ -138,6 +138,35 @@ try {
     assert.equal(await next.getAttribute("data-state"), "instant-open");
     assert.equal(await page.locator(".dock-tag:visible").count(), 1);
   }
+  // Hold both SSE streams open. Lose the first response from only one
+  // session, then verify the browser retries that recipient with the same id.
+  await page.evaluate((members) => {
+    const original = window.fetch.bind(window);
+    window.roomPosts = [];
+    window.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      const entry = members.find(({ session }) => path.includes("/sessions/" + session.session_id));
+      if (!entry) return original(input, init);
+      if (path.endsWith("/stream")) {
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(entry.event) + "\n\n"));
+          },
+        }), { headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (path.endsWith("/inputs")) {
+        const target = entry.session.session_id;
+        window.roomPosts.push({ target, body: await request.json() });
+        if (target === "test-Opal" && window.roomPosts.filter((post) => post.target === target).length === 1) {
+          return Response.json({ detail: "Unavailable" }, { status: 503 });
+        }
+        return Response.json({}, { status: 202 });
+      }
+      if (path.endsWith("/" + entry.session.session_id)) return Response.json(entry.session);
+      return original(input, init);
+    };
+  }, sessions.slice(0, 2).map((session) => ({ session, event: streamSnapshot(session.session_id, []) })));
   await drag(agent("Jade"), portrait("Opal"), "room");
   await page.getByLabel("Room Name").waitFor();
   assert.equal(await page.getByLabel("Second Agent").inputValue(), await agent("Opal").getAttribute("data-dock-key"));
@@ -145,6 +174,26 @@ try {
   await page.getByRole("button", { name: "Create Room" }).click();
   const room = page.locator(".dock-room");
   await room.waitFor();
+  const composer = page.getByLabel("Message Both Agents");
+  const sendRoom = page.getByRole("button", { name: "Send", exact: true });
+  await composer.fill("/quit");
+  assert.ok(await sendRoom.isDisabled());
+  await composer.fill("Check both sides");
+  await sendRoom.click();
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await retry.waitFor();
+  assert.match(await page.getByRole("alert").filter({ has: retry }).innerText(), /Opal/);
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  const posts = await page.evaluate(() => window.roomPosts);
+  assert.equal(posts.length, 3);
+  assert.equal(new Set(posts.map((post) => post.body.id)).size, 1);
+  assert.match(posts[0].body.id, /^web-room-[a-f0-9]{24}-[a-f0-9]{24}$/);
+  assert.deepEqual(posts[2], posts.slice(0, 2).find((post) => post.target === "test-Opal"));
+  for (const { target, body } of posts) {
+    assert.equal(body.text, "Check both sides");
+    assert.equal(body.room_peer, target === "test-Opal" ? "test-Jade" : "test-Opal");
+  }
   await agent("Pearl").click();
   await page.locator('[data-dock-key][aria-label="Pearl"][data-active=true]').waitFor();
   const menu = page.getByRole("button", { name: "Actions for Review", exact: true });

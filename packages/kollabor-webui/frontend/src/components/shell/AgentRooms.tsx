@@ -16,6 +16,16 @@ import { roomInput, roomLines, type Room, type RoomMember } from "./agent-rooms"
 type Entries = Map<string, DockAgent>;
 type RoomActions = { onUpdate: (room: Room) => void; onForget: (id: string) => void };
 type RoomCommand = { room: Room; mode: "rename" | "remove" };
+type DeliveryFailure = { id: string; text: string; targets: number[]; hint: string };
+
+function deliveryHint(results: PromiseSettledResult<void>[]) {
+  const statuses = results.flatMap((r) => r.status === "rejected" ? [r.reason?.status] : []);
+  if (statuses.includes(426)) return "Restart both agents on the latest version of Kollab.";
+  if (statuses.includes(409)) return "Check both sessions. If an agent changed, create a new room.";
+  if (statuses.includes(422)) return "Check the message and choose two different running agents.";
+  if (statuses.includes(403)) return "Check your access to both agents.";
+  return "Retry sends only to the agents listed here.";
+}
 
 function RoomEditor({ room, mode = "edit", onUpdate, onForget, onClose }: RoomActions & {
   room: Room; mode?: RoomCommand["mode"] | "edit"; onClose: () => void;
@@ -159,11 +169,16 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
   const [text, setText] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState<{ id: string; text: string; targets: number[] } | null>(null);
+  const [failed, setFailed] = useState<DeliveryFailure | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const messages = roomLines(room, peers.map((peer) => peer.snapshot));
   const last = messages.at(-1);
+  const waiting = peers.flatMap(({ snapshot }, i) =>
+    Object.values(snapshot.inputs).some((input) =>
+      input.id.startsWith("web-" + room.id + "-") && input.state !== "ended"
+    ) ? [room.members[i].name] : []);
+  const command = text.trimStart().startsWith("/");
   useEffect(() => {
     if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [last?.key, last?.text]);
@@ -182,11 +197,12 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
       id, text: message, room_peer: room.members[1 - i].id,
     })));
     const missed = targets.filter((_, index) => results[index].status === "rejected");
-    setFailed(missed.length ? { id, text: message, targets: missed } : null);
+    setFailed(missed.length ? { id, text: message, targets: missed, hint: deliveryHint(results) } : null);
     setSending(false);
   };
+  const canSend = !failed && !sending && !command && !waiting.length && !!text.trim() && !connections.some(Boolean);
   const submit = () => {
-    if (failed || sending || !text.trim() || connections.some(Boolean)) return;
+    if (!canSend) return;
     void send(roomInput(room), text.trim(), [0, 1]);
     setText("");
   };
@@ -250,10 +266,16 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
     </div>
     <div className="mx-auto w-full max-w-2xl shrink-0 px-4 pb-4">
       {failed && <div role="alert" className="mb-2 text-sm">
-        Delivery unconfirmed for {failed.targets.map((i) => room.members[i].name).join(", ")}.
+        Delivery unconfirmed for {failed.targets.map((i) => room.members[i].name).join(", ")}. {failed.hint}
         <Button size="sm" variant="ghost" disabled={sending || failed.targets.some((i) => !!connections[i])}
           onClick={() => void send(failed.id, failed.text, failed.targets)}>Retry</Button>
-        <Button size="sm" variant="ghost" onClick={() => setFailed(null)}>Dismiss</Button>
+        <Button size="sm" variant="ghost" disabled={sending} onClick={() => setFailed(null)}>Dismiss</Button>
+      </div>}
+      {!failed && <div role="status" className="text-muted-foreground mb-1 px-2 text-xs empty:hidden">
+        {command ? "Use a direct chat for slash commands." : sending ? "Sending…"
+          : connections.some((state) => state === "outdated") ? "Restart outdated agents to use rooms."
+          : connections.some(Boolean) ? "Both agents must be connected to send a message."
+          : waiting.length ? "Waiting for " + waiting.join(" and ") + "…" : null}
       </div>}
       <form className="bg-muted/70 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),var(--muted))] flex items-end gap-2 rounded-2xl p-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <textarea aria-label="Message Both Agents" placeholder="Message both agents…" value={text}
@@ -261,7 +283,7 @@ export function RoomChat({ api, room, sessions, agents, onUpdate, onClose, onFor
           rows={1} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
           }} />
-        <Button className="min-h-10 rounded-xl" disabled={!!failed || sending || !text.trim() || connections.some(Boolean)}>Send</Button>
+        <Button className="min-h-10 rounded-xl" disabled={!canSend}>Send</Button>
       </form>
     </div>
     {renaming && <RoomEditor room={room} onUpdate={onUpdate} onForget={onForget} onClose={() => setRenaming(false)} />}
