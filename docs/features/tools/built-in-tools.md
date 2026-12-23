@@ -174,7 +174,8 @@ Git writes. An empty repository has no history for `log` or `show`.
 
 The path must exist and be a directory. Relative paths resolve from the current
 workspace; after a successful switch, file operations and terminal commands
-without an explicit `cwd` use the new directory. The change is session-scoped
+without an explicit `cwd` use the new directory. File path access checks and
+automatic backup locations also use the new workspace. The change is session-scoped
 and requires the normal medium-risk tool approval.
 
 ### File Operations

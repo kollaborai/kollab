@@ -3560,10 +3560,11 @@ class ToolExecutor:
                     error=f"Not a directory: {raw_path}",
                 )
 
-            # Update workspace + process cwd
+            # Update both tool roots only after changing the process cwd succeeds.
             old_workspace = str(self.workspace) if self.workspace else str(Path.cwd())
-            self.workspace = resolved
             os.chdir(str(resolved))
+            self.workspace = resolved
+            self.file_ops_executor.project_root = resolved
 
             logger.info(f"Workspace switched: {old_workspace} -> {resolved}")
 
