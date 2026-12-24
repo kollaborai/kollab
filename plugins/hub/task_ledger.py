@@ -1238,7 +1238,14 @@ class TaskLedger:
         receipt_review_pending: bool = False,
     ) -> Optional[TaskCard]:
         card = self._load_mutable(task_id, "qa_approve", reviewer)
-        if not card:
+        if (
+            not card
+            or card.report_to != reviewer
+            or not (
+                card.status == "qa_review"
+                or (card.status == "closed" and card.qa_receipt_review_pending)
+            )
+        ):
             return None
         card.status = "closed"
         card.qa_reviewer = reviewer
@@ -1252,7 +1259,11 @@ class TaskLedger:
 
     def qa_reject(self, task_id: str, reviewer: str, notes: str) -> Optional[TaskCard]:
         card = self._load_mutable(task_id, "qa_reject", reviewer)
-        if not card or card.status not in ("qa_review", "closed"):
+        if (
+            not card
+            or card.report_to != reviewer
+            or card.status not in ("qa_review", "closed")
+        ):
             return None
         card.status = "active"  # re-activate for rework
         card.qa_reviewer = reviewer
