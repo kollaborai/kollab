@@ -11,6 +11,7 @@ under or over it, and tells the truth about whether the daemon took the provider
 import asyncio
 import json
 import sys
+import threading
 import types
 from unittest.mock import AsyncMock, MagicMock
 
@@ -27,10 +28,15 @@ from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
 from kollabor.state.snapshots import ProfileSnapshot
 from kollabor_ai.jobs import get_jobs, resolve
-from kollabor_ai.profile_manager import ProfileManager
+from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 from kollabor_config.service import ConfigService
 from kollabor_events.models import CommandResult, EventType
-from kollabor_rpc.errors import RpcError, RpcMethodNotFound, RpcTimeoutError
+from kollabor_rpc.errors import (
+    RpcError,
+    RpcHandlerError,
+    RpcMethodNotFound,
+    RpcTimeoutError,
+)
 from plugins.altview.add_provider_altview import AddProviderAltView
 
 
@@ -347,13 +353,19 @@ def test_setup_is_remembered_after_the_daemon_wrote_the_config_too(tmp_path, mon
 
 
 class _Daemon:
-    """The daemon's end of the connection: one answer for each request to switch."""
+    """The daemon's end of the connection: one answer for each request to switch, and the provider it runs on."""
 
-    def __init__(self, *answers):
+    def __init__(self, *answers, in_use="default"):
         self.answers = list(answers)
+        self.in_use = in_use
 
     async def call(self, method, params, timeout=None):
-        answer = self.answers.pop(0)
+        if method == "state.get_active_profile":
+            answer = self.in_use
+            if isinstance(answer, str):
+                answer = ProfileSnapshot(name=answer, provider="custom").to_dict()
+        else:
+            answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -362,13 +374,13 @@ class _Daemon:
 SWITCHED = ProfileSnapshot(name="local", provider="custom").to_dict()
 
 
-def _add_provider(tmp_path, monkeypatch, *answers, port=1):
+def _add_provider(tmp_path, monkeypatch, *answers, port=1, in_use="default"):
     """Add Provider in an attached window, filled in for a local server, over a real config file."""
     monkeypatch.setenv("HOME", str(tmp_path))
     config = ConfigService(tmp_path / ".kollab" / "config.json", None, fast_mode=True)
     profiles = ProfileManager(config)
     window_service = types.SimpleNamespace(switch_profile=AsyncMock(return_value=True))
-    state = RemoteStateService(_Daemon(*answers))
+    state = RemoteStateService(_Daemon(*answers, in_use=in_use))
     view = AddProviderAltView()
     view.set_context(
         profile_manager=profiles,
@@ -420,6 +432,80 @@ def test_two_windows_that_add_the_same_provider_keep_both(tmp_path, monkeypatch)
     assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1001/v1", "local-2": "http://127.0.0.1:1002/v1"}
 
 
+def test_two_windows_that_save_at_the_same_moment_keep_both(tmp_path, monkeypatch):
+    first, profiles, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED, port=1001)
+    second, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED, port=1002)
+    create = profiles.create_profile
+
+    def create_after_the_other_window(**fields):
+        # The name is chosen and not saved yet. Now the other window saves its provider under the same name.
+        monkeypatch.setattr(profiles, "create_profile", create)
+        other_window = threading.Thread(target=lambda: asyncio.run(second._save()))
+        other_window.start()
+        other_window.join()
+        return create(**fields)
+
+    monkeypatch.setattr(profiles, "create_profile", create_after_the_other_window)
+    asyncio.run(first._save())
+    assert first.result_saved and second.result_saved
+    assert first.result_profile_name == "local-2"
+    assert _saved_addresses(tmp_path) == {
+        "local": "http://127.0.0.1:1002/v1",
+        "local-2": "http://127.0.0.1:1001/v1",
+    }
+
+
+def test_a_new_provider_never_replaces_one_that_was_saved_meanwhile(
+    tmp_path, monkeypatch
+):
+    _, profiles, *_ = _add_provider(tmp_path, monkeypatch, port=1001)
+    _, other_window, *_ = _add_provider(tmp_path, monkeypatch, port=1002)
+    assert other_window.create_profile(
+        "local", base_url="http://127.0.0.1:1002/v1", save_to_config=True
+    )
+
+    assert (
+        profiles.create_profile(
+            "local", base_url="http://127.0.0.1:1001/v1", save_to_config=True
+        )
+        is None
+    )
+    assert not profiles.add_profile(
+        LLMProfile(name="local", provider="acp", command=("x",)), save_to_config=True
+    )
+    assert profiles.get_profile("local") is None
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1002/v1"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        RpcHandlerError("remote result not serializable"),
+        {"error": "the answer could not be built"},
+        RpcTimeoutError("no reply in 10 s"),
+        RpcError("client closed"),
+    ],
+    ids=[
+        "answer not readable",
+        "failed after the switch",
+        "timeout",
+        "connection lost",
+    ],
+)
+def test_a_daemon_that_runs_on_the_new_provider_has_switched(
+    tmp_path, monkeypatch, answer
+):
+    view, profiles, config, _ = _add_provider(
+        tmp_path, monkeypatch, answer, in_use="local"
+    )
+
+    asyncio.run(view._save())
+    assert view.result_saved
+    assert view.result_summary == "Provider 'local' is connected and ready."
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
+    assert resolve(config, profiles, "default").provider_profile == "local"
+
+
 NOT_RESTORED = {
     "error": "provider activation failed; previous profile restoration failed",
     "error_code": ProfileActivationError.ERROR_CODE,
@@ -427,18 +513,28 @@ NOT_RESTORED = {
 }
 
 
+LOST = RpcError("client closed")
+
+
 @pytest.mark.parametrize(
-    ("answer", "says"),
+    ("answer", "in_use", "says"),
     [
-        (RpcTimeoutError("no reply in 10 s"), "not confirmed"),
+        # On the old provider it may still switch.
+        (RpcTimeoutError("no reply in 10 s"), "default", "not confirmed"),
         # The connection can close after the daemon switched and before its answer arrives.
-        (RpcError("client closed"), "not confirmed"),
-        (NOT_RESTORED, "could not be restored"),
+        (LOST, LOST, "not confirmed"),
+        (RpcHandlerError("KeyError: 'model'"), LOST, "not confirmed"),
+        (NOT_RESTORED, "default", "could not be restored"),
     ],
-    ids=["timeout", "connection lost", "previous provider not restored"],
+    ids=[
+        "timeout",
+        "connection lost",
+        "failed, then lost",
+        "previous provider not restored",
+    ],
 )
-def test_a_switch_the_daemon_did_not_confirm_is_not_called_failed(tmp_path, monkeypatch, answer, says):
-    view, profiles, config, window_service = _add_provider(tmp_path, monkeypatch, answer)
+def test_a_switch_the_daemon_did_not_confirm_is_not_called_failed(tmp_path, monkeypatch, answer, in_use, says):
+    view, profiles, config, window_service = _add_provider(tmp_path, monkeypatch, answer, in_use=in_use)
 
     asyncio.run(view._save())
     # The switch may still finish, so the provider stays and the screen is done: saving again would add a second one.
@@ -447,9 +543,21 @@ def test_a_switch_the_daemon_did_not_confirm_is_not_called_failed(tmp_path, monk
     assert "'local' is saved" in view.result_summary
     assert says in view.result_summary
     assert "ready" not in view.result_summary
+    assert (
+        "/llm" not in view.result_summary
+    )  # the web UI shows the same text, and has no commands
     assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
     assert resolve(config, profiles, "default").provider_profile == "local"
     window_service.switch_profile.assert_not_awaited()
+
+
+def test_everything_that_is_open_is_named(tmp_path, monkeypatch):
+    view, _, config, _ = _add_provider(tmp_path, monkeypatch, RpcTimeoutError("no reply in 10 s"))
+    monkeypatch.setattr(config, "reload", lambda: False)
+
+    asyncio.run(view._save())
+    assert "not confirmed" in view.result_summary
+    assert "not the default for new sessions" in view.result_summary
 
 
 def test_a_provider_in_use_that_is_not_the_default_yet_is_not_saved_twice(tmp_path, monkeypatch):
