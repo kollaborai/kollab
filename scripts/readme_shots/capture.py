@@ -219,7 +219,7 @@ def capture(out: Path, port: int) -> None:
 
         page.keyboard.press("Escape")
         page.locator("[data-sidebar-agent-row]").get_by_role(
-            "button", name="Claude", exact=True
+            "button", name="claude", exact=True
         ).first.click(timeout=20000)
         page.wait_for_timeout(700)
         cards = page.get_by_text(re.compile(r"^\d+ tool calls?$")).last
