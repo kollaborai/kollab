@@ -1,13 +1,25 @@
-"""The Apple Silicon CLI build runs on the project's own Mac runner (#3284)."""
+"""Apple Silicon release builds run on the project's own Mac runner (#3284)."""
 
+import re
 from pathlib import Path
 
 import yaml
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/binaries.yml"
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
+WORKFLOW = WORKFLOWS / "binaries.yml"
 SELF_HOSTED = "kollab-ci-macos-arm64"
 ON_OWN_MAC = "runner.environment == 'self-hosted'"
 ON_HOSTED = "runner.environment != 'self-hosted'"
+
+# macos-15, macos-26 and macos-latest are Apple Silicon; macos-15-intel is not.
+HOSTED_APPLE_SILICON = re.compile(r"\bmacos-(?:latest|\d+)(?:-xlarge)?(?![\w-])")
+# GitHub often has no Apple Silicon Mac free, so a job that waits for one can
+# stall for good. Only jobs that cannot hold up a release may be listed here.
+MAY_WAIT_FOR_A_HOSTED_MAC = {
+    ("mobile.yml", "ios"),  # publish.yml does not wait for the phone builds
+    ("readme-shots.yml", "capture"),  # pull requests from forks only
+    ("uninstall-smoke.yml", "posix"),  # not part of a release
+}
 
 
 def _jobs() -> dict:
@@ -47,3 +59,17 @@ def test_the_self_hosted_build_gets_a_throwaway_home_before_anything_runs():
 
     assert steps[isolate]["if"] == ON_OWN_MAC
     assert not [s for s in steps[:isolate] if "run" in s]
+
+
+def test_no_other_job_waits_for_a_hosted_apple_silicon_mac():
+    waiting = set()
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            asked = str(job.get("runs-on", ""))
+            if "matrix." in asked:
+                asked += str(job["strategy"]["matrix"])
+            if HOSTED_APPLE_SILICON.search(asked):
+                waiting.add((path.name, name))
+
+    assert waiting == MAY_WAIT_FOR_A_HOSTED_MAC

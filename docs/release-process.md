@@ -140,6 +140,9 @@ existing package, artifact, tag, and publication gates below.
       `tests/docker/network_e2e/README.md`, #2142).
 - [ ] tmux/raw-JSONL smoke evidence is captured for user-visible CLI/TUI/runtime
       behavior.
+- [ ] The project's Mac runner (`kollab-ci-macos-arm64`) is online; every Apple Silicon release build
+      needs it: `gh api repos/kollaborai/kollab/actions/runners --jq '.runners[]|[.name,.status]'`
+      (needs an admin account).
 - [ ] CI passes on the release commit.
 
 ## Recommended Local Commands
