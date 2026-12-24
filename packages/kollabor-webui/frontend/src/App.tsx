@@ -1384,7 +1384,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
       setStartedFor(folder);
       // Restore this engine's newest chat unless the person has opened one.
-      const first = chatToRestore(result, openedRef.current);
+      const first = chatToRestore(result, openedRef.current, inPhoneApp(window.location.pathname));
       if (first) {
         setBusyMessage("Restoring session…");
         openedRef.current = true;

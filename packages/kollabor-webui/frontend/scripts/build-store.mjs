@@ -9,6 +9,7 @@ const { build } = await import("vite");
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.resolve(root, "../../..");
 const mobile = path.join(repoRoot, "desktop/mobile");
+const storeRoot = path.resolve(process.env.KOLLAB_STORE_OUT ?? mobile);
 const scratch = mkdtempSync(path.join(os.tmpdir(), "kollab-store-build-"));
 process.chdir(root);
 
@@ -35,7 +36,8 @@ function compressedAssetSize(directory) {
 }
 
 try {
-  const appDir = path.join(mobile, "dist/phonelink/app");
+  mkdirSync(storeRoot, { recursive: true });
+  const appDir = path.join(storeRoot, "dist/phonelink/app");
   rmSync(appDir, { recursive: true, force: true });
   mkdirSync(appDir, { recursive: true });
   const app = await bundle("phone-app");
@@ -53,10 +55,10 @@ try {
       throw new Error(`Store phone loader is missing bundled demo content: ${marker}`);
     }
   }
-  writeFileSync(path.join(mobile, "loader.js"), shell.js);
-  copyFileSync(path.join(root, "src/phonelink/loader/manifest.webmanifest"), path.join(mobile, "manifest.webmanifest"));
+  writeFileSync(path.join(storeRoot, "loader.js"), shell.js);
+  copyFileSync(path.join(root, "src/phonelink/loader/manifest.webmanifest"), path.join(storeRoot, "manifest.webmanifest"));
   for (const name of ["apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"])
-    copyFileSync(path.join(root, "public", name), path.join(mobile, name));
+    copyFileSync(path.join(root, "public", name), path.join(storeRoot, name));
 
   const compressedBytes =
     gzipSync(app.js, { level: 9 }).byteLength +
