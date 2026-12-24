@@ -324,24 +324,26 @@ try {
   const log = page.getByRole("log");
   const question = posts[0].body.id;
   // Check the renderer's actual inputs, not just the two buttons or a shared busy flag.
-  const roomActivities = () => page.evaluate(async () => {
+  const roomActivities = (where = '[data-slot="kollab_composer-gem"]') => page.evaluate(async (selector) => {
     const { gemEngine } = await import("/src/components/gems/gem-engine.ts");
-    const portraits = [...gemEngine.avatars].filter(({ canvas }) =>
-      canvas.closest('[data-slot="kollab_composer-gem"]'));
+    const portraits = [...gemEngine.avatars].filter(({ canvas }) => canvas.closest(selector));
     return Object.fromEntries(portraits.map(({ props }) => [props.gem, props.activity ?? null]));
-  });
+  }, where);
   await page.evaluate((id) => window.startRoomTools(id), question);
   await member("Jade").getByText("Working").waitFor();
   await member("Opal").getByText("Working").waitFor();
   assert.deepEqual(await roomActivities(), { jade: "typing", opal: "reading" });
+  assert.deepEqual(await roomActivities(".dock-room"), { jade: "typing", opal: "reading" });
   await finish(question, "test-Jade");
   await log.getByText("test-Jade answered").waitFor();
   assert.deepEqual(await roomActivities(), { jade: null, opal: "reading" });
+  assert.deepEqual(await roomActivities(".dock-room"), { jade: null, opal: "reading" });
   await log.getByAltText("Recovered chat image").waitFor();
   assert.equal(await page.evaluate(() => window.roomPosts.length), 3);
   await finish(question, "test-Opal", "completed", "**Opal answered** ![remote](/should-not-load.png)");
   await log.locator("strong").filter({ hasText: "Opal answered" }).waitFor();
   assert.deepEqual(await roomActivities(), { jade: null, opal: null });
+  assert.deepEqual(await roomActivities(".dock-room"), { jade: null, opal: null });
   assert.equal(await log.locator("img[src*=should-not-load]").count(), 0);
   for (let i = 1; i <= 5; i++) {
     await page.waitForFunction((n) => window.roomPosts.length >= n, 3 + i);
