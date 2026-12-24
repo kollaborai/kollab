@@ -3799,12 +3799,19 @@ class TerminalLLMChat:
         but has no provider configured. Env-var API keys (ANTHROPIC_API_KEY,
         OPENAI_API_KEY, ...) auto-activate a profile, so is_provider_available()
         is True for those users and they are never nagged.
+
+        A default launch is two processes: a daemon, which has no terminal to
+        show the wizard on, and this window attached to it. That window asks
+        its daemon and shows the wizard (#3351). A window attached to another
+        agent (``--attach``) never does.
         """
         try:
-            # Attach mode connects to a remote agent; skip LLM init, so never
-            # show the local setup wizard here.
-            if getattr(self, "_attach_to", None):
-                logger.info("Attach mode, skipping setup wizard")
+            from kollabor.daemon import LAUNCH_ARGS_ENV
+
+            attached = bool(getattr(self, "_attach_to", None))
+            # Only a default launch sets this, for the window of its own daemon.
+            if attached and LAUNCH_ARGS_ENV not in os.environ:
+                logger.info("Attached to another agent, skipping setup wizard")
                 return
 
             # Respect a prior run/skip so we don't re-nag on every launch.
@@ -3817,9 +3824,14 @@ class TerminalLLMChat:
             # "first install" and "config reset with no provider", and stays
             # quiet for env-var users (their key auto-activates a profile).
             try:
-                provider_available = (
-                    self.llm_service.api_service.is_provider_available()
-                )
+                if attached:
+                    # This window has no provider of its own: the daemon runs the turns.
+                    state_service = self.event_bus.get_service("state_service")
+                    provider_available = await state_service.is_provider_available()
+                else:
+                    provider_available = (
+                        self.llm_service.api_service.is_provider_available()
+                    )
             except Exception as probe_err:
                 # If we can't tell, don't hijack the screen with a modal;
                 # the runtime provider error already points to /setup.
@@ -3857,6 +3869,13 @@ class TerminalLLMChat:
             if setup_command is None or setup_command.handler is None:
                 logger.warning("Setup command not registered, skipping wizard")
                 return
+
+            # The Connect notice may be up already. Opening over it would hide a
+            # question the person is reading, so setup waits for its answer.
+            event_bus = getattr(self, "event_bus", None)
+            stack = event_bus.get_service("altview_stack_manager") if event_bus else None
+            while stack is not None and stack.is_in_altview:
+                await asyncio.sleep(0.1)
 
             logger.info("First run detected - launching setup wizard")
             from kollabor_events.models import SlashCommand
