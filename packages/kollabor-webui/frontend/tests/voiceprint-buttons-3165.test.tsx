@@ -105,6 +105,20 @@ it("records from the row, counts by itself and keeps unsaved edits", async () =>
   expect(api.panelAction.mock.calls.length).toBe(asked);
 });
 
+it("brings the text to read into view once, when the recording starts", async () => {
+  const shown: string[] = [];
+  Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { shown.push(this.textContent ?? ""); };
+  await open(idle, {
+    record_voiceprint: () => ({ ok: true, panel: recording(0) }),
+    voiceprint_progress: () => ({ ok: true, panel: recording(12) }),
+  });
+  await click("Record Voiceprint");
+  await second();
+  await second();
+  expect(shown).toHaveLength(1);
+  expect(shown[0]).toContain("On quiet mornings I make coffee.");
+});
+
 it("picks up a recording that is already running when Settings opens", async () => {
   await open(recording(3), { voiceprint_progress: () => ({ ok: true, panel: recording(15) }) });
   expect(bar()?.getAttribute("aria-valuenow")).toBe("10");

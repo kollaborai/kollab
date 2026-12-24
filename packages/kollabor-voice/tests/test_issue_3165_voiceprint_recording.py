@@ -1,9 +1,12 @@
 """Recording a voiceprint from a button (#3165): cancel, and the first model download."""
 
 import asyncio
+import time
 
+import numpy as np
 import pytest
 from kollabor_voice.client import VoiceClient
+from kollabor_voice.recorder import Frame
 from kollabor_voice.speaker import SpeakerGate, model_id, save_voiceprint
 from test_speaker_gate import (  # noqa: F401 - root and service are fixtures
     USER,
@@ -69,6 +72,23 @@ async def test_a_busy_computer_does_not_lose_the_reading(service, root):  # noqa
     service.owner["heartbeat"] -= 20  # the chat is gone: the microphone closes
     await until(lambda: service.owner is None)
     assert service.gate.enrollment is None
+
+
+@pytest.mark.asyncio
+async def test_the_count_moves_during_a_long_sentence(service, root):  # noqa: F811
+    client = VoiceClient(root)
+    _, auth = await claim(client)
+    await until(lambda: service.segmenter is not None)
+    await client.call("speaker_enroll", **auth)
+    for seq in range(100):  # 3 s without a pause, so no segment has ended yet
+        service.consume_frame(Frame(seq, time.monotonic(), np.ones(480, np.float32)))
+    count = (await client.call("status"))["speaker"]["enrollment"]["seconds"]
+    assert count == pytest.approx(3, abs=0.1)
+    service.submit(service.segmenter.flush())
+    await service.segments.join()
+    judged = (await client.call("status"))["speaker"]["enrollment"]["seconds"]
+    assert judged == pytest.approx(3, abs=0.1), "each second counts once"
+    assert service.gate.status(99)["enrollment"]["seconds"] == 30
 
 
 def test_a_failed_model_ends_the_recording_and_says_why(root, monkeypatch):  # noqa: F811
