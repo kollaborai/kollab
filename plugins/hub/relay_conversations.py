@@ -1753,7 +1753,7 @@ class ConversationStore:
                 )
             return {"id": payload["id"], "state": state, "duplicate": False}
 
-    def held(self, room: str, peers) -> list[dict]:
+    def held(self, room: str, peers: list[str]) -> list[dict]:
         """Messages held for the owner from these peers, newest first (#3071)."""
         keys = set(peers)
         with self._connect() as db:
