@@ -140,6 +140,7 @@ import { useRosters } from "@/hooks/use-rosters";
 import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
+import { FileLinksContext, useFileLinks } from "@/components/code/file-links";
 import { navigateToLearn } from "@/learn/navigation";
 import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
@@ -413,6 +414,9 @@ function RuntimeShell({
   useEffect(() => {
     if (viewGone) setView("chat");
   }, [viewGone, setView]);
+  const fileLinks = useFileLinks({
+    sessionId: session.session_id, workspace, running: store.running, onShow: () => setView("code"),
+  });
   // An agent on another computer reads @names in that computer's mesh.
   // The #158 signature also narrows by network/workspace once rows carry them;
   // rows without those fields (pre-aggregate engines) ignore the filters.
@@ -521,6 +525,7 @@ function RuntimeShell({
           {composerNotice && shown !== "chat" ? <div className="px-3 pt-2">{composerNotice}</div> : null}
           <div className="flex min-h-0 flex-1 flex-col">
             {shown === "chat" ? (
+              <FileLinksContext.Provider value={fileLinks}>
               <Thread
                 agents={targets.agents}
                 bundles={roleBundles}
@@ -545,6 +550,7 @@ function RuntimeShell({
                 composerNotice={composerNotice}
                 queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
+              </FileLinksContext.Provider>
             ) : null}
             <SessionViews session={session} refreshSignal={refreshSignal} shown={shown} setView={setView}
               agentIsCurrent={agentIsCurrent} daemonNotice={daemonNotice} />

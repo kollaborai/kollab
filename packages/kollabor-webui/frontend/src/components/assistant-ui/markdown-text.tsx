@@ -13,6 +13,7 @@ import type { TextMessagePartProps } from "@assistant-ui/react";
 import { TickCircleFilled, CopyFilled } from "@aliimam/icons";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { FileAnchor, FileLink, fileUrlTransform } from "@/components/code/file-links";
 import { cn } from "@/lib/utils";
 import { terminalDialectToMarkdown } from "@/utils/terminal-dialect";
 
@@ -32,6 +33,7 @@ const MarkdownTextImpl = ({
     <MarkdownTextPrimitive
       remarkPlugins={[remarkGfm]}
       preprocess={preprocess}
+      urlTransform={fileUrlTransform}
       className="aui-md"
       components={components}
       defer={defer}
@@ -162,7 +164,7 @@ export const defaultComponents = memoizeMarkdownComponents({
     />
   ),
   a: ({ className, ...props }) => (
-    <a
+    <FileAnchor
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
@@ -295,7 +297,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   ),
   code: function Code({ className, ...props }) {
     const isCodeBlock = useIsMarkdownCodeBlock();
-    return (
+    const code = (
       <code
         className={cn(
           !isCodeBlock &&
@@ -305,6 +307,7 @@ export const defaultComponents = memoizeMarkdownComponents({
         {...props}
       />
     );
+    return isCodeBlock ? code : <FileLink name={props.children}>{code}</FileLink>;
   },
   CodeHeader,
 });

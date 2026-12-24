@@ -216,6 +216,12 @@ async def fs_search(session_id: str, request: Request) -> JSONResponse:
     return await _run(session_id, "fs.search", dict(request.query_params))
 
 
+@router.post("/fs/resolve")
+async def fs_resolve(session_id: str, request: Request) -> JSONResponse:
+    """Which file names from the chat the editor can open: ``{"names": [...]}`` (#3304)."""
+    return await _with_body(session_id, "fs.resolve", request)
+
+
 @router.get("/fs/git-status")
 async def fs_git_status(session_id: str, request: Request) -> JSONResponse:
     return await _run(session_id, "fs.git-status", dict(request.query_params))
