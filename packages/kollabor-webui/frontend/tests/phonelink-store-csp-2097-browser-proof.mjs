@@ -227,6 +227,21 @@ try {
     const entryViolations = await page.evaluate(() => window.__kollabPolicyViolations);
     assert.deepEqual(entryViolations, [], "built mobile entry triggered a securitypolicyviolation event");
 
+    // A pairing link starts the real loader and its encryption library, which is WebAssembly (#3309).
+    // The proof has no relay, so a loader that started stays on its connecting screen.
+    const host = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const invite = new URLSearchParams({
+      v: "1", id: "b".repeat(32), room: "c".repeat(64), host, expires: String(Math.floor(Date.now() / 1000) + 300),
+    });
+    await page.goto(`${origin}/index.html?linked#${invite}`, { waitUntil: "load" });
+    const pairing = page.locator("#kollab-phone-shell main");
+    await pairing.waitFor();
+    await page.waitForTimeout(2_000);
+    const pairingScreen = await pairing.innerText();
+    const pairingViolations = await page.evaluate(() => window.__kollabPolicyViolations);
+    assert.deepEqual(pairingViolations, [], `the policy blocked pairing: ${pairingScreen.slice(0, 200)}`);
+    assert.match(pairingScreen, /Connecting to your Kollab computer/, "a pairing link did not start connecting");
+
     await page.goto(`${origin}/proof.html`, { waitUntil: "load" });
     await page.waitForFunction(
       () => {
