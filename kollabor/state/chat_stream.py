@@ -77,6 +77,15 @@ def _parse_chat_timestamp(value: Any) -> datetime | None:
     return stamp.astimezone(timezone.utc)
 
 
+def _failed_result(error: Any, output: Any) -> Any:
+    """What a failed call shows: its reason first, then any output the reason does not already hold."""
+    if not error:
+        return output
+    if not isinstance(output, str) or output.strip() in str(error):
+        return str(error)
+    return f"{error}\n\n{output}"
+
+
 def _public_chat_stream_row(row: dict[str, Any]) -> dict[str, Any]:
     """Remove manager-only persistence metadata before exposing a row."""
     return {
@@ -1992,6 +2001,8 @@ class ChatStreamService:
                 result = acp_data.get("content")
             if result is None:
                 result = event.get("output")
+                if status == "failed":
+                    result = _failed_result(event.get("error"), result)
             if result is not None:
                 part["result"] = copy.deepcopy(result)
             part["is_error"] = status == "failed"
