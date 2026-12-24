@@ -20,7 +20,7 @@ from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
 from kollabor_config.atomic_write import write_text_atomic
 
-from .. import agent_models, hidden_agents, sidebar_order
+from .. import agent_models, hidden_agents, sidebar_dock, sidebar_order
 from ..daemon_pool import get_daemon_pool
 from ..folders import hub_folder
 from ..history_paging import (
@@ -1291,7 +1291,9 @@ async def list_sessions():
     for row in rows:
         if row.get("daemon_pid") in plugin_pids:
             row["plugin"] = plugin_pids[row["daemon_pid"]]
-    order_state = await asyncio.to_thread(sidebar_order.read_order_state)
+    order_state, dock_revision = await asyncio.gather(
+        asyncio.to_thread(sidebar_order.read_order_state), asyncio.to_thread(sidebar_dock.revision)
+    )
     live_network = await _network_snapshot(registry, sessions=found)
     network = merge_view_and_memberships(
         await asyncio.to_thread(_network_view, live_network)
@@ -1306,6 +1308,7 @@ async def list_sessions():
         "order": order_state.order,
         "order_revision": order_state.revision,
         "order_warning": order_state.warning,
+        "dock_revision": dock_revision,
         "network": await asyncio.to_thread(
             _mark_local_network_agents, network, registry, pool
         ),

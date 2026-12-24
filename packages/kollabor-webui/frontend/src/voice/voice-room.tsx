@@ -211,12 +211,17 @@ export function VoiceRoomBar() {
               type="button"
               // Enabled while starting: a first start installs voice for minutes.
               disabled={room.state === "stopping"}
-              aria-label="Stop voice room"
-              title="Stop Voice"
+              aria-label={room.state === "starting" ? "Cancel voice setup" : "Stop voice room"}
+              title={room.state === "starting" ? "Cancel voice setup" : "Stop Voice"}
               onClick={() => void ctx.controller.stop()}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-muted disabled:opacity-50"
+              className={
+                room.state === "starting"
+                  ? "flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-destructive hover:bg-muted disabled:opacity-50"
+                  : "flex size-7 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-muted disabled:opacity-50"
+              }
             >
               <StopCircleFilled className="size-3.5 fill-current" />
+              {room.state === "starting" ? "Cancel" : null}
             </button>
           </>
         ) : null}
@@ -249,6 +254,11 @@ export function VoiceRoomBar() {
         // What a start is doing: on first use, installing voice support.
         <div role="status" data-slot="aui_voice-room-detail">
           {room.detail}
+        </div>
+      ) : null}
+      {active && room.state === "starting" ? (
+        <div role="note" data-slot="aui_voice-room-first-start">
+          First start can take several minutes while voice support installs.
         </div>
       ) : null}
       {room.error ? (

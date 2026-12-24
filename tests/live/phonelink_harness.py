@@ -119,6 +119,7 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
                 "updated_at": "2026-01-01T00:00:00Z",
                 "active": False,
                 "workspace": str(scratch),
+                "external": os.environ.get("KOLLAB_TEST_TERMINAL_AGENT") == "1",
             }],
             "network": {"device": "scratch", "remote": []},
             "offline": [],
