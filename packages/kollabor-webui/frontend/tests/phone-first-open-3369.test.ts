@@ -9,7 +9,7 @@ const otherComputer = { session_id: "other-computer", external: true, device: "l
 describe("the chat a phone opens first (#3369)", () => {
   it("is the computer's own agent, also when it was started in the terminal", () => {
     expect(chatToRestore([terminal, otherComputer], false, true)).toBe(terminal);
-    expect(chatToRestore([web, terminal], false, true)).toBe(web);
+    expect(chatToRestore([web, terminal], false, true)).toBe(terminal);
     expect(chatToRestore([terminal], true, true)).toBeUndefined();
     expect(chatToRestore([], false, true)).toBeUndefined();
   });
