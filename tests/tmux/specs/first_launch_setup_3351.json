@@ -1,0 +1,25 @@
+{
+  "name": "first-launch-setup-3351",
+  "description": "A default first launch (no --no-daemon: a daemon plus this window attached to it) with no provider opens Add Provider on its own, no key sent (#3351). The Connect notice, which is not under test, is marked as seen through its own marker variable; provider keys of the developer's shell are cleared. Esc leaves setup and the choice is remembered.",
+  "config": {
+    "command": "bash -lc 'touch \"$HOME/connect-seen\"; R=$(pwd); exec env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GEMINI_API_KEY -u GOOGLE_API_KEY -u XAI_API_KEY -u ZAI_API_KEY -u MOONSHOT_API_KEY -u AZURE_OPENAI_API_KEY -u KOLLAB_API_KEY KOLLAB_CONNECT_GUIDE_MARKER=\"$HOME/connect-seen\" \"$R/.venv/bin/python\" \"$R/main.py\"'",
+    "app_init_sleep": 3,
+    "show_captures": false,
+    "first_run": true,
+    "term_width": 120,
+    "term_height": 40
+  },
+  "steps": [
+    { "action": "start_app" },
+
+    { "action": "section", "title": "Setup opens by itself in the attached window" },
+    { "action": "wait_for", "pattern": "Add Provider", "timeout": 60, "description": "Add Provider appears without a key press" },
+    { "action": "capture" },
+    { "action": "assert_contains", "pattern": "Anthropic", "description": "the provider list renders" },
+
+    { "action": "section", "title": "Esc leaves it and the next launch does not ask again" },
+    { "action": "escape" },
+    { "action": "sleep", "seconds": 2 },
+    { "action": "shell", "command": "grep -rq setup_completed \"$HOME\" --include=config.json", "description": "setup_completed is saved" }
+  ]
+}
