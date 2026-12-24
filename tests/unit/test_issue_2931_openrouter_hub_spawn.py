@@ -21,7 +21,7 @@ class _FakeToolExecutor:
     def __init__(self):
         self.plugin_handlers = {}
 
-    def register_plugin_handler(self, name, handler):
+    def register_plugin_handler(self, name, handler, *, bypass_scope=False):
         self.plugin_handlers[name] = handler
 
 
