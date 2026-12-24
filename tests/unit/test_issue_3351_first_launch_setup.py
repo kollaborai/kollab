@@ -27,6 +27,7 @@ from kollabor.state.interface import ProfileActivationError
 from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
 from kollabor.state.snapshots import ProfileSnapshot
+from kollabor_ai import profile_manager
 from kollabor_ai.jobs import get_jobs, resolve
 from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 from kollabor_config.service import ConfigService
@@ -569,6 +570,65 @@ def test_a_provider_in_use_that_is_not_the_default_yet_is_not_saved_twice(tmp_pa
     assert "'local' is saved" in view.result_summary
     assert "default" in view.result_summary
     assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
+
+
+def _project_config(tmp_path):
+    """The project has providers of its own, so every saved provider is written there too."""
+    path = tmp_path / ".kollab-project" / "config.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"kollabor": {"llm": {"profiles": {"team": {"provider": "custom", "model": "m"}}}}}))
+    return path
+
+
+def _names(path):
+    return sorted(json.loads(path.read_text())["kollabor"]["llm"]["profiles"])
+
+
+def test_a_refused_provider_leaves_the_config_of_the_project_too(tmp_path, monkeypatch):
+    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"}, SWITCHED)
+    project = _project_config(tmp_path)
+    monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
+
+    asyncio.run(view._save())
+    assert not view.result_saved
+    assert _names(project) == ["team"]
+
+    asyncio.run(view._save())
+    assert view.result_profile_name == "local"
+    assert _names(project) == ["local", "team"]
+
+
+def test_a_refused_provider_that_stays_in_the_project_is_called_saved(tmp_path, monkeypatch):
+    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
+    project = _project_config(tmp_path)
+    monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
+    write = profile_manager.write_text_atomic
+
+    def read_only_by_now(path, text, **options):
+        if path == project and "local" not in json.loads(text)["kollabor"]["llm"]["profiles"]:
+            raise PermissionError(f"{path} is read-only")
+        return write(path, text, **options)
+
+    monkeypatch.setattr(profile_manager, "write_text_atomic", read_only_by_now)
+    asyncio.run(view._save())
+    assert view.result_saved
+    assert "'local' is saved" in view.result_summary
+    assert "the address is wrong" in view.result_summary
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
+
+
+def test_a_provider_the_daemon_took_is_never_removed(tmp_path, monkeypatch):
+    view, profiles, config, _ = _add_provider(tmp_path, monkeypatch, SWITCHED)
+
+    def fails(name, **options):
+        raise RuntimeError("this window could not follow")
+
+    monkeypatch.setattr(profiles, "set_active_profile", fails)
+    asyncio.run(view._save())
+    assert view.result_saved
+    assert view.result_summary == "Provider 'local' is connected and ready."
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
+    assert resolve(config, profiles, "default").provider_profile == "local"
 
 
 def test_a_refused_provider_that_cannot_be_removed_is_called_saved(tmp_path, monkeypatch):
