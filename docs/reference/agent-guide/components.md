@@ -62,6 +62,9 @@ Follow-up invitations carry no images. Both daemons compare a digest of the
 original text and images. `SessionPanel` and `SessionViews` use the selected
 member’s authorized session. The room keeps both streams open across views.
 The roster supplies the instance ID that the session detail response omits.
+Each mascot beside the input reads its own live session activity and falls
+back to that agent's presence between updates. Only the activity reaches the
+mascot. Earlier messages keep their original portraits.
 
 Only `room_reply(invitation, message)` can publish an agent’s words. The daemon
 commits the post when the matching single-input turn finishes successfully.
@@ -169,6 +172,7 @@ Daemon-owned screens the web UI renders as Settings tabs (spec `docs/specs/webui
 - **Contract** (`base.py`): a `Panel` has `name`, `kind` (`form` | `picker` | `wizard`), `async describe(ctx, params)` (the screen as data) and `async act(ctx, action, payload)`. Return `ok_result(...)` / `error_result(msg, {path: text})`, or raise `PanelError(msg, errors=None, status=None)` for a request you cannot serve (400 default; 403 read-only, 404 unknown row/action, 503 service unavailable). Non-empty `errors` makes the route answer 400.
 - **Registry**: each `kollabor.panels.<module>` exports `PANELS: dict[str, Panel]`; a name's first dash segment is its module (`connect-join` lives in `connect.py`). Lookup is lazy (`get_panel`, `require_panel`, `list_panels`) and a missing module or name is "unknown panel" (404), never an import crash. `COMMAND_PANELS` maps slash commands to panels; `PANEL_LOCATIONS` holds the "Settings → Tab" label a web command answers with.
 - **Secrets**: build fields with `make_field(...)` (a secret keeps `is_set`, never its value; labels and managed paths are not editable). The one secret rule is `kollabor_config.secrets.is_secret_path`. Never log a payload: it can hold secrets and join codes.
+- **A button on a row**: give a `label` field `actions` (`make_field(..., actions=[{"id", "label", "confirm"}])`), handle the ids in `act()`, and return the fresh panel. For work that takes a while, put `poll` in `describe()` so a reopened panel follows it too; `kollabor/panels/voice.py` (voiceprint) is the example.
 - **Add a panel**: `kollabor/panels/<name>.py` with a `Panel` class and `PANELS = {Cls.name: Cls()}`; add the slash command to `COMMAND_PANELS` and a label to `PANEL_LOCATIONS`; keep action bodies to the payload contract in the spec's "deviations" section (row actions declare `payload_key`); add the tab in `packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx`.
 - **Network panels** (`connect`, `connect-*`): one daemon per folder runs the network and the others describe it read-only (`read_only: true`). The engine (`routes/panels.py:_network_owner`) sends a read-only chat's network panel calls and actions to the live session in the same folder that runs it. Shared handlers choose browser-safe guidance from the WebUI request's input source; terminal sessions retain CLI wording.
 - **Web commands**: a web-originated slash command that opens a fullscreen view (`AltViewStackManager.push`, `FullScreenManager.launch_plugin`) records the attempt in the `unavailable_attempts` ContextVar and raises `AltViewUnavailable`; `LocalStateService._run_web_slash_command` answers with one line and the turn ends. Pipe mode and `--detached` refuse the same way.

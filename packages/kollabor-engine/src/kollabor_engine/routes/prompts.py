@@ -7,6 +7,7 @@ receive on their next prompt build. Bundled files are never modified.
 """
 
 import asyncio
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -283,31 +284,29 @@ def _defaults_sections(walker: PromptSectionWalker) -> list:
         sections = walker.walk(DEFAULT_BUNDLE)
     except SectionInfoError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    # base_prompt.md only lists includes: its sections are the rows, not it.
-    return [
-        s
-        for s in sections
-        if s.source_path and is_base_section(s.source_path) and s.key != "base_prompt"
-    ]
+    return [s for s in sections if is_base_section(s.source_path)]
 
 
-def _uses(role: str, ref: str, library: str) -> bool:
-    """Does the role's All Models variant send this section?"""
+def _sent_sections(walker: PromptSectionWalker, role: str) -> set:
+    """What the role's All Models variant sends: _base keys its prompt includes, and "library/key" picks."""
     variant = load_composition(role)["variants"][ALL_VARIANT]
-    if library == DEFAULTS_LIBRARY:
-        return ref not in variant["exclude"]
-    return f"{library}/{ref}" in variant["add"]
+    try:
+        included = {s.key for s in walker.walk(role) if is_base_section(s.source_path)}
+    except SectionInfoError:
+        included = set()  # its prompt cannot be read, so it sends no shared section
+    return (included - set(variant["exclude"])) | set(variant["add"])
 
 
 @router.get("/libraries")
-async def list_libraries() -> Dict[str, Any]:
-    """Every library with its sections, and how many roles send each one."""
+def list_libraries() -> Dict[str, Any]:
+    """Every library with its sections, and how many roles send each one.
+
+    Not async: it reads every role's prompt files, so FastAPI runs it in a worker thread.
+    """
     walker = get_walker()
     roles = _role_names(walker)
     libs = library_store()
-
-    def used_by(library: str, key: str) -> int:
-        return sum(1 for role in roles if _uses(role, key, library))
+    uses = Counter(ref for role in roles for ref in _sent_sections(walker, role))
 
     defaults = []
     for s in _defaults_sections(walker):
@@ -317,7 +316,7 @@ async def list_libraries() -> Dict[str, Any]:
                 **s.as_dict(),
                 "edited": edited is not None,
                 "tokens": count_tokens(edited) if edited is not None else s.tokens,
-                "used_by": used_by(DEFAULTS_LIBRARY, s.key),
+                "used_by": uses[s.key],
             }
         )
     libraries = [{"name": DEFAULTS_LIBRARY, "builtin": True, "sections": defaults}]
@@ -333,7 +332,7 @@ async def list_libraries() -> Dict[str, Any]:
                     "source_path": item["path"],
                     "tokens": count_tokens(content),
                     "edited": False,
-                    "used_by": used_by(name, item["section_key"]),
+                    "used_by": uses[f"{name}/{item['section_key']}"],
                 }
             )
         libraries.append({"name": name, "builtin": False, "sections": rows})

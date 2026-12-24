@@ -7,10 +7,10 @@ import { cn } from "@/lib/utils";
 /**
  * A knock on this device, just above the composer (#3037). A ringing knock is the one thing here that
  * expires on its own (five minutes), so it reads in full contrast with a pulsing dot and a filled
- * Answer button; a call's outcome or the missed count is a quieter row with the same place and shape.
+ * View button; a call's outcome or the missed count is a quieter row with the same place and shape.
  */
 export function KnockCard({ notice, onOpen, onDismiss }: { notice: KnockNotice; onOpen: () => void; onDismiss: () => void }) {
-  const ringing = notice.action === "Answer";
+  const ringing = notice.action === "View";
   return (
     <div
       data-slot="knock-notice"

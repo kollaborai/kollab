@@ -23,7 +23,7 @@ describe("knock notice (#3037)", () => {
     expect(knockNotice(network({ ringing: ["ana-laptop"], missed: 0, notices: [] }))).toEqual({
       key: "ringing:ana-laptop",
       text: "ana-laptop is knocking.",
-      action: "Answer",
+      action: "View",
     });
   });
 
@@ -66,7 +66,7 @@ describe("knock notice (#3037)", () => {
     expect(knockNotice(network(odd))).toBeNull();
   });
 
-  it("says which folder's device the knock is on, so Answer opens that one", () => {
+  it("says which folder's device the knock is on, so View opens that one", () => {
     const quiet = { id: "a", name: "a", devices: [], folder: "/home/me/quiet", knocks: { ringing: [], missed: 1, notices: [] } };
     const live = { id: "b", name: "b", devices: [], folder: "/home/me/live", knocks: { ringing: ["ana-laptop"], missed: 0, notices: [] } };
     expect(knockNotice({ device: "mac-box", remote: [], networks: [quiet, live] })?.folder).toBe("/home/me/live");

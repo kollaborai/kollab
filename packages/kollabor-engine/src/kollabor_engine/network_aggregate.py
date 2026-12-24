@@ -109,7 +109,8 @@ def _merge_contacts(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             key = row.get("key")
             if not key or key in by_key:
                 continue
-            by_key[key] = row
+            # The folder whose network accepted it: its sidebar row opens Knocks there (#3075).
+            by_key[key] = {**row, "folder": block["folder"]} if block.get("folder") else row
             order.append(key)
     return [by_key[key] for key in order]
 

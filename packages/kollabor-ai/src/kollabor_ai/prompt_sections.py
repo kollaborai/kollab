@@ -26,6 +26,7 @@ from .prompt_composition import (
     compose_base_wrapper,
     is_base_section,
     library_store,
+    resolve_include,
 )
 from .prompt_overrides import (
     DEFAULT_BUNDLE,
@@ -249,11 +250,12 @@ class PromptSectionWalker:
     ) -> List[SectionInfo]:
         """Sections of bundle's prompt in assembly order.
 
-        Follows relative includes from their containing directory (matching
-        PromptRenderer._include_file), de-duplicates by resolved path, and
-        orders by position of the include in the assembled document.
+        Finds each include where PromptRenderer._include_file does
+        (resolve_include), de-duplicates by resolved path, and orders by
+        position of the include in the assembled document.
         """
         base_prompt, base_dir = self.base_prompt_info(bundle)
+        project_path = getattr(self.agent_manager, "project_path", None)
         sections: List[SectionInfo] = []
         seen_paths: set = set()
         shared_header_seen = False
@@ -310,14 +312,8 @@ class PromptSectionWalker:
                 inline = text[pos : match.start()].strip()
                 if depth == 0 and len(inline) >= 20:
                     add_section(inline, None)
-                rel_path = match.group(1).strip()
-                path = Path(rel_path)
-                resolved = path if path.is_absolute() else (current_dir / path)
-                try:
-                    resolved = resolved.resolve()
-                except OSError:
-                    resolved = current_dir / path
-                if not self._can_read_source(resolved):
+                resolved = resolve_include(match.group(1).strip(), current_dir, project_path)
+                if resolved is None or not self._can_read_source(resolved):
                     pos = match.end()
                     continue
                 if is_shared_header_path(resolved):

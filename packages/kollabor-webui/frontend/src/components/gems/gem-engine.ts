@@ -994,7 +994,9 @@ class GemEngine {
       const index = (offset + i) % list.length;
       const avatar = list[index];
       if (!avatar.visible) continue;
-      if (avatar.queued && t >= avatar.queuedAt) {
+      // A reduced-motion paint may be the last frame until the next update.
+      // Apply the newest action now instead of leaving it behind a tool hold.
+      if (avatar.queued && (this.still || t >= avatar.queuedAt)) {
         this.changeActivity(avatar, avatar.queued, t);
         avatar.queued = null;
         avatar.dirty = true;
