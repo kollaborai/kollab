@@ -1838,7 +1838,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   pluginHostActions.current = { returnToChat, selectSession };
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
-  useEffect(() => __KOLLAB_STORE_BUILD__ ? undefined : startPluginRuntime(api), []);
+  useEffect(() => startPluginRuntime(api), []);
   useEffect(
     () =>
       setPluginHost({
@@ -1978,6 +1978,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             sessionId={activeSession.session_id}
             open={appsOpen}
             onOpenChange={setAppsOpen}
+            onManagePlugins={() => {
+              setAppsOpen(false);
+              openSettings({ tab: "plugins" });
+            }}
             onChanged={() => {
               void loadSessions();
               void loadProfiles();
