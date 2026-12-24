@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled, SearchNormal1Filled, LifebuoyFilled, ShieldTickFilled } from "@aliimam/icons";
-import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
+import type { EngineApi, AgentBundleEntry, AgentNetwork, ContactPeer, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
 import { AgentPicker, choiceLabel } from "@/components/agents/AgentPicker";
@@ -10,7 +10,7 @@ import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { LaunchChoice } from "@/components/agents/launch-choices";
 import { presenceActivity } from "@/components/gems/activity";
 import type { Activity } from "@/components/gems/gem-face";
-import { agentStatus, bundleName, roleDisplayName, titleCase } from "@/components/panels/panel-model";
+import { agentStatus, bundleName, roleDisplayName } from "@/components/panels/panel-model";
 import { groupNetworkTree } from "@/components/shell/agent-network";
 import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
@@ -33,6 +33,7 @@ import { HaltedLine } from "@/components/shell/HaltedLine";
 import { buildLocalOrderRows, groupByFolder, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName, groupCount, isPluginGroup } from "@/components/shell/sidebar-order";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { MENU_CARDS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
+import { KNOCK_CARDS } from "@/components/shell/SessionKnocks";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { lastRanLabel, since } from "@/last-ran";
 import { Button } from "@/components/ui/button";
@@ -145,8 +146,6 @@ function FooterButton({ card, className = "", off, ...props }: { card: MenuCard;
   );
 }
 
-const ROW_CLASS =
-  "group/row h-auto pointer-coarse:min-h-11 gap-2.5 overflow-visible rounded-lg px-2.5 py-2.5 transition-colors data-[active=true]:bg-transparent data-[active=true]:hover:bg-sidebar-accent";
 const AVATAR_SIZE = 56;
 
 export function AppSidebar({
@@ -189,6 +188,7 @@ export function AppSidebar({
   onSettings,
   sidebarSettingsHost,
   onHalt,
+  onOpenKnocks,
   onLearn,
   learnActive,
   onWhatsNew,
@@ -256,6 +256,8 @@ export function AppSidebar({
   sidebarSettingsHost?: HTMLDivElement | null;
   /** Open Settings on the Halt and Resume screen (works with no chat open). */
   onHalt: () => void;
+  /** Open the Knocks card in this folder, where a contact is allowed to message agents. */
+  onOpenKnocks: (folder?: string) => void;
   onLearn: () => void;
   learnActive: boolean;
   onWhatsNew: () => void;
@@ -273,6 +275,10 @@ export function AppSidebar({
   onProperties: (id: string, tab?: "chat") => void;
 }) {
   const { setOpenMobile } = useSidebar();
+  const onOpenContact = (contact: ContactPeer) => {
+    setOpenMobile(false);
+    onOpenKnocks(contact.folder);
+  };
   const { hidden: hiddenList, error: hiddenError, hide, show, showAll } = hiddenAgents;
   const hiddenKeys = useMemo(() => new Set(hiddenList.map((agent) => agent.key)), [hiddenList]);
   // Deleting a session stops its daemon and is irreversible, so it goes behind
@@ -851,32 +857,30 @@ export function AppSidebar({
               <SidebarMenu>
                 {network.contacts?.map((contact) => (
                   <SidebarMenuItem key={contact.key}>
-                    <SidebarMenuButton
-                      disabled
-                      className={`${ROW_CLASS} text-muted-foreground cursor-default`}
-                      title={`Accepted contact (${contact.trust || "no trust"}): nothing is permitted until /connect allow`}
-                    >
-                      <MascotAvatar
-                        spot="sidebar"
-                        maxScale={2}
-                        gem={contact.key}
-                        where={contact.device || ""}
-                        state="offline"
-                        live={false}
-                        season="auto"
-                        follow
-                        size={AVATAR_SIZE}
-                      />
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="truncate text-sm leading-snug font-medium">
-                          {contact.label}
+                    <MenuHoverCard card={KNOCK_CARDS.contact} side="right">
+                      <SidebarMenuButton
+                        className="dock-button pointer-coarse:min-h-11 text-muted-foreground"
+                        onClick={() => onOpenContact(contact)}
+                      >
+                        <span className="dock-portrait">
+                          <MascotAvatar
+                            spot="sidebar"
+                            maxScale={2}
+                            gem={contact.key}
+                            where={contact.device || ""}
+                            state="offline"
+                            live={false}
+                            season="auto"
+                            follow
+                            size={AVATAR_SIZE}
+                          />
                         </span>
-                        <span className="truncate text-[0.8125rem] leading-snug">
-                          {contact.trust ? `${titleCase(contact.trust)} trust · ` : ""}
-                          {"Ask /connect allow to work together"}
+                        <span className="dock-copy">
+                          <span className="dock-identity"><span className="dock-name">{contact.label}</span></span>
+                          <span className="dock-summary">Choose Agents</span>
                         </span>
-                      </div>
-                    </SidebarMenuButton>
+                      </SidebarMenuButton>
+                    </MenuHoverCard>
                   </SidebarMenuItem>
                 ))}
               </SidebarMenu>

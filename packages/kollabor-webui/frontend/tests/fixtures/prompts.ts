@@ -69,6 +69,9 @@ export const FIXTURE_ROLE_SECTIONS: PromptSection[] = [
     source_path: "bundles/agents/_base/sections/protocols/tool-workflow.md",
     overridden: true,
   },
+  { key: "00-header", title: "", order: 6, tokens: 49, kind: "editable", source_path: "bundles/agents/_base/sections/00-header.md", overridden: false },
+  { key: "notifications", title: "", order: 7, tokens: 168, kind: "editable", source_path: "bundles/agents/_base/sections/protocols/notifications.md", overridden: false },
+  { key: "01-session-context", title: "", order: 8, tokens: 1477, kind: "runtime", source_path: "bundles/agents/_base/sections/01-session-context.md", overridden: false },
 ];
 
 export const FIXTURE_LIBRARIES: PromptLibrary[] = [
