@@ -92,6 +92,10 @@ KNOCK_ACTIONS = frozenset(
         "trust", "accept_message", "decline_message",
     }
 )
+# Held messages one knock list carries (#3071): the newest few of each contact, so one
+# contact never hides another and the reply stays under RPC_RESPONSE_LIMIT.
+HELD_PER_CONTACT = 5
+HELD_LISTED = 45
 LINK_RETRY_SECONDS = 60
 _CODE_GROUP = "[0-9A-HJKMNP-TV-Z]{4}"
 _SHORT_CODE_SHAPE = re.compile(rf"{_CODE_GROUP}-{_CODE_GROUP}(?:-{_CODE_GROUP}-{_CODE_GROUP}-{_CODE_GROUP})?\Z")
@@ -408,6 +412,15 @@ class RelayAgentBridge:
         state = self._state().state  # opens the conversation store on first use
         client = self.commands.client
         online = {agent.name for agent in self.directory.agents(self.workspace)}
+        held: dict[str, list[dict]] = {}
+        waiting: dict[str, int] = {}
+        listed = 0
+        for row in self.store.held(client.state.room, state.links):
+            peer = row.pop("peer")
+            waiting[peer] = waiting.get(peer, 0) + 1
+            if waiting[peer] <= HELD_PER_CONTACT and listed < HELD_LISTED:
+                held.setdefault(peer, []).append(row)
+                listed += 1
         granted: dict[str, set[str]] = {}
         for row in self.store.grants(client.state.room):
             granted.setdefault(row["peer"], set()).add(row["agent"])
@@ -416,10 +429,8 @@ class RelayAgentBridge:
                 "key": key,
                 "device": self._peer_name(key),
                 "trust": state.peer_trust.get(key, "agents"),
-                "held": [
-                    {k: v for k, v in row.items() if k != "peer"}
-                    for row in self.store.held(client.state.room, [key])
-                ],
+                "held": held.get(key, []),
+                "waiting": waiting.get(key, 0),
                 "agents": [
                     {"name": name, "allowed": name in granted.get(key, set()), "online": name in online}
                     for name in sorted(online | granted.get(key, set()))
@@ -1667,14 +1678,13 @@ class RelayAgentBridge:
         if params["action"] == "list":
             return {"snapshot": {**service.snapshot(), "allow": self._knock_allow()}}
         if params["action"] == "summary":
+            summary = service.summary()
             state = self._state().state
-            asks = self.store.held(self.commands.client.state.room, state.links)
-            return {
-                "summary": {
-                    **service.summary(),
-                    "asks": [self._peer_name(row["peer"]) for row in asks],
-                }
-            }
+            held = self.store.held(self.commands.client.state.room, state.links)
+            if held:  # who waits for an answer, newest first, and how many messages
+                peers = list(dict.fromkeys(row["peer"] for row in held))[:HELD_PER_CONTACT]
+                summary |= {"asks": [self._peer_name(peer) for peer in peers], "waiting": len(held)}
+            return {"summary": summary}
         if params["action"] == "trust":
             return {"text": self._trust_line(params["args"])}
         if params["action"] == "accept_message":

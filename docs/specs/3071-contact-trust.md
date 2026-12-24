@@ -39,7 +39,7 @@ Priority score = 3 x 3 x 3 / (5 + 1) = 4.5
 
 ## Surfaces
 - Web UI at 1280, 820 and 390 px, and the phone over PhoneLink: the contact view in the Knocks card and Settings > Network > Knocks get the trust choice.
-- TUI: the `/connect` knocks screen lists the level per contact and any held message; `/connect trust <device> open|agents|ask` sets it.
+- TUI: the knock screen lists each held message, with keys to accept or decline it; `/connect trust <device> open|agents|ask` sets it.
 - CLI flags, slash commands and pipe mode: `/connect trust <device> <level>`; pipe mode unchanged.
 - Desktop app (Kollab.app) and the iOS / Android wrappers: through the web UI.
 - Agents and the hub: agents cannot change trust (`_require_human_network_context` already refuses remote model turns) and do not see a held message until it is accepted.
