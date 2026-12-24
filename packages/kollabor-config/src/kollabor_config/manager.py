@@ -122,6 +122,7 @@ class ConfigManager:
         Returns:
             Configuration dictionary from file, or empty dict if load fails.
         """
+        self.config = {}
         try:
             contents = self.config_path.read_bytes()
         except FileNotFoundError:

@@ -4,6 +4,7 @@ This module provides comprehensive layout management for terminal rendering,
 including area management, adaptive sizing, and thinking animation support.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -11,6 +12,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
+
+from kollabor_tui.cell_wrap import cell_width, wrap_cells
 
 logger = logging.getLogger(__name__)
 
@@ -77,11 +80,13 @@ class LayoutArea:
         if not self.content:
             return 0
         # Account for ANSI codes when measuring width
-        return max(len(self._strip_ansi(line)) for line in self.content)
+        return max(cell_width(line) for line in self.content)
 
-    def get_content_height(self) -> int:
-        """Get the height of content in this area."""
-        return len(self.content)
+    def get_content_height(self, width: Optional[int] = None) -> int:
+        """Get the number of painted rows at the available width."""
+        if width is None:
+            return len(self.content)
+        return sum(len(wrap_cells(line, width)) for line in self.content)
 
     def _strip_ansi(self, text: str) -> str:
         """Remove ANSI escape codes from text for width calculation."""
@@ -353,6 +358,10 @@ class LayoutManager:
         self._permission_view: Optional[Any] = None
         self._permission_response_event: Optional[Any] = None
         self._permission_response: Optional[Any] = None
+        self._permission_lock = asyncio.Lock()
+        self._permission_waiters: Dict[Any, Dict[str, Any]] = {}
+        self._permission_cancelled_waiters: set[Any] = set()
+        self._permission_details: Optional[Dict[str, Any]] = None
         self._render_loop: Optional[Any] = None
 
         # Initialize standard areas
@@ -480,7 +489,7 @@ class LayoutManager:
 
         # Handle thinking area first (if present)
         if "thinking" in areas and areas["thinking"].content:
-            thinking_height = areas["thinking"].get_content_height()
+            thinking_height = areas["thinking"].get_content_height(self.terminal_width)
             regions["thinking"] = ScreenRegion(
                 0, current_y, self.terminal_width, thinking_height
             )
@@ -488,7 +497,7 @@ class LayoutManager:
 
         # Handle input area
         if "input" in areas and areas["input"].content:
-            input_height = areas["input"].get_content_height()
+            input_height = areas["input"].get_content_height(self.terminal_width)
             regions["input"] = ScreenRegion(
                 0, current_y, self.terminal_width, input_height
             )
@@ -534,7 +543,7 @@ class LayoutManager:
             else:
                 width = area_width
 
-            regions[name] = ScreenRegion(current_x, 0, width, area.get_content_height())
+            regions[name] = ScreenRegion(current_x, 0, width, area.get_content_height(width))
             current_x += width + 1  # Add spacing
 
         return regions
@@ -554,7 +563,7 @@ class LayoutManager:
         current_y = 0
 
         for name, area in areas.items():
-            height = area.get_content_height()
+            height = area.get_content_height(self.terminal_width)
             regions[name] = ScreenRegion(0, current_y, self.terminal_width, height)
             current_y += height + 1  # Add spacing
 
@@ -575,7 +584,7 @@ class LayoutManager:
 
         # Simple stacked layout - each area takes full width
         for name, area in areas.items():
-            height = area.get_content_height()
+            height = area.get_content_height(self.terminal_width)
             regions[name] = ScreenRegion(0, 0, self.terminal_width, height)
 
         return regions
@@ -612,7 +621,7 @@ class LayoutManager:
 
             max_height = (
                 max(
-                    area.get_content_height()
+                    area.get_content_height(column_width)
                     for _, area in areas_with_content
                     if area is not None
                 )
@@ -627,7 +636,7 @@ class LayoutManager:
             # Vertical layout for narrow terminals
             current_y = start_y
             for name, area in status_areas.items():
-                height = area.get_content_height()
+                height = area.get_content_height(self.terminal_width)
                 regions[name] = ScreenRegion(0, current_y, self.terminal_width, height)
                 current_y += height + 1
 
@@ -649,6 +658,10 @@ class LayoutManager:
             else 0
         )
 
+        wrapped = {name: [row for line in self._areas[name].content
+                          for row in wrap_cells(line, region.width)]
+                   for name, region in regions.items()}
+
         for y in range(max_y):
             line_parts = {}
 
@@ -658,8 +671,8 @@ class LayoutManager:
                     area = self._areas[name]
                     content_index = y - region.y
 
-                    if content_index < len(area.content):
-                        content = area.content[content_index]
+                    if content_index < len(wrapped[name]):
+                        content = wrapped[name][content_index]
                         line_parts[region.x] = (
                             region,
                             content,
@@ -691,32 +704,24 @@ class LayoutManager:
         if not line_parts:
             return ""
 
-        # Sort by x position
-        sorted_parts = sorted(line_parts.items())
-        line_chars = [" "] * self.terminal_width
-
-        for x_pos, (region, content, alignment) in sorted_parts:
-            # Remove ANSI codes for width calculation
-            visible_content = re.sub(r"\033\[[0-9;]*m", "", content)
-
-            # Apply alignment within the region
+        result = ""
+        cursor = 0
+        for _, (region, content, alignment) in sorted(line_parts.items()):
+            content_width = cell_width(content)
             if alignment == AreaAlignment.CENTER:
-                padding = max(0, (region.width - len(visible_content)) // 2)
-                start_x = region.x + padding
+                padding = max(0, (region.width - content_width) // 2)
             elif alignment == AreaAlignment.RIGHT:
-                padding = max(0, region.width - len(visible_content))
-                start_x = region.x + padding
-            else:  # LEFT or JUSTIFY
-                start_x = region.x
-
-            # Place content in line, handling ANSI codes
-            content_chars = list(content)
-            for i, char in enumerate(content_chars):
-                pos = start_x + i
-                if 0 <= pos < self.terminal_width and pos < region.x + region.width:
-                    line_chars[pos] = char
-
-        return "".join(line_chars).rstrip()
+                padding = max(0, region.width - content_width)
+            else:
+                padding = 0
+            start = region.x + padding
+            result += " " * max(0, start - cursor) + content
+            # Each region is an independent style boundary, including the final
+            # row of a line whose author omitted an SGR reset.
+            if "\x1b[" in content:
+                result += "\x1b[0m"
+            cursor = start + content_width
+        return result.rstrip()
 
     def get_render_info(self) -> Dict[str, Any]:
         """Get layout rendering information for debugging.
@@ -765,48 +770,55 @@ class LayoutManager:
         Returns:
             User's confirmation response (ConfirmationResponse)
         """
-        import asyncio
-
         from kollabor_events.permissions_models import ConfirmationResponse
         from kollabor_tui.status.permission_status_view import PermissionStatusView
+        from kollabor_tui.turn_context import current_turn
 
-        self._permission_response_event = asyncio.Event()
-        self._permission_response = None
-
-        def on_response(response: ConfirmationResponse) -> None:
-            self._permission_response = response
-            self._permission_response_event.set()  # type: ignore[union-attr]
-
-        self._permission_view = PermissionStatusView(
-            confirmation_details=confirmation_details,
-            on_response=on_response,
-            confirmation_response_enum=ConfirmationResponse,
-        )
-
-        # Replace thinking area content with permission prompt
-        lines = self._permission_view.render()
-        self.update_area_content("thinking", lines)
-
-        # Trigger layout dirty flag
-        self._dirty = True
-        self._request_render()
-
+        owner = confirmation_details.get("request_id") or current_turn.get().get("request_id")
+        task = asyncio.current_task()
+        owner_details = {**confirmation_details, "request_id": owner}
+        self._permission_waiters[task] = owner_details
         try:
-            # CRITICAL: Yield to event loop to allow render loop to display the prompt
-            # Without this, we block before the UI can render, causing a deadlock
-            await asyncio.sleep(0.1)  # Give render loop time to update screen
+            async with self._permission_lock:
+                if confirmation_details.get("parked"):
+                    return ConfirmationResponse.CANCEL
+                event = asyncio.Event()
+                self._permission_response_event = event
+                self._permission_response = None
+                self._permission_details = owner_details
 
-            # Wait for user keypress
-            await self._permission_response_event.wait()
+                def on_response(response: ConfirmationResponse) -> None:
+                    if self._permission_response_event is event and not event.is_set():
+                        self._permission_response = response
+                        event.set()
+
+                self._permission_view = PermissionStatusView(
+                    confirmation_details=confirmation_details,
+                    on_response=on_response,
+                    confirmation_response_enum=ConfirmationResponse,
+                )
+                try:
+                    self.update_area_content("thinking", self._permission_view.render())
+                    self._dirty = True
+                    self._request_render()
+                    await event.wait()
+                    return self._permission_response
+                finally:
+                    self._permission_view = None
+                    self._permission_response_event = None
+                    self._permission_details = None
+                    self.update_area_content("thinking", [])
+                    self._dirty = True
+                    self._request_render()
+
+        except asyncio.CancelledError:
+            if task not in self._permission_cancelled_waiters or task.cancelling() != 1:
+                raise
+            task.uncancel()
+            return ConfirmationResponse.CANCEL
         finally:
-            # Clear permission view, restore normal status. A wait the hook's
-            # 5 min timeout cancels left it up, catching keys.
-            self._permission_view = None
-            self.update_area_content("thinking", [])
-            self._dirty = True
-            self._request_render()
-
-        return self._permission_response
+            self._permission_waiters.pop(task, None)
+            self._permission_cancelled_waiters.discard(task)
 
     def handle_permission_keypress(self, key_char: str) -> bool:
         """Route keypress to permission view if active.
@@ -821,13 +833,27 @@ class LayoutManager:
             return bool(self._permission_view.handle_keypress(key_char))
         return False
 
-    def cancel_permission_prompt(self) -> None:
+    def cancel_permission_prompt(
+        self, *, request_id: str | None = None, tool_id: str | None = None, permission_id: str | None = None
+    ) -> None:
         """Cancel any active permission prompt.
 
         This is called when the user sends a new message while a permission
         prompt is waiting, preventing lockup.
         """
-        if self._permission_view:
+        filters = (("request_id", request_id), ("tool_id", tool_id), ("permission_id", permission_id))
+        # A scoped cancellation also removes matching requests waiting for the lock.
+        if any(value is not None for _, value in filters):
+            for task, details in tuple(self._permission_waiters.items()):
+                if details is not self._permission_details and all(
+                    value is None or details.get(key) == value for key, value in filters
+                ) and not task.done() and not task.cancelling():
+                    self._permission_cancelled_waiters.add(task)
+                    task.cancel()
+        details = self._permission_details or {}
+        if any(value is not None and details.get(key) != value for key, value in filters):
+            return
+        if self._permission_view and self._permission_response_event and not self._permission_response_event.is_set():
             logger.info("Cancelling active permission prompt")
             from kollabor_events.permissions_models import ConfirmationResponse
 

@@ -19,7 +19,7 @@ def test_stop_kills_group_after_leader_exits(tmp_path, monkeypatch):
     from kollabor_plugins.packages import files_sha256
 
     package_paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, package_paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*map(str, package_paths), *(p for p in sys.path if p)]))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
     root.mkdir(parents=True)

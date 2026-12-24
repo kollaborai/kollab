@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 
 // No capsules: a badge is a colored label beside the text it describes.
 const badgeVariants = cva(
-  "inline-flex w-fit shrink-0 items-center gap-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:underline [&>svg]:pointer-events-none [&>svg]:size-3",
+  "inline-flex w-fit shrink-0 items-center gap-1 text-xs font-medium whitespace-nowrap transition-colors [&>svg]:pointer-events-none [&>svg]:size-3",
   {
     variants: {
       variant: {

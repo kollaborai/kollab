@@ -411,7 +411,7 @@ function LibraryBody({
           api={api}
           value={folder}
           onChange={setFolder}
-          className="bg-transparent shadow-none hover:bg-transparent dark:bg-transparent dark:hover:bg-transparent"
+          className="shadow-none"
         />
       </div>
       <div role="tablist" aria-label="Agents" className="flex gap-4 px-5">

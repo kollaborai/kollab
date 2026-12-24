@@ -1,6 +1,7 @@
 """Tests for QueueProcessor."""
 
 import asyncio
+import struct
 import time
 import unittest
 from dataclasses import dataclass, field
@@ -2196,19 +2197,27 @@ class TestQueueProcessor(unittest.TestCase):
             ["hub_msg", "malformed_tool", "terminal"],
         )
 
-    def _truncated_turn(self, continuation_text, continuation_stop, usages=None):
+    def _truncated_turn(
+        self, continuation_text, continuation_stop, usages=None, effective_models=None
+    ):
         """Run one turn whose first reply is cut at the output limit.
 
         `usages` is the token usage each call reports, in call order.
         """
         replies = iter([("one two se", "length"), (continuation_text, continuation_stop)])
         usage_by_call = iter(usages or [None, None])
+        effective_by_call = iter(effective_models or [])
         current = {"usage": None}
 
         async def call_llm(**kwargs):
             text, stop = next(replies)
             self.api_service.last_stop_reason = stop
             current["usage"] = next(usage_by_call)
+            try:
+                provider, model = next(effective_by_call)
+                self.api_service.last_call_identity = (provider, model)
+            except StopIteration:
+                pass
             return text
 
         self.streaming_handler.call_llm = AsyncMock(side_effect=call_llm)
@@ -2222,6 +2231,9 @@ class TestQueueProcessor(unittest.TestCase):
         self.api_service.last_stop_reason = ""
         self.api_service.model = "gpt-4o" if usages else "test-model"
         self.api_service.provider_type = "openai" if usages else "test"
+        self.api_service.effective_model = self.api_service.model
+        self.api_service.effective_provider_type = self.api_service.provider_type
+        self.api_service.last_call_identity = None
         self.tool_executor.take_executed_count.return_value = 0
         self.response_parser.parse_response.side_effect = lambda text: {
             "content": text,
@@ -2282,6 +2294,63 @@ class TestQueueProcessor(unittest.TestCase):
             self.session_stats["total_cost_usd"],
             calculate_cost("openai", "gpt-4o", 2200, 600, 0),
         )
+
+    def test_round_cost_accumulates_usage_by_effective_provider_and_model(self):
+        from kollabor_ai.cost_calculator import calculate_cost
+
+        cut = {"prompt_tokens": 1000, "completion_tokens": 500}
+        last = {"prompt_tokens": 1200, "completion_tokens": 100}
+        self._truncated_turn(
+            "venteen",
+            "stop",
+            usages=[cut, last],
+            effective_models=[
+                ("openai", "gpt-4o-mini"),
+                ("anthropic", "claude-sonnet-4-6"),
+            ],
+        )
+        expected = calculate_cost("openai", "gpt-4o-mini", 1000, 500, 0)
+        expected += calculate_cost("anthropic", "claude-sonnet-4-6", 1200, 100, 0)
+        self.assertEqual(self.session_stats["cost_usd"], expected)
+
+    def test_round_cost_uses_last_call_identity_when_continuation_has_no_usage(self):
+        """A no-usage final call cannot erase authoritative prior-call billing."""
+        from kollabor_ai.cost_calculator import calculate_cost
+
+        cut = {"prompt_tokens": 1000, "completion_tokens": 500}
+        self._truncated_turn(
+            "venteen",
+            "stop",
+            usages=[cut, None],
+            effective_models=[("openai", "gpt-4o-mini")],
+        )
+        expected = calculate_cost("openai", "gpt-4o-mini", 1000, 500, 0)
+        self.assertEqual(self.session_stats["cost_usd"], expected)
+        self.assertEqual(self.session_stats["total_cost_usd"], expected)
+        self.assertEqual(self.session_stats["last_cost_model"], "openai/gpt-4o-mini")
+
+    def test_single_model_round_cost_is_bitwise_equal_to_historical_formula(self):
+        """Preserve the 460d2e3 QueueProcessor one-call billing formula."""
+        from kollabor_ai.pricing_registry import PricingRegistry
+
+        # Two authoritative Responses usage records across the cut and its
+        # continuation, including cached input. The registry is current, so
+        # this pins the historical formula without pinning historical rates.
+        usages = [
+            {"prompt_tokens": 1000, "completion_tokens": 500, "cache_read_tokens": 200},
+            {"prompt_tokens": 1200, "completion_tokens": 100, "cache_read_tokens": 300},
+        ]
+        self._truncated_turn("continued", "stop", usages=usages)
+        pricing = PricingRegistry().get_pricing("openai", "gpt-4o")
+        self.assertIsNotNone(pricing)
+        prompt, completion, cached = 2200, 600, 500
+        expected = (
+            max(0, prompt - cached) * pricing.prompt_per_token
+            + completion * pricing.completion_per_token
+            + cached * pricing.prompt_per_token * pricing.cache_discount
+        )
+        actual = self.session_stats["total_cost_usd"]
+        self.assertEqual(struct.pack("!d", actual), struct.pack("!d", expected))
 
     def test_empty_continuation_of_a_cut_reply_is_announced(self):
         """Live 2026-10-02: a local model answered the continue request with

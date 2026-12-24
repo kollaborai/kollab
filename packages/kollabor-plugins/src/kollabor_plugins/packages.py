@@ -96,7 +96,9 @@ _MANIFEST_KEYS = {
     "mcp",
     "settings",
     "uses",
+    "surface",
 }
+PLUGIN_SURFACES = ("both", "terminal", "web")
 _SERVICE_KEYS = {"command", "autostart", "restart", "stop_timeout_s", "heartbeat_s", "secrets"}
 _MAX_SERVICE_SECONDS = 86400
 _MAX_MANIFEST_STRING = 4096
@@ -283,6 +285,8 @@ def validate_manifest(root: Path, kollab_version: str) -> dict:
     for field in ("name", "version", "description"):
         if not isinstance(manifest.get(field), str) or not manifest[field].strip():
             raise ValueError(f"Invalid plugin {field}")
+    if "surface" in manifest and manifest["surface"] not in PLUGIN_SURFACES:
+        raise ValueError("Invalid plugin surface")
     uses = manifest.get("uses", [])
     if not isinstance(uses, list):
         raise ValueError("Invalid uses")

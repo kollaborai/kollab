@@ -24,6 +24,22 @@ def webui_path_is_safe(path: str) -> bool:
     )
 
 
+# The stack starts the engine, the web UI and one real kollab session, so any of the app's code can break it.
+UI_STACK_PREFIXES = ("kollabor/", "packages/", "plugins/", "scripts/readme_shots/")
+UI_STACK_FILES = SHARED_FILES | {
+    "kollabor_cli_main.py",
+    "scripts/ci_changed_lanes.py",
+    "tests/integration/test_issue_3160_ui_stack_e2e.py",
+}
+
+
+def ui_stack_needed(paths: list[str]) -> bool:
+    """Return whether the throwaway UI review stack must be checked for these changed paths (#3160)."""
+    if not paths:
+        return True
+    return any(p in UI_STACK_FILES or p.startswith(UI_STACK_PREFIXES) for p in paths)
+
+
 def lanes_for(paths: list[str]) -> dict[str, bool]:
     """Return which lanes must run for these changed paths."""
     if not paths:
@@ -44,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     lanes = lanes_for(paths)
     for name in ("webui", "voice"):
         print(f"{name}={str(lanes[name]).lower()}")
+    print(f"ui_stack={str(ui_stack_needed(paths)).lower()}")
     return 0
 
 

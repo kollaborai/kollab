@@ -107,7 +107,10 @@ describe("QueuePanel on the chat store", () => {
       true,
     ));
     const container = mountOnStore(live);
+    const panel = container.querySelector<HTMLElement>('[data-slot="web-queue-panel"]');
     const text = container.textContent ?? "";
+    expect(panel?.classList.contains("bg-muted")).toBe(true);
+    expect(panel?.classList.contains("dark:bg-card")).toBe(true);
     expect(text).toContain("Queued messages · 2");
     expect(container.querySelectorAll('[data-slot="web-queue-item"]')).toHaveLength(2);
     expect(text.indexOf("First queued")).toBeGreaterThan(-1);

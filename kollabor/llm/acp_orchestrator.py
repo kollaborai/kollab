@@ -778,6 +778,7 @@ class ACPOrchestrator:
         operator_inputs: tuple[dict[str, str], ...] = (),
         queue_handoff: Any = None,
         queue_handoff_batch: object | None = None,
+        prompt_context: str | None = None,
     ) -> ACPAdmission:
         if self.closing_reason:
             raise ACPError(self.closing_reason)
@@ -821,8 +822,16 @@ class ACPOrchestrator:
         kwargs = {"images": images} if images else {}
         if queue_handoff_batch is not None:
             kwargs["queue_handoff_batch"] = queue_handoff_batch
+        # The handoff carries model-only room context separately from the
+        # recorded human text and the small locale hint supplied by a phone.
+        if queue_handoff is not None:
+            room_context = queue_handoff.room_prompt or getattr(queue_handoff, "membership_context", None)
+            prompt_context = "\n\n---\n\n".join(
+                part for part in (prompt_context, room_context) if part
+            )
+        prompt = f"{prompt_context}\n\n---\n\n{text}" if prompt_context else text
         admission = self._runner.admit(
-            text, request_id=request_id, source=source, thread_id=thread_id, origin=origin,
+            prompt, request_id=request_id, source=source, thread_id=thread_id, origin=origin,
             **kwargs,
         )
         turn_key = (admission.generation, admission.turn_id)

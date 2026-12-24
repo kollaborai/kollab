@@ -843,6 +843,7 @@ async def list_agent_bundles(
                 {
                     "name": name,
                     "description": description,
+                    **({"type": agent.agent_type} if getattr(agent, "agent_type", None) else {}),
                     "display_name": str(getattr(agent, "display_name", "") or default_display_name(name)),
                     "division": str(getattr(agent, "division", "") or ""),
                     "profile": profile,

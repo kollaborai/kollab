@@ -299,8 +299,10 @@ def _classify_entry(
 
     if not entry.is_dir(follow_symlinks=False):
         return SweepDecision(name, entry, "reserved", "not a directory (left untouched)")
-    if name in RESERVED_NAMES:
-        return SweepDecision(name, entry, "reserved", "app-owned directory")
+    if name in RESERVED_NAMES or name.startswith("project-"):
+        # A digest cannot be decoded into its owner; never quarantine it on
+        # the strength of the old lossy-slug provenance rules.
+        return SweepDecision(name, entry, "reserved", "app-owned or identity-addressed directory")
     if name == own_slug:
         return SweepDecision(name, entry, "reserved", "this process's own project state")
 
@@ -452,6 +454,8 @@ def build_sweep_plan(
     now: float | None = None,
 ) -> SweepPlan:
     """Classify every top-level entry and assemble the intended mutations."""
+    if retention_days < 0:
+        raise ValueError("retention_days must be non-negative")
     now = time.time() if now is None else now
     plan = SweepPlan()
     if not projects_root.is_dir():

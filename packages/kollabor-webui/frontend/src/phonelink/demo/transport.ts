@@ -259,6 +259,8 @@ export class DemoTransport {
     if (path === `/sessions/${demoFixture.session.session_id}`) return jsonResponse(demoFixture.session);
     if (path === "/agents" || path === "/agents/bundles")
       return jsonResponse(path.endsWith("/bundles") ? demoFixture.agentBundles : demoFixture.agentPool);
+    // The sample bundles have no assigned types. Keep the dock fully offline.
+    if (path === "/agent-types") return jsonResponse({ types: [], count: 0 });
     if (path === "/agents/appearance") return jsonResponse(demoFixture.boot.agentAppearance);
     // No installed mascot library in the sample workspace (#2628 added the route).
     if (path === "/agents/mascots") return jsonResponse({ catalogRevision: "demo", items: [], errors: [] });

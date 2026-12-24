@@ -367,13 +367,65 @@ def _windows_project_state_dir(
     return current.resolve()
 
 
+def _posix_project_state_name(project_path: Path) -> str:
+    """Bounded name based on the resolved POSIX path, not its lossy slug."""
+    return "project-" + hashlib.sha256(os.fsencode(str(project_path.resolve()))).hexdigest()
+
+
+def _mark_project_state(directory: Path, owner: dict) -> dict | None:
+    """Mark an unmarked directory with its owner, and return the owner it has now: another process may be faster."""
+    recorded = _read_project_owner(directory)
+    if recorded is not None:
+        return recorded
+    try:
+        _write_project_owner(directory, owner)
+    except FileExistsError:
+        return _read_project_owner(directory)
+    except OSError as exc:  # a file system without hard links, a full disk: no reason to refuse a project
+        logger.warning("Could not mark %s with its project: %s", directory, exc)
+        return None
+    return owner
+
+
+def _posix_project_state_dir(project_path: Path, root: Path, *, create_new: bool = True) -> Path:
+    """The project's own directory, or the old one whose name other projects can share (#1201).
+
+    The first project that opens an old directory without an owner keeps it. Nothing is moved, merged or deleted.
+    """
+    project = project_path.resolve()
+    owner = _project_owner(project, None)
+    own = root / "projects" / _posix_project_state_name(project)
+    old = root / "projects" / _legacy_encode_project_path(project)
+    for directory in (own, old):
+        try:
+            mode = directory.lstat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            raise ProjectStateLocationError(f"Cannot inspect project state location: {directory}") from exc
+        if not stat.S_ISDIR(mode):
+            raise ProjectStateLocationError(f"Project state location is not a regular directory: {directory}")
+        if directory == own:  # no other project can have this name
+            return own.resolve()
+        if (_mark_project_state(old, owner) if create_new else _read_project_owner(old) or owner) == owner:
+            return old.resolve()
+    if not create_new:
+        return own
+    try:
+        own.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        own.mkdir(exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise ProjectStateLocationError(f"Could not create project state: {own}") from exc
+    _mark_project_state(own, owner)  # the name does not tell which project it is
+    return own.resolve()
+
+
 def get_project_data_dir_candidates(
     project_path: Optional[Path] = None, *, create_new: bool = True
 ) -> list[Path]:
     """Return project data directories in read precedence order.
 
-    Windows creates and claims a project's state directory the first time it is looked up;
-    ``create_new=False`` only reads, for a folder nobody has started in.
+    A project's state is claimed on first use; ``create_new=False`` only reads.
     """
     if project_path is None:
         project_path = Path.cwd()
@@ -383,9 +435,8 @@ def get_project_data_dir_candidates(
             _windows_project_state_dir(project_path, directory, create_new=create_new)
             for directory in get_config_directory_candidates()
         ]
-    encoded = encode_project_path(project_path)
     return [
-        directory / "projects" / encoded
+        _posix_project_state_dir(project_path, directory, create_new=create_new)
         for directory in get_config_directory_candidates()
     ]
 

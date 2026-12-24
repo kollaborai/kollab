@@ -7,6 +7,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-23
+
+### Added
+- Add 6 models to the built-in catalog, including Claude Opus 5.6 and Claude Sonnet 5.6, and refresh output limits, context limits and pricing (#3279)
+- Pin agents, choose a primary, search and fold folders, and customize the sidebar in App Settings. Two existing agents can discuss your request in a room, reply privately or stay quiet. Room posts stay off the Hub. Use the regular chat composer and switch between members’ session controls.
+- A paired phone manages PhoneLink and sets up the network the same as the computer: it invites, approves and revokes phones, opens the setup and connect panels, joins a network, and uses the Halt and Resume panels. The PhoneLink event log records those actions with the client kind `phone` (#3081).
+- Settings > Plugins now shows what each plugin does and where it works (terminal, web UI, or both). Plugin manifests can declare `surface`. (#3061)
+- Settings > Network > Knocks has an Allow section: for each device whose knock you accepted, it lists your agents with Allow or Remove, the same grant `/connect allow` and `/connect deny` set. (#3041)
+- Add Team Lead, Engineering Lead, Frontend Engineer, Backend Engineer, and Infrastructure & DevOps Engineer roles; move the Analytics Lead, Legal Ops Lead, Campaign Lead, Head of People, Head of Product, Research Director, Head of Sales, Security Lead, Store Operations Lead, Support Lead, Social Media Strategist, Engineering Director, Platform and Applications Engineering Managers, CTO, Frontend Engineer, Backend Engineer, Infrastructure Engineer, DevOps Lead, and DevOps Engineer team personas to their new roles (#2610).
+
+### Changed
+- Show the cost and model for the latest completed round when the status bar has room (#3169).
+- Polish the web UI chat thread: align expanded tool groups, standalone tool calls, and reasoning cards flush with the message column, show one active progress indicator at a time, simplify shell and file tool labels, make markdown tables keyboard-scrollable, and improve permission and queue card contrast in light and dark themes (#3011).
+
+### Removed
+- Removed the last leftover of the old built-in PR Chain reader, an unused menu hover card. (#1671)
+
+### Fixed
+- Keep pale gem hat details visible against light backgrounds (#2410).
+- Keep mascot bodies visible alongside their hats when the browser restores its graphics context.
+- Keep Settings open and show an error when Prompts or Schedules receives incomplete data.
+- Keep pins in the same spot after dragging an agent out and choosing Show (#3259).
+- Keep the next agent visible when you open a room while a chat is loading (#3259).
+- Prevent duplicate execution when a reply repeats a native tool call as a matching tool tag (#3255)
+- File-watch reminders count working peers instead of all online agents. (#3250)
+- Deliver context ledger updates over local agent sockets without spurious failed-send traces (#3249)
+- Clear pending replies when their tasks are reported complete and show each agent only its own requests (#3248).
+- Keep spawned agents in their parent's Hub after a workspace change and clarify spawn failures (#3247)
+- Report blocked web searches as errors instead of empty results (#3246)
+- File tools now use the active workspace after switching directories (#3245).
+- A tool call that a model writes as text under its function name (`<file_edit>...</file_edit>`, or
+  `<terminal><command>...</command></terminal>`) now runs. Before, a file call did nothing and showed as raw text in
+  the chat, the terminal command always failed with exit code 1, and the agent could report the work as done (#3234).
+- Reject reversed line ranges in file reads instead of reporting an empty successful read (#3226)
+- Allow slow-starting agents to use the full startup timeout and explain attach timeouts. (#3216)
+- Clear previously loaded settings when a configuration reload fails (#3206)
+- Detached runtimes now wake an idle event loop and run graceful cleanup after SIGTERM (#3192).
+- Detached sessions now finish shutdown when SIGTERM arrives just as the event loop goes idle (#3192).
+- Voice Quick Model usage is priced against the provider and model actually called (#3169).
+- Return requested file ranges even when earlier reads were recorded in context (#3151)
+- Reject negative file-read offsets and limits with a clear error. (#3150)
+- Keep overlapping terminal permission prompts and their answers separate (#3149).
+- Intel macOS (`macos-x86_64`) desktop and CLI builds statically link OpenSSL instead of the CI runner's Homebrew OpenSSL, fixing `Kollab.app` engine startup failures on Intel Macs (#3090).
+- Settings > PhoneLink no longer labels Link a Phone "Creating Code…" while a phone is being approved or revoked (#3081).
+- An unsaved tab shows a "save" button at all times instead of a download-style icon on hover; on touch screens the save and close buttons are finger-size and close shows without hovering (#3079).
+- The stash Refresh, Create, Apply and Delete buttons show a tooltip on hover (#3078).
+- Stash messages wrap to two lines, and the Apply and Delete buttons stay visible and readable, in a narrow Git sidebar (#3077).
+- Stash rows show the branch each stash was made on instead of "unknown" (#3076).
+- The editor's unsaved marker blinks amber and lines up with the preview toggle; the status bar uses the same word (#3067).
+- Commit patches opened from the Git log are colored as a diff and wrap long lines (#3066).
+- Deleting a Git stash in the Code view removes that stash, and only that one (#3065).
+- Settings > Plugins no longer lists the internal Base class as a plugin. (#3062)
+- Settings > Plugins no longer shows an empty grey bar under "No plugins yet." (#3060)
+- Use the theme highlight for panel success notices and the Session connected indicator (#3057).
+- Adding a plugin in Kollab.app no longer fails when Python packages are installed in the user site folder. (#3052)
+- Correct agent type usage counts for definitions, running agents, and team members (#3050)
+- The update notice shows for a new release you have not closed or put off. Closing it keeps that release closed on every browser and phone of this computer, and Remind me later hides it for a day. A failed check on page load stays quiet, a Check Again shows its result, a paired phone can check for updates and run Update Now (#3048).
+- Text fields that sit inside a rounded box (the chat box, the Prompts filter, the model search) no longer show a square grey block when focused; the whole box changes shade slightly instead (#3046).
+- A knock on this computer now shows in the web UI and the desktop app, whichever chat is open: a notice names the device that is knocking and opens Knocks to answer it, then shows the call's outcome or the missed count. The Knocks view refreshes by itself while it is open, and a missed knock has Knock Back to call that device back. (#3037)
+- Hub presence now shows the display name and division of the reconciled agent bundle. (#3028)
+- Preserve the coordinator identity across immediate daemon restarts when the previous presence record is still clearing. (#3027)
+- Keep the web UI slash command palette open across spaces for subcommands and argument completions (such as `/hub `, `/agent set `, and `/skills load `), and scope `/skills load` and `/skills unload` suggestions to the active session agent's available and loaded skills (#3011).
+- Re-enable WebGL scissor testing and clear color in the gem renderer after context restore, and skip frames while a WebGL context is lost, so animated gem avatars stop flickering or losing their 3D bodies after idle restore cycles (#3011).
+- Session previews show assistant text after tool calls. (#3008)
+- Honor KOLLAB_CONFIG_DIR consistently for global configuration and engine authentication (#3005)
+- Fix terminal layout overlap and redraw artifacts when content wraps, including wide and combining Unicode characters (#3002).
+- Hub chat messages and recovered hub-note parts render Markdown like assistant messages (#2930).
+- Match Gem Studio hat holiday groups to the Season order (#2424)
+- Label the Gem Studio hat choices and explain Auto in plain language (#2422)
+- Keep the Gem Studio preview visible while scrolling appearance options on narrow screens (#2421)
+- Make the Temple Tap thinking label easier to read and keep it clear of hats (#2413)
+- Give Gem Studio more room on phones with a full-screen sheet and smaller preview (#2406)
+- Let gems finish their chosen celebration when work resumes (#2388)
+- Isolate scratch Hub presence with a configurable socket root (#2367).
+- Skills with YAML lists in `allowed-tools` load correctly; malformed values no longer prevent skills from loading (#1158).
+- Prevent stale ACP queue workers from consuming or clearing work after a runner is closed and restarted (#820).
+
+### Security
+- A tool tag that an agent quotes inside another tool's text, such as a saved note, a message to another agent or a
+  file it writes, is now kept as text. Before, Kollab also ran the quoted call, including shell commands (#3242).
+- Protect plugin code and data in custom configuration directories from agent file tools (#3133).
+- Sanitize session prompt fallbacks and keep the engine responsive while rebuilding prompts (#2082)
+- Provider errors and raw API logs redact credentials in failure messages (#835).
+
+## [0.34.0] - 2026-12-19
+
+### Added
+- Phone conversations now include the phone's time zone and preferred language in turn context (#2171)
+- Add 11 models to the built-in catalog and refresh context limits, output limits, capabilities, and pricing (#3015)
+
+### Changed
+- Restore the Agents folder picker fill and use surface shading to make keyboard focus clearer across the Web UI (#2947)
+
+### Fixed
+- Corrected maximum output limits for OpenRouter models, including DeepSeek, GLM, and Kimi aliases (#3017).
+- Keep positional arguments after boolean slash-command flags available (#2993)
+- Reject negative project archive retention values before cleanup can delete recent archives (#2987)
+- Clear loaded configuration values when the configuration file is deleted and reloaded (#2983)
+- Resolve bundled agent role slugs as built-in Agent Types on a fresh install (#2972)
+- Let users change a provider's default model and hide the previous default in the Web UI (#2927)
+
 ## [0.33.0] - 2026-12-15
 
 ### Added

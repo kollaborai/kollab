@@ -469,6 +469,9 @@ class MessageHandler:
             if source_value in HUMAN_USER_INPUT_SOURCES
             else None
         )
+        prompt_context = data.get("prompt_context")
+        if isinstance(prompt_context, str) and len(prompt_context) <= 256:
+            origin_kwargs["prompt_context"] = prompt_context
         # Only a person answering live (YES_SOURCES) answers what the agent asked
         # them. A hub peer's message (the "agent" source) is a turn like the user's,
         # but its words never do.

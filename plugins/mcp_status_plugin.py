@@ -24,6 +24,9 @@ class MCPStatusPlugin:
     displaying this information in the terminal UI status areas.
     """
 
+    plugin_description = "Shows connected external tool servers, available tools and connection errors in the terminal."
+    plugin_surface = "terminal"
+
     def __init__(self, name: str, event_bus, renderer, config) -> None:
         """Initialize the MCP status plugin.
 

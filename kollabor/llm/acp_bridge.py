@@ -786,6 +786,8 @@ class ACPRunner:
         self._active_rpc_task: asyncio.Task[ACPResult] | None = None
         self._force_cancel = False
         self._closing = False
+        self._worker_identity = object()
+        self._lifecycle_lock = asyncio.Lock()
         self._cancel_lock = asyncio.Lock()
         self._cancel_hold = False
         # The turn a cancel was accepted for: its reply prose stops here.
@@ -812,6 +814,7 @@ class ACPRunner:
         self._checked_process_owner_markers: set[tuple[int, float]] = set()
         self._process_group_id: int | None = None
         self._teardown_lock = asyncio.Lock()
+        self._launch_lock = asyncio.Lock()
         self._queue: asyncio.Queue[ACPAdmission | None] = asyncio.Queue(maxsize=10)
         self._queue_handoff_batch: _ACPQueueHandoffBatch | None = None
         self._worker: asyncio.Task[None] | None = None
@@ -902,6 +905,12 @@ class ACPRunner:
         return self.advertised_config_options()
 
     async def _start_process(self) -> str:
+        identity = self._worker_identity
+
+        def check_identity() -> None:
+            if identity is not self._worker_identity:
+                raise asyncio.CancelledError
+
         self._recover_session_processes()
         if self._live_owned_processes() or self._owned_process_group_exists():
             raise ACPError("previous ACP process group still requires cleanup")
@@ -910,6 +919,7 @@ class ACPRunner:
         self.state = "starting"
         if self.lifecycle_callback is not None:
             await self.lifecycle_callback("starting", self)
+        check_identity()
         command, env, cwd = self.profile.resolve(
             persist_cache=getattr(self, "persist_profile_resolution", True)
         )
@@ -944,21 +954,25 @@ class ACPRunner:
                 theirs.close()
                 raise
             try:
-                self._process = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    "-c",
-                    _POSIX_GROUP_LAUNCHER,
-                    str(theirs.fileno()),
-                    str(status_write),
-                    *command,
-                    cwd=cwd,
-                    env=child_env,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    start_new_session=True,
-                    pass_fds=(theirs.fileno(), status_write),
-                )
+                async with self._launch_lock:
+                    check_identity()
+                    self._process = await asyncio.create_subprocess_exec(
+                        sys.executable,
+                        "-c",
+                        _POSIX_GROUP_LAUNCHER,
+                        str(theirs.fileno()),
+                        str(status_write),
+                        *command,
+                        cwd=cwd,
+                        env=child_env,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        start_new_session=True,
+                        pass_fds=(theirs.fileno(), status_write),
+                    )
+                    self._group_anchor = ours
+                    self._process_group_id = self._process.pid
             except BaseException:
                 ours.close()
                 os.close(status_read)
@@ -966,8 +980,6 @@ class ACPRunner:
             finally:
                 theirs.close()
                 os.close(status_write)
-            self._group_anchor = ours
-            self._process_group_id = self._process.pid
             try:
                 exec_failure = await asyncio.wait_for(
                     self._read_exec_status(status_read),
@@ -979,6 +991,7 @@ class ACPRunner:
                 )
             finally:
                 os.close(status_read)
+            check_identity()
             if exec_failure:
                 # Reap the launcher so teardown finds an empty group.
                 with contextlib.suppress(asyncio.TimeoutError):
@@ -986,15 +999,18 @@ class ACPRunner:
                 code = int(exec_failure)
                 raise OSError(code, os.strerror(code), command[0])
         else:
-            self._process = await asyncio.create_subprocess_exec(
-                *command,
-                cwd=cwd,
-                env=child_env,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
-            )
+            async with self._launch_lock:
+                check_identity()
+                self._process = await asyncio.create_subprocess_exec(
+                    *command,
+                    cwd=cwd,
+                    env=child_env,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                )
+        check_identity()
         self._adapter_pid = self._process.pid
         if os.name == "posix" and self._process_group_id is None:
             self._process_group_id = self._process.pid
@@ -1020,6 +1036,7 @@ class ACPRunner:
                 or 30
             ),
         )
+        check_identity()
         wire = initialized.model_dump(by_alias=True) if hasattr(initialized, "model_dump") else {}
         if int(wire.get("protocolVersion", 1)) != 1:
             raise ACPError("adapter did not negotiate ACP protocol version 1")
@@ -1043,6 +1060,7 @@ class ACPRunner:
                         or getattr(self, "operation_timeout", None)
                         or 60
                     ))
+                    check_identity()
                     self.config_options = self._wire_config_options(resumed)
                     result = resumed
                     self.resume_mode = "resumed"
@@ -1055,12 +1073,15 @@ class ACPRunner:
                         or getattr(self, "operation_timeout", None)
                         or 60
                     ))
+                    check_identity()
                     self.config_options = self._wire_config_options(loaded)
                     result = loaded
                     self.resume_mode = "loaded"
                 elif managed_upgrade:
                     raise ACPError("the updated Codex adapter does not offer session resume or load")
             except BaseException as exc:
+                if identity is not self._worker_identity:
+                    raise asyncio.CancelledError from exc
                 if managed_upgrade:
                     # Do not replace the saved binding with a new session on an
                     # upgrade failure, including during orchestrator cleanup.
@@ -1077,7 +1098,8 @@ class ACPRunner:
                 # context. No prompt is replayed or retried.
                 self.resume_mode = "fresh"
             finally:
-                self._replaying = False
+                if identity is self._worker_identity:
+                    self._replaying = False
         if self.resume_mode == "fresh":
             result = await asyncio.wait_for(self._connection.new_session(
                 cwd=cwd, mcp_servers=self.profile.sdk_mcp_servers(),
@@ -1086,6 +1108,7 @@ class ACPRunner:
                 or getattr(self, "operation_timeout", None)
                 or 60
             ))
+            check_identity()
             self.session_id = str(result.sessionId)
             self.config_options = self._wire_config_options(result)
         modes = getattr(result, "modes", None)
@@ -1094,12 +1117,14 @@ class ACPRunner:
         self.session_mode = self.session_modes.get("currentModeId")
         if self.session_mode_callback is not None:
             await self.session_mode_callback(self)
+        check_identity()
         self._resume_binding = None
         self._preface_pending = self.resume_mode == "fresh"
         self.generation = self.generation + 1 if self.generation else 1
         self.state = "ready"
         if self.lifecycle_callback is not None:
             await self.lifecycle_callback("ready", self)
+        check_identity()
         return self.session_id
 
     def _request_error(self, exc: acp.RequestError, updates: list[dict[str, Any]] | None = None) -> ACPError:
@@ -1147,18 +1172,24 @@ class ACPRunner:
         )
 
     async def start(self, binding: ACPBinding | None = None) -> str:
-        self._closing = False
-        self._resume_binding = binding
+        async with self._lifecycle_lock:
+            self._closing = False
+            self._restarting = False
+            identity = self._worker_identity
+            self._resume_binding = binding
         try:
             session_id = await self._start_process()
         except BaseException as exc:
-            self.state = "failed"
-            await self._terminate_process()
+            if identity is self._worker_identity:
+                self.state = "failed"
+                await self._terminate_process()
             if isinstance(exc, acp.RequestError):
                 raise self._request_error(exc) from exc
             raise
+        if identity is not self._worker_identity:
+            raise asyncio.CancelledError
         if self._worker is None or self._worker.done():
-            self._worker = asyncio.create_task(self._drain_queue())
+            self._worker = asyncio.create_task(self._drain_queue(identity))
         return session_id
 
     async def clear(self) -> str:
@@ -1714,11 +1745,17 @@ class ACPRunner:
         admission = self.admit(text, request_id=f"turn-{self._next_turn_id + 1}", source="rpc")
         return await admission.future
 
-    async def _drain_queue(self) -> None:
-        while True:
+    async def _drain_queue(self, identity: object | None = None) -> None:
+        if identity is None:
+            identity = self._worker_identity
+        while identity is self._worker_identity:
             await self._queue_release.wait()
+            if identity is not self._worker_identity:
+                return
             waiting_for_input = False
             async with self._queue_gate_lock:
+                if identity is not self._worker_identity:
+                    return
                 if not self._queue_release.is_set():
                     continue
                 try:
@@ -1761,24 +1798,30 @@ class ACPRunner:
                 if not future.done():
                     future.set_exception(ACPError("ACP turn cancelled"))
             except Exception as exc:
-                self.state = "failed"
-                self._restart_before_next = True
+                if identity is self._worker_identity:
+                    self.state = "failed"
+                    self._restart_before_next = True
                 if not future.done():
                     future.set_exception(exc)
             finally:
-                self._active_rpc_task = None
-                self._active_future = None
-                self._active_context = None
-                self._active_done.set()
+                if identity is self._worker_identity:
+                    self._active_rpc_task = None
+                    self._active_future = None
+                    self._active_context = None
+                    self._active_done.set()
                 # Advance the turn fence only after the RPC response and all
                 # reader-delivered updates have drained.
-                if self.generation == generation:
+                if identity is self._worker_identity and self.generation == generation:
                     self.generation += 1
+            if identity is not self._worker_identity:
+                return
             try:
                 if self._restart_before_next and not self._closing:
                     self._restart_before_next = False
                     await self._restart_process()
             except Exception as exc:
+                if identity is not self._worker_identity:
+                    return
                 while True:
                     try:
                         item = self._queue.get_nowait()
@@ -1789,12 +1832,14 @@ class ACPRunner:
                     if not item.future.done():
                         item.future.set_exception(exc)
             finally:
-                if not self._cancel_hold and self._queue_handoff_batch is None:
+                if (identity is self._worker_identity and not self._cancel_hold
+                        and self._queue_handoff_batch is None):
                     self._queue_release.set()
                     self._queue_changed.set()
 
     async def _restart_process(self) -> None:
         """Replace the owned ACP process, even if SDK close is stuck."""
+        identity = self._worker_identity
         if self._closing:
             return
         self._restarting = True
@@ -1802,20 +1847,25 @@ class ACPRunner:
             # _terminate_process bounds connection.close and always tears down
             # the process group/stderr task before a fresh session is started.
             await self._terminate_process()
-            if self._closing:
+            if self._closing or identity is not self._worker_identity:
                 return
             await self._start_process()
+            if identity is not self._worker_identity:
+                return
             if self._closing:
                 await self._terminate_process()
         except BaseException:
             # Never leave a half-restarted process or connection behind when
             # initialization/new_session fails (including cancellation).
-            await self._terminate_process()
+            if identity is self._worker_identity:
+                await self._terminate_process()
             raise
         finally:
-            self._restarting = False
+            if identity is self._worker_identity:
+                self._restarting = False
 
     async def _run_prompt(self, admission: ACPAdmission, generation: int) -> ACPResult:
+        identity = self._worker_identity
         turn_id, text = admission.turn_id, admission.text
         self._active_generation = generation
         self._active_turn_id = turn_id
@@ -1839,6 +1889,8 @@ class ACPRunner:
             callback_result = self.update_callback(dispatch_update)
             if inspect.isawaitable(callback_result):
                 callback_result = await callback_result
+            if identity is not self._worker_identity:
+                raise asyncio.CancelledError
             if callback_result is False:
                 dispatch_update.pop("dispatch_epoch", None)
                 dispatch_update.pop("dispatch_order", None)
@@ -1864,6 +1916,8 @@ class ACPRunner:
                 ],
             )
             await asyncio.sleep(0)
+            if identity is not self._worker_identity:
+                raise asyncio.CancelledError
             stop_reason = str(response.stopReason) if response else None
             turn_usage = (_turn_usage_payload(getattr(response, "usage", None))
                           if self._prompt_usage_supported else None)
@@ -1912,7 +1966,7 @@ class ACPRunner:
                 line = f"{self.profile.name}: harness request failed ({type(exc).__name__})"
             raise ACPError(line, cause=type(exc).__name__) from exc
         finally:
-            if self.update_callback is not None:
+            if identity is self._worker_identity and self.update_callback is not None:
                 self.update_callback({
                     "kind": "turn_finished",
                     "request_id": admission.request_id,
@@ -1926,11 +1980,12 @@ class ACPRunner:
                         else {}
                     ),
                 })
-            self.permission_bridge.cancel()
-            self._active_generation = 0
-            self._active_turn_id = 0
-            if self.state != "failed" and not self._closing:
-                self.state = "ready"
+            if identity is self._worker_identity:
+                self.permission_bridge.cancel()
+                self._active_generation = 0
+                self._active_turn_id = 0
+                if self.state != "failed" and not self._closing:
+                    self.state = "ready"
 
     @property
     def binding(self) -> ACPBinding | None:
@@ -2322,7 +2377,10 @@ class ACPRunner:
         expected_session_id: str | None = None,
         expected_generation: int | None = None,
     ) -> None:
+        identity = self._worker_identity
         async with self._cancel_lock:
+            if identity is not self._worker_identity or self._closing:
+                return
             target = self._cancel_target
             if target is None:
                 if expected_session_id is not None and expected_session_id != self.session_id:
@@ -2351,6 +2409,8 @@ class ACPRunner:
                     cancel_task = asyncio.create_task(self._connection.cancel(session_id=self.session_id))
                     remaining = max(0.01, deadline - asyncio.get_running_loop().time())
                     await asyncio.wait_for(asyncio.shield(cancel_task), timeout=remaining)
+                if identity is not self._worker_identity:
+                    return
                 remaining = max(0.01, deadline - asyncio.get_running_loop().time())
                 if active is None:
                     cancel_result = None
@@ -2358,12 +2418,16 @@ class ACPRunner:
                     cancel_result = active.result()
                 else:
                     cancel_result = await asyncio.wait_for(asyncio.shield(active), timeout=remaining)
+                if identity is not self._worker_identity:
+                    return
                 if getattr(cancel_result, "stop_reason", None) != "cancelled":
                     self._restart_before_next = True
                     self.generation += 1
                 # A protocol cancelled response and reader drain preserve the
                 # process/session; the worker advances the turn fence.
             except asyncio.TimeoutError:
+                if identity is not self._worker_identity:
+                    return
                 self.generation += 1
                 self._restart_before_next = True
                 self._force_cancel = True
@@ -2377,19 +2441,28 @@ class ACPRunner:
                     except Exception:
                         pass
                 finally:
-                    self._force_cancel = False
+                    if identity is self._worker_identity:
+                        self._force_cancel = False
             finally:
                 if cancel_task is not None and not cancel_task.done():
                     cancel_task.cancel()
                     await asyncio.gather(cancel_task, return_exceptions=True)
-                self._cancel_hold = False
-                self._cancel_target = None
-                self._cancel_active_task = None
-                if self._queue_handoff_batch is None:
-                    self._queue_release.set()
-                    self._queue_changed.set()
+                if identity is self._worker_identity:
+                    self._cancel_hold = False
+                    self._cancel_target = None
+                    self._cancel_active_task = None
+                    if self._queue_handoff_batch is None:
+                        self._queue_release.set()
+                        self._queue_changed.set()
 
     async def _terminate_process(self) -> None:
+        identity = self._worker_identity
+        async with self._launch_lock:
+            if identity is not self._worker_identity:
+                return
+            await self._terminate_process_locked()
+
+    async def _terminate_process_locked(self) -> None:
         async with self._teardown_lock:
             self._recover_session_processes()
             connection, process, stderr_task = self._connection, self._process, self._stderr_task
@@ -2525,7 +2598,13 @@ class ACPRunner:
                     )
 
     async def close(self) -> None:
+        async with self._lifecycle_lock:
+            await self._close_locked()
+
+    async def _close_locked(self) -> None:
         self._closing = True
+        self._worker_identity = object()
+        self._cancel_lock = asyncio.Lock()
         self.state = "closed"
         self.permission_bridge.cancel()
         current_task = asyncio.current_task()
@@ -2569,12 +2648,36 @@ class ACPRunner:
                         pass
         finally:
             try:
-                await self._terminate_process()
+                cleanup = asyncio.create_task(self._terminate_process())
+                interrupted = False
+                while True:
+                    try:
+                        await asyncio.shield(cleanup)
+                        break
+                    except asyncio.CancelledError:
+                        if cleanup.done():
+                            raise
+                        interrupted = True
+                if interrupted:
+                    raise asyncio.CancelledError
             finally:
                 if cancel_tasks:
                     await asyncio.gather(*cancel_tasks, return_exceptions=True)
                 self._worker = None
                 self.session_id = None
+                self._active_rpc_task = None
+                self._active_future = None
+                self._active_context = None
+                self._active_generation = 0
+                self._active_turn_id = 0
+                self._active_done.set()
+                self._replaying = False
+                self._cancel_hold = False
+                self._cancel_target = None
+                self._cancel_active_task = None
+                self._force_cancel = False
+                self._restart_before_next = False
+                self._queue_handoff_batch = None
                 # A cancelled consumer may never read its wake-up sentinel;
                 # admissions accepted before process close must also settle.
                 settle_queued()

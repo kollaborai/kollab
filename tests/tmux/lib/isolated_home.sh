@@ -4,9 +4,9 @@
 # A smoke script must never run kollab against the developer's real ~/.kollab: the
 # app would attach to a live daemon, join the live hub, wake running agents (paid
 # model calls) and write conversation logs. The hub's unix sockets also live in
-# /tmp/kollabor-hub/<project hash>/, outside HOME, and an agent deletes socket files
-# it has no presence record for, so a script run from this checkout needs its own
-# project root as well. Same rules as the runner (README, "HOME Isolation").
+# /tmp/kollabor-hub/<project hash>/, outside HOME. Use a private socket root
+# and project root so discovery and agent operations stay within this run.
+# Same rules as the runner (README, "HOME Isolation").
 #
 #   REPO_ROOT=...                                   # the checkout, set before sourcing
 #   source "$REPO_ROOT/tests/tmux/lib/isolated_home.sh"
@@ -28,6 +28,7 @@ isolated_home_setup() {
     ISOLATED_PYTHON="$REPO_ROOT/.venv/bin/python"
     [ -x "$ISOLATED_PYTHON" ] || ISOLATED_PYTHON="$(python -c 'import sys; print(sys.executable)')"
     ISOLATED_HOME="$(mktemp -d "${TMPDIR:-/tmp}/kollab-tmux-home.XXXXXX")"
+    ISOLATED_HOME="$(cd "$ISOLATED_HOME" && pwd -P)"
     mkdir -p "$ISOLATED_HOME/project" "$ISOLATED_HOME/.kollab"
     # a configured machine, so the first-run wizard does not cover what the script checks
     local config="${1:-}"
@@ -36,12 +37,12 @@ isolated_home_setup() {
     touch "$ISOLATED_HOME/.kollab/connect-guide-seen"
     # KOLLAB_WEBUI_HOSTS is the developer's VPN address: a web UI would listen there too
     # shellcheck disable=SC2034  # read by the scripts that source this file
-    ISOLATED_ENV="env -u KOLLAB_WEBUI_HOSTS KOLLAB_NO_KEYRING=1 KOLLAB_PICKER_WARM=0 HOME=$ISOLATED_HOME KOLLAB_PROJECT_ROOT=$ISOLATED_HOME/project"
+    ISOLATED_ENV="env -u KOLLAB_WEBUI_HOSTS KOLLAB_NO_KEYRING=1 KOLLAB_PICKER_WARM=0 HOME=$ISOLATED_HOME KOLLAB_PROJECT_ROOT=$ISOLATED_HOME/project KOLLAB_HUB_SOCKET_ROOT=$ISOLATED_HOME/hs"
 }
 
 isolated_run() {
     env -u KOLLAB_WEBUI_HOSTS KOLLAB_NO_KEYRING=1 KOLLAB_PICKER_WARM=0 HOME="$ISOLATED_HOME" \
-        KOLLAB_PROJECT_ROOT="$ISOLATED_HOME/project" "$@"
+        KOLLAB_PROJECT_ROOT="$ISOLATED_HOME/project" KOLLAB_HUB_SOCKET_ROOT="$ISOLATED_HOME/hs" "$@"
 }
 
 # Pids whose environment says HOME is this script's throwaway HOME. The unique
@@ -76,7 +77,7 @@ isolated_home_cleanup() {
     done
     # Shutdown owns socket removal. Retain HOME if any Hub state remains.
     if "$ISOLATED_PYTHON" "$REPO_ROOT/tests/tmux/lib/cleanup_hub.py" \
-        "$ISOLATED_HOME" "$ISOLATED_HOME/project" "/tmp/kollabor-hub"; then
+        "$ISOLATED_HOME" "$ISOLATED_HOME/project" "$ISOLATED_HOME/hs" --private; then
         rm -rf "$ISOLATED_HOME"
         ISOLATED_HOME=""
     else

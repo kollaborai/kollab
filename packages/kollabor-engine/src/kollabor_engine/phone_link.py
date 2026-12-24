@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
+from zoneinfo import available_timezones
 
 import aiohttp
 import dns.asyncresolver
@@ -112,6 +113,9 @@ PHONE_APP_API_VERSION = 1
 PHONE_MIN_CLIENT_API = 1
 PHONE_APP_TOO_OLD = "app_too_old"
 PHONE_FEATURES: tuple[str, ...] = ()
+_TIMEZONE_SHAPE = re.compile(r"^[A-Za-z][A-Za-z0-9._+-]*(?:/[A-Za-z0-9._+-]+)*$")
+_LANGUAGE_SHAPE = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
+_IANA_TIMEZONES = available_timezones()
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
@@ -128,12 +132,12 @@ _PHONE_FRAME_MAGIC = b"KLPZ1"
 _PHONE_FRAME_COMPRESSION_THRESHOLD = 512
 MAX_BODY = 8 * 1024 * 1024
 # The phone runs the full app (src/phonelink/app-main.tsx renders App): these are the
-# roots that app calls (#368). Everything else, PhoneLink management among it, is the
-# computer's only.
+# roots that app calls (#368). PhoneLink management, the setup panels and the network
+# Halt and Resume panels are reached through management_route_allowed (#3081).
 API_ROOTS = frozenset(
     {
         "sessions", "agents", "profiles", "workspaces", "mcp", "hub", "sidebar", "rosters", "teams",
-        "prompts", "voice", "phone-app",
+        "prompts", "voice", "phone-app", "update", "network", "phonelink", "setup",
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"
@@ -154,6 +158,26 @@ def _phone_version_hello() -> dict:
         "kollab_version": get_engine_runtime_version().split("+", 1)[0],
         "features": list(PHONE_FEATURES),
     }
+
+
+def normalize_phone_locale(payload: dict) -> tuple[str | None, str | None]:
+    """Keep only bounded, well-shaped locale values from an optional hello."""
+    timezone = payload.get("timezone")
+    if (
+        not isinstance(timezone, str)
+        or len(timezone) > 128
+        or not _TIMEZONE_SHAPE.fullmatch(timezone)
+        or timezone not in _IANA_TIMEZONES
+    ):
+        timezone = None
+    language = payload.get("language")
+    if (
+        not isinstance(language, str)
+        or len(language) > 64
+        or not _LANGUAGE_SHAPE.fullmatch(language)
+    ):
+        language = None
+    return timezone, language
 
 
 def encode_phone_frame(raw: bytes) -> bytes:
@@ -501,6 +525,35 @@ def voice_route_allowed(method: str, path: str) -> bool:
     )
 
 
+# The computer-management routes the app calls, open to a phone the same as to the computer
+# (#3081): PhoneLink invite, approve, revoke and status; the setup and connect panels with no
+# chat open; and the network Halt and Resume panels. The operator-only review invite
+# (docs/specs/review-computer-2642.md) is not part of the app, so it stays on the computer.
+_PHONE_MANAGEMENT_ROOTS = frozenset({"phonelink", "setup", "network"})
+_PHONE_MANAGEMENT_ROUTES = (
+    ("GET", re.compile(r"/phonelink")),
+    ("GET", re.compile(r"/phonelink/events")),
+    ("POST", re.compile(r"/phonelink/refresh")),
+    ("POST", re.compile(r"/phonelink/phones")),
+    ("POST", re.compile(r"/phonelink/phones/[^/]+/approve")),
+    ("DELETE", re.compile(r"/phonelink/phones/[^/]+")),
+    ("GET", re.compile(r"/setup/panels/(setup|connect)")),
+    ("POST", re.compile(r"/setup/panels/(setup|connect)/actions/[A-Za-z0-9_-]+")),
+    ("GET", re.compile(r"/network/halt/(connect-halt|connect-halt-new)")),
+    ("POST", re.compile(r"/network/halt/(connect-halt|connect-halt-new)/actions/[A-Za-z0-9_-]+")),
+)
+
+
+def management_route_allowed(method: str, path: str) -> bool:
+    """True unless the path is a computer-management route the app does not call."""
+    if path.split("/")[1] not in _PHONE_MANAGEMENT_ROOTS:
+        return True
+    return any(
+        method == route_method and pattern.fullmatch(path)
+        for route_method, pattern in _PHONE_MANAGEMENT_ROUTES
+    )
+
+
 async def _no_phone_bridge(voice_session_id: str, generation: int):
     raise PhoneCallError("call_unavailable")
 
@@ -568,6 +621,19 @@ class PhoneLink:
         return self.event_log.emit(
             event, identifier=identifier, peer=peer, actor=actor, **fields
         )
+
+    def _update_phone_locale(self, identifier: str, payload: dict) -> None:
+        """Refresh the approved phone's optional locale on every session hello."""
+        row = self.records.get(identifier)
+        context = self._read_contexts.get(identifier)
+        if row is None or context is None:
+            return
+        timezone, language = normalize_phone_locale(payload)
+        row["timezone"] = timezone
+        row["language"] = language
+        context.timezone = timezone
+        context.language = language
+        self._persist()
 
     async def event_history(self) -> dict:
         return {"events": self.event_log.snapshot()}
@@ -742,9 +808,15 @@ class PhoneLink:
                         raise ValueError()
                     if type(row.setdefault("seen", 0)) is not int:
                         raise ValueError()
+                    row["timezone"], row["language"] = normalize_phone_locale(row)
                 self.records = records
                 self._read_contexts = {
-                    identifier: SessionReadContext(owner_id="local", phone_id=identifier)
+                    identifier: SessionReadContext(
+                        owner_id="local",
+                        phone_id=identifier,
+                        timezone=row.get("timezone"),
+                        language=row.get("language"),
+                    )
                     for identifier, row in records.items()
                     if row["key"]
                 }
@@ -1415,6 +1487,7 @@ class PhoneLink:
                 }
             if not isinstance(payload.get("public_key"), str) or not KEY.fullmatch(payload["public_key"]):
                 raise RelayError("invalid phone session key")
+            self._update_phone_locale(identifier, payload)
             phone_x25519_bytes = bytes.fromhex(payload["public_key"])
             private = PrivateKey.generate()
             host_x25519_bytes = private.public_key.encode()
@@ -1923,6 +1996,7 @@ class PhoneLink:
             # Plugin routes use an additional, narrower remote policy below.
             or (decoded.split("/")[1] not in API_ROOTS and decoded.split("/")[1] != "plugins")
             or not voice_route_allowed(str(method), decoded)
+            or not management_route_allowed(str(method), decoded)
             or not remote_plugin_route_allowed(str(method), decoded)
         ):
             raise PhoneLinkError("This action is available only on the computer.")
@@ -1936,7 +2010,9 @@ class PhoneLink:
                 or any(not isinstance(v, str) or len(v) > 2048 or "\r" in v or "\n" in v for v in entry)
             ):
                 raise PhoneLinkError("Invalid app headers.")
-            if entry[0].lower() in {"content-type", "accept"}:
+            # x-kollab-confirmation-shown only records, in the PhoneLink event log, that the person
+            # saw the approve or revoke confirmation (#3081); nothing grants access on it.
+            if entry[0].lower() in {"content-type", "accept", "x-kollab-confirmation-shown"}:
                 clean_headers.append(entry)
         return decoded, clean_headers
 

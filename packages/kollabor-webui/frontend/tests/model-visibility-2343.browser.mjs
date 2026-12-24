@@ -84,7 +84,11 @@ try {
       await page.waitForFunction(() => Boolean(window.saved));
       assert.deepEqual(await page.evaluate(() => window.saved.hidden_models), ["nomic-embed-text"], where);
       assert.equal(await state(details, "llama-4-scout"), "true", where);
-      await details.getByRole("switch", { name: "Show llama-4-scout" }).scrollIntoViewIfNeeded();
+      await details.getByRole("button", { name: "Set qwen3-coder-30b as default" }).click();
+      await page.waitForFunction(() => window.saved?.model === "qwen3-coder-30b");
+      assert.equal(await details.getByRole("switch", { name: "Show qwen3-coder-30b" }).isDisabled(), true, where);
+      assert.equal(await details.getByRole("switch", { name: "Show qwen3-32b" }).isDisabled(), false, where);
+      await details.getByRole("switch", { name: "Show qwen3-coder-30b" }).scrollIntoViewIfNeeded();
       await fits(page, width, '[aria-label="Local Models Provider Details"]');
       if (shots) await page.screenshot({ path: path.join(shots, `providers-${theme}-${width}.png`) });
     }

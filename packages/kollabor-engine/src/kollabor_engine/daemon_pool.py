@@ -320,7 +320,7 @@ class DaemonHandle:
 
     # === lifecycle ===
 
-    async def connect(self, socket_path: str) -> None:
+    async def connect(self, socket_path: str, *, timeout: float = 10.0) -> None:
         """Attach to the daemon's socket and start pumping its event stream."""
         from kollabor.state import RemoteStateService
         from kollabor_rpc import RpcClient, open_unix_connection_with_large_buffer
@@ -373,7 +373,7 @@ class DaemonHandle:
             writer.write(request.encode())
             await writer.drain()
 
-            ack_line = await asyncio.wait_for(reader.readline(), timeout=10.0)
+            ack_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
             if not ack_line:
                 raise RuntimeError(f"daemon {self.identity} closed during attach")
             ack = json.loads(ack_line.decode().strip())
@@ -1431,7 +1431,16 @@ class DaemonPool:
                 while True:
                     socket_path = await self._await_socket(handle, deadline=deadline)
                     try:
-                        await handle.connect(socket_path)
+                        remaining = max(0.0, deadline - time.monotonic())
+                        try:
+                            await asyncio.wait_for(
+                                handle.connect(socket_path, timeout=remaining),
+                                timeout=remaining,
+                            )
+                        except TimeoutError as exc:
+                            raise TimeoutError(
+                                f"daemon {identity_name} did not answer attach before the startup deadline"
+                            ) from exc
                         await self._reap_launcher(handle)
                         break
                     except (ConnectionRefusedError, FileNotFoundError):

@@ -13,6 +13,7 @@ import random
 import re
 import tempfile
 import time
+import traceback
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -59,6 +60,7 @@ from kollabor_ai.providers.openai_responses_transformer import (
     OpenAIResponsesTransformer,
 )
 from kollabor_ai.providers.registry import ProviderRegistry, create_config_from_profile
+from kollabor_ai.providers.security import LoggingRedactor
 from kollabor_ai.providers.transformers import ToolCallAccumulator
 from kollabor_ai.raw_log import (
     LocalMessage,
@@ -203,6 +205,7 @@ class APICommunicationService:
 
         # Token usage tracking
         self.last_token_usage: Dict[str, int] = {}
+        self.last_call_identity: Optional[tuple[str, str]] = None
         # True when the provider omitted usage and the streaming path had to
         # expose a local estimate. Consumers can label that value instead of
         # presenting it as exact accounting.
@@ -536,6 +539,26 @@ class APICommunicationService:
     def provider_type(self) -> str:
         return self._profile.provider if self._profile else ""
 
+    @property
+    def effective_provider_type(self) -> str:
+        """Provider that will receive the next request, including voice swaps."""
+        provider = getattr(self, "_provider", None)
+        return str(
+            getattr(provider, "provider_name", None)
+            or getattr(self, "provider_type", "")
+        )
+
+    @property
+    def effective_model(self) -> str:
+        """Model configured on the provider that will receive the next request."""
+        provider = getattr(self, "_provider", None)
+        config = getattr(provider, "config", None)
+        return str(
+            getattr(config, "model", None)
+            or getattr(provider, "model", None)
+            or getattr(self, "model", "")
+        )
+
     def cancel_current_request(self):
         """Cancel the current API request, including any retry backoff."""
         self.cancel_requested = True
@@ -790,6 +813,12 @@ class APICommunicationService:
     @guard_goal_image_diagnostics
     async def call_llm(self, *args: Any, **kwargs: Any) -> str:
         """Make a provider request, inside a plugin run's time and token limits."""
+        # Snapshot before any await: voice turns may restore the provider as
+        # soon as this request returns, before the queue consumes its usage.
+        self.last_call_identity = (
+            self.effective_provider_type,
+            self.effective_model,
+        )
         guard = guard_from_env()
         if guard is None:
             return await self._call_llm(*args, **kwargs)
@@ -979,7 +1008,7 @@ class APICommunicationService:
                 # carries provider names, login hints, and redactions — none of
                 # it is classification signal (#549, #720).
                 info = structured_error_info(e)
-                error_str = redact_error_media(str(e))
+                error_str = LoggingRedactor.redact(redact_error_media(str(e)))
                 error_code = getattr(e, "error_code", "") or info.error_code or ""
                 is_rate_limit = info.error_class == "rate_limit"
                 is_empty_response = info.error_class == "empty_response"
@@ -1133,7 +1162,12 @@ class APICommunicationService:
                 # boundary constructors already sanitize and redact them.
                 if isinstance(e, ProviderError):
                     raise e from None
-                if goal_image_diagnostics_active() or error_str != str(e):
+                rendered_chain = "".join(traceback.format_exception(e))
+                if (
+                    goal_image_diagnostics_active()
+                    or error_str != str(e)
+                    or LoggingRedactor.redact(rendered_chain) != rendered_chain
+                ):
                     raise ProviderError(
                         error_str, provider_name, error_code=error_code or None
                     ) from None

@@ -951,6 +951,9 @@ Telegram bridge setup (run inside interactive mode):
     # Parse known args, capture unknown as potential CLI commands
     args, unknown = parser.parse_known_args(argv)
 
+    if args.retention_days is not None and args.retention_days < 0:
+        parser.error("--retention-days must be non-negative")
+
     if args.hub_stop_everywhere:
         # --hub is nargs='*', so the flag arrives here, not in args.hub (#1408).
         if not args.hub or args.hub[0].lower() not in ("stop", "kill") or args.hub[1:2] != ["all"]:
@@ -3954,12 +3957,17 @@ def _run_async_main_with_sigterm_cleanup(detached_runtime: bool) -> None:
         async def _run_detached_async_main() -> None:
             nonlocal event_loop, main_task
             event_loop = asyncio.get_running_loop()
+            if os.name == "posix":
+                # Wake the selector even if SIGTERM arrives just before it
+                # blocks, before Python can run the startup handler. asyncio.run
+                # closes the loop and unregisters its wakeup fd on exit.
+                event_loop.add_signal_handler(signal_module.SIGTERM, _on_detached_sigterm)
             main_task = asyncio.current_task()
             if sigterm_received and main_task is not None:
-                event_loop.call_soon(main_task.cancel)
+                event_loop.call_soon_threadsafe(main_task.cancel)
             await async_main()
 
-        def _on_detached_sigterm(signum, frame) -> None:
+        def _on_detached_sigterm(signum=None, frame=None) -> None:
             nonlocal sigterm_received
             if sigterm_received:
                 return
@@ -3970,7 +3978,7 @@ def _run_async_main_with_sigterm_cleanup(detached_runtime: bool) -> None:
                 return
             # Defer cancellation to the top-level task. Raising KeyboardInterrupt
             # here can inject it into an unrelated child task's cleanup.
-            event_loop.call_soon(main_task.cancel)
+            event_loop.call_soon_threadsafe(main_task.cancel)
 
         previous_sigterm = signal_module.signal(
             signal_module.SIGTERM, _on_detached_sigterm
