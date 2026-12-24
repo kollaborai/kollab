@@ -450,7 +450,7 @@ def create_app(
 
     @app.get("/plugins/{plugin_id}/web/{asset_path:path}")
     async def plugin_asset(plugin_id: str, asset_path: str, request: Request):
-        from kollabor_plugins.packages import _ID, _read_registry, files_sha256_with_asset_snapshot
+        from kollabor_plugins.packages import _ID, _read_registry, files_sha256, files_sha256_with_asset_snapshot
 
         missing = JSONResponse({"detail": "Not found"}, status_code=404)
         is_dev = plugin_id.endswith("@dev")
@@ -475,18 +475,52 @@ def create_app(
                     approved = None
                 else:
                     record = registry["plugins"].get(base_id)
-                    if not isinstance(record, dict) or not record.get("enabled") or base_id in registry["dev"]:
-                        return None
-                    installed_root = (home / "plugins").resolve()
-                    plugin_root = installed_root / base_id
-                    if plugin_root.is_symlink():
-                        return None
-                    root = plugin_root.resolve()
-                    if root.parent != installed_root:
-                        return None
-                    approved = record.get("files_sha256")
-                    if not isinstance(approved, str) or not approved:
-                        return None
+                    if isinstance(record, dict):
+                        if not record.get("enabled") or base_id in registry["dev"]:
+                            return None
+                        installed_root = (home / "plugins").resolve()
+                        plugin_root = installed_root / base_id
+                        if plugin_root.is_symlink():
+                            return None
+                        root = plugin_root.resolve()
+                        if root.parent != installed_root:
+                            return None
+                        approved = record.get("files_sha256")
+                        if not isinstance(approved, str) or not approved:
+                            return None
+                    else:
+                        if base_id in registry["dev"]:
+                            return None
+                        from kollabor_plugins.registry import (
+                            _bundled_plugins_dir,
+                            bundled_plugin_package_root,
+                            plugin_entries,
+                        )
+
+                        package_root = bundled_plugin_package_root(base_id)
+                        if package_root is None:
+                            return None
+                        builtin = next(
+                            (
+                                entry
+                                for entry in plugin_entries()
+                                if entry.get("id") == base_id and entry.get("kind") == "built-in"
+                            ),
+                            None,
+                        )
+                        if (
+                            builtin is None
+                            or builtin.get("enabled") is not True
+                            or builtin.get("state") != "ok"
+                        ):
+                            return None
+                        bundle_dir = _bundled_plugins_dir()
+                        if bundle_dir is None or bundle_dir.is_symlink() or package_root.is_symlink():
+                            return None
+                        root = package_root.resolve()
+                        if root.parent != bundle_dir.resolve():
+                            return None
+                        approved = files_sha256(root)
                 web = root / "web"
                 dist = web / "dist"
                 if web.is_symlink() or dist.is_symlink() or not dist.resolve().is_relative_to(root):
