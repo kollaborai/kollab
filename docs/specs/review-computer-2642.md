@@ -22,7 +22,7 @@ Give a reviewer a disposable computer for pairing, chat, terminal and files. Thi
 | Upkeep | 0–2 | 1 | Keep it running during a review |
 
 ## User experience
-- The operator builds the image from a release tag, makes the pairing link once and starts the computer (`scripts/review_computer/README.md`).
+- The operator builds the image from a release tag or a commit, makes the pairing link once and starts the computer (`scripts/review_computer/README.md`).
 - The reviewer opens Kollab, taps **Pair a Computer** and scans the QR code or pastes the link. No approval is needed. The phone opens in a chat with one agent.
 - The agent answers every message with one real command, `git diff`, and an explanation that says its answers are scripted.
 - Loading, empty and error states are the existing PhoneLink screens and messages.
@@ -45,7 +45,7 @@ The reviewer uses **Pair a Computer**, then the existing chat, terminal and file
 - The computer starts clean by itself when the phone is unpaired, when another phone keeps asking and the last one is gone, when the phone that used it has been gone for an hour, and when it lost the relay for three minutes. It never does so while a phone is connected.
 
 ## Configuration
-- `.env` beside `compose.yml`: `RELEASE_TAG` and `KOLLAB_REVIEW_PAIRING_TOKEN`. Both are required.
+- `.env` beside `compose.yml`: `KOLLAB_REF` and `KOLLAB_REVIEW_PAIRING_TOKEN`. Both are required.
 - The link and the token belong to one seed. A new seed makes a new link.
 
 ## Packaging

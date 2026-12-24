@@ -3,11 +3,11 @@ name: kollab-review
 
 services:
   computer: &computer
-    image: kollab-review:${RELEASE_TAG:?set RELEASE_TAG in .env}
+    image: kollab-review:${KOLLAB_REF:?set KOLLAB_REF in .env}
     build:
       context: .
       args:
-        RELEASE_TAG: ${RELEASE_TAG}
+        KOLLAB_REF: ${KOLLAB_REF}
     hostname: app-review
     init: true
     restart: unless-stopped

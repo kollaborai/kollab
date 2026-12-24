@@ -9,10 +9,12 @@ You need a Linux machine with Docker Compose. The computer calls out to the rela
 1. Copy `Dockerfile`, `compose.yml` and `review.py` to a folder there, and add a `.env` that only you can read:
 
    ```sh
-   (umask 077; printf 'RELEASE_TAG=v0.35.0\nKOLLAB_REVIEW_PAIRING_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env)
+   (umask 077; printf 'KOLLAB_REF=v0.35.0\nKOLLAB_REVIEW_PAIRING_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env)
    ```
 
-2. Build it from that release, make its link once, then start it:
+   `KOLLAB_REF` is a release tag. Use the full hash of a commit when the review needs a fix that no release has yet.
+
+2. Build it from that version, make its link once, then start it:
 
    ```sh
    docker compose build computer
@@ -31,7 +33,7 @@ The link and the QR code let anyone in. Put them only in the review notes and th
 
 ## While a review is open
 
-- Keep the release and the seed volume. The link stays the same through restarts and reboots, and it dies with the volume.
+- Keep the seed volume. The link stays the same through restarts, reboots and a new `KOLLAB_REF`, and it dies with the volume.
 - The link holds one phone at a time. For a tester with two devices, run a second computer with its own link: use `docker compose -p kollab-review-2` in the commands above.
 - `docker compose logs computer` says why it last started clean.
 - To close the door after a review, remove the containers and their volumes.
