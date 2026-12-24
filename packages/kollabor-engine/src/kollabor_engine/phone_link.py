@@ -138,6 +138,7 @@ API_ROOTS = frozenset(
     {
         "sessions", "agents", "profiles", "workspaces", "mcp", "hub", "sidebar", "rosters", "teams",
         "prompts", "voice", "phone-app", "update", "network", "phonelink", "setup",
+        "agent-types", "device-settings", "jobs", "loadouts", "media", "skills", "tools",
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"
@@ -515,9 +516,12 @@ def ws_route_allowed(path: str) -> str | None:
     return decoded
 
 
+_VOICE_CALL_PATH = re.compile(r"(/sessions/[^/]+)?/voice(/.*)?")
+
+
 def voice_route_allowed(method: str, path: str) -> bool:
-    """True unless the path is a voice route a phone may not reach."""
-    if "voice" not in path.split("/"):
+    """True unless the path is a voice call route a phone may not reach."""
+    if not _VOICE_CALL_PATH.fullmatch(path):
         return True
     return any(
         method == route_method and pattern.fullmatch(path)
