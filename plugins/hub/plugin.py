@@ -117,6 +117,7 @@ from .supervisor import (
     SupervisorState,
     ack_handoff,
     begin_handoff,
+    nothing_to_decide,
     runs_on_acp,
     send_back_call,
     task_report_calls,
@@ -5230,7 +5231,7 @@ class HubPlugin(BasePlugin):
                 tool_id=tool_data.get("id", "unknown"),
                 tool_type="task_approve",
                 success=False,
-                error=f"task {task_id} not found or not in QA state",
+                error=nothing_to_decide(task_id),
             )
 
         return ToolExecutionResult(
@@ -5283,7 +5284,7 @@ class HubPlugin(BasePlugin):
                 tool_id=tool_data.get("id", "unknown"),
                 tool_type="task_reject",
                 success=False,
-                error=f"task {task_id} not found or not in QA state",
+                error=nothing_to_decide(task_id),
             )
 
         return ToolExecutionResult(
