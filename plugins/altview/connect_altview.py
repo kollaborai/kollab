@@ -883,9 +883,9 @@ def _footer(state: ConnectScreenState) -> str:
     keys = []
     requests = state.snapshot.requests if state.snapshot and not state.code_only else ()
     if len(requests) > 1:
-        keys.append("up/down select")
+        keys.append("up/down")  # with every key below, the line just fits 60 columns
     if requests:
-        keys += ["a accept", "s share login", "r reject"]
+        keys += ["a accept", "s share", "r reject"]
     keys += ["c new code"]
     if state.halt_key:
         keys.append("h halt and resume")

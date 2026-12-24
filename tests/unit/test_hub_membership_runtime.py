@@ -589,6 +589,7 @@ async def test_bridge_close_joins_inflight_secondary_membership_start(tmp_path, 
     bridge._enrollment_issuer = None
     bridge.peer_mesh = None
     bridge.config_sync = None
+    bridge.login_sync = None
     bridge.membership_sync = None
     bridge.halt_sync = None
     bridge.network_attach = None
@@ -803,6 +804,7 @@ async def test_bridge_close_cancels_queued_secondary_start_before_first_turn(
     bridge._enrollment_issuer = None
     bridge.peer_mesh = None
     bridge.config_sync = None
+    bridge.login_sync = None
     bridge.membership_sync = None
     bridge.halt_sync = None
     bridge.network_attach = None
@@ -903,6 +905,7 @@ async def test_bridge_close_isolates_and_logs_secondary_context_failures(caplog)
     bridge.plugin = SimpleNamespace()
     bridge.peer_mesh = None
     bridge.config_sync = None
+    bridge.login_sync = None
     bridge.membership_sync = None
     bridge.halt_sync = None
     bridge.network_attach = None
@@ -975,6 +978,7 @@ async def test_bridge_close_completes_cleanup_when_cancelled_mid_close(caplog):
     bridge.plugin = SimpleNamespace()
     bridge.peer_mesh = peer_mesh
     bridge.config_sync = None
+    bridge.login_sync = None
     bridge.membership_sync = None
     bridge.halt_sync = None
     bridge.network_attach = None

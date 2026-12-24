@@ -235,7 +235,7 @@ class ConnectPanel:
                 make_field(
                     "share_login", "dropdown", "Share ChatGPT Login", action="share_login",
                     value="", options=list(snap["login_without"]), placeholder="Choose a device",
-                    help="The device can use your ChatGPT plan. Later sign-ins reach it by themselves.",
+                    help="The device you pick can use your ChatGPT plan, now and after you sign in again.",
                 )
             )
         return panel

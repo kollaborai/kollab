@@ -1,17 +1,18 @@
 {
   "name": "shared-login-3085",
-  "description": "Login status and Connect screen smoke test",
-  "config": {"command": "python main.py --no-daemon", "app_init_sleep": 5, "term_width": 120, "term_height": 35},
+  "description": "/login status and logout on a computer with no login, and /connect share in /connect help",
+  "config": {"command": "python main.py --no-daemon", "app_init_sleep": 5, "term_width": 120, "term_height": 40, "show_captures": false},
   "steps": [
     {"action": "start_app"},
+    {"action": "wait_for", "pattern": "\\(coordinator\\)", "timeout": 60},
     {"action": "slash_command", "command": "login", "subcommand": "status"},
-    {"action": "sleep", "seconds": 1},
+    {"action": "wait_for", "pattern": "chatgpt: not authenticated", "timeout": 20},
+    {"action": "slash_command", "command": "login", "subcommand": "logout"},
+    {"action": "wait_for", "pattern": "no ChatGPT login to remove", "timeout": 20},
+    {"action": "slash_command", "command": "connect", "subcommand": "help"},
+    {"action": "wait_for", "pattern": "share <device>", "timeout": 20},
     {"action": "capture"},
-    {"action": "assert_contains", "pattern": "chatgpt:", "description": "ChatGPT status is shown"},
-    {"action": "slash_command", "command": "connect"},
-    {"action": "sleep", "seconds": 1},
-    {"action": "capture"},
-    {"action": "assert_contains", "pattern": "connect|network", "description": "Connect screen is visible"},
-    {"action": "assert_not_contains", "pattern": "traceback|connect screen unavailable", "description": "Connect opens without an error"}
+    {"action": "assert_contains", "pattern": "Share this computer's ChatGPT login", "description": "help lists the command"},
+    {"action": "assert_not_contains", "pattern": "[Tt]raceback", "description": "nothing broke"}
   ]
 }
