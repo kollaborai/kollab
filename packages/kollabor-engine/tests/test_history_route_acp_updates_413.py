@@ -9,7 +9,6 @@ page alone raised because the truncated message kept the full metadata.
 
 import asyncio
 import json
-import pathlib
 from types import SimpleNamespace
 
 import pytest
@@ -72,9 +71,8 @@ def conversations(tmp_path, monkeypatch):
     monkeypatch.setattr(
         config_utils, "get_config_directory", lambda: workspace.parent
     )
-    encoded = config_utils.encode_project_path(pathlib.Path(workspace))
-    projects_dir = workspace.parent / "projects" / encoded
-    (projects_dir / "conversations").mkdir(parents=True)
+    projects_dir = config_utils.get_project_data_dir(workspace)
+    (projects_dir / "conversations").mkdir()
     return projects_dir / "conversations", str(workspace)
 
 
