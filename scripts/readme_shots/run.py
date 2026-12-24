@@ -184,7 +184,7 @@ def script_story(
         if dialogs.count():
             print(f"story blocking dialog {dialogs.first.inner_text()[:1200]}", flush=True)
         dismiss_notices(page)
-        coordinator = page.get_by_role("button", name="Koordinator")
+        coordinator = page.locator("[data-sidebar-agent-row]").get_by_role("button", name="Koordinator", exact=True)
         try:
             coordinator.first.click(timeout=20000)
         except Exception:
