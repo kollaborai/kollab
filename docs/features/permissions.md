@@ -214,3 +214,5 @@ Located in `packages/kollabor-agent/src/kollabor_agent/permissions/`:
 - `response_handler.py` - User response processing
 
 Integration via event bus at SECURITY priority (900).
+
+In the web UI, approval cards describe the requested action and its input. The pending approval controls remain available near the message field when the card is out of view or a message is waiting for the decision.
