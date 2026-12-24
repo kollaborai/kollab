@@ -3,12 +3,13 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from kollabor_agent.mcp_integration import MCPIntegration
 from kollabor_agent.native_tools_handler import NativeToolsHandler
+from kollabor_agent.tool_executor import ToolExecutionResult, ToolExecutor
 
 from .llm import test_queue_processor as queue_tests
 from .test_agent_dock_rooms import FIRST
@@ -112,3 +113,32 @@ def test_room_does_not_override_tool_controls(queue, monkeypatch):
     withheld = request(FIRST)
     assert withheld["native_tools"] is None
     assert withheld["native_tools_provider"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", ["cli", "plugin"])
+async def test_room_handler_cannot_override_an_explicit_run_limit(monkeypatch, limit):
+    monkeypatch.delenv("KOLLAB_PLUGIN_RUN_TOOLS", raising=False)
+    bus = MagicMock()
+    bus.emit_with_hooks = AsyncMock(return_value={})
+    executor = ToolExecutor(mcp_integration=None, event_bus=bus)
+    executor.set_bundle_scope(["file-read"])
+    handler = AsyncMock(return_value=ToolExecutionResult(
+        tool_id="post", tool_type="room_reply", success=True, output="posted"
+    ))
+    executor.register_plugin_handler("room_reply", handler, bypass_scope=True)
+    post = {"type": "room_reply", "id": "post", "invitation": FIRST, "message": "hello"}
+
+    def restrict(tools):
+        if limit == "cli":
+            executor.set_run_tool_scope(tools)
+        else:
+            monkeypatch.setenv("KOLLAB_PLUGIN_RUN_TOOLS", json.dumps(tools))
+
+    restrict(["file-read"])
+    result = await executor.execute_tool(dict(post))
+    assert not result.success
+    handler.assert_not_awaited()
+    restrict(["room-reply"])
+    assert (await executor.execute_tool(dict(post))).success
+    handler.assert_awaited_once()
