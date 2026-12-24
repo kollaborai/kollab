@@ -143,7 +143,7 @@ export async function takeReadyProvider(api: EngineApi, sessionId: string): Prom
     profile: session.profile ?? "", provider: session.provider ?? "", model: session.model ?? "", effort: session.effort ?? "",
   };
   for (const choice of [own, startingChoice(profiles, active, default_loadout)]) {
-    if (!providerReady(profiles.find((profile) => profile.name === choice.profile))) continue;
+    if (!providerReady(profiles.find((profile) => profile.name === choice.profile), choice.model)) continue;
     if (await applyModelChoice(api, session, choice, false).then(() => true, () => false)) return;
   }
 }

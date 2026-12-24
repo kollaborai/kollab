@@ -6,10 +6,12 @@ export const HOME_NEEDS_PROVIDER = "Kollab needs an AI provider before it can re
 export const CHAT_NEEDS_PROVIDER = "No AI provider is ready to reply. Add or fix one in Providers, then send your message again.";
 
 /**
- * Whether a session can start on this saved provider: the engine's own answer in `GET /profiles`. A name the engine did
- * not list reads as ready: the page must not hide Start Session from a setup that works.
+ * Whether a session can start on this saved provider with `model`: the engine's own answer in `GET /profiles`, and a
+ * model to ask, the picked one or the provider's own (a harness has its own). A name the engine did not list reads as
+ * ready: the page must not hide Start Session from a setup that works.
  */
-export const providerReady = (profile: Profile | undefined): boolean => profile?.ready !== false;
+export const providerReady = (profile: Profile | undefined, model: string): boolean =>
+  !profile || (profile.ready !== false && Boolean(model || profile.model || profile.provider === "acp"));
 
 // The engine's text for a turn with no provider (`_provider_unavailable_error` in api_communication_service.py; a unit
 // test there pins it). It is written for the terminal app, and a reply row carries it as plain text.

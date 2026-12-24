@@ -426,9 +426,10 @@ def _remember_sign_in(name: str, profile: LLMProfile, result: Dict[str, Any]) ->
 
 
 def _can_start(fields: Dict[str, Any]) -> bool:
-    """Whether a session can start on this provider, by the rule that starts it (#3353).
+    """Whether this provider can start, by the rule that starts it (#3353).
 
-    The model is left out: a Profile can name one for a provider that has none.
+    The model is left to the caller, who knows whether a Profile names one for a
+    provider that has none.
     """
     if fields.get("sign_in_status") == "not_signed_in":
         return False

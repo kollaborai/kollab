@@ -2295,7 +2295,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   busy={busy}
                   busyMessage={busyMessage}
                   modelLabel={selectedModelLabel}
-                  providerReady={providerReady(profiles.find((profile) => profile.name === selectedProfile))}
+                  providerReady={providerReady(profiles.find((profile) => profile.name === selectedProfile), selectedPick.model)}
                   onStart={() => void createSession()}
                   onAddProvider={() => openSettings({ tab: "providers", intent: "add_provider" })}
                 >
