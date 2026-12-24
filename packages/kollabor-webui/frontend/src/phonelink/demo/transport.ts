@@ -10,6 +10,7 @@ export const DEMO_TERMINAL_TEXT = "This terminal is a sample.\r\nPair a computer
 type FetchInput = RequestInfo | URL;
 type FetchInit = RequestInit;
 type DemoWindow = Window & typeof globalThis & {
+  __KOLLAB_PHONE_WS__?: boolean;
   __KOLLAB_DEMO_DIAGNOSTICS__?: {
     fixtureFetches: string[];
     unhandledFetches: string[];
@@ -286,6 +287,8 @@ export class DemoTransport {
       }
     }
     target.WebSocket = StoreDemoWebSocket as unknown as typeof WebSocket;
+    // The iPhone app's address is tauri://localhost, so the Terminal cannot tell from it that it has a socket.
+    target.__KOLLAB_PHONE_WS__ = true;
     target.__KOLLAB_DEMO_DIAGNOSTICS__ = {
       fixtureFetches: this.fixtureFetches,
       unhandledFetches: this.unhandledFetches,
@@ -294,7 +297,10 @@ export class DemoTransport {
       writes: this.writes,
     };
     this.restoreFetch = () => { target.fetch = originalFetch; };
-    this.restoreSocket = () => { target.WebSocket = originalWebSocket; };
+    this.restoreSocket = () => {
+      target.WebSocket = originalWebSocket;
+      delete target.__KOLLAB_PHONE_WS__;
+    };
   }
 
   restore(): void {
