@@ -1434,6 +1434,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const folder = workspacePath.trim();
     if (startedFor === null || folder === startedFor) return;
     let stale = false;
+    let failure = "";
     api
       .listProfiles(folder)
       .then((result) => {
@@ -1447,11 +1448,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         setStartedFor(folder);
       })
       .catch((reason) => {
-        if (!stale) setError(errorText(reason));
+        if (stale) return;
+        failure = errorText(reason);
+        setError(failure);
       });
     return () => {
       stale = true;
-      setError(null); // it was about the folder that is left now
+      if (failure) setError((shown) => (shown === failure ? null : shown)); // it was about the folder that is left now
     };
   }, [workspacePath, startedFor]);
 
