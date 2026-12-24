@@ -1720,6 +1720,9 @@ class ConversationStore:
                 "AND updated<?",
                 (now - 86400,),
             )
+            db.execute(
+                "DELETE FROM contact_refusals WHERE created<?", (now - RECENT_SECONDS,)
+            )
             if db.execute("SELECT count(*) FROM tasks").fetchone()[0] >= MAX_TASKS:
                 raise RelayError("conversation history capacity reached")
             active = db.execute(

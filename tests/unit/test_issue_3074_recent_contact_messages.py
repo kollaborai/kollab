@@ -10,11 +10,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from kollabor_rpc import RpcRequest, RpcServer
 
 from kollabor.panels import connect as connect_panel
 from kollabor.state.handlers import register_state_handlers
 from kollabor.state.remote import RemoteStateService
+from kollabor_rpc import RpcRequest, RpcServer
 from plugins.hub import relay_agent as relay_agent_module
 from plugins.hub.relay_conversations import (
     ConversationRejection,

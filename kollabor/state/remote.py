@@ -1106,6 +1106,8 @@ class RemoteStateService(StateService):
             return {"text": _screen_text(result["text"])}
         if isinstance(result, dict) and isinstance(result.get("snapshot"), dict):
             return {"snapshot": result["snapshot"]}
+        if isinstance(result, dict) and isinstance(result.get("message", ""), (dict, type(None))):
+            return {"message": result["message"]}  # one Recent row's full text, or gone
         raise ValueError("daemon knock action failed")
 
     # panel_action can wait on a provider (the setup connection test is
