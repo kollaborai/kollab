@@ -228,7 +228,7 @@ class VoiceService:
         if token != self.owner["token"] or epoch != self.owner["epoch"]:
             raise VoiceError(
                 "not_owner",
-                "Voice is active in another chat; run /voice on",
+                "Voice is active in another chat",
             )
 
     def status(self):
@@ -360,6 +360,9 @@ class VoiceService:
         if op == "speaker_forget":
             # Deleting a voiceprint needs no microphone lease.
             return {"forgotten": self.gate.forget(), "speaker": self.gate.status()}
+        if op == "speaker_cancel":
+            self.gate.cancel()  # nor does ending a recording; a saved voiceprint stays
+            return self.gate.status()
         delegated = self.delegates.get(request.get("token"))
         if delegated:
             if op not in {
@@ -613,7 +616,7 @@ class VoiceService:
                 self.capture_stuck("recorder.start")
                 raise VoiceError(
                     "capture_start_timeout",
-                    "Microphone did not open; run /voice again to restart voice",
+                    "Microphone did not open; turn voice on again to restart it",
                 ) from None
         except Exception as exc:
             log.exception("Voice capture failed to start")
@@ -837,12 +840,13 @@ class VoiceService:
         except OSError:
             return None
 
-    async def judge_speaker(self, audio, overlap):
+    async def judge_speaker(self, audio, overlap, started_at=None):
         """Speaker fields for a transcript record. A failing gate passes speech."""
-        if not self.gate.needed:
+        # A segment that began during a finished recording is still judged: it is not a request.
+        if not self.gate.needed and (started_at or 0) >= (self.gate.saved_at or 0):
             return {}
         try:
-            return await asyncio.to_thread(self.gate.judge, audio, overlap)
+            return await asyncio.to_thread(self.gate.judge, audio, overlap, started_at)
         except Exception as exc:
             log.exception("Speaker gate failed")
             self.gate.state, self.gate.detail = "error", f"Speaker gate failed: {exc}"
@@ -886,7 +890,9 @@ class VoiceService:
                         self.owner and self.owner["epoch"] == epoch and self.recorder
                     )
                     # Who spoke: the enrolled user, another speaker, unjudged.
-                    fields = await self.judge_speaker(segment.audio, bool(overlap))
+                    fields = await self.judge_speaker(
+                        segment.audio, bool(overlap), segment.started_at
+                    )
                     if self.echo is not None:
                         fields["echo_cancellation"] = True
                     record = self.transcript.append(

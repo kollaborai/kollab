@@ -1,7 +1,7 @@
 """Speaker gate: does a speech segment sound like the enrolled user?
 
-The user enrolls once with about 30 seconds of speech (`/voice enroll`). Only
-the voiceprint (one embedding, no audio) is kept, in the voice root: private to
+The user enrolls once with about 30 seconds of speech (Settings > Voice, or
+`/voice enroll`). Only the voiceprint (one embedding, no audio) is kept, in the voice root: private to
 this OS user and never synced. With the gate on, each speech segment is scored
 against it. A segment below the threshold is `other_speaker` (a TV, other
 people, voice's own playback): it stays in the transcript as context and is
@@ -212,11 +212,14 @@ class SpeakerGate:
             self.state, self.detail = "ready", ""
         except Exception as exc:
             self.state, self.detail = "error", f"Speaker model failed: {exc}"
+            self.cancel()  # nothing can finish it; speech reaches the agent again
             raise
 
     def enroll(self) -> None:
         """Start over: the next ENROLL_SECONDS of the user's speech."""
         self.enrollment, self.enroll_requested = None, True
+        if self.model is None:
+            self.state, self.detail = "preparing", "Preparing the speaker model"
 
     def cancel(self) -> None:
         self.enrollment, self.enroll_requested = None, False
@@ -226,10 +229,11 @@ class SpeakerGate:
         self.voiceprint = self.info = None
         return forget_voiceprint(self.root)
 
-    def judge(self, audio, overlap=False) -> dict:
+    def judge(self, audio, overlap=False, started_at=None) -> dict:
         """Transcript fields for one segment; `overlap`: voice was speaking."""
         if self.model is None:
-            return {}
+            # Read before the model is ready: not enrolled, and not a request either.
+            return {"speaker": "enrolling"} if self.enroll_requested else {}
         if self.enroll_requested:
             self.enroll_requested = False
             self.enrollment = Enrollment(self.model, self.threshold)
@@ -249,6 +253,8 @@ class SpeakerGate:
                 self.enrollment, self.saved_at = None, time.time()
                 self.reload()
             return {"speaker": "enrolling"}
+        if started_at is not None and started_at < (self.saved_at or 0):
+            return {"speaker": "enrolling"}  # the rest of the sentence that finished it
         if not self.enabled or self.voiceprint is None:
             return {}
         return verdict(self.model, self.voiceprint, audio, self.threshold)
