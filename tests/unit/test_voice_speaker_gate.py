@@ -98,7 +98,7 @@ async def test_settings_are_off_by_default_and_saved_for_the_device(plugin, tmp_
         "Saved from 31 seconds of speech"
     )
     assert voiceprint_text({"enrollment": {"seconds": 12, "target": 30}}) == (
-        "Enrolling: 12 of 30 seconds"
+        "Recording: 12 of 30 seconds"
     )
 
 

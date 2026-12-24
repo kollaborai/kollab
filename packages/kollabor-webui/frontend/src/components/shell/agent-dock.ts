@@ -4,12 +4,13 @@ import { hasMark, profileMarkKey } from "@/components/icons/ProviderMark";
 import { cliHarness } from "@/utils/cli-harness";
 import { liveAgentOf } from "./live-agent";
 import { readPinLayout, type PinLayout } from "./pin-rows";
+import type { SharedDock } from "./dock-sync";
 
 export const dockDefaults = {
   names: true, activity: true, providers: true, models: false, motion: true,
 };
 export type DockOptions = typeof dockDefaults;
-export type DockSettings = { options: DockOptions; pins: string[]; layout: PinLayout };
+export type DockSettings = { options: DockOptions; pins: string[]; layout: PinLayout; localRows?: boolean };
 export const dockKey = "kollab.sidebar.dock";
 
 export function readDock(value: string | null): DockSettings {
@@ -21,7 +22,7 @@ export function readDock(value: string | null): DockSettings {
     }
     const pins = Array.isArray(parsed?.pins)
       ? Array.from(new Set<string>(parsed.pins.filter((key: unknown) => typeof key === "string" && !!key))) : [];
-    return { options, pins, layout: readPinLayout(parsed?.layout, pins.length) };
+    return { options, pins, layout: readPinLayout(parsed?.layout, pins.length), localRows: parsed?.localRows === true };
   } catch { /* A malformed preference should never take the roster with it. */ }
   return { options, pins: [], layout: "auto" };
 }
@@ -32,11 +33,11 @@ export function placePin(pins: string[], key: string, index: number) {
   return next;
 }
 
-export function useDockSettings() {
+export function useDockSettings(shared?: SharedDock) {
   const [dock, set] = useState(() => {
     try { return readDock(localStorage.getItem(dockKey)); } catch { return readDock(null); }
   });
-  const save = (change: Partial<DockSettings>) => {
+  const store = (change: Partial<DockSettings>) => {
     const next = { ...dock, ...change };
     set(next);
     try {
@@ -49,7 +50,21 @@ export function useDockSettings() {
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, []);
-  return { ...dock, save };
+  const preset = Array.isArray(dock.layout) ? "auto" : dock.layout;
+  const layout = shared ? (!dock.localRows && shared.rows) || preset : dock.layout;
+  const savePins = (pins: string[], next: PinLayout, customDrop = false) => {
+    if (!shared) return store({ pins, layout: next });
+    void shared.edit({ pins, rows: Array.isArray(next) ? next : null });
+    if (customDrop && dock.localRows) store({ localRows: false });
+  };
+  const save = (change: { options: DockOptions; layout?: PinLayout }) => {
+    if (!shared) return store(change);
+    // A deliberate preset overrides custom breaks on this screen only.
+    // Saving display switches alone never changes the shared pin arrangement.
+    return store({ options: change.options, layout: change.layout ?? preset,
+      localRows: dock.localRows || (change.layout !== undefined && !!shared.rows) });
+  };
+  return { options: dock.options, layout, pins: shared?.pins ?? dock.pins, save, savePins };
 }
 
 export function providerKey(session: Pick<Session, "harness" | "provider" | "profile">, profiles: Profile[]) {

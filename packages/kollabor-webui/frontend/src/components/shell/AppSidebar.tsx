@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled, SearchNormal1Filled } from "@aliimam/icons";
+import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled, SearchNormal1Filled, LifebuoyFilled, ShieldTickFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, ContactPeer, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
@@ -14,6 +14,7 @@ import { agentStatus, bundleName, roleDisplayName } from "@/components/panels/pa
 import { groupNetworkTree } from "@/components/shell/agent-network";
 import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
+import { APP_STORE_SUPPORT_URL } from "@/phonelink/version-gate";
 import { agentMatches, dockRow, DockFolder, SidebarSettings, FoldedAgents, usePinShelf, type DockAgent } from "./AgentDock";
 import { currentTask, placePin, providerKey, useDockActivity, useDockSettings, useDockTypes } from "./agent-dock";
 import type { Room, RoomActivity } from "./agent-rooms";
@@ -22,6 +23,7 @@ import { useMascotHop } from "./mascot-hop";
 import { pinRows, resizeRows } from "./pin-rows";
 import { AgentSidebarList } from "@/components/shell/AgentSidebarRow";
 import type { DockDrop } from "./pin-placement";
+import type { SharedDock } from "./dock-sync";
 import { resolveSidebarAgentType } from "./sidebar-agent-type";
 import { DeviceSidebarList } from "@/components/shell/DeviceSidebarList";
 import { relayDetachedTouches } from "@/components/shell/touch-relay";
@@ -166,6 +168,7 @@ export function AppSidebar({
   offline,
   hiddenAgents,
   sidebarOrder,
+  sharedDock,
   bundles,
   selectedProfile,
   selectedIdentity,
@@ -229,6 +232,7 @@ export function AppSidebar({
   hiddenAgents: HiddenAgents;
   /** The saved order of this computer's agents, kept by the engine. */
   sidebarOrder: SidebarOrder;
+  sharedDock?: SharedDock;
   bundles: AgentBundleEntry[];
   selectedProfile: string;
   selectedIdentity: string;
@@ -386,7 +390,7 @@ export function AppSidebar({
   // This computer's rows grouped by folder, in the order the engine saved.
   // Duplicate live sessions have distinct session/conversation keys; persona
   // anchors keep order stable when a session becomes offline or its id rotates.
-  const dock = useDockSettings();
+  const dock = useDockSettings(sharedDock);
   const folderGroups = useMemo(
     () => groupByFolder<LocalRow>(buildLocalOrderRows(visibleSessions, visibleOffline, [...sidebarOrder.order, ...dock.pins]), sidebarOrder.order),
     [visibleSessions, visibleOffline, sidebarOrder.order, dock.pins],
@@ -520,7 +524,7 @@ export function AppSidebar({
   const setPin = (key: string, index: number | null) => {
     const pins = index === null ? dock.pins.filter((pin) => pin !== key) : placePin(dock.pins, key, index);
     shelf.reveal.current = index !== null && pins.indexOf(key) !== dock.pins.indexOf(key) ? { key, previewed: false } : null;
-    dock.save({ pins, layout: resizeRows(dock.pins, dock.layout, key, index) });
+    dock.savePins(pins, resizeRows(dock.pins, sharedDock?.rows ?? dock.layout, key, index));
     if (index !== null) { fold("pins", true); setSearch(null); }
   };
   const drop = (key: string, target: DockDrop) => {
@@ -533,7 +537,11 @@ export function AppSidebar({
       // Sorting within a row should not silently switch off a chosen preset.
       const sameShape = target.rows.length === preset.length &&
         target.rows.every((row, i) => row.length === preset[i].length);
-      dock.save({ pins, layout: sameShape && !Array.isArray(dock.layout) ? dock.layout : target.rows.map((row) => row.length) });
+      if (sameShape && !Array.isArray(dock.layout)) {
+        dock.savePins(pins, resizeRows(dock.pins, sharedDock?.rows ?? dock.layout, key, pins.indexOf(key)));
+      } else {
+        dock.savePins(pins, target.rows.map((row) => row.length), true);
+      }
     } else {
       setPin(key, 0);
     }
@@ -899,6 +907,7 @@ export function AppSidebar({
       </Suspense> : null}
 
       <SidebarFooter className="@container p-2 md:px-1.5">
+        {sharedDock?.error && <p role="alert" className="text-destructive px-2 pb-1 text-xs break-words">{sharedDock.error}</p>}
         {hiddenError && !hiddenOpen ? (
           <p role="alert" className="text-destructive px-2 pb-1 text-xs break-words">{hiddenError}</p>
         ) : null}
@@ -989,6 +998,12 @@ export function AppSidebar({
                 }}
               >
                 <MagicStarFilled />What’s New
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a href={APP_STORE_SUPPORT_URL} target="_blank" rel="noreferrer"><LifebuoyFilled />Support</a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a href="https://kollabor.ai/privacy" target="_blank" rel="noreferrer"><ShieldTickFilled />Privacy Policy</a>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

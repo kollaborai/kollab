@@ -1,4 +1,4 @@
-"""Engine-owned hidden rows and ordering for the web UI sidebar."""
+"""Engine-owned navigation for the web UI sidebar."""
 
 import asyncio
 import logging
@@ -6,13 +6,36 @@ from typing import Any, Dict, Set
 
 from fastapi import APIRouter, Body, HTTPException  # type: ignore[import-not-found]
 
-from .. import hidden_agents, sidebar_order
+from .. import hidden_agents, sidebar_dock, sidebar_order
 from ..hub_bridge import HubBridge
 from ..server import get_session_registry
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/sidebar", tags=["sidebar"])
+
+DOCK_UNREADABLE = "Could not read pinned agents and rooms. Your saved sidebar was preserved."
+
+
+@router.get("/dock", response_model_exclude_unset=True)
+def get_dock() -> sidebar_dock.Dock:
+    try:
+        return sidebar_dock.read()
+    except sidebar_dock.UnreadableDock as exc:
+        raise HTTPException(status_code=422, detail=DOCK_UNREADABLE) from exc
+
+
+@router.post("/dock", response_model_exclude_unset=True)
+def set_dock(body: sidebar_dock.Dock) -> sidebar_dock.Dock:
+    try:
+        return sidebar_dock.save(body)
+    except sidebar_dock.DockConflict as exc:
+        raise HTTPException(status_code=409, detail="The sidebar changed on another device.") from exc
+    except sidebar_dock.UnreadableDock as exc:
+        raise HTTPException(status_code=422, detail=DOCK_UNREADABLE) from exc
+    except OSError as exc:
+        logger.warning("Could not save pinned agents and rooms: %s", exc)
+        raise HTTPException(status_code=500, detail="Could not save pinned agents and rooms.") from exc
 
 # What clients show when a write fails. The OS error and its path stay in the log only.
 SAVE_FAILED_HIDDEN = "Could not save hidden agents. Check that the Kollab data folder is writable."

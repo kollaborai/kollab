@@ -147,12 +147,27 @@ session streams, dedicated room admission, unique room input IDs and turn linkag
 membership from similar names. Only a new public post can invite a peer response.
 
 ## Configuration
-Per-browser pins, folds, rooms and display switches. Show names, activity and provider
+The engine shares pin keys in order (first is primary), custom row lengths
+and room definitions with its connected clients. Each room keeps its original
+ID and two session references. Refresh from `GET /sidebar/dock` when
+`dock_revision` changes on `GET /sessions`. Writes to `POST /sidebar/dock`
+require the current revision. A stale writer reloads before retrying an
+independent change. Concurrent edits to the same list require user review.
+
+Desktop browsers contribute missing pins and rooms, keeping the shared
+primary, pin order and room names. Additional custom rows follow existing
+rows. After the first unpin or room removal the engine stops automatic
+imports for that list, so old browsers cannot restore removed entries.
+Explicit edits continue to work. A PhoneLink origin can serve multiple
+computers, so it never imports its browser data.
+
+Keep folds, column presets and display switches per device. Show names, activity and provider
 icons by default. Motion respects the system preference. The settings gear
 and agent row shortcut share App Settings → Sidebar Settings. Preview all
 five switches and reset defaults locally. Save the automatic layout or a preset
-of two, three or four columns. A drag that changes row breaks saves the custom
-arrangement on this device immediately.
+of two, three or four columns. Selecting a preset can override shared rows
+on this screen. A drag that changes row breaks saves the custom arrangement
+for everyone connected to this computer.
 Incomplete Prompts and Schedules responses leave the settings menu available.
 
 ## Packaging

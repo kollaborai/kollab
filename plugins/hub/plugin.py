@@ -311,6 +311,7 @@ CONNECT_SUBCOMMANDS = [
     ),
     SubcommandInfo("deny", "<device> [agent]", "Revoke a device's access"),
     SubcommandInfo("revoke", "<device>", "Remove a device or peer"),
+    SubcommandInfo("share", "<device>", "Share this computer's ChatGPT login"),
     SubcommandInfo("halt", '[--reason "text"] [--revoke <device>]', "Halt the network"),
     SubcommandInfo("resume", "[--confirm <hash> | --local]", "Propose or confirm a resume"),
     SubcommandInfo("leave", "[domain]", "Disconnect and stop reconnecting"),
@@ -871,6 +872,7 @@ class HubPlugin(BasePlugin):
             "plugins": {
                 "hub": {
                     "enabled": True,
+                    "login_sync_enabled": True,
                     "heartbeat_interval": 5,
                     "identity": "",
                     "roster": DEFAULT_ROSTER,
@@ -981,6 +983,15 @@ class HubPlugin(BasePlugin):
                     "label": "Enabled",
                     "config_path": "plugins.hub.enabled",
                     "help": "Enable agent hub for multi-agent collaboration",
+                },
+                {
+                    "type": "checkbox",
+                    "label": "ChatGPT Login Sharing",
+                    "config_path": "plugins.hub.login_sync_enabled",
+                    "help": (
+                        "Send and take a ChatGPT login that a person shared with "
+                        "this device. Off: this computer keeps its own login."
+                    ),
                 },
                 {
                     "type": "checkbox",
@@ -5935,6 +5946,10 @@ class HubPlugin(BasePlugin):
         )
         await self.event_bus.register_hook(skill_nudge_hook)
 
+        # Who the agent is (persona prompt, team brief) is not mesh state: an
+        # agent that leaves the hub is still that agent (#3063).
+        await self._register_identity_hook()
+
         # A solo agent serves its host (socket, presence, working/idle state)
         # and nothing else: no relay, roster, <hub_msg>, broadcast or nudges.
         if not self._solo:
@@ -5978,6 +5993,22 @@ class HubPlugin(BasePlugin):
             registered = self.event_bus.get_service("hub_plugin")
             if registered is not self:
                 raise RuntimeError("Hub startup completed before service publication")
+
+    async def _register_identity_hook(self) -> None:
+        """Keep the agent's persona prompt and launch brief in its system message.
+
+        Not a mesh hook: ``set_solo`` leaves it registered, so identity does not
+        depend on the hub. Registered once, from startup.
+        """
+        await self.event_bus.register_hook(
+            Hook(
+                name="hub_identity_inject",
+                plugin_name=self.name,
+                event_type=EventType.LLM_REQUEST_PRE,
+                callback=self._inject_identity_context,
+                priority=HookPriority.PREPROCESSING.value,
+            )
+        )
 
     async def _register_mesh_hooks(self) -> None:
         """Register the hooks that make this agent a peer on the mesh."""
@@ -11270,6 +11301,60 @@ class HubPlugin(BasePlugin):
         my_name = self._identity.identity if self._identity else "?"
         self._render_hub_box(my_name, self._outgoing_label(to_name), content)
 
+    _IDENTITY_OPEN = "--- your identity ---"
+    _IDENTITY_CLOSE = "--- end identity ---"
+
+    def _identity_lines(self) -> List[str]:
+        """The persona's prompt and the launch brief: who this agent is."""
+        if not self._identity:
+            return []
+        lines: List[str] = []
+        persona = find_persona(self._persona_ref or self._identity.identity)
+        if persona:
+            lines.extend(persona_context(persona))
+        brief = os.environ.get("KOLLAB_LAUNCH_BRIEF", "").strip()
+        if brief:
+            lines.append(brief)
+        return lines
+
+    async def _inject_identity_context(self, context, event=None):
+        """Write the identity block into the first system message before each LLM call.
+
+        The block has its own markers and is rewritten in place on every call, so a
+        compaction that drops the system message, or an agent that left the hub,
+        never leaves the model without it (#3063). It sits ahead of the hub
+        context, which the roster hook rewrites from its marker to the end.
+        """
+        lines = self._identity_lines()
+        block = "\n".join([self._IDENTITY_OPEN, *lines, self._IDENTITY_CLOSE]) if lines else ""
+        llm_service = self.event_bus.get_service("llm_service") if self.event_bus else None
+        history = getattr(llm_service, "conversation_history", None)
+        if not isinstance(history, list):
+            return context
+        try:
+            first = history[0] if history else None
+            if first is not None and getattr(first, "role", None) == "system":
+                content = getattr(first, "content", "") or ""
+                start = content.find(self._IDENTITY_OPEN)
+                end = content.find(self._IDENTITY_CLOSE)
+                if start != -1 and end > start:
+                    tail = content[end + len(self._IDENTITY_CLOSE) :].lstrip()
+                    content = (content[:start].rstrip() + "\n\n" + tail).strip()
+                if block:
+                    marker = content.find("--- hub context ---")
+                    if marker == -1:
+                        content = (content + "\n\n" + block).strip()
+                    else:
+                        content = content[:marker].rstrip() + "\n\n" + block + "\n\n" + content[marker:]
+                first.content = content
+            elif block:
+                from kollabor_events.data_models import ConversationMessage
+
+                history.insert(0, ConversationMessage(role="system", content=block))
+        except Exception as e:
+            logger.debug(f"Identity injection error: {e}")
+        return context
+
     async def _inject_roster_context(self, context, event=None):
         """Put hub context in front of the model before each LLM call.
 
@@ -11295,12 +11380,6 @@ class HubPlugin(BasePlugin):
         lines = []
         lines.append("--- hub context ---")
         lines.append(f'you are "{self._identity.identity}" on the kollabor hub.')
-        persona = find_persona(self._persona_ref or self._identity.identity)
-        if persona:
-            lines.extend(persona_context(persona))
-        brief = os.environ.get("KOLLAB_LAUNCH_BRIEF", "").strip()
-        if brief:
-            lines.append(brief)
         if self._identity.is_coordinator:
             lines.append("you are the coordinator.")
 
@@ -14939,7 +15018,10 @@ class HubPlugin(BasePlugin):
         return await commands.connect_snapshot()
 
     async def _decide_join_request(self, enrollment_id: str, decision: str) -> str:
-        """Accept or reject one join request; "" when decided, else the reason."""
+        """Accept, share (accept and share the login) or reject one join request.
+
+        Returns "" when decided, else the reason.
+        """
         from .relay_state import RelayError
 
         ok, reason = await self._connect_via_owner(

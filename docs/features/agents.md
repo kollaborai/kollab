@@ -202,6 +202,13 @@ to Auto or a preset of two, three or four columns. **Hidden Agents** lets you
 show a pin again in its saved position without reloading.
 Drop on the center of another agent’s portrait to name a room.
 
+Connect your phone to the same computer with PhoneLink to see your pins,
+primary agent, custom rows and rooms. After updating, open each desktop
+browser with a saved sidebar once. Missing pins and rooms join the shared
+lists. Unpinning an agent stops further imports of old pins. Removing a room
+does the same for old rooms. Each device keeps its own display settings, column preset
+and folded folders. A custom drop saves the row breaks for the shared sidebar.
+
 Choose two running agents you trust to share answers. Each message goes to both
 existing sessions. They retain their own histories, tools and permissions.
 Joining adds the room name and partner to the agent’s private HUD on its next
@@ -239,7 +246,7 @@ The three-dot menu in the room header matches the one beside its sidebar
 row. The close icon returns to your chat and keeps the room in the sidebar.
 You can also right-click a room in the sidebar. Choose **Rename Room**
 to change its name without opening it. Choose **Remove Room** and then **Confirm Removal**
-to take it out of this browser’s sidebar. Both agents and their chat histories stay intact.
+to remove it from every sidebar connected to this computer. Both agents and their chat histories stay intact.
 
 The sidebar uses the bundle running in that workspace and its assigned type.
 For remote agents it uses only the type reported by the remote device. When no

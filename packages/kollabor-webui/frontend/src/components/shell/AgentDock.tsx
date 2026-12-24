@@ -306,7 +306,7 @@ export function SidebarSettings({ dock, preview }: {
       <div className="mt-4 flex items-center justify-between">
         <Button variant="ghost" onClick={() => { edit(dockDefaults); setLayoutDraft("auto"); }}>Reset Display</Button>
         <Button onClick={() => {
-          const persisted = dock.save({ options, layout });
+          const persisted = dock.save({ options, ...(layoutDraft !== null && { layout: layoutDraft }) });
           setLayoutDraft(null);
           setDraft(null);
           setStatus(persisted ? "Saved on this device." : "Storage unavailable. Changes apply in this window only.");

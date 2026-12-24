@@ -132,6 +132,16 @@ async def start_new_network(ctx: Any) -> tuple[bool, str]:
     return True, f"Network started on {domain}."
 
 
+def login_summary(login: str) -> str:
+    """The Connect screen's login row, in the terminal and on the web; "" hides it."""
+    return {
+        "shared": "chatgpt (shared)",
+        "local": "chatgpt, this computer only",
+        "other_network": "chatgpt, shared by another network",
+        "none": "none",
+    }.get(login, "")
+
+
 class ConnectPanel:
     """``/connect``: this device's network, trust, agents and join requests."""
 
@@ -163,6 +173,9 @@ class ConnectPanel:
                 **({"copyable": True} if contact_route else {}),
             },
         ]
+        if login := login_summary(snap.get("login", "")):
+            shown = login.replace("chatgpt", "ChatGPT").replace("none", "None")
+            panel["summary"].append({"label": "Login", "value": shown})
         try:
             halt_snap, halt_names = await _halt_data(ctx)
             panel["summary"].append({"label": "Network State", "value": halt_state_line(halt_snap, halt_names)})
@@ -200,6 +213,7 @@ class ConnectPanel:
         ]
         panel["row_actions"] = [
             {"id": "accept", "label": "Accept", "payload_key": "enrollment_id"},
+            {"id": "share", "label": "Accept and Share ChatGPT Login", "payload_key": "enrollment_id"},
             {"id": "reject", "label": "Reject", "confirm": True, "payload_key": "enrollment_id"},
         ]
         panel["toolbar_actions"] = [
@@ -220,11 +234,29 @@ class ConnectPanel:
                 help="1-63 characters: a-z, 0-9 and dashes.",
             ),
         ]
+        if snap.get("login_without"):
+            panel["controls"].append(
+                make_field(
+                    "share_login", "dropdown", "Share ChatGPT Login", action="share_login",
+                    value="", options=list(snap["login_without"]), placeholder="Choose a device",
+                    help="The device you pick can use your ChatGPT plan, now and after you sign in again.",
+                )
+            )
         return panel
 
     async def act(self, ctx: Any, action: str, payload: dict) -> dict:
-        if action in ("accept", "reject"):
+        if action in ("accept", "reject", "share"):
             return await self._decide(ctx, action, payload)
+        if action == "share_login":
+            snap = await _writable_snapshot(ctx)
+            device = str(payload.get("share_login") or "")
+            if device not in snap.get("login_without", []):
+                raise PanelError("Choose a device from the list.", errors={"share_login": "Choose a device."})
+            text = str(await ctx.hub_connect(f"share {device}"))
+            fresh = await self.describe(ctx, {})
+            message = text.removeprefix("connect: ").replace("chatgpt login", "ChatGPT login")
+            message = message[:1].upper() + message[1:]
+            return error_result(message, panel=fresh) if _failed(text) else ok_result(message, panel=fresh)
         if action == "new_code":
             snap = await _writable_snapshot(ctx)
             offer = await ctx.hub_enrollment_offer(snap["domain"] or DEFAULT_DOMAIN)
@@ -260,7 +292,10 @@ class ConnectPanel:
         who = row["device"] or "that device"
         fresh = await self.describe(ctx, {})
         if reason:
-            return error_result(f"Could not {decision} {who}: {reason}", panel=fresh)
+            verb = "accept" if decision == "share" else decision
+            return error_result(f"Could not {verb} {who}: {reason}", panel=fresh)
+        if decision == "share":
+            return ok_result(f"Accepted {who}. The ChatGPT login is on its way there.", panel=fresh)
         verb = "Accepted" if decision == "accept" else "Rejected"
         return ok_result(f"{verb} {who}.", panel=fresh)
 
