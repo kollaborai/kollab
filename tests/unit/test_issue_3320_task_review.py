@@ -123,4 +123,5 @@ async def test_a_reviewer_can_still_approve_and_that_is_final(hubs):
     assert lead._task_ledger.get("t-1").qa_notes == "checked"
     late = await lead._handle_task_reject_tool({"id": "r", "task_id": "t-1", "reason": "changed my mind"})
     assert not late.success
+    assert "already decided" in late.error, "the agent has to know that trying again is useless"
     assert lead._task_ledger.get("t-1").status == "closed"
