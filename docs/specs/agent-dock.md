@@ -113,7 +113,10 @@ that specific room without switching the active chat. Use the same actions in
 the room header. A separate close icon returns to chat without removing the room.
 Require confirmation for removal and preserve both agents and their chats.
 Share the chat input, image picker and up arrow. Show the two existing
-mascots beside the input when space allows. Use the regular session panel
+mascots beside the input when space allows. Each follows its own agent's
+activity, even while the other agent is idle. The sidebar uses the same
+live actions while the room is open. In reduced motion, paint the newest
+action without waiting for another frame. Use the regular session panel
 or phone sheet to select the member whose tools and settings are shown.
 Switching tools preserves the room and its draft. Opening a direct chat
 leaves the room without clearing the member's conversation.
@@ -144,12 +147,27 @@ session streams, dedicated room admission, unique room input IDs and turn linkag
 membership from similar names. Only a new public post can invite a peer response.
 
 ## Configuration
-Per-browser pins, folds, rooms and display switches. Show names, activity and provider
+The engine shares pin keys in order (first is primary), custom row lengths
+and room definitions with its connected clients. Each room keeps its original
+ID and two session references. Refresh from `GET /sidebar/dock` when
+`dock_revision` changes on `GET /sessions`. Writes to `POST /sidebar/dock`
+require the current revision. A stale writer reloads before retrying an
+independent change. Concurrent edits to the same list require user review.
+
+Desktop browsers contribute missing pins and rooms, keeping the shared
+primary, pin order and room names. Additional custom rows follow existing
+rows. After the first unpin or room removal the engine stops automatic
+imports for that list, so old browsers cannot restore removed entries.
+Explicit edits continue to work. A PhoneLink origin can serve multiple
+computers, so it never imports its browser data.
+
+Keep folds, column presets and display switches per device. Show names, activity and provider
 icons by default. Motion respects the system preference. The settings gear
 and agent row shortcut share App Settings → Sidebar Settings. Preview all
 five switches and reset defaults locally. Save the automatic layout or a preset
-of two, three or four columns. A drag that changes row breaks saves the custom
-arrangement on this device immediately.
+of two, three or four columns. Selecting a preset can override shared rows
+on this screen. A drag that changes row breaks saves the custom arrangement
+for everyone connected to this computer.
 Incomplete Prompts and Schedules responses leave the settings menu available.
 
 ## Packaging

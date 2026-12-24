@@ -113,7 +113,7 @@ def read_order() -> list[str]:
 
 
 @contextmanager
-def _locked_order(path: Path) -> Iterator[None]:
+def locked_sidebar_file(path: Path) -> Iterator[None]:
     """Serialize the revision check and replace across threads and processes."""
     with _THREAD_LOCK:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -133,11 +133,12 @@ def _locked_order(path: Path) -> Iterator[None]:
                 os.close(fd)
 
 
-def _write_unlocked(path: Path, state: SidebarOrderState) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".sidebar-order-", suffix=".json")
+def write_sidebar_json(path: Path, data: dict[str, Any]) -> None:
+    """Atomically replace a document while holding its sibling file lock."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({"order": state.order, "revision": state.revision}, handle, indent=2)
+            json.dump(data, handle, indent=2)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -153,12 +154,12 @@ def write_order(keys: list[str], expected_revision: int) -> SidebarOrderState:
     if parsed is None:
         raise ValueError("order must be a list of bounded text keys")
     path = order_path()
-    with _locked_order(path):
+    with locked_sidebar_file(path):
         current = _read_unlocked(path)
         if current.warning:
             raise SidebarOrderUnreadable(current)
         if current.revision != expected_revision:
             raise SidebarOrderConflict(current)
         saved = SidebarOrderState(order=parsed, revision=current.revision + 1)
-        _write_unlocked(path, saved)
+        write_sidebar_json(path, {"order": saved.order, "revision": saved.revision})
     return saved

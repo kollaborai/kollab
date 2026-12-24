@@ -136,9 +136,9 @@ export function libraryGroups(library: PromptLibrary): SectionGroup[] {
 }
 
 /**
- * A role's checklist, in the order the prompt renders: its own sections,
- * every library section (ticked when the variant sends it), then the
- * per-turn context that every role gets.
+ * A role's checklist, in the order the prompt renders: its own sections, the
+ * Defaults its prompt includes and every library section (ticked when the
+ * variant sends it), then the per-turn context that every role gets.
  */
 export function roleGroups(
   roleSections: readonly PromptSection[],
@@ -162,11 +162,13 @@ export function roleGroups(
       overridden: s.overridden,
     }));
   const overridden = new Set(roleSections.filter((s) => s.overridden).map((s) => s.key));
+  const inPrompt = new Set(roleSections.filter((s) => isBaseSection(s.source_path)).map((s) => s.key));
   const groups: SectionGroup[] = [];
   if (own.length) groups.push({ id: "role", name: "Role Sections", library: null, rows: own });
   let perTurn: SectionRow[] = [];
   for (const library of libraries) {
-    const rows = library.sections.map((s) => {
+    const offered = library.sections.filter((s) => !library.builtin || isPerTurn(s) || inPrompt.has(s.key));
+    const rows = offered.map((s) => {
       const ref = library.builtin ? s.key : `${library.name}/${s.key}`;
       const included = library.builtin ? !variant.exclude.includes(s.key) : variant.add.includes(ref);
       const row = libraryRow(library, s, included, true);

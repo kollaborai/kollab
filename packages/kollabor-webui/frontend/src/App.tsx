@@ -50,6 +50,7 @@ import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { knockNotice } from "@/knock-notice";
 import { KnockCard } from "@/components/shell/KnockCard";
+import { knockCounts, requestKnocksOpen } from "@/knocks-card";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
 import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
@@ -134,6 +135,7 @@ import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
+import { useSharedDock } from "@/hooks/use-shared-dock";
 import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
@@ -362,6 +364,7 @@ function RuntimeShell({
   onViewChange: setView,
   locked,
   composerNotice,
+  knocks,
 }: {
   session: Session;
   profiles: Profile[];
@@ -392,6 +395,8 @@ function RuntimeShell({
   locked: string;
   /** Shown just above the composer, or atop the pane when another view is open (#3037). */
   composerNotice?: ReactNode;
+  /** What rings and was missed on this chat's folder's device, for the session panel's Knocks row (#3075). */
+  knocks?: { ringing: number; missed: number } | null;
 }) {
   // The chat's store (ChatSession above this component): rows, inputs and the running state.
   const store = useChatStore();
@@ -567,6 +572,7 @@ function RuntimeShell({
           onViewChange={setView}
           sheetOpen={panelSheetOpen}
           onSheetOpenChange={setPanelSheetOpen}
+          knocks={knocks}
         />
         <MobileDrawerHandles sessionOpen={panelSheetOpen} onSessionOpenChange={setPanelSheetOpen} />
       </div>
@@ -698,7 +704,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     }
   }, [pageOpen]);
 
-  const rooms = useRooms(api);
+  const { sync: syncDock, dock: sharedDock } = useSharedDock(api);
+  const rooms = useRooms(api, sharedDock);
   const { setId: selectRoomId } = rooms;
   const returnToChat = useCallback(() => {
     selectRoomId(undefined);
@@ -819,13 +826,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setNetwork((current) => reuseIfEqual(current, network));
     setOffline((current) => reuseIfEqual(current, offline));
     syncHidden(hiddenStamp, result.hidden);
+    void syncDock(result.dock_revision);
     syncOrder(orderStamp, {
       order: result.order ?? [],
       revision: result.order_revision ?? 0,
       warning: result.order_warning ?? null,
     });
     return next;
-  }, [stampHidden, syncHidden, stampOrder, syncOrder, sessionGate]);
+  }, [stampHidden, syncHidden, stampOrder, syncOrder, syncDock, sessionGate]);
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -1114,18 +1122,29 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // Knocks on this device (#3037): the notice put away for this page load, by what it said.
   const [dismissedKnockNotice, setDismissedKnockNotice] = useState("");
   const knock = knockNotice(network);
+  // Knocks belong to one folder's device: open the card on a chat there, not on
+  // whichever chat is open (or none) (#3037, #3075).
+  const openKnocksIn = (folder?: string) => {
+    const there = activeSession?.workspace === folder
+      ? activeSession
+      : sessions.find((item) => item.workspace === folder && !item.device); // detached agents are external
+    if (!there) {
+      // No chat in that folder to open it on: Settings > Network > Knocks is the same list.
+      openSettings({ tab: "network", intent: "knocks" });
+      return;
+    }
+    if (there === activeSession) {
+      requestKnocksOpen(there.session_id);
+      return;
+    }
+    void selectSession(there.session_id).then((opened) => {
+      if (opened) requestKnocksOpen(there.session_id);
+    });
+  };
   const knockCard = knock && knock.key !== dismissedKnockNotice ? (
     <KnockCard
       notice={knock}
-      onOpen={() => {
-        // A knock rings on one folder's device: open Knocks on a chat there,
-        // not on whichever chat is open (or none) (#3037).
-        const there = activeSession?.workspace === knock.folder
-          ? activeSession
-          : sessions.find((item) => item.workspace === knock.folder && !item.device); // detached agents are external
-        openSettings({ tab: "network", intent: "knocks" });
-        if (there) setAppSettingsTarget(there);
-      }}
+      onOpen={() => openKnocksIn(knock.folder)}
       onDismiss={() => setDismissedKnockNotice(knock.key)}
     />
   ) : null;
@@ -1365,7 +1384,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
       setStartedFor(folder);
       // Restore this engine's newest chat unless the person has opened one.
-      const first = chatToRestore(result, openedRef.current);
+      const first = chatToRestore(result, openedRef.current, inPhoneApp(window.location.pathname));
       if (first) {
         setBusyMessage("Restoring session…");
         openedRef.current = true;
@@ -1860,6 +1879,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           editingTypes={settingsOpen}
           rooms={rooms.rooms}
           roomId={rooms.active?.id}
+          roomActivity={rooms.activity}
           onRoom={(room) => { returnToChat(); rooms.select(room); }}
           onUpdateRoom={rooms.update}
           onForgetRoom={rooms.forget}
@@ -1876,6 +1896,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
+          sharedDock={sharedDock}
           bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined, type: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}
@@ -1912,6 +1933,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           sidebarSettingsHost={sidebarSettingsHost}
           onSettings={(tab) => openSettings(tab ? { tab } : undefined)}
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
+          onOpenKnocks={openKnocksIn}
           onLearn={() => navigateToLearn()}
           onWhatsNew={navigateToWhatsNew}
           onManageProfiles={() => openSettings({ tab: "providers" })}
@@ -2167,6 +2189,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {rooms.active ? (
             <Suspense fallback={<ViewLoading />}>
               <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
+                liveAgents={liveAgents} network={network} onActivity={rooms.setActivity}
                 onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
                 profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
                 onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}
@@ -2224,6 +2247,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   onViewChange={setSessionView}
                   locked={busy ? busyMessage || "Loading…" : ""}
                   composerNotice={knockCard}
+                  knocks={knockCounts(network, activeSession.workspace)}
                 />
               </ChatSession>
             </VoiceRoomProvider>
