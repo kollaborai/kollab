@@ -1,4 +1,4 @@
-"""#2975: a voice setup runs while somebody waits for it. Cancel ends it, and its installer, unless another chat waits."""
+"""#2975: Cancel ends a voice setup and its installer, unless another chat waits for the same setup."""
 
 import asyncio
 import os
@@ -35,7 +35,8 @@ def setup_root(monkeypatch):
         root, tools = Path(directory, "voice"), Path(directory, "bin")
         tools.mkdir()
         uv = tools / "uv"
-        uv.write_text(f'#!/bin/sh\necho $$ > "{directory}/installer.new"\nmv "{directory}/installer.new" "{directory}/installer"\nexec sleep 60\n')
+        pid = f'"{directory}/installer"'
+        uv.write_text(f"#!/bin/sh\necho $$ > {pid}.new\nmv {pid}.new {pid}\nexec sleep 60\n")
         uv.chmod(0o755)
         monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setattr(client_module, "SETUP_WANTED_SECONDS", 2.0, raising=False)
