@@ -41,7 +41,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
-import { inPhoneApp } from "@/utils/page-route";
+import { inPhoneApp, inStoreDemo } from "@/utils/page-route";
 import { phoneAppLinkBridge } from "@/phonelink/loader/app-shell";
 import { SESSIONLESS_PANELS } from "@/api";
 import { confirmedPayload } from "./confirm";
@@ -1084,7 +1084,12 @@ export function PanelHost({
   }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
   const selectedAppAreaLabel = appAreas.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea;
-  const appContent = selectedAppArea === "sidebar" ? (
+  // The store demo has no computer behind it, so a page that reads one would only show errors (#3362).
+  const demoNeedsComputer = inStoreDemo(window.location.search) &&
+    !["agent-types", "sidebar", "security"].includes(selectedAppArea);
+  const appContent = demoNeedsComputer ? (
+    <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Pair a computer to use {selectedAppAreaLabel}.</p>
+  ) : selectedAppArea === "sidebar" ? (
     <div ref={sidebarSettingsRef} className="flex min-h-0 flex-1 flex-col" />
   ) : selectedAppArea === "security" ? (
     <BiometricSettingsPanel />
