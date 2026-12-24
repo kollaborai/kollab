@@ -75,6 +75,9 @@ their paths when they shadow a bundled file.
   report the affected path.
 - A global file over 1 MiB, larger than any bundled agent file: preserve it without
   reading it, so an oversized file cannot delay startup.
+- Several processes start at once, also with different bundle versions: they sync one
+  at a time under `~/.kollab/.agent-seed.lock`. A start that waits 10 seconds skips
+  the sync with a warning, so a stuck process cannot hold up every later start.
 - A file changes while being moved: restore it to the original path when that
   path is free; otherwise retain the backup and report both locations.
 - Publishing the new file fails after the old file is backed up: restore the old

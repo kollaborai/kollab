@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +28,7 @@ from kollabor_paths import (
 )
 
 from .atomic_write import write_text_atomic
-from .file_lock import locked_file
+from .file_lock import locked_file, try_lock, unlock
 
 logger = logging.getLogger(__name__)
 _warned_shadowed_skill_paths: set[tuple[Path, Path]] = set()
@@ -1291,6 +1292,41 @@ def _copy_seed_agents_to_global(
             )
         return
 
+    with _agent_seed_lock(global_agents_dir.parent) as held:
+        if held:
+            _sync_agent_seeds(seed_agents_dir, global_agents_dir)
+        else:
+            logger.warning(
+                "Skipping agent seed sync: another process still holds the lock in %s",
+                global_agents_dir.parent,
+            )
+
+
+@contextmanager
+def _agent_seed_lock(config_dir: Path) -> Iterator[bool]:
+    """Let one starting process sync at a time; yield False if it stays busy.
+
+    The wait is bounded so a stuck process cannot hold up every later start.
+    """
+    with _seed_directory(config_dir, create=True):
+        pass
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(config_dir / ".agent-seed.lock", flags, 0o600)
+    try:
+        deadline = time.monotonic() + AGENT_SEED_LOCK_SECONDS
+        while not (held := try_lock(descriptor)) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        try:
+            yield held
+        finally:
+            if held:
+                unlock(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _sync_agent_seeds(seed_agents_dir: Path, global_agents_dir: Path) -> None:
+    """Bring every bundled agent's global files up to date."""
     seed_hashes = _load_agent_seed_hashes()
 
     bundled_agent_names: set[str] = set()
@@ -1383,6 +1419,7 @@ SEED_BACKUP_DIR_NAME = ".seed-backup"
 AGENT_SEED_HASHES_NAME = "agent-seed-hashes.json"
 # No bundled agent file comes near this, so a larger global file is the user's own.
 AGENT_SEED_MAX_BYTES = 1024 * 1024
+AGENT_SEED_LOCK_SECONDS = 10.0
 SKILL_SEED_HASHES_NAME = "skill-seed-hashes.json"
 
 
@@ -1479,6 +1516,8 @@ def _seed_file_sha256(path: Path) -> Optional[str]:
         if _is_link_or_reparse(path) or not stat.S_ISREG(before.st_mode):
             return None
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        # A FIFO swapped in after the check above must not block startup.
+        flags |= getattr(os, "O_NONBLOCK", 0)
         descriptor = os.open(path, flags)
         with os.fdopen(descriptor, "rb") as stream:
             opened = os.fstat(stream.fileno())
