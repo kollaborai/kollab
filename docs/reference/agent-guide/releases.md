@@ -94,7 +94,7 @@ CPython 3.14 and every wheel, so it runs with no Python installed.
 `scripts/build_binary.py` builds and smoke-tests it for the machine it runs on,
 with wheels picked for macOS 11 and glibc 2.28, never for the build host;
 `.github/workflows/binaries.yml` runs it on each platform only for a `v*` tag
-(publish.yml calls it) or a manual run; PRs and branch pushes build no packages.
+(publish.yml calls it), a nightly (nightly.yml calls it) or a manual run; PRs and branch pushes build no packages.
 `install.sh` installs the binary first, and in a binary
 `/upgrade` swaps in the latest release's binary after checking its SHA-256 and
 that it starts (`kollabor/updates/auto_update.py:_upgrade_binary`).
@@ -104,7 +104,7 @@ the CLI and the desktop app; hosted Apple Silicon machines are often unavailable
 cancelled with "The job was not acquired by Runner of type hosted", its `runs-on` asks for a hosted
 machine: move the job to that label instead of rerunning it.
 `tests/unit/test_issue_3284_mac_cli_build_runner.py` fails when a job outside its short list asks for
-one. The Mac takes one job at a time, so a queued job there is waiting its turn.
+one, or for a runner label it does not know. The Mac takes one job at a time, so a queued job there is waiting its turn.
 
 **Code that starts kollab again** (re-exec, service units, spawned daemons) uses
 `kollabor.binary.kollab_argv()`, never `sys.executable -m kollabor_cli_main`:

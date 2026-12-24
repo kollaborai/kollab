@@ -1,5 +1,6 @@
 """Apple Silicon release builds run on the project's own Mac runner (#3284)."""
 
+import json
 import re
 from pathlib import Path
 
@@ -12,8 +13,17 @@ SELF_HOSTED = "kollab-ci-macos-arm64"
 ON_OWN_MAC = "runner.environment == 'self-hosted'"
 ON_HOSTED = "runner.environment != 'self-hosted'"
 
-# macos-15, macos-26 and macos-latest are Apple Silicon; macos-15-intel is not.
-HOSTED_APPLE_SILICON = re.compile(r"\bmacos-(?:latest|\d+)(?:-xlarge)?(?![\w-])")
+# Every label a job may ask for without waiting for a hosted Apple Silicon Mac.
+# Anything else counts as one, so a new label has to be checked and added here.
+KNOWN_MACHINES = {
+    *("ubuntu-latest", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-24.04-arm"),
+    *("windows-latest", "windows-2025", "macos-15-intel"),
+    *("self-hosted", "macOS", "ARM64", "kollab-ci-macos-arm64"),
+}
+# ${{ condition && 'label' || 'label' }}, where the first may be fromJSON('[...]').
+EITHER_OR = re.compile(
+    r"&& (?:fromJSON\('(\[[^']*\])'\)|'([^']+)') \|\| '([^']+)' \}\}$"
+)
 # GitHub often has no Apple Silicon Mac free, so a job that waits for one can
 # stall for good. Only jobs that cannot hold up a release may be listed here.
 MAY_WAIT_FOR_A_HOSTED_MAC = {
@@ -62,11 +72,29 @@ def test_the_self_hosted_build_gets_a_throwaway_home_before_anything_runs():
     assert not [s for s in steps[:isolate] if "run" in s]
 
 
+def _labels(job: dict) -> list:
+    """Every runner label a job can ask for; None for one that cannot be read."""
+    asked = job["runs-on"]
+    if isinstance(asked, list):
+        return asked
+    if not isinstance(asked, str):
+        return [None]
+    if key := re.fullmatch(r"\$\{\{ matrix\.(\w+) \}\}", asked):
+        matrix = job["strategy"]["matrix"]
+        values = matrix.get(key[1], [])
+        rows = [row[key[1]] for row in matrix.get("include", []) if key[1] in row]
+        return [*(values if isinstance(values, list) else [None]), *rows] or [None]
+    if choice := EITHER_OR.search(asked):
+        first = json.loads(choice[1]) if choice[1] else [choice[2]]
+        return [*first, choice[3]]
+    return [asked]
+
+
 def _may_wait_for_a_hosted_mac(job: dict) -> bool:
-    asked = str(job.get("runs-on", ""))
-    if "matrix." in asked:
-        asked += str(job["strategy"]["matrix"])
-    return bool(HOSTED_APPLE_SILICON.search(asked))
+    if "uses" in job:
+        # A workflow in this repo is checked in its own file.
+        return not job["uses"].startswith("./")
+    return not set(_labels(job)) <= KNOWN_MACHINES
 
 
 def test_no_other_job_waits_for_a_hosted_apple_silicon_mac():

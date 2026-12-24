@@ -141,7 +141,7 @@ existing package, artifact, tag, and publication gates below.
 - [ ] tmux/raw-JSONL smoke evidence is captured for user-visible CLI/TUI/runtime
       behavior.
 - [ ] The project's Mac runner (`kollab-ci-macos-arm64`) is online; every Apple Silicon release build
-      needs it: `gh api repos/kollaborai/kollab/actions/runners --jq '.runners[]|[.name,.status]'`
+      needs it: `gh api repos/kollaborai/kollab/actions/runners --jq '.runners[]|{status,labels:[.labels[].name]}'`
       (needs an admin account).
 - [ ] CI passes on the release commit.
 
