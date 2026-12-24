@@ -733,6 +733,8 @@ class RelayAgentBridge:
         """A contact takes any peer level (#3071); anyone else only `agents`."""
         self._require_human_network_context("remote model turns cannot change peer trust")
         store = self._state()
+        if level != "agents":
+            self._refuse_guest(store.state, peer_key)
         try:
             if peer_key in store.state.links:
                 level = validate_peer_trust(level)
@@ -759,6 +761,15 @@ class RelayAgentBridge:
                 store.state.peer_trust[peer_key] = previous
             raise
         return level
+
+    @staticmethod
+    def _refuse_guest(state, peer_key: str) -> None:
+        """A guest has its one agent and its hour (#3073), nothing the owner can widen."""
+        if peer_key in state.guests:
+            raise RelayError(
+                f"{state.peer_devices.get(peer_key, 'that device')} is in for one hour, "
+                "with one agent; accept its next knock to give it more"
+            )
 
     def clear_peer_trust(self, peer_key: str) -> None:
         self._require_human_network_context("remote model turns cannot change peer trust")
@@ -1876,7 +1887,9 @@ class RelayAgentBridge:
             self.set_peer_trust(key, level)
         except RelayError as exc:
             return f"connect: {exc}"
-        return f"{self._peer_name(key)} is set to {level}."
+        # The names the Knocks card and Settings give each level.
+        name = {"open": "Always Allow", "agents": "Allow Some Agents", "ask": "Ask Me"}
+        return f"{self._peer_name(key)} is set to {name[level]}."
 
     def _held_message(self, args: dict) -> dict | None:
         """The held message the owner named, while it still waits."""
@@ -1902,7 +1915,14 @@ class RelayAgentBridge:
             target = self._local_agent(row["agent_id"])
         except RelayError:
             return f"connect: {row['agent']} is not running on this device"
-        if not self.store.release_held(row["id"]):
+        try:
+            released = self.store.release_held(row["id"])
+        except RelayError:
+            return (
+                f"connect: {row['agent']} has too many messages already; "
+                "accept this one again soon"
+            )
+        if not released:
             return "connect: that message is no longer waiting"
         try:
             if target.agent_id == self.identity.agent_id:
@@ -3950,6 +3970,10 @@ class RelayAgentBridge:
                 raise RelayError(
                     "approve the peer before granting an agent conversation"
                 )
+            try:
+                self._refuse_guest(self._state().state, peer)
+            except RelayError as exc:
+                return f"connect: {exc}"
             if not any(a.name == name for a in self.directory.agents(self.workspace)):
                 raise RelayError(
                     "grant requires an online agent name in this workspace"

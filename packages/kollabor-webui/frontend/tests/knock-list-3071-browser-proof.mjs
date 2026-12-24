@@ -92,7 +92,7 @@ try {
           if (action === "accept_once") state.guest = true;
           if (action === "accept_message") state.answered = true;
           if (action === "trust") state.trust = payload.level;
-          const message = { accept_once: "Friend-laptop can message lapis for one hour; it is not added to your Knock List.", accept_message: "Sent home-mac's message to lapis.", trust: "Home-mac is set to open." }[action];
+          const message = { accept_once: "Friend-laptop can message lapis for one hour; it is not added to your Knock List.", accept_message: "Sent home-mac's message to lapis.", trust: "Home-mac is set to Always Allow." }[action];
           return route.fulfill({ status: 200, json: { ok: true, message, panel: { knocks: panelData() } } });
         }
         if (pathname === `/sessions/${sessionId}/context`)
@@ -106,7 +106,9 @@ try {
         const cut = await page.evaluate(() => {
           const card = document.getElementById("session-knocks-card");
           const edge = card.getBoundingClientRect().right;
-          return [...card.querySelectorAll("button, input, label")].filter((item) => item.getBoundingClientRect().right > edge + 1).map((item) => item.textContent || item.getAttribute("aria-label"));
+          const past = [...card.querySelectorAll("button, input, label")].filter((item) => item.getBoundingClientRect().right > edge + 1);
+          const short = [...card.querySelectorAll(".truncate")].filter((item) => item.scrollWidth > item.clientWidth);
+          return [...past, ...short].map((item) => item.textContent || item.getAttribute("aria-label"));
         });
         assert.deepEqual(cut, [], `${where}: cut off at ${width}px in ${theme} theme`);
       };
@@ -116,13 +118,13 @@ try {
       await page.locator('[data-slot="knock-notice"]').getByRole("button", { name: "View", exact: true }).click();
       const once = page.getByRole("button", { name: "Let In Once", exact: true });
       await once.waitFor();
-      if (width === 390) await page.getByText("Let In Once: friend-laptop can message lapis for one hour. It is not added to your Knock List.").waitFor();
+      await page.getByText("Let In Once lets it message lapis for one hour without adding it.").waitFor();
       await shot("let-in-once");
       await fits("ringing knock");
 
       await once.click();
       await page.getByText("In For An Hour", { exact: true }).waitFor();
-      await page.getByText("friend-laptop · lapis · 59 min left", { exact: true }).waitFor();
+      await page.getByText("lapis · 59 min left", { exact: true }).waitFor();
       await page.locator("[data-full-text$='send me the result?']").first().waitFor(); // read whole before the owner answers
       await page.getByText("Waiting for you", { exact: true }).waitFor();
       await shot("list");

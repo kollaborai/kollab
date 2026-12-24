@@ -47,15 +47,15 @@ Priority score = 3 x 3 x 3 / (5 + 1) = 4.5
 
 ## What people see
 - Choice labels: Always Allow, Allow Some Agents, Ask Me.
-- Hover help: "Always Allow: this device's agents can message any of yours without asking. They cannot open your agents or approve their tools." / "Ask Me: every message from this device waits for you." / "Allow Some Agents: it reaches only the agents you allow below."
+- Hover help: "Always Allow: this device's agents can message any of yours without asking. They cannot open your agents or approve their tools." / "Ask Me: new messages wait for you first." / "Allow Some Agents: it reaches only the agents you allow below."
 - Contact row subtitle: "Always allowed", "May message N agents", "Asks you first".
 
 ## Contract
 - `plugins/hub/relay_agent.py`: `set_peer_trust` accepts `open`, `agents` and a new per-contact level `ask` for a contact (a peer in `state.links`), and puts the old level back if the save fails. It keeps refusing a member device that joined by code. `ask` is a contact level only (`PEER_TRUST_LEVELS` in `device_names.py`, also used by the state loader); it never becomes a network level. `manual` stays network-wide, because it governs sending. `effective_trust` keeps network `manual` winning over `open`. The hold reads the saved level (`state.peer_trust`), so `ask` applies under `manual` too.
 - Directory: a contact sees only the agents it was allowed. An Always Allow contact sees every published agent of this folder, with the same reduced fields, or it could not address one.
-- Hold queue: where an incoming message passes the grant check (`require_grant=self.effective_trust(peer) != "open"`), one from an `ask` contact is stored in `plugins/hub/relay_conversations.py` with a new `held` state instead of being delivered. Accept moves it to `queued` once, and only if the contact, its grant and the agent are still there; Decline ends it. Answers to something this device asked are never held. A held message expires at the deadline its sender set (10 minutes today). At most 20 are held per contact, and held rows do not use the shared active-task limits. The sender's receipt stays `queued`, and a decline or expiry sends nothing back: silence, as for a knock.
+- Hold queue: where an incoming message passes the grant check (`require_grant=self.effective_trust(peer) != "open"`), one from an `ask` contact is stored in `plugins/hub/relay_conversations.py` with a new `held` state instead of being delivered. Accept moves it to `queued` once, and only if the contact, its grant and the agent are still there; Decline ends it. An answer to a message this device's own agent sent is not held: its `reply_to` must name that message, on the same thread, before its deadline, and at most 10 pass per message (fewer once the contact's end-of-turn frame has counted them). A held message expires at the deadline its sender set (10 minutes today). At most 20 are held per contact, and its held messages may leave at most 200 rows a day. Held rows do not use the shared active-task limits; accepting one for an agent whose queue is full leaves it waiting. The sender's receipt stays `queued`, and a decline or expiry sends nothing back: silence, as for a knock.
 - Attach stays closed to contacts at every level: `attach_target` and `_invalidate_denied_attach_leases` refuse any peer in `state.links` before they read trust, and accepting a knock always adds the peer there. Keep that check first. A contact's `open` therefore only removes the grant check on messages (`require_grant`), so no new level is needed for message only.
-- `kollabor/panels/connect.py`: `connect-knocks` gains a `trust` action (`{"key": <peer key>, "level": "open"|"agents"|"ask"}`) and the two message actions; `_card_data` contacts gain `"trust"` and `"held"`.
+- `kollabor/panels/connect.py`: `connect-knocks` gains a `trust` action (`{"key": <peer key>, "level": "open"|"agents"|"ask"}`) and the two message actions; `_card_data` contacts gain `"trust"` and `"held"`. Settings > Network > Knocks shows the same choice and the held messages as rows. A message too long to show whole there is accepted on the card, which reads all of it first.
 - `plugins/hub/relay_agent.py` `_knock_allow`: lists contacts of every per-peer level, not only `agents`.
 - Docs: `docs/specs/agent-network-simple-flow.md` section 4 (the model) lists three network-wide levels; it gains the per-contact ones.
 
@@ -78,6 +78,7 @@ Core, inside the bundled hub plugin (`plugins/hub/`), because trust gates live t
 - If a contact is Ask Me and the network is `open`, then only that contact's messages are held; member devices still go straight through.
 - If a contact is changed from Always Allow to Ask Me after a message was delivered, then that message is not pulled back, and its next message is held.
 - If a member device that joined by code is set to Ask Me, then the request is refused with the existing message.
+- If a contact knocks again and is accepted, then it keeps the level and agents it had, and the card opens on them.
 
 ## Failure modes
 1. Relay state write fails: the action returns the error, and the old level stays in memory and on disk.
@@ -102,7 +103,7 @@ Core, inside the bundled hub plugin (`plugins/hub/`), because trust gates live t
 ## Test plan
 - Red first: `tests/unit/test_issue_3071_contact_trust.py`. It covers: set open, agents and ask on a contact; refuse it on a member device; network manual wins over open; an `open` contact's message is admitted with no grant while `attach_target` still refuses it; a message from an `ask` contact is held, delivered once on accept, refused on decline, and expires.
 - Web: `frontend/tests/contact-trust-3071.test.tsx` covering the choice, labels and the network-manual note.
-- tmux spec `tests/tmux/specs/contact-trust.json`: `/connect trust` and the knocks screen.
+- tmux spec `tests/tmux/specs/connect_contact_trust.json`: `/connect trust` and the knocks screen.
 - Live proof: two devices, a knock, each level, and one message per level; on the phone over PhoneLink too.
 - Sweep: Settings > Network > Knocks Allow list and the session panel card.
 

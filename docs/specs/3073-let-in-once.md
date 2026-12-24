@@ -43,8 +43,8 @@ Priority score = 3 x 1 x 2 / (2 + 1) = 2.0
 - Engine routes and hook events: `connect-knocks` gains `accept_once` and `end_guest`.
 
 ## What people see
-- Button: Let In Once. Hover help: "<device> can message <agent> for one hour. It is not added to your Knock List."
-- Card section "In For An Hour": "<device> · <agent> · 52 min left", End Now.
+- Button: Let In Once, only when the agent it opens is known. Hover help: "<device> can message <agent> for one hour. It is not added to your Knock List." The lines under the buttons name the agent too.
+- Card section "In For An Hour": "<device>", then "<agent> · 52 min left", and End Now.
 
 ## Contract
 - `plugins/hub/knocks.py`: `act("accept_once", {"id", "agent"})` answers the knock as accept but calls a new `bind_guest` instead of `bind_incoming`. An unwired `bind_guest` refuses. `act("end_guest", {"route"})` ends a guest now.
@@ -60,7 +60,7 @@ Core, in the bundled hub plugin, beside the existing accept path.
 
 ## Security and privacy
 - A guest key is approved for a limited time. The expiry has to survive a restart, so it is written to the relay state, not held in memory only.
-- The guest can reach only the agent you picked; trust is `agents` with one grant.
+- The guest can reach only the agent you picked; trust is `agents` with one grant. `/connect trust` and `/connect allow` refuse to widen it.
 - The relay sees the same frames as an accepted knock.
 
 ## Scenarios
@@ -92,7 +92,7 @@ Core, in the bundled hub plugin, beside the existing accept path.
 ## Test plan
 - Red first: `tests/unit/test_issue_3073_let_in_once.py`. It covers: binding is one agent; removal at expiry and on End Now; a contact and a member refused; expiry after restart; Accept over a guest; undo on a failed answer.
 - Web: `frontend/tests/let-in-once-3073.test.tsx`.
-- tmux spec `tests/tmux/specs/knock-let-in-once.json`.
+- tmux spec: N/A. A ringing knock lives in the running daemon, so a spec without a second device cannot seed one; `test_issue_3073_let_in_once.py` drives the knock screen's keys instead.
 - Live proof: two devices, a knock, Let In Once, one exchange, then confirm removal; on the phone too.
 - Sweep: Settings > Network > Knocks.
 

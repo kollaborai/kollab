@@ -165,6 +165,7 @@ function RecentRows({
                 aria-label={`${row.device}, ${when}, ${outcome}`}
                 className="flex min-w-0 flex-col gap-1 pointer-coarse:min-h-11"
                 onPointerEnter={ask}
+                onFocus={ask}
                 onClick={ask}
               >
                 <div className="text-xs">
@@ -191,7 +192,7 @@ function RecentRows({
 const TRUST_CHOICES = [
   { level: "open", label: "Always Allow", line: "Straight to any of your agents. Nobody is asked." },
   { level: "agents", label: "Allow Some Agents", line: "Only the agents you allow below." },
-  { level: "ask", label: "Ask Me", line: "Every message waits for you first." },
+  { level: "ask", label: "Ask Me", line: "New messages wait for you first." },
 ] as const;
 
 /** Messages that wait for the owner (#3071): each with its device, agent, time left, and Accept or Decline. */
@@ -199,26 +200,31 @@ function HeldRows({ rows, waiting, busy, full, onAct }: { rows: { device: string
   if (!rows.length && !waiting) return null;
   return (
     <div className="flex flex-col gap-2">
-      {rows.map((row) => (
-        <div key={row.id} className="flex gap-2">
-          <Dot tone="live" />
-          <div className="min-w-0 flex-1">
-            <div className="text-xs">
-              <span className="font-medium">{row.device}</span>
-              <span className="text-muted-foreground"> · {row.agent} · {clock(row.left)} left</span>
-            </div>
-            <ClampText text={full[row.id] ?? row.text} title={`${row.device}'s message`} />
-            <div className="mt-1 flex gap-1">
-              <Button type="button" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("accept_message", { id: row.id })}>
-                Accept
-              </Button>
-              <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("decline_message", { id: row.id })}>
-                Decline
-              </Button>
+      {rows.map((row) => {
+        // Accept sends all of it to the agent, so all of it has to be here first.
+        const reading = [...row.text].length >= RECENT_CUT_CHARS && typeof full[row.id] !== "string";
+        return (
+          <div key={row.id} className="flex gap-2">
+            <Dot tone="live" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs">
+                <span className="font-medium">{row.device}</span>
+                <span className="text-muted-foreground"> · {row.agent} · {clock(row.left)} left</span>
+              </div>
+              <ClampText text={full[row.id] ?? row.text} title={`${row.device}'s message`} />
+              <div className="mt-1 flex gap-1">
+                <Button type="button" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy) || reading} onClick={() => onAct("accept_message", { id: row.id })}>
+                  Accept
+                </Button>
+                <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("decline_message", { id: row.id })}>
+                  Decline
+                </Button>
+              </div>
+              {reading ? <Note>Loading the whole message…</Note> : null}
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
       {waiting > rows.length ? <Note>{waiting - rows.length} more waiting</Note> : null}
     </div>
   );
@@ -238,7 +244,7 @@ function TrustChoices({ contact, busy, onAct }: { contact: KnocksCardData["conta
             checked={trust === choice.level}
             disabled={Boolean(busy)}
             onChange={() => onAct("trust", { key: contact.key, level: choice.level })}
-            className="mt-0.5 accent-highlight"
+            className="mt-0.5 accent-highlight dark:[color-scheme:dark]"
           />
           <span className="min-w-0 flex-1">
             <span className="block font-medium">{choice.label}</span>
@@ -357,12 +363,7 @@ export function KnocksCardBody({
               </Button>
             </MenuHoverCard>
           </div>
-          {data.agent ? (
-            <div className="hidden pointer-coarse:block">
-              <Note>Let In Once: {letInOnce}</Note>
-            </div>
-          ) : null}
-          <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
+          <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. {data.agent ? `Let In Once lets it message ${data.agent} for one hour without adding it. ` : ""}Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
           {status}
         </>
       );
@@ -432,7 +433,7 @@ export function KnocksCardBody({
               Block Knocks
             </Button>
           </MenuHoverCard>
-          <Note>Blocking stops its knocks only. The agents you allow above can still be messaged. Unblock it under Blocked in Knocks.</Note>
+          <Note>Blocking stops its knocks only. {contact.trust === "open" && !data.network_manual ? "It can still message any of your agents." : "The agents you allow above can still be messaged."} Unblock it under Blocked in Knocks.</Note>
         </div>
         <RecentRows
           rows={(data.recent ?? []).filter((row) => row.device === contact.device)}
@@ -572,8 +573,11 @@ export function KnocksCardBody({
             <div className="flex flex-col gap-2">
               {data.guests.map((guest) => (
                 <div key={guest.route} className="flex items-center gap-2 text-xs">
-                  <span className="min-w-0 flex-1 truncate">
-                    {guest.device} · {guest.agent} · {Math.ceil(guest.left / 60)} min left
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{guest.device}</span>
+                    <span className="text-muted-foreground block truncate text-[11px]">
+                      {guest.agent} · {Math.ceil(guest.left / 60)} min left
+                    </span>
                   </span>
                   <Button
                     type="button"
@@ -809,10 +813,17 @@ export function SessionKnocks({
       .panelAction(requested, "connect-knocks", action, payload)
       .then((result) => {
         if (current.current !== requested) return;
+        generation.current++; // nor may one that started while this action was under way
         const fresh = (result.panel as { knocks?: KnocksCardData } | null | undefined)?.knocks;
         if (fresh) take(fresh);
         if (!result.ok) {
           setMessage(result.message || Object.values(result.errors ?? {})[0] || "That did not work. Try again.");
+          return;
+        }
+        // A contact that knocked again keeps its trust and agents, so step 2's "nothing is allowed" would be false.
+        const known = action === "accept" ? fresh?.contacts.find((row) => row.device === ringDevice) : undefined;
+        if (known && ((known.trust ?? "agents") !== "agents" || known.agents.some((agent) => agent.allowed))) {
+          setView({ name: "contact", key: known.key });
           return;
         }
         if (action === "accept" && view.name === "ring") {
@@ -851,10 +862,12 @@ export function SessionKnocks({
       .then((result) => {
         if (current.current !== requested) return;
         const text = result.ok && typeof result.message === "string" ? result.message : null;
-        setFull((prev) => ({ ...prev, [id]: text }));
+        if (text === null) asked.current.delete(id);
+        setFull((prev) => (prev[id] === text ? prev : { ...prev, [id]: text }));
       })
       .catch(() => {
-        // A failed read is not a message that is gone: the preview stays, and the row is not asked again.
+        // A failed read is not a message that is gone: the preview stays, and the next look asks again.
+        asked.current.delete(id);
       });
   };
 

@@ -92,11 +92,11 @@ def _hub(text: str) -> SimpleNamespace:
 
 @pytest.mark.asyncio
 async def test_trust_sends_the_device_and_level_and_reports_the_hub_line():
-    ctx = _hub("home-mac is set to open.")
+    ctx = _hub("home-mac is set to Always Allow.")
     result = await PANEL.act(ctx, "trust", {"key": KEY, "level": "open"})
     ctx.hub_knocks.assert_any_await("trust", {"key": KEY, "level": "open"})
     assert result["ok"] is True
-    assert result["message"] == "Home-mac is set to open."
+    assert result["message"] == "Home-mac is set to Always Allow."
 
 
 @pytest.mark.asyncio
@@ -146,7 +146,7 @@ def _bridge(calls: list, *, refuse: str = "") -> SimpleNamespace:
     [
         ("open", "home-mac can now message any of your agents without asking."),
         ("agents", "home-mac may message only the agents you allow."),
-        ("ask", "Every message from home-mac waits for you first."),
+        ("ask", "New messages from home-mac wait for you first."),
     ],
 )
 async def test_trust_with_a_device_sets_that_contacts_level(tmp_path, level, reply):

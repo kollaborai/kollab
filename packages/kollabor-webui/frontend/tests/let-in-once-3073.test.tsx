@@ -147,7 +147,7 @@ describe("the In For An Hour section (#3073)", () => {
   it("lists each guest with minutes left, and End Now ends it", () => {
     const onAct = show(LIST, data({ ringing: [], guests: [guest] }));
     expect(host.textContent).toContain("In For An Hour");
-    expect(host.textContent).toContain("phone · lapis · 52 min left");
+    expect(host.textContent).toContain("phonelapis · 52 min left");
     expect(button("End Now")!.className).toContain("pointer-coarse:min-h-11");
     act(() => button("End Now")!.click());
     expect(onAct).toHaveBeenCalledExactlyOnceWith("end_guest", { id: `guest:${ROUTE}` });
@@ -155,7 +155,7 @@ describe("the In For An Hour section (#3073)", () => {
 
   it("counts a guest with under a minute left as one minute left", () => {
     show(LIST, data({ ringing: [], guests: [{ ...guest, left: 45 }] }));
-    expect(host.textContent).toContain("phone · lapis · 1 min left");
+    expect(host.textContent).toContain("phonelapis · 1 min left");
   });
 
   it("shows no section when no guest is in", () => {

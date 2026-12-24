@@ -36,8 +36,10 @@ MAX_ACTIVE = 64
 MAX_AGENT_ACTIVE = 8
 # Held messages per peer, waiting for the owner (#3071). Held rows are not active.
 MAX_HELD = 20
-# Rows one such peer may leave in the shared history in a day, answered or not.
+# Rows such a peer's held messages may leave in the shared history in a day.
 MAX_HELD_KEPT = 200
+# Messages that pass the hold as answers to one message of this device's agent.
+MAX_ANSWERS = 10
 EXPIRED_DETAIL = "receiving queue deadline exceeded"
 # Most replies a turn-end frame can announce; more than the receiving agent's
 # queue holds is not a real turn.
@@ -1068,16 +1070,36 @@ class ConversationStore:
 
     @staticmethod
     def _answers_request(db, room: str, peer: str, payload: dict, now: int) -> bool:
-        """True while the agent this message is for has a request of its own open
-        with this peer on this thread: its answer was asked for (#3071)."""
-        return bool(
-            db.execute(
-                "SELECT 1 FROM outbound_queue WHERE id=? AND thread=id AND room=? "
-                "AND peer=? AND kind='message' AND state IN ('queued','delivered') "
-                "AND expires>? AND json_extract(payload,'$.from')=?",
-                (payload["thread_id"], room, peer, now, payload["to"]),
-            ).fetchone()
-        )
+        """True when this answers a message the receiving agent itself sent (#3071).
+
+        `reply_to` names that message, on its thread, before its deadline. A few
+        answers pass, or as many as the sender's end-of-turn frame counted: one
+        request must not become a way around the owner."""
+        asked = payload["reply_to"] and db.execute(
+            "SELECT 1 FROM outbound_queue WHERE id=? AND thread=? AND room=? "
+            "AND peer=? AND kind='message' AND state IN ('queued','delivered') "
+            "AND expires>? AND json_extract(payload,'$.from')=?",
+            (
+                payload["reply_to"],
+                payload["thread_id"],
+                room,
+                peer,
+                now,
+                payload["to"],
+            ),
+        ).fetchone()
+        if not asked:
+            return False
+        answers, limit = db.execute(
+            "SELECT coalesce(sum(json_extract(payload,'$.turn_end') IS NULL),0), "
+            "min(json_extract(payload,'$.turn_end.replies')) FROM tasks "
+            "WHERE room=? AND peer=? AND state NOT IN ('held','rejected') "
+            "AND json_extract(payload,'$.reply_to')=?",
+            (room, peer, payload["reply_to"]),
+        ).fetchone()
+        if "turn_end" in payload:
+            return limit is None
+        return answers < min(MAX_ANSWERS, MAX_ANSWERS if limit is None else limit)
 
     def _answer_question(self, db, room: str, peer: str, payload: dict):
         question = db.execute(
@@ -1743,15 +1765,6 @@ class ConversationStore:
             )
             if db.execute("SELECT count(*) FROM tasks").fetchone()[0] >= MAX_TASKS:
                 raise RelayError("conversation history capacity reached")
-            active = db.execute(
-                "SELECT count(*) FROM tasks WHERE state IN "
-                "('queued','running','waiting_answer','reply_pending')"
-            ).fetchone()[0]
-            local_active = db.execute(
-                "SELECT count(*) FROM tasks WHERE agent_id=? "
-                "AND state IN ('queued','running','waiting_answer','reply_pending')",
-                (destination.agent_id,),
-            ).fetchone()[0]
             # A held message waits for the owner outside the active limits (#3071).
             held_now = (
                 hold
@@ -1761,12 +1774,13 @@ class ConversationStore:
             if held_now:
                 kept, held_count = db.execute(
                     "SELECT count(*), coalesce(sum(state='held'),0) FROM tasks "
-                    "WHERE room=? AND peer=?",
-                    (room, peer),
+                    "WHERE room=? AND peer=? AND (state IN ('held','rejected','cancelled') "
+                    "OR (state='failed' AND detail=?))",
+                    (room, peer, EXPIRED_DETAIL),
                 ).fetchone()
                 if held_count >= MAX_HELD or kept >= MAX_HELD_KEPT:
                     raise RelayError("receiving agent queue is full")
-            elif active >= MAX_ACTIVE or local_active >= MAX_AGENT_ACTIVE:
+            elif self._queue_full(db, destination.agent_id):
                 raise RelayError("receiving agent queue is full")
             state = "held" if held_now else "queued"
             db.execute(
@@ -1796,6 +1810,16 @@ class ConversationStore:
                 )
             return {"id": payload["id"], "state": state, "duplicate": False}
 
+    @staticmethod
+    def _queue_full(db, agent_id: str) -> bool:
+        """True when this device, or this agent, has all the messages it may take."""
+        active, local_active = db.execute(
+            "SELECT count(*), coalesce(sum(agent_id=?),0) FROM tasks WHERE state IN "
+            "('queued','running','waiting_answer','reply_pending')",
+            (agent_id,),
+        ).fetchone()
+        return active >= MAX_ACTIVE or local_active >= MAX_AGENT_ACTIVE
+
     def held(self, room: str, peers: list[str]) -> list[dict]:
         """Messages held for the owner from these peers, newest first (#3071)."""
         keys = set(peers)
@@ -1824,9 +1848,17 @@ class ConversationStore:
         return out
 
     def release_held(self, task_id: str) -> bool:
-        """Queue a held message the owner accepted, unless its deadline has passed."""
+        """Queue a held message the owner accepted, unless its deadline has passed.
+
+        It keeps waiting when its agent's queue is full (RelayError)."""
         now = int(time.time())
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT agent_id FROM tasks WHERE id=? AND state='held'", (task_id,)
+            ).fetchone()
+            if row and self._queue_full(db, row["agent_id"]):
+                raise RelayError("receiving agent queue is full")
             return bool(
                 db.execute(
                     "UPDATE tasks SET state='queued', updated=? WHERE id=? "

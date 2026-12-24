@@ -292,7 +292,7 @@ describe("what the second source review found (#3071, #3073)", () => {
       panelAction: vi.fn(async () => ({ ok: true, message: "", panel: { knocks: after } })),
     };
     await open(api);
-    await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent?.includes("Me again") || item.textContent?.trim() === "View")!.click());
+    await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent?.endsWith("View"))!.click());
     await act(async () => button("Accept")!.click());
     await flush();
     expect(host.textContent).not.toContain("Nothing is allowed until you choose");

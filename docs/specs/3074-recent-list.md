@@ -33,7 +33,7 @@ Priority score = 3 x 3 x 3 / (2 + 0) = 13.5
 
 ## User experience
 - Before: no list; the owner sees only the ringing and missed knocks.
-- After: the Knocks card lists the last 20 contact messages under Recent, and each contact's view lists its own. Once #3071 lands, a row that waits for the owner offers Accept and Decline.
+- After: the Knocks card lists the last 20 contact messages under Recent, and each contact's view lists its own. A message that waits for the owner (#3071) has its Accept and Decline at the top of the card, and reads "Waiting for you" here.
 - Loading: the section shows nothing until the panel answers. Empty: "No messages from contacts yet." Failure: the panel's error line; the rest of the card still shows.
 - Remote budget over PhoneLink: rides the existing `connect-knocks` read. 20 rows with 280-character previews add at most about 8 KiB to the current 2 KiB. It is polled every 2 s only while the card is open.
 - Accessibility: each row is a list item with the device, time and outcome in its label; 44 px targets on touch.
@@ -55,7 +55,7 @@ Priority score = 3 x 3 x 3 / (2 + 0) = 13.5
 - `plugins/hub/relay_conversations.py`: `recent_from_contacts(room, peers, limit=20)` returns `{id, peer, agent, text, at, outcome}` from incoming messages in `tasks` and from a new small table, `contact_refusals`, no older than a day. `note_refused` writes that table when trust refuses a contact's message; it keeps the newest 20 per contact and 200 in all, so a flood cannot grow it. `conversation_events` is not used: it also holds this device's own replies. The text is cut to 280 characters for the list; the hover card fetches the full text by id, only for a current contact.
 - `plugins/hub/relay_agent.py`: `knocks("list")` adds `recent` for peers in `state.links`.
 - `kollabor/panels/connect.py`: `_card_data` gains `recent`; a `message` read returns one row's full text.
-- Outcomes: `queued` waits for its agent; `delivered`, `running`, `waiting_answer`, `reply_pending` and `completed` were delivered; `rejected` was declined; `failed`, `cancelled` and `interrupted` ended before an answer; a `contact_refusals` row was refused.
+- Outcomes: `held` waits for the owner; `queued` waits for its agent; `delivered`, `running`, `waiting_answer`, `reply_pending` and `completed` were delivered; `rejected` was declined; `failed`, `cancelled` and `interrupted` ended before an answer; a `contact_refusals` row was refused.
 
 ## Configuration
 - Row count 20 and preview length 280 are fixed in code: they size the response over PhoneLink.
@@ -71,10 +71,11 @@ Core hub plus the web UI card; it reads the hub's own records.
 
 ## Scenarios
 - If a contact's message was refused because the agent was not allowed, then the row says so and names the agent.
-- If a message is held by Ask Me (#3071), then the row says Waiting for you and offers Accept and Decline. Until #3071 lands, no row has this state.
+- If a message is held by Ask Me (#3071), then the row says Waiting for you, and the top of the card offers Accept and Decline.
 - If a contact is removed, then its rows leave the list with it.
 - If two contacts send at once, then rows are ordered by time received.
 - If a member device (not a contact) sends a message, then it is not listed.
+- If a device let in for an hour (#3073) sends a message, then it is listed while that device is in.
 
 ## Failure modes
 1. The conversation database is locked: `recent` comes back empty with a note, and the rest of the card shows.
