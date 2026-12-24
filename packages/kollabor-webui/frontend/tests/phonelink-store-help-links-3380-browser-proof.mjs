@@ -1,7 +1,8 @@
 // Run after `npm run build:store` with:
 //   node tests/phonelink-store-help-links-3380-browser-proof.mjs [screenshot-dir]
 // CHROME_PATH optionally selects a Chromium executable.
-// The store app links to the privacy policy and to support, before and after a computer is paired (#3380).
+// The store app links to the privacy policy and to support, before and after a computer is paired, and asks before
+// messages can reach an AI provider (#3380).
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -50,6 +51,16 @@ try {
     assert.ok((await privacy.boundingBox()).height >= 44, "the link is large enough to tap");
     await shot("start");
     await opens(privacy, "https://kollabor.ai/privacy");
+
+    await page.getByRole("button", { name: "Pair a Computer" }).click();
+    const agree = page.getByRole("button", { name: "Agree and Continue" });
+    await agree.waitFor();
+    await shot("consent");
+    for (const control of [agree, page.getByRole("button", { name: "Not Now" }), privacy])
+      assert.ok((await control.boundingBox()).height >= 44, "each choice is large enough to tap");
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is cut off sideways");
+    await agree.click();
+    await page.getByRole("button", { name: "Scan QR Code" }).waitFor();
 
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html?demo=1`);
     await page.getByRole("textbox", { name: "Message input" }).waitFor();

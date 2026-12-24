@@ -88,6 +88,7 @@ try {
     });
     try {
       await context.addInitScript(() => {
+        localStorage.setItem("kollab.phone.ai-consent", "1"); // asked before the link screen (#3380)
         localStorage.setItem("kollab.setup-guide.v1", JSON.stringify({ step: "done", dismissed: true }));
       });
       const page = await context.newPage();

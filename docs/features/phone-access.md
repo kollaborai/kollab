@@ -277,6 +277,13 @@ served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
 
+### Consent before the first pairing
+
+Before the scan and paste screen, the store app says where messages go: to the
+paired computer, and from there to the AI provider set up on it. **Agree and
+Continue** opens the scan screen and is remembered on the phone. **Not Now**
+goes back to the start screen, and nothing is sent (#3380).
+
 ### Demo mode
 
 The store app start screen offers **Pair a Computer** and **Try the Demo**.
