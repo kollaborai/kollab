@@ -46,8 +46,17 @@ function startScreen() {
     node("h1", "Kollab"),
     node("p", "Pair a computer to run real agents, or try a sample workspace."),
     button("Pair a Computer", "fill", linkScreen),
-    button("Try the Demo", "link", () => location.replace("./index.html?demo=1"))
+    button("Try the Demo", "link", () => location.replace("./index.html?demo=1")),
+    privacyLink()
   );
+}
+
+function privacyLink() {
+  const link = node("a", "Privacy Policy");
+  link.href = "https://kollabor.ai/privacy";
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  return link;
 }
 
 function pasteScreen(value = "", error = "") {

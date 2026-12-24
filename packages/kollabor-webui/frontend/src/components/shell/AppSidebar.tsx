@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled, SearchNormal1Filled } from "@aliimam/icons";
+import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled, SearchNormal1Filled, LifebuoyFilled, ShieldTickFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
@@ -14,6 +14,7 @@ import { agentStatus, bundleName, roleDisplayName, titleCase } from "@/component
 import { groupNetworkTree } from "@/components/shell/agent-network";
 import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
+import { APP_STORE_SUPPORT_URL } from "@/phonelink/version-gate";
 import { agentMatches, dockRow, DockFolder, SidebarSettings, FoldedAgents, usePinShelf, type DockAgent } from "./AgentDock";
 import { currentTask, placePin, providerKey, useDockActivity, useDockSettings, useDockTypes } from "./agent-dock";
 import type { Room } from "./agent-rooms";
@@ -979,6 +980,12 @@ export function AppSidebar({
                 }}
               >
                 <MagicStarFilled />What’s New
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a href={APP_STORE_SUPPORT_URL} target="_blank" rel="noreferrer"><LifebuoyFilled />Support</a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a href="https://kollabor.ai/privacy" target="_blank" rel="noreferrer"><ShieldTickFilled />Privacy Policy</a>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

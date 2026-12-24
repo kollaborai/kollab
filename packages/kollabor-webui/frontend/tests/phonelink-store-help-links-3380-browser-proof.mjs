@@ -40,7 +40,7 @@ try {
     /** Taps the link and checks the address that the phone's browser gets. */
     const opens = async (link, address) => {
       const [tab] = await Promise.all([page.waitForEvent("popup"), link.click()]);
-      assert.equal(tab.url(), address);
+      await tab.waitForURL(address);
       await tab.close();
     };
 
@@ -61,6 +61,7 @@ try {
       await item.waitFor();
       if (name === "Support") await shot("help");
       await opens(item, address);
+      await page.getByRole("menu").waitFor({ state: "detached" });
     }
     await context.close();
     console.log(`PASS: privacy policy and support open from the app at ${size}`);
