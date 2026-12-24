@@ -19,6 +19,7 @@ const folders = {
   "/work/slow": { profiles: [provider("default", false)] },
   "/work/unreadable": null,
 };
+let failedAtStart = 0; // how often the engine failed to list the providers of its own folder
 let answerSlowFolder;
 const slowFolder = new Promise((resolve) => { answerSlowFolder = resolve; });
 
@@ -32,6 +33,10 @@ const fixture = {
       const path = url.searchParams.get("workspace") ?? "";
       const folder = folders[path];
       if (path === "/work/slow") await slowFolder;
+      if (!path && failedAtStart < 2) {
+        failedAtStart += 1;
+        return route.fulfill({ status: 500, json: { detail: "The providers cannot be read." } });
+      }
       if (!folder) return route.fulfill({ status: 400, json: { detail: "This folder cannot be read." } });
       return route.fulfill({ json: { active: "default", providers: [], default_loadout: null, ...folder } });
     }
@@ -72,6 +77,11 @@ try {
     await page.getByLabel("Folder path").waitFor({ state: "hidden" });
   });
 
+  // The page asks again when its first request fails, says why when that fails too, and claims nothing until then.
+  await home.getByText("The providers cannot be read.").waitFor();
+  assert.equal(await home.getByText(/^Ready on /).count(), 0);
+  assert.equal(failedAtStart, 2);
+  await page.reload({ waitUntil: "domcontentloaded" });
   await offersProvider("no key in the engine's own folder");
   await chooseFolder("/work/with-key");
   await isReady(); // the same provider name, with a key here
