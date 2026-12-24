@@ -31,8 +31,7 @@ import { cn } from "@/lib/utils";
 /**
  * Knocks in an agent's session panel (#3075): a row under Context and a card below the panel, the way Context
  * opens. The card reads and acts through the connect-knocks panel, so it does exactly what Settings > Network >
- * Knocks and /connect do. Per-contact trust, Agent Decides and a Recent list have no backend yet
- * (#3071-#3074), so the card does not offer them.
+ * Knocks and /connect do. Agent Decides has no backend yet (#3072), so the card does not offer it.
  */
 
 const card = (title: string, description: string): MenuCard => ({ title, description, icon: KnockFilled, color: MENU_COLORS.session });
@@ -196,7 +195,7 @@ const TRUST_CHOICES = [
 ] as const;
 
 /** Messages that wait for the owner (#3071): each with its device, agent, time left, and Accept or Decline. */
-function HeldRows({ rows, waiting, busy, onAct }: { rows: { device: string; id: string; agent: string; text: string; at: number; left: number }[]; waiting: number; busy: string; onAct: Act }) {
+function HeldRows({ rows, waiting, busy, full, onAct }: { rows: { device: string; id: string; agent: string; text: string; at: number; left: number }[]; waiting: number; busy: string; full: Record<string, string | null>; onAct: Act }) {
   if (!rows.length && !waiting) return null;
   return (
     <div className="flex flex-col gap-2">
@@ -208,7 +207,7 @@ function HeldRows({ rows, waiting, busy, onAct }: { rows: { device: string; id: 
               <span className="font-medium">{row.device}</span>
               <span className="text-muted-foreground"> · {row.agent} · {clock(row.left)} left</span>
             </div>
-            <ClampText text={row.text} title={`${row.device}'s message`} />
+            <ClampText text={full[row.id] ?? row.text} title={`${row.device}'s message`} />
             <div className="mt-1 flex gap-1">
               <Button type="button" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("accept_message", { id: row.id })}>
                 Accept
@@ -333,18 +332,20 @@ export function KnocksCardBody({
                 Accept
               </Button>
             </MenuHoverCard>
-            <MenuHoverCard card={card("Let In Once", letInOnce)}>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="pointer-coarse:min-h-11 pointer-coarse:px-3"
-                disabled={Boolean(busy)}
-                onClick={() => onAct("accept_once", { id: `ringing:${entry.id}`, agent: data.agent })}
-              >
-                Let In Once
-              </Button>
-            </MenuHoverCard>
+            {data.agent ? (
+              <MenuHoverCard card={card("Let In Once", letInOnce)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="pointer-coarse:min-h-11 pointer-coarse:px-3"
+                  disabled={Boolean(busy)}
+                  onClick={() => onAct("accept_once", { id: `ringing:${entry.id}`, agent: data.agent })}
+                >
+                  Let In Once
+                </Button>
+              </MenuHoverCard>
+            ) : null}
             <MenuHoverCard card={KNOCK_CARDS.decline}>
               <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("reject", { id: `ringing:${entry.id}` })}>
                 Decline
@@ -356,9 +357,11 @@ export function KnocksCardBody({
               </Button>
             </MenuHoverCard>
           </div>
-          <div className="hidden pointer-coarse:block">
-            <Note>{letInOnce}</Note>
-          </div>
+          {data.agent ? (
+            <div className="hidden pointer-coarse:block">
+              <Note>{letInOnce}</Note>
+            </div>
+          ) : null}
           <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
           {status}
         </>
@@ -393,11 +396,15 @@ export function KnocksCardBody({
           rows={(contact.held ?? []).map((row) => ({ device: contact.device, ...row }))}
           waiting={contact.waiting ?? 0}
           busy={busy}
+          full={full}
           onAct={onAct}
         />
         <Label>Who Sees Their Messages First</Label>
         <TrustChoices contact={contact} busy={busy} onAct={onAct} />
-        {(contact.trust ?? "agents") === "open" ? null : (
+        {contact.trust === "open" && data.network_manual ? (
+          <Note>Network trust is set to manual, which overrides Always Allow: {contact.device} can message only the agents you allow.</Note>
+        ) : null}
+        {contact.trust === "open" && !data.network_manual ? null : (
           <>
             <MenuHoverCard card={KNOCK_CARDS.mayMessage}>
               <div className="w-fit">
@@ -491,6 +498,7 @@ export function KnocksCardBody({
           rows={data.contacts.flatMap((item) => (item.held ?? []).map((row) => ({ device: item.device, ...row }))).sort((a, b) => b.at - a.at)}
           waiting={data.contacts.reduce((sum, item) => sum + (item.waiting ?? 0), 0)}
           busy={busy}
+          full={full}
           onAct={onAct}
         />
         <MenuHoverCard card={KNOCK_CARDS.copy}>
@@ -547,7 +555,7 @@ export function KnocksCardBody({
                   <span className="min-w-0 flex-1 text-left">
                     <span className="block truncate font-medium">{contact.device}</span>
                     <span className="text-muted-foreground block text-[11px]">
-                      {contact.trust === "open" ? "Always allowed" : contact.trust === "ask" ? "Asks you first" : allowed ? `May message ${allowed} ${allowed === 1 ? "agent" : "agents"}` : "May message no agents yet"}
+                      {contact.trust === "open" && !data.network_manual ? "Always allowed" : contact.trust === "ask" ? "Asks you first" : allowed ? `May message ${allowed} ${allowed === 1 ? "agent" : "agents"}` : "May message no agents yet"}
                     </span>
                   </span>
                   <ArrowRight2Filled className="text-muted-foreground size-3 shrink-0" />
@@ -849,6 +857,13 @@ export function SessionKnocks({
         // A failed read is not a message that is gone: the preview stays, and the row is not asked again.
       });
   };
+
+  // A held message goes to an agent on Accept, so all of it is here before the owner answers (#3071).
+  useEffect(() => {
+    if (!expanded) return;
+    for (const item of data?.contacts ?? [])
+      for (const row of item.held ?? []) if ([...row.text].length >= RECENT_CUT_CHARS) read(row.id);
+  });
 
   const copy = () => {
     if (!data?.address) return;

@@ -36,6 +36,9 @@ MAX_ACTIVE = 64
 MAX_AGENT_ACTIVE = 8
 # Held messages per peer, waiting for the owner (#3071). Held rows are not active.
 MAX_HELD = 20
+# Rows one such peer may leave in the shared history in a day, answered or not.
+MAX_HELD_KEPT = 200
+EXPIRED_DETAIL = "receiving queue deadline exceeded"
 # Most replies a turn-end frame can announce; more than the receiving agent's
 # queue holds is not a real turn.
 MAX_TURN_REPLIES = 64
@@ -63,10 +66,10 @@ CONVERSATION_REJECTION_REASONS = frozenset(CONVERSATION_REJECTION_DETAILS)
 # The Recent list of contact messages: a day, a short refusal text, bounded rows.
 RECENT_SECONDS = 86400
 RECENT_CHARS = 280
-REFUSAL_CHARS = 4000
 REFUSALS_PER_PEER = 20
 REFUSALS_KEPT = 200
 RECENT_OUTCOMES = {
+    "held": "held",
     "queued": "waiting",
     "delivered": "delivered",
     "running": "delivered",
@@ -990,7 +993,8 @@ class ConversationStore:
             ).fetchone():
                 return False
             rows = db.execute(
-                "SELECT payload FROM tasks WHERE room=? AND peer=? AND agent_name=?",
+                "SELECT payload FROM tasks WHERE room=? AND peer=? AND agent_name=? "
+                "AND state NOT IN ('held','rejected')",  # never reached the agent
                 (room, peer, agent),
             ).fetchall()
         for row in rows:
@@ -1061,6 +1065,19 @@ class ConversationStore:
         if payload["reply_to"] != payload["thread_id"]:
             return False
         return self._expected_event(db, room, peer, payload) is not None
+
+    @staticmethod
+    def _answers_request(db, room: str, peer: str, payload: dict, now: int) -> bool:
+        """True while the agent this message is for has a request of its own open
+        with this peer on this thread: its answer was asked for (#3071)."""
+        return bool(
+            db.execute(
+                "SELECT 1 FROM outbound_queue WHERE id=? AND thread=id AND room=? "
+                "AND peer=? AND kind='message' AND state IN ('queued','delivered') "
+                "AND expires>? AND json_extract(payload,'$.from')=?",
+                (payload["thread_id"], room, peer, now, payload["to"]),
+            ).fetchone()
+        )
 
     def _answer_question(self, db, room: str, peer: str, payload: dict):
         question = db.execute(
@@ -1724,9 +1741,6 @@ class ConversationStore:
                 "AND updated<?",
                 (now - 86400,),
             )
-            db.execute(
-                "DELETE FROM contact_refusals WHERE created<?", (now - RECENT_SECONDS,)
-            )
             if db.execute("SELECT count(*) FROM tasks").fetchone()[0] >= MAX_TASKS:
                 raise RelayError("conversation history capacity reached")
             active = db.execute(
@@ -1739,14 +1753,18 @@ class ConversationStore:
                 (destination.agent_id,),
             ).fetchone()[0]
             # A held message waits for the owner outside the active limits (#3071).
-            held_now = hold and not expected
+            held_now = (
+                hold
+                and not expected
+                and not self._answers_request(db, room, peer, payload, now)
+            )
             if held_now:
-                held_count = db.execute(
-                    "SELECT count(*) FROM tasks "
-                    "WHERE room=? AND peer=? AND state='held'",
+                kept, held_count = db.execute(
+                    "SELECT count(*), coalesce(sum(state='held'),0) FROM tasks "
+                    "WHERE room=? AND peer=?",
                     (room, peer),
-                ).fetchone()[0]
-                if held_count >= MAX_HELD:
+                ).fetchone()
+                if held_count >= MAX_HELD or kept >= MAX_HELD_KEPT:
                     raise RelayError("receiving agent queue is full")
             elif active >= MAX_ACTIVE or local_active >= MAX_AGENT_ACTIVE:
                 raise RelayError("receiving agent queue is full")
@@ -1797,7 +1815,8 @@ class ConversationStore:
                         "peer": row["peer"],
                         "agent": row["agent_name"],
                         "agent_id": row["agent_id"],
-                        "text": payload["content"][:280],
+                        "text": payload["content"][:RECENT_CHARS],
+                        "chars": len(payload["content"]),
                         "at": row["created"],
                         "expires": payload["expires_at"],
                     }
@@ -1833,7 +1852,7 @@ class ConversationStore:
                     room,
                     peer,
                     agent_name,
-                    payload["content"][:REFUSAL_CHARS],
+                    payload["content"],
                     now,
                 ),
             )
@@ -1943,8 +1962,9 @@ class ConversationStore:
                 dict(r)
                 for r in db.execute(
                     "SELECT id, peer, room FROM tasks WHERE agent_id=? AND state='queued' "
+                    "AND coalesce(json_extract(payload,'$.expires_at'),0)>? "
                     "ORDER BY created, rowid LIMIT ?",
-                    (agent_id, MAX_AGENT_ACTIVE),
+                    (agent_id, int(time.time()), MAX_AGENT_ACTIVE),
                 )
             ]
 
@@ -1978,13 +1998,16 @@ class ConversationStore:
             raise RelayError("invalid conversation queue deadline")
         now = int(time.time())
         with self._connect() as db:
+            db.execute(
+                "DELETE FROM contact_refusals WHERE created<?", (now - RECENT_SECONDS,)
+            )
             return db.execute(
-                "UPDATE tasks SET state='failed', detail='receiving queue deadline exceeded', updated=? "
+                "UPDATE tasks SET state='failed', detail=?, updated=? "
                 "WHERE (state='queued' AND "
                 "(updated<? OR coalesce(json_extract(payload,'$.expires_at'),0)<=?)) "
                 "OR (state='held' AND "
                 "coalesce(json_extract(payload,'$.expires_at'),0)<=?)",
-                (now, now - max_age, now, now),
+                (EXPIRED_DETAIL, now, now - max_age, now, now),
             ).rowcount
 
     def transition(self, task_id: str, state: str, *, detail: str = "") -> bool:

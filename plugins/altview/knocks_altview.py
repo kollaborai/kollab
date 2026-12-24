@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import textwrap
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable
@@ -182,7 +183,17 @@ def knock_screen_lines(
     for kind, row in rows:
         if kind == "held":
             left = _clock(max(0, row["expires"] - int(time.time())))
-            held += entry(kind, row, display_name(row["device"]), f"for {row['agent']}   {left}", row["text"])
+            here = current is not None and current[1] is row
+            text = _plain(row["text"])
+            held += entry(
+                kind, row, display_name(row["device"]), f"for {row['agent']}   {left}", "" if here else text
+            )
+            if here:  # everything the hub sent of it, before the owner answers
+                cells = room - 4 if text.isascii() else (room - 4) // 2
+                held += [f"    {line}" for line in textwrap.wrap(f'"{text}"', cells)]
+                more = row["chars"] - len(row["text"])
+                if more > 0:
+                    held.append(clip_display(f"    {more} more characters: read them on Knocks in the web UI", room))
     if held:
         lines += _block("waiting", held, width)
     guests = []
@@ -279,7 +290,7 @@ def _valid_snapshot(value: Any) -> bool:
         and rows("calls", {"route": str, "target": str, "state": str, "left": int})
         and rows("blocked", {"route": str, "device": str})
         and rows("contacts", {"route": str, "expected": bool})
-        and rows("held", {"id": str, "device": str, "agent": str, "text": str, "expires": int})
+        and rows("held", {"id": str, "device": str, "agent": str, "text": str, "chars": int, "expires": int})
         and ("guests" not in value or rows("guests", {"route": str, "device": str, "agent": str, "left": int}))
     )
 

@@ -493,7 +493,11 @@ class KnockService:
                 f"connect: could not save {entry.device} for one hour; "
                 "it is still ringing"
             )
-        result = await self._send_answer(entry, "accept")
+        try:
+            result = await self._send_answer(entry, "accept")
+        except BaseException:  # cancelled mid-answer: nobody was let in
+            undo()
+            raise
         if result != "answered":
             undo()
             if result == "busy":  # the knock keeps ringing: try again
@@ -503,7 +507,9 @@ class KnockService:
                 )
             self.ringing.pop(entry.id, None)
             return f"connect: {entry.device} hung up before the accept reached it"
-        self.ringing.pop(entry.id, None)
+        if self.ringing.pop(entry.id, None) is None:  # rejected or blocked meanwhile
+            undo()
+            return f"connect: the knock from {entry.device} was already answered"
         try:
             await self._links_changed()
         except Exception:

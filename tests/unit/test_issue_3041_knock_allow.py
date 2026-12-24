@@ -24,7 +24,10 @@ async def test_the_knock_list_names_accepted_devices_and_their_grants(tmp_path):
 
     await _accept(bridge)
     assert (await _list(bridge))["allow"] == [
-        {"key": _SENDER, "device": "ana-laptop", "agents": [{"name": "operator", "allowed": False, "online": True}]}
+        {
+            "key": _SENDER, "device": "ana-laptop", "trust": "agents", "held": [], "waiting": 0,
+            "agents": [{"name": "operator", "allowed": False, "online": True}],
+        }
     ]
 
     room = bridge.commands.client.state.room

@@ -429,6 +429,7 @@ def _card_data(snap: dict, overview: Optional[dict]) -> dict:
         "expected": [row["route"] for row in snap["contacts"]],
         "guests": [dict(row) for row in snap.get("guests") or []],
         "agent": snap.get("agent") or "",
+        "network_manual": bool(snap.get("network_manual")),
         "blocked": [{"route": row["route"], "device": row["device"]} for row in snap["blocked"]],
         "contacts": [
             {

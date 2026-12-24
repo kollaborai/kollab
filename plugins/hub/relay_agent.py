@@ -50,6 +50,7 @@ from .relay_conversations import (
     AGENT_ID,
     CONVERSATION_REJECTION_REASONS,
     EVENT_KINDS,
+    EXPIRED_DETAIL,
     MESSAGE_KINDS,
     ConversationRejection,
     ConversationStore,
@@ -325,19 +326,20 @@ class RelayAgentBridge:
         self._links_due = 0.0
         self._links_failed = False
 
-    def _bind_knock_peer(self, sender_key: str, device_name: str):
+    def _bind_knock_peer(self, sender_key: str, device_name: str, *, guest: bool = False):
         """Turn an accepted knock into a peer: name it, trust `agents`, approve it.
 
         The name is bound first so a refusal fails before anything else is
         written; trust is set before the approval so a failure between the two
         never leaves an approved key on the network default (`open`); nothing
-        is allowed until `/connect allow`. A failure at any step restores this
+        is allowed until `/connect allow`. A contact that knocks again keeps the
+        level its owner chose (#3071). A failure at any step restores this
         key's approval, name and trust to what they were before the call, and
         the same restore is returned as ``undo`` for a later failure (the
         relay refusing the decision). Failures are never swallowed.
         """
         client = self.commands.client
-        if sender_key in self._state().state.guests:
+        if not guest and sender_key in self._state().state.guests:
             self._release_guest(sender_key)  # a normal Accept ends a guest first
         was_approved = sender_key in client.state.approvals
         state = self._state().state
@@ -357,10 +359,10 @@ class RelayAgentBridge:
                 if not was_approved and sender_key in client.state.approvals:
                     client.revoke(sender_key)  # also drops the name, trust and link
                 store = self._state()
-                for mapping, before in (
-                    (store.state.peer_devices, name),
-                    (store.state.peer_trust, trust),
-                ):
+                restore = [(store.state.peer_devices, name)]
+                if not was_linked:  # a contact's level was never touched here
+                    restore.append((store.state.peer_trust, trust))
+                for mapping, before in restore:
                     if before is None:
                         mapping.pop(sender_key, None)
                     else:
@@ -373,7 +375,8 @@ class RelayAgentBridge:
 
         try:
             self.bind_peer_device(sender_key, device_name)
-            self.set_peer_trust(sender_key, "agents")
+            if not was_linked:
+                self.set_peer_trust(sender_key, "agents")
             self.set_peer_link(sender_key)
             client.approve(sender_key)
         except Exception:
@@ -404,21 +407,32 @@ class RelayAgentBridge:
 
     @staticmethod
     def _wire_state(state: str) -> str:
-        """What a sender reads: held reads queued, a declined message reads failed."""
-        return {"held": "queued", "rejected": "failed"}.get(state, state)
+        """What a sender reads: a held or declined message is still queued (#3071)."""
+        return "queued" if state in ("held", "rejected") else state
+
+    @classmethod
+    def _wire(cls, record: dict) -> dict:
+        """A task as its sender reads it. A decline shows nothing: the message
+        stays queued, then ends at its deadline like one nobody answered."""
+        state, detail = cls._wire_state(record["state"]), record["detail"]
+        if record["state"] == "rejected":
+            over = record["payload"].get("expires_at", 0) <= int(time.time())
+            state, detail = ("failed", EXPIRED_DETAIL) if over else (state, "")
+        return {"id": record["id"], "state": state, "detail": detail}
 
     def _bind_guest_peer(self, sender_key: str, device_name: str, agent_name: str):
         """Let one device message one local agent for an hour, saved nowhere (#3073).
 
         Refused, with nothing changed, when the device is already saved or already
-        in, the agent is not running here, or the guest list is full. Otherwise the
-        device is bound as an accepted knock is (name, `agents` trust, link and
-        approval), granted that one agent, and recorded with its expiry in the
-        relay state. Returns the undo for a later failure, such as the answer not
-        reaching the knocker.
+        in, the agent is not running here, or the guest list is full. Otherwise its
+        expiry is saved first, so a crash later in here still leaves an hour that
+        ends; then the device is bound as an accepted knock is (name, `agents`
+        trust, link and approval) and granted that one agent. Returns the undo for
+        a later failure, such as the answer not reaching the knocker.
         """
         client = self.commands.client
-        state = self._state().state
+        store = self._state()
+        state = store.state
         if sender_key in state.guests:
             raise RelayError(f"{device_name} is already in for an hour", "already_in")
         if (
@@ -434,19 +448,27 @@ class RelayAgentBridge:
             raise RelayError(f"{agent_name} is not running here", "agent_offline")
         if len(state.guests) >= MAX_GUESTS:
             raise RelayError("too many guests right now", "too_many_guests")
-        self._bind_knock_peer(sender_key, device_name)
+        admission = {
+            "agent": agent_name,
+            "expires": int(self._wall_clock()) + GUEST_SECONDS,
+        }
+        state.guests[sender_key] = admission
+        store.save()
+
+        def undo() -> None:
+            # Only this admission: a later Accept may have replaced it.
+            if self._state().state.guests.get(sender_key) == admission:
+                self._release_guest(sender_key)
+
         try:
+            # A removal elsewhere can leave the grants of an earlier visit.
+            self.store.revoke(client.state.room, sender_key)
+            self._bind_knock_peer(sender_key, device_name, guest=True)
             self.store.grant(client.state.room, sender_key, agent_name)
-            store = self._state()
-            store.state.guests[sender_key] = {
-                "agent": agent_name,
-                "expires": int(self._wall_clock()) + GUEST_SECONDS,
-            }
-            store.save()
         except Exception:
-            self._release_guest(sender_key)
+            undo()
             raise
-        return lambda: self._release_guest(sender_key)
+        return undo
 
     def _release_guest(self, key: str) -> None:
         """End a guest now: grants, then the binding and its row in one save."""
@@ -1780,6 +1802,8 @@ class RelayAgentBridge:
                 **self._recent_contact_messages(),
                 "guests": guests,
                 "agent": agent.name,
+                # Manual wins over a contact's Always Allow; the card says so.
+                "network_manual": self._state().state.trust == "manual",
             }}
         if params["action"] == "summary":
             summary = service.summary()
@@ -1846,6 +1870,8 @@ class RelayAgentBridge:
         key, level = args.get("key"), args.get("level")
         if not isinstance(key, str) or not isinstance(level, str):
             return "connect: that is not a valid trust change"
+        if key not in self._state().state.links:
+            return "connect: that device is not on your Knock List"
         try:
             self.set_peer_trust(key, level)
         except RelayError as exc:
@@ -2565,20 +2591,21 @@ class RelayAgentBridge:
         if commands is None:
             raise RelayError("workspace relay owner changed; retry")
         client = commands.client
-        guest = self._state().state.guests.get(peer)
-        if guest is not None and not self._guest_live(guest, self._wall_clock()):
-            # An expired guest is refused and ended now, not at the next tick.
-            try:
-                await self._drop_guest(peer)
-            except Exception:
-                logger.warning("could not end an expired guest; will retry")
-            raise RelayError("peer is not approved")
         if peer not in client.state.approvals:
             raise RelayError("peer is not approved")
         if _commands is not None:
             store = RelayStateStore(self.workspace, commands.client.state_dir)
         else:
             store = self._state()
+        guest = store.state.guests.get(peer)
+        if guest is not None and not self._guest_live(guest, self._wall_clock()):
+            # An expired guest is refused and ended now, not at the next tick.
+            if _commands is None:
+                try:
+                    await self._drop_guest(peer)
+                except Exception:
+                    logger.warning("could not end an expired guest; will retry")
+            raise RelayError("peer is not approved")
         stranger = peer in store.state.links
         if stranger and (
             method in {"peer.forward", "peer.exchange", MEMBERS_METHOD, HALT_METHOD}
@@ -2713,7 +2740,7 @@ class RelayAgentBridge:
                                 exc_info=True,
                             )
                     raise
-                if receipt["state"] == "held":
+                if receipt["state"] == "held" and not receipt["duplicate"]:
                     # Names only, never the text: the owner reads it on the knock list.
                     commands.knocks._say(
                         f"{self._peer_name(peer)} sent {target.name} a message. "
@@ -2816,11 +2843,7 @@ class RelayAgentBridge:
                 except Exception:
                     pass  # The target also rechecks durable authority before every tool.
                 return {**receipt, "state": self._wire_state(receipt["state"])}
-            return {
-                "id": record["id"],
-                "state": self._wire_state(record["state"]),
-                "detail": record["detail"],
-            }
+            return self._wire(record)
         raise RelayError("unsupported relay operation")
 
     async def _receive_secure_application(self, peer, method, payload):

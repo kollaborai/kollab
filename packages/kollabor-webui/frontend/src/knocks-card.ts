@@ -35,6 +35,8 @@ export type KnocksCardData = {
   recent_error?: boolean;
   /** The agent this card speaks for: the one Let In Once lets a knock message. Missing before #3073. */
   agent?: string;
+  /** Network trust is manual, which overrides a contact's Always Allow (#3071). */
+  network_manual?: boolean;
   /** Devices let in for one hour, one agent each. Missing before #3073. */
   guests?: { route: string; device: string; agent: string; left: number }[];
 };
@@ -48,7 +50,7 @@ export type RecentMessage = {
   text: string;
   /** Epoch seconds when it arrived. */
   at: number;
-  /** delivered, refused, waiting, ended, declined, or unknown:<state>. */
+  /** delivered, refused, held, waiting, ended, declined, or unknown:<state>. */
   outcome: string;
 };
 
@@ -62,6 +64,8 @@ export function recentOutcome(row: RecentMessage): string {
       return `Delivered to ${row.agent}`;
     case "refused":
       return `Refused: not allowed to message ${row.agent}`;
+    case "held":
+      return "Waiting for you";
     case "waiting":
       return `Waiting for ${row.agent}`;
     case "ended":
