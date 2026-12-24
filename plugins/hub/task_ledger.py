@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 TERMINAL_TASK_STATUSES = frozenset(
     {"done", "failed", "closed", "cancelled", "obsolete"}
 )
-#: The note on a card closed because its report reached the reviewer, who may still approve or reject it.
+#: Human-readable note added when a task report is approved on receipt.
 APPROVED_ON_RECEIPT = "auto-approved on receipt"
 _PENDING_REPLY_FIELDS = frozenset(
     {
@@ -94,6 +94,7 @@ class TaskCard:
     qa_reviewer: Optional[str] = None
     qa_passed: Optional[bool] = None
     qa_notes: Optional[str] = None
+    qa_receipt_review_pending: bool = False
     qa_requested_at: Optional[float] = None
 
     # Terminalization audit
@@ -203,6 +204,7 @@ class TaskCard:
             "qa_reviewer": self.qa_reviewer,
             "qa_passed": self.qa_passed,
             "qa_notes": self.qa_notes,
+            "qa_receipt_review_pending": self.qa_receipt_review_pending,
             "qa_requested_at": self.qa_requested_at,
             "terminal_reason": self.terminal_reason,
             "terminal_actor": self.terminal_actor,
@@ -756,14 +758,14 @@ class TaskLedger:
         work. Once a card is terminal, progress, completion, QA, and snooze
         directives must not reopen it or change its audit record. The one
         exception is ``reviewer``, the agent the card reports to, deciding on
-        a card that was only approved on receipt.
+        a card whose report was approved on receipt and still awaits review.
         """
         card = self._load(task_id, for_mutation=True)
         if card is None:
             return None
         if (
             card.status == "closed"
-            and card.qa_notes == APPROVED_ON_RECEIPT
+            and card.qa_receipt_review_pending
             and card.report_to == reviewer
         ):
             return card
@@ -1228,7 +1230,12 @@ class TaskLedger:
         return card
 
     def qa_approve(
-        self, task_id: str, reviewer: str, notes: str = ""
+        self,
+        task_id: str,
+        reviewer: str,
+        notes: str = "",
+        *,
+        receipt_review_pending: bool = False,
     ) -> Optional[TaskCard]:
         card = self._load_mutable(task_id, "qa_approve", reviewer)
         if not card:
@@ -1237,6 +1244,7 @@ class TaskLedger:
         card.qa_reviewer = reviewer
         card.qa_passed = True
         card.qa_notes = notes
+        card.qa_receipt_review_pending = receipt_review_pending
         card.qa_requested_at = None
         card.cron_active = False
         self._save(card)
@@ -1250,6 +1258,7 @@ class TaskLedger:
         card.qa_reviewer = reviewer
         card.qa_passed = False
         card.qa_notes = notes
+        card.qa_receipt_review_pending = False
         card.qa_requested_at = None
         card.cron_active = True  # re-enable cron
         self._save(card)
