@@ -87,7 +87,7 @@ Core, in the bundled hub plugin, beside the existing accept path.
 1. Lane hub: `relay_agent.py` `_bind_guest_peer`, `guests` state and expiry; `knocks.py` `accept_once`. Waits on nothing.
 2. Lane panel: `kollabor/panels/connect.py` action and data. Waits on lane 1's contract.
 3. Lane web UI: walkthrough button and card section (`SessionKnocks.tsx`). Waits on #3075.
-4. Lane command: `relay_commands.py` `/connect accept-once`. Waits on lane 1.
+4. Lane terminal: the knock screen in `plugins/altview/knocks_altview.py`. Waits on lane 1.
 
 ## Test plan
 - Red first: `tests/unit/test_issue_3073_let_in_once.py`. It covers: binding is one agent; removal at expiry and on End Now; a contact and a member refused; expiry after restart; Accept over a guest; undo on a failed answer.
