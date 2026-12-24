@@ -16,7 +16,7 @@ import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { agentMatches, dockRow, DockFolder, SidebarSettings, FoldedAgents, usePinShelf, type DockAgent } from "./AgentDock";
 import { currentTask, placePin, providerKey, useDockActivity, useDockSettings, useDockTypes } from "./agent-dock";
-import type { Room } from "./agent-rooms";
+import type { Room, RoomActivity } from "./agent-rooms";
 import "./agent-dock.css";
 import { useMascotHop } from "./mascot-hop";
 import { pinRows, resizeRows } from "./pin-rows";
@@ -153,6 +153,7 @@ export function AppSidebar({
   editingTypes = false,
   rooms = [],
   roomId,
+  roomActivity,
   onRoom,
   onUpdateRoom,
   onForgetRoom,
@@ -171,7 +172,7 @@ export function AppSidebar({
   selectedIdentity,
   selectedBundle,
   workspacePath,
-  activeId,
+  activeId: selectedSessionId,
   activeActivity,
   opening,
   busy,
@@ -208,6 +209,7 @@ export function AppSidebar({
   editingTypes?: boolean;
   rooms?: Room[];
   roomId?: string;
+  roomActivity?: RoomActivity;
   onRoom?: (room: Room) => void;
   onUpdateRoom?: (room: Room) => void;
   onForgetRoom?: (id: string) => void;
@@ -410,7 +412,9 @@ export function AppSidebar({
   const query = search?.trim().toLowerCase() || "";
   const metadata = useDockTypes(api, [...visibleSessions.map((session) => session.workspace || ""), ...visibleOffline.map((row) => row.workspace)],
     workspacePath.trim(), bundles, editingTypes);
-  const activity = useDockActivity(sessions, liveAgents, roomId ? null : activeId);
+  // A room unmounts the solo thread, but keeps its selection for the return trip.
+  const activeId = roomId ? null : selectedSessionId;
+  const activity = useDockActivity(sessions, liveAgents, activeId);
   const entries = new Map<string, DockAgent>();
   const close = () => setOpenMobile(false);
 
@@ -425,7 +429,8 @@ export function AppSidebar({
       const location = session.workspace || workspacePath;
       const note = opening?.id === id ? opening : null;
       const recent = activity.get(instanceOf(session));
-      const task = currentTask(agent) || recent?.last;
+      const action = roomId ? roomActivity?.get(id) : null;
+      const task = currentTask(agent) || (action ? "Working" : recent?.last);
       const status = !live ? "Offline" : task || cliHarness(session)?.label || agentStatus(agent?.state || "idle");
       const details = metadata(resolveSidebarAgentType(look, session.agent), location);
       entries.set(key, {
@@ -433,7 +438,7 @@ export function AppSidebar({
         activity: [agent?.solo ? "Off Hub" : "", status].filter(Boolean).join(" · "),
         title: [heading, formatSessionName(session.name, id), session.harness, location, task].filter(Boolean).join(" · "),
         member: live && !session.halted ? { id, name: heading, gem, location, instance: session.instance } : undefined,
-        waiting: session.acp_waiting, unread: recent?.unread, active: !roomId && id === activeId,
+        waiting: session.acp_waiting, unread: recent?.unread, active: id === activeId,
         error: note?.error, opening: Boolean(note && !note.error),
         open: () => onSelectSession(id),
         hide: () => hide({ key: sessionKey(session), label: heading, detail: location, instance: instanceOf(session) }),
@@ -443,7 +448,7 @@ export function AppSidebar({
           gem={gem} avatar={look?.avatar} displayName={look?.display_name} folder={session.workspace}
           where={session.workspace} caste={look?.caste} color={look?.color} state={agent ? agent.state : live ? "idle" : "offline"}
           live={live} animationPriority={live && id === activeId ? "active" : "still"}
-          activity={id === activeId ? activeActivity : presenceActivity(agent?.current_tool)} season="auto" follow />,
+          activity={id === activeId ? activeActivity : action ?? presenceActivity(agent?.current_tool)} season="auto" follow />,
       });
     } else if (away) {
       const look = offlineLook(away);
@@ -467,6 +472,7 @@ export function AppSidebar({
       const note = id && opening?.id === id ? opening : null;
       const connected = remoteSessions.get(id);
       const session = connected?.device === agent.device ? connected : undefined;
+      const action = roomId ? roomActivity?.get(id) : null;
       const up = net.live !== false && network.live !== false && agent.state !== "offline";
       const seen = agent.last_seen ? `Seen ${since(agent.last_seen)}` : "";
       const name = remoteName(agent.name, agent.display_name);
@@ -478,8 +484,8 @@ export function AppSidebar({
         type: agent.agent_type, role: agent.display_name, provider: providerKey(session ?? { harness: agent.harness }, []),
         model: session?.model, unread: session && activity.get(instanceOf(session))?.unread,
         activity: agent.state === "offline" ? ["Offline", seen].filter(Boolean).join(" · ")
-          : !up ? seen || "Not Connected" : agent.current_tool?.name || agentStatus(agent.state),
-        active: !roomId && Boolean(id) && id === activeId, disabled: !id, waiting: up && agent.acp_waiting,
+          : !up ? seen || "Not Connected" : agent.current_tool?.name || (action ? "Working" : agentStatus(agent.state)),
+        active: Boolean(id) && id === activeId, disabled: !id, waiting: up && agent.acp_waiting,
         opening: Boolean(note && !note.error), error: note?.error,
         member: id && up ? { id, name, gem: agent.name, location, device: agent.device, network: net.id } : undefined,
         open: () => onSelectRemote(id),
@@ -491,7 +497,7 @@ export function AppSidebar({
           gem={agent.name} avatar={look?.avatar} displayName={look?.display_name} where={agent.device}
           caste={look?.caste} color={look?.color} state={up ? agent.state || "idle" : "offline"} live={up}
           animationPriority={up && Boolean(id) && id === activeId ? "active" : "still"}
-          activity={id && id === activeId ? activeActivity : up ? presenceActivity(agent.current_tool) : null} season="auto" follow />,
+          activity={id && id === activeId ? activeActivity : up ? action ?? presenceActivity(agent.current_tool) : null} season="auto" follow />,
       });
     }
   }
@@ -941,7 +947,7 @@ export function AppSidebar({
               setOpenMobile(false);
               onApps();
             }}
-            disabled={!activeId}
+            disabled={!selectedSessionId}
           >
             <CategoryFilled className="size-4" />
           </FooterButton>
