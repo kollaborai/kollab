@@ -9,13 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-
-from kollabor_plugins import registry as plugin_registry
-from kollabor.version import get_runtime_version
+from kollabor_webui.server import create_app
 from packaging.version import Version
+
+from kollabor.version import get_runtime_version
+from kollabor_plugins import registry as plugin_registry
 from kollabor_plugins.packages import validate_manifest
 from kollabor_plugins.settings import set_enabled
-from kollabor_webui.server import create_app
 from scripts import build_binary
 
 
@@ -45,9 +45,7 @@ def _manifest(plugin_id: str = "git", *, builtin: bool = True, panels=None) -> d
         "kollab": f">={Version(get_runtime_version()).public}",
         "builtin": builtin,
         "web": {"entry": "web/dist/index.js", "style": "web/dist/index.css"},
-        "contributes": {
-            "editorPanels": panels if panels is not None else [{"id": "git", "label": "Git"}]
-        },
+        "contributes": {"editorPanels": panels if panels is not None else [{"id": "git", "label": "Git"}]},
     }
 
 
@@ -57,14 +55,11 @@ def _write_bundle(bundle_dir: Path, plugin_id: str = "git", *, builtin: bool = T
     dist.mkdir(parents=True)
     (dist / "index.js").write_text("export default function setup() {}\n", encoding="utf-8")
     (dist / "index.css").write_text(".git-panel {}\n", encoding="utf-8")
-    (root / "kollab-plugin.json").write_text(
-        json.dumps(_manifest(plugin_id, builtin=builtin)), encoding="utf-8"
-    )
+    (root / "kollab-plugin.json").write_text(json.dumps(_manifest(plugin_id, builtin=builtin)), encoding="utf-8")
     return root
 
 
 @pytest.fixture
-
 def plugin_environment(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
@@ -82,9 +77,7 @@ def plugin_environment(tmp_path, monkeypatch):
 
 
 def _inventory_entry(loose_plugins: Path, plugin_id: str = "git") -> dict:
-    return next(
-        item for item in plugin_registry.plugin_entries(loose_plugins) if item["id"] == plugin_id
-    )
+    return next(item for item in plugin_registry.plugin_entries(loose_plugins) if item["id"] == plugin_id)
 
 
 def test_editor_panel_manifest_requires_unique_nonempty_ids_and_labels(tmp_path):
@@ -141,12 +134,11 @@ def test_broken_bundle_manifest_does_not_hide_healthy_builtins(plugin_environmen
 def test_builtin_asset_route_checks_enabled_state_and_real_path(plugin_environment, tmp_path):
     _, bundle_dir, _ = plugin_environment
     root = _write_bundle(bundle_dir)
+    client = TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 1234))
+    assert client.get("/plugins/git/web/index.js").status_code == 200
     outside = tmp_path / "outside.js"
     outside.write_text("export default () => 'outside';\n", encoding="utf-8")
     (root / "web" / "dist" / "escape.js").symlink_to(outside)
-
-    client = TestClient(create_app())
-    assert client.get("/plugins/git/web/index.js").status_code == 200
     assert client.get("/plugins/git/web/escape.js").status_code == 404
     assert client.get("/plugins/git/web/%2e%2e%2foutside.js").status_code == 404
 
