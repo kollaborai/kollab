@@ -31,6 +31,7 @@ import type { PanelOpenRequest } from "@/components/panels/panel-model";
 import { PermissionPromptDataUI, PermissionToolUI } from "@/components/PermissionTool";
 import { agentName } from "@/utils/session-display";
 import { cn } from "@/lib/utils";
+import { PluginTaggedMarkdown } from "@/plugins/renderers";
 import { composerDraftStorageKey } from "../composer-draft";
 
 type WelcomeGem = { name: string; pool?: AgentPoolEntry; activity?: Activity | null; onOpen?: () => void };
@@ -185,7 +186,15 @@ export const HubNoteView: FC<{
         <div className="text-muted-foreground mb-1 flex flex-wrap items-center gap-1 text-xs font-medium">
           <span>{label}</span>
         </div>
-        <div data-slot="kollab_hub-note-content" className="text-foreground leading-relaxed whitespace-pre-wrap wrap-anywhere pointer-fine:text-sm">{children}</div>
+        <div
+          data-slot="kollab_hub-note-content"
+          className={cn(
+            "text-foreground leading-relaxed wrap-anywhere pointer-fine:text-sm",
+            typeof children !== "string" && "whitespace-pre-wrap",
+          )}
+        >
+          {typeof children === "string" ? <PluginTaggedMarkdown text={children} /> : children}
+        </div>
         {footer}
       </div>
     </div>
@@ -352,7 +361,7 @@ const HubSent: ToolCallMessagePartComponent<HubSendArgs, unknown> = (props) => {
           ) : null
         }
       >
-        <p className="whitespace-pre-wrap">{text}</p>
+        {text}
       </HubNoteView>
     </div>
   );

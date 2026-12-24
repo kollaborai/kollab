@@ -367,9 +367,17 @@ Kollab only loads skills that match the [Agent Skills](https://agentskills.io/sp
 ## Project directory lifecycle
 
 Each project gets a session directory under `~/.kollab/projects/`, named with
-an encoded form of the project path. Kollab keeps these directories safe:
+an identifier derived from the resolved project path. On macOS and Linux that
+name is unique for each path, and a private marker inside says which project the
+directory belongs to. Directories from older versions had names that two projects
+could share. The first project that opens such a directory keeps it, with its
+saved sessions; a second one gets a new directory of its own. Nothing is moved,
+merged or deleted, and there is nothing to do after an update.
+Processes of an older version find the others again after a restart. Kollab
+keeps project directories safe:
 
-- **Reserved names** (`default`, `hub`, `logs`, `voice`, `_trash`) are never swept.
+- **Reserved names** (`default`, `hub`, `logs`, `voice`, `_trash`) and
+  identity-addressed `project-` directories are never swept.
 - **Activity guard**: directories written recently (configurable via
   `kollabor.projects.active_window_hours`, default 24) are left alone.
 - **Provenance**: an entry is kept when its slug decodes back to an existing

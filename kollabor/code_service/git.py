@@ -24,7 +24,7 @@ from .settings import DEFAULTS, PREFIX, CodeSettings
 MAX_PATH = 4096  # characters in a file path
 
 # An action handler: (root, body, settings). The settings are None when the caller has none (= DEFAULTS).
-Handler = Callable[[str, dict[str, Any], CodeSettings | None], Awaitable[dict[str, Any]]]
+Handler = Callable[[str, dict[str, Any], CodeSettings | None], Awaitable[dict[str, Any] | Reply]]
 
 GIT_TIMEOUT = 30  # seconds for one git call
 MAX_GIT_OUTPUT_BYTES = 512 * 1024  # per stream; leave room for JSON and RPC framing
@@ -46,16 +46,19 @@ REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 class GitRequestError(Exception):
     """A request git cannot serve: the envelope's HTTP status, snake_case code and one-sentence message."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str, message: str, *, tip: str | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.tip = tip
 
 
-def _fail(status: int, code: str, message: str) -> Reply:
+def _fail(status: int, code: str, message: str, *, tip: str | None = None) -> Reply:
     # `detail` repeats the message so a folder refusal reads like the engine's other routes' 400s.
     body = {"success": False, "error": {"code": code, "message": message}, "detail": message}
+    if tip is not None:
+        body["error"]["tip"] = tip
     return Reply(body, status_code=status)
 
 
@@ -199,7 +202,7 @@ def _fields(line: str, sep: str, count: int) -> list[str]:
 
 def _stash_branch(message: str) -> str:
     """The branch a stash was made on, read the way mentiko reads it: ``WIP on main: abc123 subject`` gives ``main``."""
-    match = re.search(r"on (.+?):", message)
+    match = re.search(r"^(?:WIP on|On) (.+?):", message, re.IGNORECASE)
     return match.group(1) if match else "unknown"
 
 
@@ -427,8 +430,10 @@ async def serve(root: str, body: dict[str, Any], settings: CodeSettings | None =
         if not isinstance(action, str) or action not in ACTIONS:
             raise GitRequestError(400, "unknown_action", "That git action is not available here.")
         data = await ACTIONS[action](root, body, DEFAULTS if settings is None else settings)
+        if isinstance(data, Reply):
+            return data
     except GitRequestError as exc:
-        return _fail(exc.status, exc.code, exc.message)
+        return _fail(exc.status, exc.code, exc.message, tip=exc.tip)
     return Reply({"success": True, "data": data})
 
 
@@ -633,19 +638,69 @@ async def _switch_branch(root: str, body: dict[str, Any], settings: CodeSettings
     }
 
 
-async def _delete_branch(root: str, body: dict[str, Any], settings: CodeSettings | None = None) -> dict[str, Any]:
-    """Delete a local branch with ``-d``, or ``-D`` when ``force`` is true. The checked-out branch is never deleted."""
+async def _delete_branch(
+    root: str, body: dict[str, Any], settings: CodeSettings | None = None,
+) -> dict[str, Any] | Reply:
+    """Delete a local branch, comparing the confirmed tip for force deletion."""
     name = _branch_name(body)
     if name == await _head_name(root):
         raise GitRequestError(409, "current_branch", "Cannot delete the checked-out branch; switch to another first.")
     force = body.get("force") is True
-    proc = await _git(root, ["branch", "-D" if force else "-d", name], read=False)
-    if proc.returncode != 0:
-        if not force and "not fully merged" in f"{proc.stderr}{proc.stdout}":
-            raise GitRequestError(
-                409, "not_fully_merged", "Branch has unmerged commits. Use force delete to remove it anyway."
-            )
-        raise GitRequestError(409, "git_failed", _reason(proc))
+    ref = f"refs/heads/{name}"
+    if force:
+        tip = body.get("expectedTip")
+        if (not isinstance(tip, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", tip)
+                or not tip.strip("0")):
+            raise GitRequestError(400, "expected_tip_required", "A full expected branch tip is required.")
+        worktrees = await _git(root, ["worktree", "list", "--porcelain"])
+        if worktrees.returncode != 0:
+            raise GitRequestError(409, "git_failed", "Could not check worktrees; branch was not deleted.")
+        if f"branch {ref}" in worktrees.stdout.splitlines():
+            raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
+        checked_out = await _git(root, ["for-each-ref", "--format=%(worktreepath)", ref])
+        if checked_out.returncode != 0:
+            raise GitRequestError(409, "git_failed", "Could not verify the branch worktree; branch was not deleted.")
+        if checked_out.stdout.strip():
+            return _fail(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
+        # A worktree can check out the branch while the first checks run; verify again immediately before deletion.
+        worktrees = await _git(root, ["worktree", "list", "--porcelain"])
+        if worktrees.returncode != 0:
+            raise GitRequestError(409, "git_failed", "Could not recheck worktrees; branch was not deleted.")
+        if f"branch {ref}" in worktrees.stdout.splitlines():
+            raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
+        proc = await _git(root, ["update-ref", "-d", ref, tip], read=False)
+        if proc.returncode != 0:
+            current = await _git(root, ["rev-parse", "--verify", ref])
+            if current.returncode != 0 or current.stdout.strip().lower() != tip.lower():
+                raise GitRequestError(409, "branch_moved", "Branch moved or was deleted; refresh before deleting it.")
+            raise GitRequestError(409, "git_failed", _reason(proc))
+        # A linked worktree can check out the branch after the last pre-delete check. Restore the exact tip if so.
+        worktrees = await _git(root, ["worktree", "list", "--porcelain"])
+        if worktrees.returncode != 0 or f"branch {ref}" in worktrees.stdout.splitlines():
+            restored = await _git(root, ["update-ref", ref, tip, "0" * len(tip)], read=False)
+            if restored.returncode != 0:
+                current = await _git(root, ["rev-parse", "--verify", ref])
+                if current.returncode == 0:
+                    raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
+                raise GitRequestError(
+                    409, "git_failed", "Branch deletion raced with a worktree checkout; refresh the repository."
+                )
+            if worktrees.returncode == 0:
+                raise GitRequestError(409, "current_branch", "Cannot delete a branch checked out in a worktree.")
+            raise GitRequestError(409, "git_failed", "Could not recheck worktrees; branch was restored.")
+    else:
+        proc = await _git(root, ["branch", "-d", name], read=False, stable_messages=True)
+        if proc.returncode != 0:
+            if "not fully merged" in f"{proc.stderr}{proc.stdout}":
+                current = await _git(root, ["rev-parse", "--verify", ref])
+                tip = current.stdout.strip()
+                if current.returncode != 0 or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tip):
+                    raise GitRequestError(409, "git_failed", "Could not read branch tip; refresh and try again.")
+                raise GitRequestError(
+                    409, "not_fully_merged", "Branch has unmerged commits. Use force delete to remove it anyway.",
+                    tip=tip,
+                )
+            raise GitRequestError(409, "git_failed", _reason(proc))
     return {"ok": True, "deleted": name, "forceUsed": force}
 
 
@@ -746,13 +801,26 @@ async def _apply_stash(root: str, body: dict[str, Any], settings: CodeSettings |
 
 
 async def _drop_stash(root: str, body: dict[str, Any], settings: CodeSettings | None = None) -> dict[str, Any]:
-    # Git only deletes a positional reflog entry. Another process can insert a stash between a check and the
-    # deletion, so refuse until deletion by object identity can be made atomic across all Git writers.
-    raise GitRequestError(
-        409,
-        "stash_drop_unavailable",
-        "Stash deletion is unavailable because concurrent Git activity can change its position.",
-    )
+    position, commit = await _named_stash(root, body)
+    proc = await _git(root, ["stash", "drop", f"stash@{{{position}}}"], read=False, stable_messages=True)
+    if proc.returncode != 0:
+        raise GitRequestError(409, "git_failed", _reason(proc))
+    match = re.search(r"Dropped stash@\{\d+\} \(([0-9a-fA-F]+)\)", proc.stdout)
+    if not match:
+        raise GitRequestError(
+            502, "stash_outcome_unknown", "Stash deletion could not be verified; check the repository."
+        )
+    dropped = match.group(1)
+    if dropped.lower() != commit.lower():
+        subject = await _git(root, ["show", "-s", "--format=%s", dropped])
+        if subject.returncode != 0:
+            raise GitRequestError(502, "stash_restore_failed", f"Restore the dropped stash manually: {dropped}")
+        restored = await _git(root, ["stash", "store", "-m", subject.stdout.strip(), dropped], read=False)
+        if restored.returncode != 0:
+            raise GitRequestError(502, "stash_restore_failed", f"Restore the dropped stash manually: {dropped}")
+        raise GitRequestError(409, "stash_moved", "The stash moved during deletion; the dropped stash was restored.")
+    return {"ok": True}
+
 
 
 ACTIONS.update(

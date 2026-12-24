@@ -1462,7 +1462,7 @@ class AgentSocketServer:
                     await writer.drain()
                     return
 
-                if action == "message":
+                if action in ("message", "context_ledger_update"):
                     msg = HubMessage.from_dict(msg_data)
                     if require_auth:
                         if (

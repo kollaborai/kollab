@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EngineApi, PanelPicker, Session } from "@/api";
+import type { EngineApi, ModelChoice, PanelPicker, Profile, Session } from "@/api";
 import { PanelHost } from "@/components/panels/PanelHost";
 import { SessionSettings } from "@/components/panels/SessionSettings";
 
@@ -55,14 +55,29 @@ describe("panel success colors (#3057)", () => {
   });
 
   it("uses highlight for the connected tick and the applied settings notice", async () => {
+    const choice: ModelChoice = {
+      profile: "OpenAI",
+      provider: "openai",
+      model: "gpt-6-luna",
+      effort: "max",
+    };
+    const updated = { ...session, profile: choice.profile, model: choice.model, effort: choice.effort };
+    const profiles: Profile[] = [{ name: choice.profile, provider: choice.provider, model: choice.model }];
     const api = {
       getSessionState: vi.fn(async () => ({})),
-      setSessionProfile: vi.fn(async () => session),
+      listModelChoices: vi.fn(async () => ({ choices: [choice] })),
+      setSessionProfile: vi.fn(async () => updated),
     };
-    await act(async () => root.render(<SessionSettings api={api as unknown as EngineApi} session={session} profiles={[]} onSessionUpdated={() => {}} />));
+    await act(async () => root.render(<SessionSettings api={api as unknown as EngineApi} session={session} profiles={profiles} onSessionUpdated={() => {}} />));
     const connected = [...host.querySelectorAll("div")].find((item) => item.textContent?.trim() === "Connected");
     expect(connected?.querySelector("svg")?.getAttribute("class")).toContain("text-highlight");
-    await click("Apply");
+    const model = host.querySelector('button[aria-label="Model"]');
+    expect(model, "the model is selected with the shared picker").toBeTruthy();
+    await act(async () => (model as HTMLButtonElement).click());
+    await act(async () => {});
+    const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.getAttribute("aria-label") === choice.model);
+    expect(option, "the picker offers the selected model").toBeTruthy();
+    await act(async () => (option as HTMLElement).click());
     const success = document.querySelector('[role="status"]');
     expect(success?.textContent).toContain("Session settings applied");
     expect(success?.className).toContain("text-highlight");

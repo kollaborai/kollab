@@ -23,6 +23,8 @@ Successful panel actions and the Session connected indicator use the theme highl
 
 A change that is not saved yet is marked "changed" on its field; closing the dialog with unsaved changes asks first.
 
+On phones, Gem Studio opens as a full-screen sheet with a compact preview and a scrolling column of controls.
+
 ## Sidebar Settings
 
 Open **App Settings → Sidebar Settings**. The shortcut in an agent's
@@ -37,14 +39,20 @@ connections. A custom endpoint can have no matching logo.
 
 ## Agent Settings
 
-The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
+The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings opens on Session from an agent row or a live agent's gem. Session is the first area. Edits go to the agent it was opened for, even while another chat is active.
+
+The black Top Hat has a light rim around its crown and band so its shape stays visible against dark backgrounds.
 
 On narrow screens, the gem preview stays visible as you scroll through appearance options in Agent Settings or Gem Studio.
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
-| Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+| Session | That agent's model and profile override, and its Hub switch. The model picker offers profiles, model search, favorites and effort choices, including harness models. Picks apply immediately. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+
+The built-in gem hats include outlines on pale details so their shapes remain visible against light backgrounds.
+
+A gem finishing a longer task completes its celebration before showing resumed work. Errors and offline status appear immediately.
 
 Within Gem Studio, the Hat tab lists holiday groups in the same order as the Season choices.
 
