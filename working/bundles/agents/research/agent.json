@@ -1,0 +1,32 @@
+{
+  "display_name": "Research",
+  "division": "Core",
+  "description": "Deep investigation agent - explores codebases without making changes",
+  "tools": [
+    "terminal",
+    "file-read",
+    "file-grep",
+    "hub-msg",
+    "hub-status",
+    "hub-agents",
+    "scratchpad",
+    "scratchpad-append",
+    "scratchpad-get",
+    "scratchpad-clear",
+    "task-checkpoint",
+    "task-complete",
+    "curate",
+    "context-query",
+    "evict",
+    "compact"
+  ],
+  "skills": [
+    "architecture-mapping",
+    "codebase-analysis",
+    "dependency-audit",
+    "performance-profiling",
+    "security-review",
+    "mascot-creation"
+  ],
+  "vault_enabled": true
+}
