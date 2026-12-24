@@ -264,7 +264,8 @@ class SpeakerGate:
         return verdict(self.model, self.voiceprint, audio, self.threshold)
 
     def status(self, unjudged: float = 0.0) -> dict:
-        """`unjudged`: seconds of speech heard but not judged yet. They count, so the number moves while somebody reads."""
+        """`unjudged`: seconds of speech heard but not judged yet. They count, so that
+        the number moves while somebody reads."""
         enrollment = self.enrollment
         seconds = (enrollment.seconds if enrollment else 0.0) + (unjudged if self.model else 0.0)
         return {
