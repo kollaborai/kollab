@@ -360,11 +360,15 @@ async function run(stored: Stored, transport: PhoneTransport) {
   } finally {
     URL.revokeObjectURL(scriptUrl);
   }
-  await new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-  );
-  if (!document.querySelector("#root > *")) {
-    throw new Error("Kollab's phone app did not render. Refresh this page and retry.");
+  await appDrawn(document.getElementById("root"), "Kollab's phone app did not render. Refresh this page and retry.");
+}
+
+/** Waits until the app is on the page. Its script only starts the drawing, which a busy phone finishes later (#3407). */
+async function appDrawn(root: HTMLElement | null, failure: string): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (!root?.querySelector(":scope > *")) {
+    if (Date.now() > end) throw new Error(failure);
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
 
@@ -386,12 +390,7 @@ async function loadBundledPhoneApp(root: HTMLElement | null): Promise<void> {
     script.src = "./dist/phonelink/app/phone-app.js";
     document.head.append(script);
   });
-  await new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-  );
-  if (!root?.querySelector(":scope > *")) {
-    throw new Error("Kollab's bundled phone app did not render. Refresh and retry.");
-  }
+  await appDrawn(root, "Kollab's bundled phone app did not render. Refresh and retry.");
 }
 
 async function main() {
@@ -681,7 +680,6 @@ async function demoMain() {
   } catch (error) {
     if (root) root.hidden = true;
     screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
-    banner("Demo — pair your computer to run real agents.", demoPairAction);
   }
 }
 
