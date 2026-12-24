@@ -252,11 +252,11 @@ describe("a cut Recent row reads its full text once, on hover or tap (#3074)", (
     expect(document.body.textContent).toContain("This message is no longer kept.");
   });
 
-  it("keeps the preview when the read fails, and does not ask again", async () => {
+  it("keeps the preview when the read fails, and asks again on the next hover", async () => {
     const api = await openCard(() => Promise.reject(new Error("offline")));
     await hover(CUT);
     await hover(CUT);
-    expect(readsOf(api)).toHaveLength(1);
+    expect(readsOf(api)).toHaveLength(2);
     expect(document.body.textContent).toContain(CUT.slice(0, 40));
     expect(document.body.textContent).not.toContain("no longer kept");
   });

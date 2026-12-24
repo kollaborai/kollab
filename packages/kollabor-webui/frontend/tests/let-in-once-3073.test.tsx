@@ -96,12 +96,11 @@ describe("Let In Once on the ringing walkthrough (#3073)", () => {
     expect(onAct).toHaveBeenCalledExactlyOnceWith("accept_once", { id: "ringing:r1", agent: "lapis" });
   });
 
-  it("shows the help under the buttons where there is no hover", () => {
+  it("names the agent in the lines under the buttons, at every width and with any pointer", () => {
     show(RING, data());
-    const line = [...host.querySelectorAll("p")].find((item) => item.textContent === `Let In Once: ${HELP}`);
+    const line = [...host.querySelectorAll("p")].find((item) => item.textContent?.includes("Let In Once lets it message lapis for one hour without adding it."));
     expect(line).toBeTruthy();
-    // Hidden on a mouse, where the hover card carries the same line; shown on a touch screen under the row.
-    expect(line!.parentElement!.className).toContain("pointer-coarse:block");
+    expect(line!.closest('[class*="hidden"]')).toBeNull();
     expect(button("Block")!.compareDocumentPosition(line!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

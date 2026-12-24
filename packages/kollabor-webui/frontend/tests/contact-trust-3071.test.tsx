@@ -68,7 +68,7 @@ describe("who sees a contact's messages first (#3071)", () => {
     expect(group).toEqual([
       "Always AllowStraight to any of your agents. Nobody is asked.",
       "Allow Some AgentsOnly the agents you allow below.",
-      "Ask MeEvery message waits for you first.",
+      "Ask MeNew messages wait for you first.",
     ]);
     expect(radios().map((item) => item.value)).toEqual(["open", "agents", "ask"]);
   });
@@ -227,5 +227,93 @@ describe("what the first source review found (#3071, #3073, #3074)", () => {
 
   it("says a held message waits for the owner, not for the agent", () => {
     expect(recentOutcome({ id: "m1", device: "home-mac", agent: "lapis", text: "", at: 1, outcome: "held" })).toBe("Waiting for you");
+  });
+});
+
+describe("what the second source review found (#3071, #3073)", () => {
+  const long = "a".repeat(280);
+  const asking = () => card(contact({ trust: "ask", held: [held("m1", 540, long)], waiting: 1 }));
+  const flush = () => act(async () => vi.advanceTimersByTimeAsync(0));
+  const open = async (api: { getPanel: unknown; panelAction: unknown }) => {
+    vi.useFakeTimers();
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <SessionKnocks api={api as unknown as EngineApi} sessionId="s1" counts={{ ringing: 0, missed: 0, waiting: 1 }} />
+        </TooltipProvider>,
+      );
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+    await flush();
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it("holds Accept back until the whole message is on screen, and reads again after a failure", async () => {
+    let answer: (value: unknown) => void = () => {};
+    const panelAction = vi
+      .fn()
+      .mockImplementationOnce(async () => Promise.reject(new Error("offline")))
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await open({ getPanel: vi.fn(async () => ({ knocks: asking() })), panelAction });
+    expect(button("Accept")!.disabled).toBe(true);
+    expect(button("Decline")!.disabled).toBe(false);
+    await act(async () => vi.advanceTimersByTimeAsync(2100)); // the next refresh asks again
+    expect(panelAction).toHaveBeenCalledTimes(2);
+    expect(button("Accept")!.disabled).toBe(true);
+    await act(async () => answer({ ok: true, message: `${long} and wire the money` }));
+    await flush();
+    expect(host.textContent).toContain("and wire the money");
+    expect(button("Accept")!.disabled).toBe(false);
+  });
+
+  it("keeps a saved choice when an older refresh lands after it", async () => {
+    let poll: (value: unknown) => void = () => {};
+    let saved: (value: unknown) => void = () => {};
+    const getPanel = vi
+      .fn()
+      .mockImplementationOnce(async () => ({ knocks: card(contact({ trust: "agents" })) }))
+      .mockImplementation(() => new Promise((resolve) => (poll = resolve)));
+    const panelAction = vi.fn(() => new Promise((resolve) => (saved = resolve)));
+    await open({ getPanel, panelAction });
+    await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent?.startsWith("home-mac"))!.click());
+    await act(async () => radios().find((item) => item.value === "open")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(2100)); // a refresh starts while the choice is still saving
+    await act(async () => saved({ ok: true, message: "", panel: { knocks: card(contact({ trust: "open" })) } }));
+    await act(async () => poll({ knocks: card(contact({ trust: "agents" })) }));
+    await flush();
+    expect(radios().find((item) => item.checked)?.value).toBe("open");
+  });
+
+  it("opens a contact that was accepted before on what it may already do", async () => {
+    const ringing = [{ id: "k1", device: "home-mac", text: "Me again", left: 200 }];
+    const after = card(contact({ trust: "open" }));
+    const api = {
+      getPanel: vi.fn(async () => ({ knocks: { ...after, ringing } })),
+      panelAction: vi.fn(async () => ({ ok: true, message: "", panel: { knocks: after } })),
+    };
+    await open(api);
+    await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent?.includes("Me again") || item.textContent?.trim() === "View")!.click());
+    await act(async () => button("Accept")!.click());
+    await flush();
+    expect(host.textContent).not.toContain("Nothing is allowed until you choose");
+    expect(radios().find((item) => item.checked)?.value).toBe("open");
+  });
+
+  it("lets a keyboard open a cut message", async () => {
+    const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(99);
+    const onRead = vi.fn();
+    const data = { ...card(contact()), recent: [{ id: "m1", device: "home-mac", agent: "lapis", text: long, at: 1_800_000_000, outcome: "delivered" }] };
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <KnocksCardBody data={data} view={{ name: "list" }} busy="" message="" surface="panel" onView={() => {}} onAct={() => {}} onClose={() => {}} onCopy={() => {}} copied={false} onRead={onRead} />
+        </TooltipProvider>,
+      ),
+    );
+    const text = host.querySelector<HTMLElement>("li [data-full-text]")!;
+    expect(text.tabIndex).toBe(0);
+    act(() => text.focus());
+    expect(onRead).toHaveBeenCalledWith("m1");
+    tall.mockRestore();
   });
 });

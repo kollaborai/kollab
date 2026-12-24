@@ -588,3 +588,23 @@ async def test_a_guest_of_another_network_is_refused_after_its_hour_too(tmp_path
         await bridge._receive(
             _SENDER, "secure_identity", {}, _commands=SimpleNamespace(client=other)
         )
+
+
+@pytest.mark.asyncio
+async def test_a_guest_never_gets_more_than_its_one_agent(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    _ring(bridge)
+    await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+    refusal = "is in for one hour, with one agent; accept its next knock to give it more"
+
+    for level in ("open", "ask"):
+        with pytest.raises(RelayError, match=refusal):
+            bridge.set_peer_trust(_SENDER, level)
+    line = await bridge.application_command(
+        "allow", f"{_SENDER} reviewer", source_agent="operator"
+    )
+
+    assert refusal in line
+    assert _disk(tmp_path).peer_trust == {_SENDER: "agents"}
+    assert _grants(bridge) == [(_SENDER, "operator")]
+    await bridge.close()

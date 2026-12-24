@@ -624,3 +624,77 @@ async def test_the_list_says_when_the_network_overrides_always_allow(owner):
     state.state.trust = "manual"
     state.save()
     assert (await act(owner, "list"))["snapshot"]["network_manual"] is True
+
+
+# --- findings of the second source review -----------------------------------------
+
+
+def _ask_the_contact(owner, number, **updates):
+    """This device's agent sends the contact message `number`."""
+    contact(owner, SENDER, "ask", grant=AGENT)
+    sent = wire(owner, SENDER, number, **updates)
+    sent |= {
+        "from": sent["to"], "from_identity": AGENT,
+        "to": sent["from"], "to_identity": "remote",
+    }
+    owner.store.queue_open_message(owner.commands.client.state.room, sent)
+
+
+async def _states(owner, *numbers):
+    return [owner.store.task(tid(number))["state"] for number in numbers]
+
+
+@pytest.mark.asyncio
+async def test_a_thread_id_alone_does_not_pass_the_hold(owner):
+    _ask_the_contact(owner, 60)
+    await send(owner, SENDER, 61, thread_id=tid(60))
+    await send(owner, SENDER, 62, thread_id=tid(60), reply_to=tid(60))
+    assert await _states(owner, 61, 62) == ["held", "queued"]
+
+
+@pytest.mark.asyncio
+async def test_one_request_lets_only_a_few_answers_past_the_hold(owner, monkeypatch):
+    monkeypatch.setattr(module, "MAX_ANSWERS", 2, raising=False)
+    _ask_the_contact(owner, 60)
+    for number in (61, 62, 63):
+        await send(owner, SENDER, number, thread_id=tid(60), reply_to=tid(60))
+    assert await _states(owner, 61, 62, 63) == ["queued", "queued", "held"]
+
+
+@pytest.mark.asyncio
+async def test_a_finished_answer_closes_the_request(owner):
+    _ask_the_contact(owner, 60)
+    on_thread = {"thread_id": tid(60), "reply_to": tid(60)}
+    await send(owner, SENDER, 61, **on_thread)
+    await send(owner, SENDER, 62, turn_end={"replies": 1, "failed": False}, **on_thread)
+    await send(owner, SENDER, 63, **on_thread)
+    assert await _states(owner, 61, 62, 63) == ["queued", "queued", "held"]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_to_a_follow_up_on_the_contacts_thread_is_not_held(owner):
+    _ask_the_contact(owner, 70, thread_id=tid(69), reply_to=tid(68))
+    await send(owner, SENDER, 71, thread_id=tid(69), reply_to=tid(70))
+    assert await _states(owner, 71) == ["queued"]
+
+
+def test_messages_from_before_ask_me_do_not_use_up_its_limit(store, monkeypatch):
+    monkeypatch.setattr(module, "MAX_HELD_KEPT", 2)
+    store.grant(ROOM, PEER, "sapphire")
+    for number in (80, 81, 82):
+        store.admit(ROOM, PEER, message(number), agent_name="sapphire")
+    assert held(store, 83)["state"] == "held"
+
+
+@pytest.mark.asyncio
+async def test_a_message_accepted_for_a_full_agent_keeps_waiting(owner):
+    contact(owner, SENDER, "ask", grant=AGENT)
+    contact(owner, MEMBER, "agents", grant=AGENT)
+    await send(owner, SENDER, 90)
+    for number in range(module.MAX_AGENT_ACTIVE):
+        await send(owner, MEMBER, 100 + number)
+
+    line = (await act(owner, "accept_message", id=tid(90)))["text"]
+
+    assert line == f"connect: {AGENT} has too many messages already; accept this one again soon"
+    assert await _states(owner, 90) == ["held"]
