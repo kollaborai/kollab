@@ -27,6 +27,7 @@ import asyncio
 import base64
 import json as _json
 import logging
+import os
 import time
 import webbrowser
 from dataclasses import dataclass, field
@@ -73,6 +74,7 @@ HTTP_TIMEOUT = 30
 
 # Token lifetime
 TOKEN_REFRESH_DAYS = 8
+REFRESH_REFUSALS = frozenset({"refresh_token_reused", "invalid_grant", "refresh_token_expired"})
 
 
 def _parse_jwt_claims(token: str) -> Optional[dict[str, Any]]:
@@ -121,14 +123,45 @@ def extract_account_id_from_token(token: str) -> Optional[str]:
     return _extract_account_id(claims)
 
 
+def token_identity(access_token: str) -> str | None:
+    """Which person in which ChatGPT account the token is for."""
+    claims = _parse_jwt_claims(access_token)
+    auth = claims.get("https://api.openai.com/auth") if isinstance(claims, dict) else None
+    identity = auth.get("chatgpt_account_user_id") if isinstance(auth, dict) else None
+    return identity if isinstance(identity, str) else None
+
+
+def token_times(access_token: str) -> tuple[int, int] | None:
+    """When the token was made and when it ends, from the token itself.
+
+    KOLLAB_LOGIN_LIFETIME_SECONDS shortens the life for the live rigs, which
+    cannot wait ten days for a refresh (tests/live/m5).
+    """
+    claims = _parse_jwt_claims(access_token)
+    if not isinstance(claims, dict):
+        return None
+    iat, exp = claims.get("iat"), claims.get("exp")
+    if type(iat) is not int or type(exp) is not int:
+        return None
+    shorter = os.environ.get("KOLLAB_LOGIN_LIFETIME_SECONDS", "")
+    if shorter.isascii() and shorter.isdigit() and int(shorter):
+        exp = min(exp, iat + int(shorter))
+    return iat, exp
+
+
 @dataclass
 class OAuthTokens:
     """OAuth token set returned after successful authentication."""
 
-    access_token: str
-    refresh_token: str
+    access_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
     expires_at: float  # unix timestamp
     account_id: Optional[str] = field(default=None)
+    # A login shared with network devices (plugins/hub/login_sync_service.py).
+    shared_by: Optional[str] = None  # the network connection here that shares it
+    made_by: Optional[str] = None  # the device that refreshed it; None: logged in here
+    network_from: Optional[str] = None  # the device it arrived from
+    served: bool = False  # OpenAI answered a request with this network login
 
     @property
     def is_expired(self) -> bool:
@@ -145,6 +178,14 @@ class OAuthTokens:
         }
         if self.account_id:
             result["account_id"] = self.account_id
+        if self.shared_by is not None:
+            result["shared_by"] = self.shared_by
+        if self.made_by is not None:
+            result["made_by"] = self.made_by
+        if self.network_from is not None:
+            result["network_from"] = self.network_from
+        if self.served:
+            result["served"] = True
         return result
 
     @classmethod
@@ -154,6 +195,10 @@ class OAuthTokens:
             refresh_token=data["refresh_token"],
             expires_at=data["expires_at"],
             account_id=data.get("account_id"),
+            shared_by=data.get("shared_by"),
+            made_by=data.get("made_by"),
+            network_from=data.get("network_from"),
+            served=data.get("served") is True,
         )
 
 
@@ -161,6 +206,10 @@ class OAuthError(Exception):
     """OAuth flow error."""
 
     pass
+
+
+class OAuthRefusedError(OAuthError):
+    """The refresh token was spent or the login ended."""
 
 
 @dataclass
@@ -274,10 +323,7 @@ class OpenAIOAuthClient:
             json=payload,
         ) as resp:
             if resp.status != 200:
-                text = await resp.text()
-                raise OAuthError(
-                    f"Device code request failed (HTTP {resp.status}): {text[:200]}"
-                )
+                raise OAuthError(f"Device code request failed (HTTP {resp.status})")
 
             body = await resp.json()
 
@@ -399,9 +445,8 @@ class OpenAIOAuthClient:
                         if now - last_status_log >= 60:
                             logger.warning(
                                 "OpenAI device authorization poll returned "
-                                "HTTP %s (error=%s)",
+                                "HTTP %s",
                                 resp.status,
-                                error or "unknown",
                             )
                             last_status_log = now
                         continue
@@ -412,7 +457,7 @@ class OpenAIOAuthClient:
                     status_callback("network_error", "Network error while signing in. Retrying…")
                 now = time.monotonic()
                 if now - last_status_log >= 60:
-                    logger.warning("Network error during polling: %s", e)
+                    logger.warning("Network error during polling (%s)", type(e).__name__)
                     last_status_log = now
                 continue
 
@@ -451,10 +496,7 @@ class OpenAIOAuthClient:
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         ) as resp:
             if resp.status != 200:
-                text = await resp.text()
-                raise OAuthError(
-                    f"Token exchange failed (HTTP {resp.status}): {text[:300]}"
-                )
+                raise OAuthError(f"Token exchange failed (HTTP {resp.status})")
 
             body = await resp.json()
 
@@ -519,7 +561,18 @@ class OpenAIOAuthClient:
                 if resp.status != 200:
                     # OAuth error bodies can echo refresh/access tokens. Keep
                     # only the status code in errors that may reach logs or UI.
-                    raise OAuthError(f"Refresh failed (HTTP {resp.status})")
+                    error_class = OAuthError
+                    if resp.status in (400, 401):
+                        try:
+                            body = await resp.json()
+                        except Exception:
+                            body = {}
+                        error = body.get("error") if isinstance(body, dict) else None
+                        if isinstance(error, dict):
+                            error = error.get("code") or error.get("type")
+                        if isinstance(error, str) and error in REFRESH_REFUSALS:
+                            error_class = OAuthRefusedError
+                    raise error_class(f"Refresh failed (HTTP {resp.status})")
 
                 body = await resp.json()
 
@@ -584,7 +637,7 @@ async def query_codex_model_details(
                     return []
                 body = await resp.json()
     except Exception as e:
-        logger.warning(f"Failed to query codex models: {e}")
+        logger.warning("Failed to query codex models (%s)", type(e).__name__)
         return []
 
     # Codex backend: {"models": [{"slug": ...}]}. Tolerate the plain OpenAI

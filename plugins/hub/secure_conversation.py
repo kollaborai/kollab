@@ -56,6 +56,7 @@ _SECURE_APP_METHODS = frozenset(
         "directory",
         "peer.exchange",
         "config_sync",
+        "login_sync",
         "network_members",
         "network_halt",
         "agent_settings",

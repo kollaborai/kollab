@@ -174,7 +174,7 @@ def test_one_request_is_one_row_with_name_fingerprint_and_keys():
 
     assert (
         " requests     home-server wants to join   device ID abcd…ef01"
-        "   [a]ccept [r]eject"
+        "   [a]ccept [s]hare login [r]eject"
     ) in lines
 
 
@@ -190,7 +190,7 @@ def test_several_requests_mark_the_selected_row():
     assert rows[0].startswith(" requests       ana-laptop wants")
     assert rows[1].startswith("              > bo-desktop wants")
     assert rows[2].startswith("                cy-tablet wants")
-    assert "up/down select" in lines[-1]
+    assert "up/down" in lines[-1]
 
 
 def test_expired_code_says_how_to_get_a_new_one():
@@ -244,7 +244,7 @@ def test_the_footer_fits_untruncated_at_sixty_columns():
 
     footer = connect_screen_lines(state, 60)[-1]
 
-    assert footer == " up/down select  a accept  r reject  c new code  esc close"
+    assert footer == " up/down  a accept  s share  r reject  c new code  esc close"
 
 
 def test_a_network_without_a_name_is_not_printed_twice():
@@ -316,7 +316,8 @@ def test_narrow_widths_split_the_request_row_instead_of_wrapping():
 
     assert sum("wants to join" in line for line in wide) == 1
     assert any(line.endswith("wants to join") for line in narrow)
-    assert any("[a]ccept [r]eject" in line and "device ID" in line for line in narrow)
+    keys = [line.strip() for line in narrow].index("[a]ccept [s]hare login [r]eject")
+    assert narrow[keys - 1].strip() == "device ID abcd…ef01"
 
 
 def test_height_clips_with_an_ellipsis():
@@ -424,10 +425,8 @@ async def test_a_accepts_the_selected_request_and_says_what_was_sent(monkeypatch
 
     assert calls["decide"] == [("home-server", "accept")]
     assert "accepted home-server. it is now a trusted device on marco-home." in text
-    assert (
-        "sealed config queued: settings, agents, skills, mcp, api keys; not oauth logins"
-        in text
-    )
+    assert "sealed config queued: settings, agents, skills, mcp, api keys" in text
+    assert "chatgpt login shared" not in text
     assert "home-server wants to join" not in text
     assert "ana-laptop wants to join" in text
     await view.on_complete()
@@ -463,7 +462,7 @@ async def test_every_accepted_device_is_promised_the_sealed_config(monkeypatch):
     text = await _text(view, renderer)
 
     assert "accepted home-server." in text
-    assert "sealed config queued: settings, agents, skills, mcp, api keys;" in text
+    assert "sealed config queued: settings, agents, skills, mcp, api keys" in text
     assert "profile settings and one api key" not in text
     await view.on_complete()
 

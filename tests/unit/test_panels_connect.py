@@ -123,11 +123,11 @@ async def test_describe_shows_the_snapshot_and_never_mints_a_code():
     assert [row["label"] for row in panel["summary"] if row.get("copyable")] == ["Knocks Address"]
     assert [(r["id"], r["label"]) for r in panel["rows"]] == [("abc123", "new-box")]
     assert "ab12…ef01" in panel["rows"][0]["detail"]
-    assert ids(panel["row_actions"]) == ["accept", "reject"]
+    assert ids(panel["row_actions"]) == ["accept", "share", "reject"]
     assert ids(panel["toolbar_actions"]) == ["new_code", "knocks", "halt"]
     # contract: a control posts {path: value} to its action; a row action reads payload_key
     assert [(c["path"], c["action"]) for c in panel["controls"]] == [("level", "trust"), ("name", "rename")]
-    assert [a["payload_key"] for a in panel["row_actions"]] == ["enrollment_id", "enrollment_id"]
+    assert [a["payload_key"] for a in panel["row_actions"]] == ["enrollment_id"] * 3
     assert not any(call[0] == "offer" for call in hub.calls) and CODE not in json.dumps(panel)
 
 

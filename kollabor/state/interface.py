@@ -766,7 +766,8 @@ class StateService(Protocol):
         ...
 
     async def hub_connect_decide(self, enrollment_id: str, decision: str) -> str:
-        """Accept or reject one join request; "" when decided, else the reason."""
+        """Accept, accept and share the ChatGPT login ("share"), or reject one join
+        request; "" when decided, else the reason."""
         ...
 
     async def hub_knocks(self, action: str, args: dict[str, Any]) -> dict[str, Any]:

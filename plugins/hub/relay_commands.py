@@ -73,6 +73,12 @@ class ConnectSnapshot:
     # Public contact route of this workspace's network connection. It rings the
     # device, not an individual agent; empty when the owner cannot supply one.
     contact_route: str = ""
+    # This computer's ChatGPT login: shared, local, none or other_network, and
+    # the name of the device that refreshes a shared one. "" when this process
+    # cannot say. Never an account or a token.
+    login: str = ""
+    login_refreshed_by: str = ""
+    login_without: tuple[str, ...] = ()  # devices a person could still share it with
 
     def to_wire(self) -> dict[str, Any]:
         """Plain JSON types, for the daemon's reply to an attached window.
@@ -93,6 +99,9 @@ class ConnectSnapshot:
             "read_only": self.read_only,
             "config_from": self.config_from,
             "contact_route": self.contact_route,
+            "login": self.login,
+            "login_refreshed_by": self.login_refreshed_by,
+            "login_without": list(self.login_without),
             "requests": [
                 {
                     "enrollment_id": row.enrollment_id,
@@ -129,8 +138,11 @@ class ConnectSnapshot:
         # stays unavailable instead of being inferred by an attached viewer.
         if (
             not isinstance(value, dict)
-            or not fields <= set(value) <= fields | {"read_only", "contact_route"}
+            or not fields
+            <= set(value)
+            <= fields | {"read_only", "contact_route", "login", "login_refreshed_by", "login_without"}
             or not isinstance(value.get("read_only", False), bool)
+            or value.get("login", "") not in {"", "shared", "local", "none", "other_network"}
         ):
             raise ValueError("invalid connect snapshot")
         knocks = value["knocks"]
@@ -189,6 +201,9 @@ class ConnectSnapshot:
             read_only=value.get("read_only", False),
             config_from=_wire_text(value["config_from"]) if value["config_from"] else "",
             contact_route=contact_route,
+            login=value.get("login", ""),
+            login_refreshed_by=_wire_text(value.get("login_refreshed_by", "")),
+            login_without=_wire_texts(value.get("login_without", [])),
         )
 
 
@@ -490,6 +505,8 @@ class RelayCommands:
             )
             for row in self._pending_rows()
         )
+        sync = getattr(self.agent_bridge, "login_sync", None)
+        login = await sync.status() if sync is not None else {}
         return ConnectSnapshot(
             network=self._network_name(domain),
             domain=domain,
@@ -510,6 +527,9 @@ class RelayCommands:
             ),
             config_from=self._config_from(),
             contact_route=contact_route,
+            login=login.get("login", ""),
+            login_refreshed_by=login.get("refreshed_by", ""),
+            login_without=tuple(login.get("without", ())),
         )
 
     def _config_from(self) -> str:
@@ -533,6 +553,19 @@ class RelayCommands:
         if not isinstance(rows, (list, tuple)):
             return []
         return [row for row in rows if isinstance(row, dict)]
+
+    def _still_holds(self, devices: dict[str, str]) -> str:
+        """What to do about a ChatGPT login that removed devices keep (name -> "holds" or "sent")."""
+        network = self._network_name(self.client.state.origin.removeprefix("https://"))
+        names = ", ".join(devices)
+        one = len(devices) == 1
+        sure = set(devices.values()) == {"holds"}
+        return (
+            f"{names} {('still holds' if one else 'still hold') if sure else 'may still hold'} the ChatGPT login. "
+            "Sign in here again "
+            f"(/login, or Settings > Providers) to move {network} to a new one. If "
+            f"{names if one else 'one of them'} was lost or stolen, first log out of all devices at chatgpt.com."
+        )
 
     async def _resolve_peer_key(self, token: str) -> str:
         """A device name resolves to its peer key (a pasted 64-hex key passes).
@@ -1065,6 +1098,21 @@ class RelayCommands:
             # (`kollab --hub halt`, refused by KOLLAB_TOOL_SHELL) and the HIGH
             # risk pattern on `/connect (revoke|halt|resume)`.
             return await self._halt_command(head, rest)
+        if head == "share":
+            if not rest:
+                return "usage: /connect share <device>"
+            from .halt_runtime import tool_shell_refusal
+            from .login_sync_service import share_line
+
+            if tool_shell_refusal():  # an agent's shell never hands out a login
+                return tool_shell_refusal()
+            sync = getattr(self.agent_bridge, "login_sync", None)
+            try:
+                key = await self._resolve_peer_key(rest)
+            except ValueError as exc:
+                return f"connect: {exc}"
+            listed, line = share_line(await sync.share(key) if sync is not None else "no_network", rest)
+            return line if listed else f"connect: {line}"
         if head == "revoke":
             from .halt_runtime import tool_shell_refusal
 
@@ -1091,6 +1139,8 @@ class RelayCommands:
                 # This machine's signed word; members apply it once a second
                 # counting machine signs the same (network_halt.revocations_to_apply).
                 self.client.control.sign_revocation(key)
+            sync = getattr(self.agent_bridge, "login_sync", None)
+            holds_login = sync.forget(key) if sync is not None else ""
             self.client.revoke(key, announce=network_wide)  # refused here at once
             if self.agent_bridge is not None:
                 self.agent_bridge._state()
@@ -1103,6 +1153,7 @@ class RelayCommands:
                 f"device revoked: {rest}\n"
                 "Its grants are gone and it gets no more of your sealed config. "
                 "Provider credentials it copied are not revoked at the provider."
+                + (f"\n{self._still_holds({rest: holds_login})}" if holds_login else "")
             )
         if head == "primary":
             return self._set_primary_network(rest)
@@ -1133,10 +1184,23 @@ class RelayCommands:
             sync_links = getattr(self.agent_bridge, "sync_links", None)
             if callable(sync_links):
                 await sync_links(force=True, keys=[])  # while still connected
+            sync = getattr(self.agent_bridge, "login_sync", None)
+            dropped = await sync.leave() if sync is not None else ""
+            network = self._network_name(origin.removeprefix("https://"))
             await self.client.leave()
             # The synced settings stay, as this device's own from now on. Rotate
             # blanks the inviter, so clear the record whoever set it.
             clear_managed_config()
+            if dropped:
+                why = (
+                    "The ChatGPT login stays with the network"
+                    if dropped == "holds"
+                    else "Another device may hold the ChatGPT login, so it was removed here"
+                )
+                return (
+                    f"Left {network}. {why}; "
+                    "sign in here for one of your own (/login, or Settings > Providers)."
+                )
             return "left the network; this device can join another with a code"
         if head == "rotate":
             origin = self.client.state.origin
@@ -1145,9 +1209,13 @@ class RelayCommands:
             result, ca, cidrs, _ = await self._discover(origin)
             if not self._relay_url(result):
                 return "beacon: relay not currently advertised; room unchanged"
+            sync = getattr(self.agent_bridge, "login_sync", None)
+            holders = await sync.clear() if sync is not None else {}
+            still_holds = self._still_holds(holders) if holders else ""
             await self.client.close()
             self.client.rotate_room()
-            return await self._attach(result, ca, cidrs)
+            attached = await self._attach(result, ca, cidrs)
+            return f"{attached}\n{still_holds}" if still_holds else attached
         if head == "help":
             from .plugin import format_connect_help
 

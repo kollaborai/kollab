@@ -865,7 +865,7 @@ def _request_rows(state: ConnectScreenState, width: int) -> list[str]:
             f"{marker}{name}{_WANTS_TO_JOIN}",
             f"device ID {request.fingerprint}",
             room,
-            hint="[a]ccept [r]eject",
+            hint="[a]ccept [s]hare login [r]eject",
             indent=" " * len(marker),
         )
     return rows
@@ -883,9 +883,9 @@ def _footer(state: ConnectScreenState) -> str:
     keys = []
     requests = state.snapshot.requests if state.snapshot and not state.code_only else ()
     if len(requests) > 1:
-        keys.append("up/down select")
+        keys.append("up/down")  # with every key below, the line just fits 60 columns
     if requests:
-        keys += ["a accept", "r reject"]
+        keys += ["a accept", "s share", "r reject"]
     keys += ["c new code"]
     if state.halt_key:
         keys.append("h halt and resume")
@@ -929,6 +929,10 @@ def connect_screen_lines(
         if state.network_state:
             lines += _block("network state", [state.network_state], width)
         lines += _block("this device", [snapshot.device or "unnamed"], width)
+        from kollabor.panels.connect import login_summary
+
+        if login := login_summary(snapshot.login):
+            lines += _block("login", [login], width)
         if snapshot.config_from:
             source = display_name(snapshot.config_from)
             lines += _block(
@@ -1123,8 +1127,8 @@ class ConnectScreenAltView(AltView):
             char = (key_press.char or "").lower()
             if char == "c" and self._code_status != "creating":
                 self._start_code()
-            elif char in ("a", "r") and not self.code_only:
-                await self._decide("accept" if char == "a" else "reject")
+            elif char in ("a", "s", "r") and not self.code_only:
+                await self._decide({"a": "accept", "s": "share", "r": "reject"}[char])
         self.request_render()
         return False
 
@@ -1254,15 +1258,14 @@ class ConnectScreenAltView(AltView):
         finally:
             self._deciding = False
         if isinstance(reason, str) and reason:
-            self._notice = (f"could not {decision} {who}: {reason}",)
+            verb = "accept" if decision == "share" else decision
+            self._notice = (f"could not {verb} {who}: {reason}",)
             return
-        if decision == "accept":
-            # Every accepted device follows this one's settings (section 9); an
-            # oauth login is the one thing that never travels.
+        if decision in ("accept", "share"):
             self._notice = (
                 f"accepted {who}. it is now a trusted device on {snapshot.network}.",
-                "sealed config queued: settings, agents, skills, mcp, api keys;"
-                " not oauth logins",
+                "sealed config queued: settings, agents, skills, mcp, api keys",
+                *((f"chatgpt login queued for {who}",) if decision == "share" else ()),
             )
         else:
             self._notice = (f"rejected {who}.",)

@@ -133,6 +133,9 @@ async def test_stale_oauth_refresh_does_not_mutate_later_profile(monkeypatch):
     provider_configs = []
 
     class DelayedTokenStorage:
+        def login_mtime(self, _provider):
+            return None
+
         async def load_tokens(self, *_args, **_kwargs):
             token_load_started.set()
             await release_token_load.wait()
@@ -187,6 +190,12 @@ async def test_stale_401_oauth_refresh_does_not_mutate_later_profile(monkeypatch
     provider_configs = []
 
     class DelayedTokenStorage:
+        def login_mtime(self, _provider):
+            return None
+
+        async def login_rejected(self, *_args, **_kwargs):
+            return None
+
         async def load_tokens(self, *_args, **_kwargs):
             token_load_started.set()
             await release_token_load.wait()

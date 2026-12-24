@@ -239,14 +239,18 @@ class LoginCommandHandler(BaseCommandHandler):
             # Check OpenAI
             tokens = await storage.load_tokens("openai", auto_refresh=False)
             if tokens:
-                if tokens.is_expired:
+                if tokens.shared_by:
+                    # A shared login has one refresher; it never refreshes on use.
+                    refresher = await self._login_refresher()
+                    status = f"shared, refreshed by {refresher}" if refresher else "shared"
+                elif tokens.is_expired:
                     status = "expired (will auto-refresh on next use)"
                 else:
                     expires_str = _format_expiry(tokens.expires_at)
                     status = f"authenticated (expires {expires_str})"
-                lines.append(f"  openai: {status}")
+                lines.append(f"  chatgpt: {status}")
             else:
-                lines.append("  openai: not authenticated")
+                lines.append("  chatgpt: not authenticated")
 
             if not lines:
                 lines.append("  no providers authenticated")
@@ -270,31 +274,38 @@ class LoginCommandHandler(BaseCommandHandler):
                 display_type="error",
             )
 
+    async def _login_refresher(self) -> str:
+        """The device that refreshes a shared login, or "" when nobody here knows."""
+        try:
+            state = self.event_bus.get_service("state_service")
+            snapshot = await state.hub_connect_snapshot()
+            return str(snapshot.get("login_refreshed_by") or "")
+        except Exception:
+            return ""
+
     async def _logout(self) -> CommandResult:
         """Clear stored OAuth tokens."""
         try:
             from kollabor_ai.oauth import OAuthTokenStorage
 
             storage = OAuthTokenStorage()
-            cleared = await storage.clear_tokens("openai")
-
-            if cleared:
+            login = await storage.read_login("openai")
+            cleared = await storage.logout("openai")
+            message = "Logged out on this computer."
+            if login is not None and login.shared_by:
+                message += (
+                    " The other devices keep the ChatGPT login; to end it everywhere, "
+                    "log out of all devices at chatgpt.com."
+                )
+            if cleared and self.profile_manager:
                 # Deactivate oauth profile if active
-                if self.profile_manager:
-                    if self.profile_manager.active_profile_name == "openai-oauth":
-                        self.profile_manager.set_active_profile("default")
-
-                return CommandResult(
-                    success=True,
-                    message="logged out from OpenAI OAuth",
-                    display_type="success",
-                )
-            else:
-                return CommandResult(
-                    success=True,
-                    message="no OpenAI OAuth tokens to clear",
-                    display_type="info",
-                )
+                if self.profile_manager.active_profile_name == "openai-oauth":
+                    self.profile_manager.set_active_profile("default")
+            return CommandResult(
+                success=True,
+                message=message if cleared else "no ChatGPT login to remove",
+                display_type="success" if cleared else "info",
+            )
 
         except Exception as e:
             return CommandResult(
