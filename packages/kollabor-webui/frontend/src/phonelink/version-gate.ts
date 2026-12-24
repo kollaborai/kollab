@@ -3,7 +3,7 @@ export const APP_API_VERSION = 1;
 export const MIN_HOST_API = 1;
 // The first release whose computer sends api_version 1. Raise both together.
 export const MIN_HOST_VERSION = "0.33.0";
-export const APP_STORE_ID = "6846615203";
+export const APP_STORE_ID = "";
 export const HOST_UPDATE_COMMAND = "/upgrade";
 export const ANDROID_STORE_URL =
   "https://play.google.com/store/apps/details?id=ai.kollabor.kollab";
@@ -82,6 +82,9 @@ export function detectStorePlatform(userAgent: string): StorePlatform {
 
 export function storeUpdateUrl(platform: StorePlatform): string {
   if (platform === "android") return ANDROID_STORE_URL;
-  if (platform === "ios") return `https://apps.apple.com/app/id${APP_STORE_ID}`;
+  if (platform === "ios" && APP_STORE_ID) {
+    return `https://apps.apple.com/app/id${APP_STORE_ID}`;
+  }
+  // The App Store listing ID is not assigned yet, so iOS uses Kollab support.
   return APP_STORE_SUPPORT_URL;
 }
