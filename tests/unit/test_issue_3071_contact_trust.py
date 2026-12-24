@@ -368,6 +368,20 @@ async def test_accepting_is_refused_when_the_grant_contact_or_agent_is_gone(
     owner._rpc_deliver.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_accepting_for_an_agent_that_restarted_says_what_to_do(owner):
+    """A new session never inherits the old one's messages, even under its name."""
+    contact(owner, SENDER, "ask", grant=AGENT)
+    await send(owner, SENDER, 16)
+    owner.directory = _Agents(SCRIBE_ID)
+    line = (await act(owner, "accept_message", agent_id=SCRIBE_ID, id=tid(16)))["text"]
+    device = owner._peer_name(SENDER)
+    assert line == (
+        f"connect: {AGENT} stopped or restarted since this message came; "
+        f"ask {device} to send it again"
+    )
+
+
 def test_a_held_message_fails_at_its_own_deadline(store, clock):
     start = clock.now
     held(store, 9, expires_at=start + 600)
