@@ -314,7 +314,7 @@ class VoicePlugin(BasePlugin):
             )
         if time.monotonic() - self.recording_seen > RECORDING_UNWATCHED_S:
             raise RuntimeError(
-                "Settings was closed, so the recording stopped. Nothing was saved."
+                "The recording stopped: Settings was closed, or this computer was too busy. Nothing was saved."
             )
 
     def recording_outcome(self):
