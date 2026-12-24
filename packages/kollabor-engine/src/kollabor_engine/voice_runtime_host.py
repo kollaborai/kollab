@@ -412,7 +412,11 @@ class EngineRuntimeHost:
                             reason=request.reason,
                         )
                     )
-                elif old_state != "starting" and (record.start_task is None or record.start_task.done()):
+                elif old_state == "starting" and record.start_task is not None and not record.start_task.done():
+                    # Cancel a start still waiting on the backend: it kills its
+                    # worker and settles this session as stopped.
+                    record.start_task.cancel()
+                elif record.start_task is None or record.start_task.done():
                     record.state = "stopped"
                     if self._active_by_key.get(record.idempotency_key) == voice_session_id:
                         self._active_by_key.pop(record.idempotency_key, None)
@@ -518,10 +522,14 @@ class EngineRuntimeHost:
         """Drain lifecycle tasks in tests and during Engine shutdown."""
         while self._background_tasks:
             tasks = tuple(self._background_tasks)
-            await asyncio.gather(*tasks)
+            # A cancelled start is a settled stop, not a failure to report.
+            results = await asyncio.gather(*tasks, return_exceptions=True)
             # The task callbacks remove entries on the next loop tick. Discard
             # completed tasks here too, avoiding a busy loop on finished tasks.
             self._background_tasks.difference_update(task for task in tasks if task.done())
+            for result in results:
+                if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+                    raise result
 
     def _raise_if_shutting_down(self) -> None:
         if self._shutting_down:
@@ -581,7 +589,11 @@ class EngineRuntimeHost:
                     reason=reason,
                 )
             )
-        elif old_state != "starting" or record.start_task is None or record.start_task.done():
+        elif old_state == "starting" and record.start_task is not None and not record.start_task.done():
+            # Cancel a start still waiting on the backend: it kills its worker
+            # and settles this session as stopped.
+            record.start_task.cancel()
+        elif record.start_task is None or record.start_task.done():
             record.state = "stopped"
             if self._active_by_key.get(record.idempotency_key) == old_binding.voice_session_id:
                 self._active_by_key.pop(record.idempotency_key, None)
@@ -720,6 +732,11 @@ class EngineRuntimeHost:
                 if self._starting(binding) is None:
                     raise RuntimeHostError("stopped", 409, "Voice stopped during setup.")
             handle = await self._runtime.start_session(binding)
+        except asyncio.CancelledError:
+            # A stop cancelled this start while it waited on the backend; the
+            # backend's start_session kills its worker on cancellation.
+            self._settle_cancelled_start(binding)
+            raise
         except Exception as exc:
             async with self._lock:
                 record = self._sessions.get(binding.voice_session_id)
@@ -748,23 +765,40 @@ class EngineRuntimeHost:
                     self._notify_state(record)
             return
 
-        async with self._lock:
-            record = self._sessions.get(binding.voice_session_id)
-            if record is not None and record.generation == binding.generation and record.state == "starting":
-                record.handle = handle
-                record.state = "ready"
-                record.detail = None
-                record.retryable = False
-                wait_exited = getattr(self._runtime, "wait_exited", None)
-                if wait_exited is not None:
-                    self._watch_worker(self._end_on_exit(binding, handle, wait_exited))
-                wait_abandoned = getattr(self._runtime, "wait_abandoned", None)
-                if wait_abandoned is not None:
-                    self._watch_worker(self._end_when_abandoned(binding, handle, wait_abandoned))
-                self._notify_state(record)
-                return
-            expected_generation = record.generation if record is not None else binding.generation + 1
-            reason = record.stop_reason if record is not None else "shutdown"
+        try:
+            async with self._lock:
+                record = self._sessions.get(binding.voice_session_id)
+                if record is not None and record.generation == binding.generation and record.state == "starting":
+                    record.handle = handle
+                    record.state = "ready"
+                    record.detail = None
+                    record.retryable = False
+                    wait_exited = getattr(self._runtime, "wait_exited", None)
+                    if wait_exited is not None:
+                        self._watch_worker(self._end_on_exit(binding, handle, wait_exited))
+                    wait_abandoned = getattr(self._runtime, "wait_abandoned", None)
+                    if wait_abandoned is not None:
+                        self._watch_worker(self._end_when_abandoned(binding, handle, wait_abandoned))
+                    self._notify_state(record)
+                    return
+                expected_generation = record.generation if record is not None else binding.generation + 1
+                reason = record.stop_reason if record is not None else "shutdown"
+        except asyncio.CancelledError:
+            # A stop cancelled this start after the backend returned its handle:
+            # stop that handle off the cancelled task.
+            async with self._lock:
+                record = self._sessions.get(binding.voice_session_id)
+                expected_generation = record.generation if record is not None else binding.generation + 1
+                reason = (record.stop_reason if record is not None else None) or "shutdown"
+            self._spawn(
+                self._stop_handle(
+                    binding,
+                    handle,
+                    expected_generation=expected_generation,
+                    reason=reason,
+                )
+            )
+            raise
 
         # Stop/switch fenced this create while the backend was starting. Never
         # publish ready or retain its handle after the generation changed.
@@ -774,6 +808,19 @@ class EngineRuntimeHost:
             expected_generation=expected_generation,
             reason=reason or "session_switch",
         )
+
+    def _settle_cancelled_start(self, binding: VoiceSessionBinding) -> None:
+        """A cancelled start leaves its fenced session stopped, not stopping."""
+        record = self._sessions.get(binding.voice_session_id)
+        if record is None:
+            return
+        if record.generation > binding.generation and record.state == "stopping":
+            record.state = "stopped"
+            record.detail = None
+            record.retryable = False
+            if self._active_by_key.get(record.idempotency_key) == binding.voice_session_id:
+                self._active_by_key.pop(record.idempotency_key, None)
+            self._notify_state(record)
 
     async def _end_on_exit(
         self,

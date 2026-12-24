@@ -170,13 +170,12 @@ async def test_stop_fences_a_late_start_before_backend_teardown():
     assert stopping.generation == 2
     assert backend.stop_calls == []
 
-    backend.release_start.set()
+    # The cancelled start never hands out a handle; the session settles stopped.
     await host.wait_for_background_tasks()
     stopped = await host.get_status("owner-1", starting.voice_session_id)
     assert stopped.state == "stopped"
     assert stopped.generation == 2
-    assert len(backend.stop_calls) == 1
-    assert backend.stop_calls[0][0].generation == 1
+    assert backend.stop_calls == []
 
 
 @pytest.mark.asyncio
@@ -462,15 +461,13 @@ async def test_shutdown_waits_for_pending_start_and_stops_late_handle():
     assert stopping.generation == starting.generation + 1
     assert backend.stop_calls == []
 
-    backend.release_start.set()
+    # Shutdown cancels the pending start instead of waiting for its worker.
     await asyncio.wait_for(shutdown_task, timeout=1)
 
     stopped = await host.get_status("owner-1", starting.voice_session_id)
     assert stopped.state == "stopped"
     assert stopped.generation == starting.generation + 1
-    assert len(backend.stop_calls) == 1
-    assert backend.stop_calls[0][0].generation == starting.generation
-    assert backend.stop_calls[0][2] == "shutdown"
+    assert backend.stop_calls == []
 
 
 @pytest.mark.asyncio

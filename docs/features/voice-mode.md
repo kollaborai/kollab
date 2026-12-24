@@ -34,7 +34,9 @@ is in the LiveKit room, even if its event stream reconnects.
 
 The first start sets voice up, and the strip shows each step: it installs voice
 support (once, a few minutes), starts the voice service, then loads or downloads
-the models. Stop works at any point. The voice service keeps the code of the
+the models. Cancel works at any point: the installation and the downloads end
+within about ten seconds, unless another chat waits for the same setup. The next
+start goes on with the models already downloaded. The voice service keeps the code of the
 Kollab that started it, so after an update voice replaces a service running
 other code the next time it starts with no chat using it (`/voice status` shows
 which code runs, as Service code). A page that goes away without stopping voice

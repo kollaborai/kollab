@@ -9,11 +9,12 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 from . import file_lock
-from .control import atomic_json, manifest, prepare_root, service_root
+from .control import SetupWanted, atomic_json, end_setup_processes, manifest, prepare_root, service_root
 from .module_runtime import isolated_env, module_command
 
 
@@ -93,6 +94,15 @@ def prepared_runtime_python(root=None):
     return python if ready.get("requirements") == pins and python.exists() else None
 
 
+def end_when_unwanted(root: Path, seconds: float) -> None:
+    """Cancel leaves no installer running, unless another chat still waits for the same setup (#2975)."""
+    wanted = SetupWanted(root, seconds)
+    while wanted():
+        time.sleep(0.5)
+    (root / "setup.json").unlink(missing_ok=True)
+    end_setup_processes()
+
+
 def main() -> None:
     # client.launch refuses off POSIX too: the service serves on AF_UNIX, and on Windows os.execve
     # starts a new process, which would drop the setup lock taken below (#268).
@@ -100,6 +110,7 @@ def main() -> None:
         raise SystemExit("The local voice service currently requires macOS or Linux")
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=service_root())
+    parser.add_argument("--while-wanted", type=float)
     args = parser.parse_args()
     root = args.root
     prepare_root(root)
@@ -118,6 +129,8 @@ def main() -> None:
             },
         )
 
+    if args.while_wanted:
+        threading.Thread(target=end_when_unwanted, args=(root, args.while_wanted), daemon=True).start()
     try:
         pins = manifest()["runtime"]
         python = ensure_runtime(
@@ -139,6 +152,7 @@ def main() -> None:
                 root,
                 "--lock-fd",
                 lock.fileno(),
+                *(["--while-wanted", args.while_wanted] if args.while_wanted else []),
             ),
             isolated_env(os.environ),
         )

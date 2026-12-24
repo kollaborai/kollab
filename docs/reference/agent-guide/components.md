@@ -62,6 +62,9 @@ Follow-up invitations carry no images. Both daemons compare a digest of the
 original text and images. `SessionPanel` and `SessionViews` use the selected
 member’s authorized session. The room keeps both streams open across views.
 The roster supplies the instance ID that the session detail response omits.
+Each mascot beside the input reads its own live session activity and falls
+back to that agent's presence between updates. Only the activity reaches the
+mascot. Earlier messages keep their original portraits.
 
 Only `room_reply(invitation, message)` can publish an agent’s words. The daemon
 commits the post when the matching single-input turn finishes successfully.
