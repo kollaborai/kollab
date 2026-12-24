@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { EngineApi } from "@/api";
+import type { SharedDock } from "./dock-sync";
 import type { ChatSnapshot, LiveStore } from "@/chat-store";
 import { isRoomInput, newInputId, type ChatRow } from "@/chat-stream";
 
@@ -7,7 +8,7 @@ export type RoomMember = {
   id: string; name: string; gem: string; location: string; instance?: string; device?: string; network?: string;
 };
 export type Room = { id: string; name: string; members: [RoomMember, RoomMember] };
-const roomKey = "kollab.sidebar.rooms";
+export const roomKey = "kollab.sidebar.rooms";
 
 export function readRooms(raw: string | null): Room[] {
   try {
@@ -42,30 +43,34 @@ export function syncMembership(api: EngineApi, room: Room, remove = false) {
   return change;
 }
 
-export function useRooms(api: EngineApi) {
-  const [rooms, setRooms] = useState(() => {
+export function useRooms(api: EngineApi, shared?: SharedDock) {
+  const [local, setRooms] = useState(() => {
     try { return readRooms(localStorage.getItem(roomKey)); } catch { return []; }
   });
+  const rooms = shared?.rooms ?? local;
   const [id, setId] = useState<string>();
-  const save = (next: Room[]) => {
+  const save = async (change: (rooms: Room[]) => Room[]) => {
+    if (shared) return shared.edit(change);
+    const next = change(rooms);
     setRooms(next);
     try { localStorage.setItem(roomKey, JSON.stringify(next)); } catch { /* Window only. */ }
+    return true;
   };
   const select = (room: Room) => {
-    if (!rooms.some((item) => item.id === room.id)) save([room, ...rooms]);
+    if (!rooms.some((item) => item.id === room.id)) void save((list) => [room, ...list]);
     setId(room.id);
   };
   return {
     rooms, active: rooms.find((room) => room.id === id), select, setId,
-    update: (room: Room) => {
-      save(rooms.map((item) => item.id === room.id ? room : item));
+    update: async (room: Room) => {
+      if (!await save((list) => list.map((item) => item.id === room.id ? room : item))) return;
       if (room.id !== id) void syncMembership(api, room).catch(() => { /* Reconciled on open. */ });
     },
-    forget: (roomId: string) => {
+    forget: async (roomId: string) => {
       const room = rooms.find((item) => item.id === roomId);
-      if (room) void syncMembership(api, room, true).catch(() => { /* An offline session may be gone. */ });
-      save(rooms.filter((room) => room.id !== roomId));
-      if (id === roomId) setId(undefined);
+      if (!room || !await save((list) => list.filter((item) => item.id !== roomId))) return;
+      void syncMembership(api, room, true).catch(() => { /* An offline session may be gone. */ });
+      setId((current) => current === roomId ? undefined : current);
     },
   };
 }
