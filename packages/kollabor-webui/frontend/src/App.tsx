@@ -651,8 +651,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A model picked by hand. Until then New Session follows the default loadout of the folder it starts in (#957).
   const pickedByHandRef = useRef(false);
   // The folder (the Workspace field's value, "" for the engine's own) the providers and the form's starting model were
-  // read for; null until startup has read them.
-  const [startedFor, setStartedFor] = useState<string | null>(null);
+  // read for; null until startup has asked, undefined when it got no answer.
+  const [startedFor, setStartedFor] = useState<string | null | undefined>(null);
   const [selectedIdentity, setSelectedIdentity] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
   const workspacePathRef = useRef(workspacePath);
@@ -1372,22 +1372,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       const folder = workspacePathRef.current.trim();
       const [result, profileResult, loadoutResult, agentResult] = await Promise.all([
         loadSessions(),
-        api.listProfiles(folder).catch(() => ({ profiles: [], active: undefined, default_loadout: undefined })),
+        api.listProfiles(folder).catch(() => null),
         api.listLoadouts().catch(() => ({ loadouts: [], count: 0 })),
         refreshAgentPool(false),
       ]);
       if (!mounted || operation !== operationRef.current) return;
-      const nextProfiles = profileResult.profiles || [];
+      const nextProfiles = profileResult?.profiles || [];
       setProfiles(nextProfiles);
       setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
       // New Session starts on the default loadout when there is one, else the active profile's own model.
-      const start = startingChoice(nextProfiles, profileResult.active, profileResult.default_loadout);
+      const start = startingChoice(nextProfiles, profileResult?.active, profileResult?.default_loadout);
       setSelectedProfile(start.profile);
       setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-      setStartedFor(folder);
+      setStartedFor(profileResult ? folder : undefined); // no answer: the effect below asks again and shows why
       // Restore this engine's newest chat unless the person has opened one.
       const first = chatToRestore(result, openedRef.current, inPhoneApp(window.location.pathname));
       if (first) {
