@@ -165,7 +165,7 @@ function LabelRow({ field, disabled, onAction }: {
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <p className="text-sm font-medium break-words">{field.label}</p>
         {actions.length ? (
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-1 pointer-coarse:mb-1.5">
             {/* Keyed by place, so the focus stays when Record turns into Cancel. */}
             {actions.map((action, at) => (
               <Button
@@ -200,14 +200,14 @@ function LabelRow({ field, disabled, onAction }: {
           <div className="bg-highlight h-full rounded-full transition-[width]" style={{ width: `${percent}%` }} />
         </div>
       ) : null}
-      {field.body ? (
-        <p className="my-1.5 max-w-prose rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-base leading-relaxed break-words">
-          {field.body}
-        </p>
-      ) : null}
       {question || field.help ? (
         <p role={question ? "status" : undefined} className="text-muted-foreground max-w-prose text-xs break-words">
           {question || field.help}
+        </p>
+      ) : null}
+      {field.body ? (
+        <p className="my-1.5 max-w-prose rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-base leading-relaxed break-words">
+          {field.body}
         </p>
       ) : null}
     </div>
