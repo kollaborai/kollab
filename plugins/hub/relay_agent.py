@@ -438,12 +438,9 @@ class RelayAgentBridge:
         return lambda: self._release_guest(sender_key)
 
     def _release_guest(self, key: str) -> None:
-        """End a guest now: grants, then the binding, then its row."""
+        """End a guest now: grants, then the binding and its row in one save."""
         self.store.revoke(self.commands.client.state.room, key)
-        self.commands.client.revoke(key)  # also drops the name, trust and link
-        store = self._state()
-        store.state.guests.pop(key, None)
-        store.save()
+        self.commands.client.revoke(key)  # also drops the name, trust, link and row
 
     async def _drop_guest(self, key: str) -> None:
         """End a guest, then tell the directory. A failure keeps its row."""
@@ -453,7 +450,7 @@ class RelayAgentBridge:
         await self.sync_links()
 
     async def _drop_expired_guests(self) -> None:
-        """End every guest whose hour is over: at startup, and on each tick."""
+        """End every guest whose hour is over: at startup, then once a second."""
         now = self._wall_clock()
         for key, row in list(self._state().state.guests.items()):
             if not self._guest_live(row, now):
@@ -483,7 +480,7 @@ class RelayAgentBridge:
         time, so only `agents` peers are listed. A granted agent that is offline
         stays listed so its grant can still be removed (#3041).
         """
-        self._state()  # opens the conversation store on first use
+        guests = self._state().state.guests  # opens the conversation store on first use
         client = self.commands.client
         online = {agent.name for agent in self.directory.agents(self.workspace)}
         granted: dict[str, set[str]] = {}
@@ -499,8 +496,7 @@ class RelayAgentBridge:
                 ],
             }
             for key in client.state.approvals
-            if self.effective_trust(key) == "agents"
-                and key not in self._state().state.guests
+            if self.effective_trust(key) == "agents" and key not in guests
         ]
 
     def is_stranger(self, address: str) -> bool:
@@ -1570,6 +1566,7 @@ class RelayAgentBridge:
                     await self._flush_outbound()
                 if self.commands and time.monotonic() >= self._next_knock_tick:
                     self._next_knock_tick = time.monotonic() + 1
+                    await self._drop_expired_guests()
                     await self.commands.knocks.tick()
                 await self._tick()
             except asyncio.CancelledError:
@@ -3909,7 +3906,6 @@ class RelayAgentBridge:
 
     async def _tick(self):
         self._state()
-        await self._drop_expired_guests()
         await self._consume_acp_returns()
         await self._wake_pending_events()
         llm = self.llm

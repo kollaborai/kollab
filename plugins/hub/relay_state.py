@@ -353,7 +353,6 @@ class RelayStateStore:
             self._validate()
         else:
             self.state = RelayState()
-        self._guests_read = dict(self.state.guests)
         if not self.state.device_name:
             # Pin the name once, so two checkouts of one repo are not both
             # <host>-<folder>. A joined device keeps the name its network knows.
@@ -519,19 +518,7 @@ class RelayStateStore:
             # field checked above.
             raise RelayError(str(exc)) from exc
 
-    def _guests_on_disk(self) -> dict:
-        """The guests the state file holds now, for a copy that changed none."""
-        try:
-            raw = strict_json(self._read_private(self.state_path, 65536))
-        except FileNotFoundError:
-            return {}
-        return raw.get("guests") or {}
-
     def save(self):
-        if self.state.guests == self._guests_read:
-            # A copy that changed no guest keeps the disk's: a stale copy must not
-            # erase a guest saved since it loaded, nor revive one already ended.
-            self.state.guests = self._guests_on_disk()
         self._validate()
         descriptor, temporary = tempfile.mkstemp(prefix=".state-", dir=self.path)
         try:
@@ -540,7 +527,6 @@ class RelayStateStore:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.state_path)
-            self._guests_read = dict(self.state.guests)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)

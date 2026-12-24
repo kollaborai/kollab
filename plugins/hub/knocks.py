@@ -773,7 +773,7 @@ class KnockService:
             return await self._accept_once(entry, args.get("agent") or agent)
         if action == "end_guest":
             try:
-                device = await self._end_guest(args.get("id"))
+                device = await self._end_guest(args.get("route"))
             except (RelayError, OSError):
                 return "connect: could not end that guest now; try again"
             if device is None:

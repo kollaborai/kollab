@@ -537,10 +537,12 @@ class ConnectKnocksPanel:
             panel["empty_groups"] = [{"group": "Allow", "reason": ALLOW_EMPTY}]
         panel["row_actions"] = [
             {"id": "accept", "label": "Accept"},
+            {"id": "accept_once", "label": "Let In Once"},
             {"id": "knock_back", "label": "Knock Back"},
             {"id": "reject", "label": "Reject", "confirm": True},
             {"id": "block", "label": "Block", "confirm": True},
             {"id": "stop", "label": "Stop"},
+            {"id": "end_guest", "label": "End Now"},
             {"id": "delete", "label": "Delete"},
             {"id": "unblock", "label": "Unblock"},
             {"id": "unexpect", "label": "Remove"},
@@ -615,7 +617,7 @@ class ConnectKnocksPanel:
             kind, _, key = str(payload.get("id") or "").partition(":")
             if action not in _KNOCK_ROW_ACTIONS.get(kind, ()):
                 raise PanelError("that knock is gone", status=404)
-            args = {"id": key} if kind in ("ringing", "missed", "guest") else {"route": key}
+            args = {"id": key} if kind in ("ringing", "missed") else {"route": key}
             if action == "accept_once" and payload.get("agent"):
                 args["agent"] = str(payload["agent"])
             if action == "knock_back":

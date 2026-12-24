@@ -36,8 +36,8 @@ Priority score = 3 x 1 x 2 / (2 + 1) = 2.0
 
 ## Surfaces
 - Web UI at 1280, 820 and 390 px, and the phone over PhoneLink: the walkthrough's step 1 and a card section for temporary guests.
-- TUI: `/connect accept-once <device>` and a line in the knocks screen.
-- CLI flags, slash commands and pipe mode: `/connect accept-once <device>`.
+- TUI: the knock screen: `o` on a ringing knock, and a Let In Once section where `e` ends a guest.
+- CLI flags, slash commands and pipe mode: N/A. A ringing knock is answered on the knock screen; no command answers one today.
 - Desktop app (Kollab.app) and the iOS / Android wrappers: through the web UI.
 - Agents and the hub: the chosen agent sees the guest like any allowed contact for that hour.
 - Engine routes and hook events: `connect-knocks` gains `accept_once` and `end_guest`.

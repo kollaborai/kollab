@@ -495,6 +495,7 @@ class RelayClient:
         self.state.peer_trust = {}
         self.state.config_recipients = []
         self.state.links = []
+        self.state.guests = {}
         self.state.vouched_by = {}
         self.state.revoked = []
         self._store.save()
@@ -542,6 +543,7 @@ class RelayClient:
             "peer_trust",
             "config_recipients",
             "links",
+            "guests",
         ):
             setattr(self.state, name, getattr(disk, name))
 
@@ -770,6 +772,8 @@ class RelayClient:
                 changed = True
             if key in self.state.links:
                 self.state.links.remove(key)
+                changed = True
+            if self.state.guests.pop(key, None) is not None:
                 changed = True
             if changed:
                 self._store.save()

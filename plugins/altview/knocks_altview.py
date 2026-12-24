@@ -24,13 +24,19 @@ from plugins.hub.device_names import clip_display, display_name, request_row
 _POLL_SECONDS = 2.0
 _LABEL_WIDTH = 15
 _TAGLINE = "who can reach your agents from outside"
-_LABELS = frozenset({"knocks", "ringing", "knocking", "missed", "blocked", "contacts", "who may knock"})
+_LABELS = frozenset({"knocks", "ringing", "knocking", "missed", "blocked", "contacts", "who may knock", "let in once"})
 _MAX_TEXT_BYTES = 2048
 MODES = ("everyone", "contacts", "nobody")
 
 # What each kind of row answers to: (key, action, hint).
 ROW_KEYS = {
-    "ringing": (("a", "accept", "[a]ccept"), ("r", "reject", "[r]eject"), ("b", "block", "[b]lock")),
+    "ringing": (
+        ("a", "accept", "[a]ccept"),
+        ("r", "reject", "[r]eject"),
+        ("b", "block", "[b]lock"),
+        ("o", "accept_once", "[o] let in once"),
+    ),
+    "guest": (("e", "end_guest", "[e]nd now"),),
     "call": (("s", "stop", "[s]top"),),
     "missed": (
         ("k", "knock_back", "[k]nock back"),
@@ -84,6 +90,7 @@ def selectable_rows(snapshot: dict | None) -> list[tuple[str, dict]]:
         return []
     return (
         [("ringing", row) for row in snapshot.get("ringing", [])]
+        + [("guest", row) for row in snapshot.get("guests", [])]
         + [("call", row) for row in snapshot.get("calls", [])]
         + [("missed", row) for row in snapshot.get("missed", [])]
         + [("blocked", row) for row in snapshot.get("blocked", [])]
@@ -157,6 +164,13 @@ def knock_screen_lines(
             row["text"],
         )
     lines += _block("ringing", ringing or ["none"], width)
+    guests = []
+    for row in snapshot.get("guests", []):
+        guests += entry(
+            "guest", row, display_name(row["device"]), f"messages {row['agent']}   {_clock(row['left'])} left"
+        )
+    if guests:
+        lines += _block("let in once", guests, width)
     if snapshot["calls"]:
         calls = []
         for row in snapshot["calls"]:
@@ -241,6 +255,7 @@ def _valid_snapshot(value: Any) -> bool:
         and rows("calls", {"route": str, "target": str, "state": str, "left": int})
         and rows("blocked", {"route": str, "device": str})
         and rows("contacts", {"route": str, "expected": bool})
+        and ("guests" not in value or rows("guests", {"route": str, "device": str, "agent": str, "left": int}))
     )
 
 
