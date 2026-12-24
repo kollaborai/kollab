@@ -28,7 +28,7 @@ REVIEWER = 10001  # user and group; compose.yml gives them the in-memory folder
 SEED = Path("/seed")
 STATE = Path.home() / ".kollab"
 PROJECT = Path("/var/lib/kollab/project")
-CLEAN_AFTER = 3600  # seconds
+CLEAN_AFTER = 3600  # seconds since the phone last spoke
 UNREADY_LIMIT = 180
 
 CONFIG = {
@@ -165,7 +165,7 @@ def seed() -> None:
     print(link)
 
 
-def restart_reason(age: float, now: float, phones: list[dict], events: list[dict]) -> str | None:
+def restart_reason(now: float, phones: list[dict], events: list[dict]) -> str | None:
     """Why the computer needs a clean start, or None. ``phones`` is the list in GET /phonelink."""
     # The engine gives the review link's row this name. Unpairing the phone removes the row, and the link with it.
     phone = next((phone for phone in phones if phone["name"] == "App Review"), None)
@@ -177,7 +177,8 @@ def restart_reason(age: float, now: float, phones: list[dict], events: list[dict
     refused = [event for event in events if event.get("cause") == "invitation_not_waiting" and now - event["at"] < 20]
     if len(refused) >= 4:
         return "another phone is waiting"
-    if age > CLEAN_AFTER and phone["linked"]:
+    # A phone that just linked has no last_seen until it connects.
+    if phone["linked"] and phone["last_seen"] and now - phone["last_seen"] > CLEAN_AFTER:
         return "used and idle"
     return None
 
@@ -187,13 +188,13 @@ def run() -> None:
         raise SystemExit("/seed is empty. Run the seed service first.")
     shutil.copytree(SEED / ".kollab", STATE, dirs_exist_ok=True)
     process, _session = start_computer()
-    started = ready = time.monotonic()
+    ready = time.monotonic()
     while process.poll() is None:
         time.sleep(5)
         clock = time.monotonic()
         try:
             status, events = engine("/phonelink"), engine("/phonelink/events")["events"]
-            reason = restart_reason(clock - started, time.time(), status["phones"], events)
+            reason = restart_reason(time.time(), status["phones"], events)
         except (OSError, ValueError, KeyError) as error:
             status, reason = {}, None
             print("not ready:", type(error).__name__)

@@ -42,7 +42,7 @@ The reviewer uses **Pair a Computer**, then the existing chat, terminal and file
 - `KOLLAB_REVIEW_PAIRING_TOKEN` is read by `PhoneLink`. `POST /phonelink/review-invite` accepts `{"token":"..."}` and returns the ordinary invite response with a review marker in the link. The comparison takes constant time. Only phones on that link are approved automatically.
 - The seed volume holds the computer's identity, its relay membership and the link. `review seed` fills it once and refuses to replace it.
 - Every start copies the seed into memory. The link stays the same, and nothing a reviewer did is left.
-- The computer starts clean by itself when the phone is unpaired, when another phone keeps asking and the last one is gone, when it was used and has run for an hour with nobody connected, and when it lost the relay for three minutes. It never does so while a phone is connected.
+- The computer starts clean by itself when the phone is unpaired, when another phone keeps asking and the last one is gone, when the phone that used it has been gone for an hour, and when it lost the relay for three minutes. It never does so while a phone is connected.
 
 ## Configuration
 - `.env` beside `compose.yml`: `RELEASE_TAG` and `KOLLAB_REVIEW_PAIRING_TOKEN`. Both are required.

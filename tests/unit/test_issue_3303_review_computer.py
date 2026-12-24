@@ -16,7 +16,6 @@ review = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(review)
 
 NOW = 1_000_000.0
-LATE = review.CLEAN_AFTER + 1
 
 
 def phone(**state):
@@ -29,47 +28,48 @@ def refused(times, age=1.0, cause="invitation_not_waiting"):
 
 
 @pytest.mark.parametrize(
-    ("age", "phones", "events", "reason"),
+    ("phones", "events", "reason"),
     [
         pytest.param(
-            10,
             [phone()],
             refused(4),
             "another phone is waiting",
             id="another phone keeps asking",
         ),
         pytest.param(
-            10, [phone()], refused(3), None, id="too few refusals to be a waiting phone"
+            [phone()], refused(3), None, id="too few refusals to be a waiting phone"
         ),
+        pytest.param([phone()], refused(4, age=30), None, id="the other phone gave up"),
         pytest.param(
-            10, [phone()], refused(4, age=30), None, id="the other phone gave up"
-        ),
-        pytest.param(
-            10,
             [phone()],
             refused(4, cause="invalid_name"),
             None,
             id="refused for another reason",
         ),
         pytest.param(
-            LATE,
             [phone(connected=True)],
             refused(9),
             None,
             id="never while a phone is connected",
         ),
         pytest.param(
-            LATE, [phone()], [], "used and idle", id="used and nobody is there"
+            [phone(last_seen=NOW - review.CLEAN_AFTER - 1)],
+            [],
+            "used and idle",
+            id="used and nobody is there",
         ),
-        pytest.param(10, [phone()], [], None, id="the phone may come back soon"),
+        pytest.param([phone()], [], None, id="the phone may come back soon"),
         pytest.param(
-            LATE, [phone(linked=False)], [], None, id="never used, so still clean"
+            [phone(last_seen=None)], [], None, id="linked and not connected yet"
         ),
         pytest.param(
-            10, [], [], "the phone was unpaired", id="unpairing ended the link"
+            [phone(linked=False, last_seen=None)],
+            [],
+            None,
+            id="never used, so still clean",
         ),
+        pytest.param([], [], "the phone was unpaired", id="unpairing ended the link"),
         pytest.param(
-            10,
             [phone(name="My iPad")],
             [],
             "the phone was unpaired",
@@ -77,8 +77,8 @@ def refused(times, age=1.0, cause="invitation_not_waiting"):
         ),
     ],
 )
-def test_when_the_computer_starts_clean(age, phones, events, reason):
-    assert review.restart_reason(age, NOW, phones, events) == reason
+def test_when_the_computer_starts_clean(phones, events, reason):
+    assert review.restart_reason(NOW, phones, events) == reason
 
 
 @pytest.fixture

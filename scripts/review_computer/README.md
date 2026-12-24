@@ -42,7 +42,7 @@ The home folder and the project live in memory and come from the read-only seed,
 
 - the phone is unpaired
 - another phone keeps asking to pair and the last one is gone
-- it was used, nobody is connected, and it has run for an hour
+- it was used, and the phone has been gone for an hour
 - it lost the relay for three minutes
 
 It never restarts while a phone is connected.
