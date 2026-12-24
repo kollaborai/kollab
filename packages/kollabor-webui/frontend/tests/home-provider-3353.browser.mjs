@@ -19,10 +19,11 @@ const folders = {
   "/work/slow": { profiles: [provider("default", false)] },
   "/work/slow-too": { profiles: [provider("default", false)] },
   "/work/unreadable": null,
+  "/work/slow-unreadable": null,
 };
 let failedAtStart = 0; // how often the engine failed to list the providers of its own folder
 // The engine's answer for these folders comes when the test sends it.
-const later = Object.fromEntries(["/work/slow", "/work/slow-too"].map((path) => {
+const later = Object.fromEntries(["/work/slow", "/work/slow-too", "/work/slow-unreadable"].map((path) => {
   let send;
   const sent = new Promise((resolve) => { send = resolve; });
   return [path, { sent, send }];
@@ -130,14 +131,18 @@ try {
   await chooseFolder("/work/with-key");
   await isReady();
 
-  // An answer that comes later takes away only what it said itself, not why a session did not start.
-  await chooseFolder("/work/slow-too");
+  // An answer that comes later says nothing about why a session did not start, and does not take that away.
   refuseStart = true;
-  await home.getByRole("button", { name: "Start Session" }).click();
-  await home.getByText("The session could not start.").waitFor();
-  later["/work/slow-too"].send();
-  await home.getByRole("button", { name: "Add Provider" }).waitFor();
-  assert.equal(await home.getByText("The session could not start.").count(), 1);
+  for (const folder of ["/work/slow-unreadable", "/work/slow-too"]) {
+    await chooseFolder(folder);
+    await home.getByRole("button", { name: "Start Session" }).click();
+    await home.getByText("The session could not start.").waitFor();
+    const answered = page.waitForResponse((response) => response.url().includes(encodeURIComponent(folder)));
+    later[folder].send();
+    await (await answered).finished();
+    await page.evaluate(() => new Promise((shown) => requestAnimationFrame(() => requestAnimationFrame(shown))));
+    assert.equal(await home.getByText("The session could not start.").count(), 1, folder);
+  }
 
   await home.getByRole("button", { name: "Add Provider" }).click();
   await page.getByRole("dialog").getByText("Add Provider").first().waitFor();
