@@ -122,7 +122,7 @@ def start() -> None:
         aliases = [part for host in alias for part in ("--network-alias", host)]
         variables = [part for item in env for part in ("-e", item)]
         run(
-            "docker", "run", "-d", "--rm", "--init", "--name", f"m5-{name}", "--hostname", name, "--network", NET,
+            "docker", "run", "-d", "--init", "--name", f"m5-{name}", "--hostname", name, "--network", NET,
             "--ip", ip(name), *dns(), *aliases, *variables, *mounts, IMAGE, *args,
         )
 
@@ -323,7 +323,8 @@ def leaks() -> None:
 
 
 def down() -> None:
-    run("docker", "stop", "-t", "2", *(f"m5-{name}" for name in IPS), check=False)
+    # Not --rm: the proof stops the relay and starts it again.
+    run("docker", "rm", "-f", *(f"m5-{name}" for name in IPS), check=False)
     run("docker", "network", "rm", NET, check=False)
 
 
