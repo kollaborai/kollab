@@ -1,7 +1,7 @@
 // Serve the packaged store assets with the iOS Tauri CSP and boot the bundled app.
 // Run after `KOLLAB_STORE_BUILD=1 npm run build:store` with Playwright Chromium installed.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,12 +10,16 @@ import { createServer } from "vite";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(frontendRoot, "../../..");
+const screenshotDir = path.resolve(
+  process.argv[2] ?? path.join(frontendRoot, "dist/phonelink-store-csp-2097-proof"),
+);
 const mobileRoot = path.join(repoRoot, "desktop/mobile");
 const loaderHtmlPath = path.join(frontendRoot, "src/phonelink/loader/index.html");
 const csp = JSON.parse(
   await readFile(path.join(repoRoot, "desktop/src-tauri/tauri.ios.conf.json"), "utf8"),
 ).app.security.csp;
 assert.equal(typeof csp, "string", "iOS Tauri config must define a CSP");
+await mkdir(screenshotDir, { recursive: true });
 
 const virtualPrefix = "\0phonelink-store-csp-2097-proof:";
 const changelogModule = `${virtualPrefix}canonical-changelog`;
@@ -259,14 +263,35 @@ try {
     const invite = new URLSearchParams({
       v: "1", id: "b".repeat(32), room: "c".repeat(64), host, expires: String(Math.floor(Date.now() / 1000) + 300),
     });
-    await page.goto(`${origin}/index.html?linked#${invite}`, { waitUntil: "load" });
+    const pairingLink = `https://pairing.example/relay/v1/phone/#${invite}`;
+    // The paste handler skips its optional reachability request while offline; the real loader and crypto still start.
+    await page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: false }));
+    await page.locator("#app textarea").fill(pairingLink);
+    await page.getByRole("button", { name: "Link This Phone" }).click();
     const pairing = page.locator("#kollab-phone-shell main");
-    await pairing.waitFor();
-    await page.waitForTimeout(2_000);
+    await pairing.waitFor({ state: "visible", timeout: 15_000 }).catch(async (error) => {
+      const body = await page.locator("body").innerText().catch(() => "");
+      const shell = await page.evaluate(() => {
+        const element = document.getElementById("kollab-phone-shell");
+        const main = element?.querySelector("main");
+        return {
+          html: element?.innerHTML,
+          shell: element && getComputedStyle(element).display,
+          main: main && getComputedStyle(main).display,
+          bounds: main?.getBoundingClientRect().toJSON(),
+        };
+      });
+      throw new Error(`${error.message}; URL: ${page.url()}; screen: ${body.slice(0, 500)}; shell: ${JSON.stringify(shell)}; browser errors: ${pageErrors.join("; ")}`);
+    });
     const pairingScreen = await pairing.innerText();
+    assert.match(pairingScreen, /Connecting to your Kollab computer/, "a pasted pairing link did not start connecting");
+    await page.screenshot({
+      path: path.join(screenshotDir, "phonelink-store-csp-2097-connecting-390.png"),
+      animations: "disabled",
+      fullPage: true,
+    });
     const pairingViolations = await page.evaluate(() => window.__kollabPolicyViolations);
     assert.deepEqual(pairingViolations, [], `the policy blocked pairing: ${pairingScreen.slice(0, 200)}`);
-    assert.match(pairingScreen, /Connecting to your Kollab computer/, "a pairing link did not start connecting");
 
     await page.goto(`${origin}/proof.html`, { waitUntil: "load" });
     await page.waitForFunction(
@@ -308,7 +333,7 @@ try {
     assert.deepEqual(state.policyViolations, [], "bundled phone app triggered a securitypolicyviolation event");
     assert.deepEqual(cspConsoleErrors, [], "Chromium reported a CSP console error during boot");
     assert.deepEqual(pageErrors, [], `Phone app raised a browser error: ${pageErrors.join("; ")}`);
-    console.log("PASS: built desktop/mobile phone app rendered under the iOS CSP with no policy events or CSP errors.");
+    console.log("PASS: pasted store pairing reached the real loader connecting screen under the iOS CSP; screenshot saved.");
   } finally {
     await context.close();
   }
