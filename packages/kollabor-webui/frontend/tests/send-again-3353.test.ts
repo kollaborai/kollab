@@ -1,0 +1,151 @@
+// #3353: the chat says "Add or fix one in Providers, then send your message again." The message sent again has to be
+// answered in that same chat, whether the provider was added or the chat's own one was fixed.
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EngineApi, Profile, Session } from "../src/api";
+import { LiveChatStore, type ChatTransport } from "../src/chat-store";
+import type { ChatRow } from "../src/chat-stream";
+import { takeReadyProvider } from "../src/components/shell/model-choice";
+
+const ENGINE_ERROR =
+  "Provider for profile 'default' is unavailable. Check the profile configuration and run /setup to reinitialize it.";
+
+const stores: LiveChatStore[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) store.dispose();
+});
+
+const row = (id: string, kind: ChatRow["kind"], status: string, text: string): ChatRow => ({
+  id, seq: 1, kind, role: kind === "input" ? "user" : "assistant", turn_id: "turn-1", status,
+  parts: [{ type: "text", text }], created_at: "2026-12-24T00:00:00Z",
+});
+
+/** A chat that shows `rows`. `calls` is what reached the engine, in order; a call to `beforeResend` counts too. */
+async function chat(rows: ChatRow[], beforeResend = async () => {}) {
+  const calls: string[] = [];
+  let emit: ((event: unknown) => void) | undefined;
+  const transport = {
+    request: vi.fn(async (path: string) => {
+      calls.push(path);
+      return new Response(null, { status: 202 });
+    }),
+    streamChatEvents: (_id: string, _cursor: unknown, signal?: AbortSignal, onEvent?: (event: unknown) => void, onOpen?: () => void) =>
+      new Promise<void>((_resolve, reject) => {
+        emit = onEvent;
+        onOpen?.();
+        signal?.addEventListener("abort", () => reject(new Error("closed")));
+      }),
+  } as unknown as ChatTransport;
+  const store = new LiveChatStore(transport, "s1", {
+    retryBaseMs: 0,
+    beforeResend: async () => {
+      calls.push("beforeResend");
+      await beforeResend();
+    },
+  });
+  stores.push(store);
+  store.start();
+  await vi.waitFor(() => expect(emit).toBeDefined());
+  emit?.({
+    seq: 1, conversation_uid: "conv-1", generation: "daemon-1", type: "snapshot",
+    data: { rows, next_seq: 2, older: null, turns: [], inputs: [] },
+  });
+  await vi.waitFor(() => expect(store.getSnapshot().rows).toHaveLength(rows.length));
+  return { store, calls };
+}
+
+const failed = [row("in-1", "input", "complete", "hello"), row("out-1", "reply", "failed", ENGINE_ERROR)];
+
+describe("a message sent again", () => {
+  it("moves the chat to a provider that can answer before it goes out", async () => {
+    const { store, calls } = await chat(failed);
+    await store.send({ id: "in-2", text: "hello again" });
+    expect(calls).toEqual(["beforeResend", "/sessions/s1/inputs"]);
+  });
+
+  it("shows at once, while the chat is still being moved", async () => {
+    let moved = () => {};
+    const { store, calls } = await chat(failed, () => new Promise<void>((resolve) => { moved = resolve; }));
+    const sent = store.send({ id: "in-2", text: "hello again" });
+    await vi.waitFor(() => expect(calls).toEqual(["beforeResend"]));
+    expect(store.getSnapshot().rows.at(-1)).toMatchObject({ id: "in-2", status: "pending" });
+    moved();
+    await sent;
+    expect(calls).toEqual(["beforeResend", "/sessions/s1/inputs"]);
+  });
+
+  it("still goes out when the chat could not be moved", async () => {
+    const { store, calls } = await chat(failed, async () => { throw new Error("engine down"); });
+    await store.send({ id: "in-2", text: "hello again" });
+    expect(calls).toEqual(["beforeResend", "/sessions/s1/inputs"]);
+  });
+
+  it("leaves a chat that can answer, or failed for another reason, on its model", async () => {
+    for (const last of [row("out-1", "reply", "complete", "Hi."), row("out-1", "reply", "failed", "Rate limit reached.")]) {
+      const { store, calls } = await chat([failed[0], last]);
+      await store.send({ id: "in-2", text: "next" });
+      expect(calls).toEqual(["/sessions/s1/inputs"]);
+    }
+    const answeredSince = await chat([...failed, row("in-2", "input", "complete", "again"), row("out-2", "reply", "complete", "Hi.")]);
+    await answeredSince.store.send({ id: "in-3", text: "next" });
+    expect(answeredSince.calls).toEqual(["/sessions/s1/inputs"]);
+  });
+});
+
+const NO_KEY: Profile = { name: "default", provider: "auto", effort_provider: "auto", api_key_set: false };
+const SERVER: Profile = { name: "My Server", provider: "custom", base_url: "http://localhost:1234/v1", api_key_set: false };
+const DEFAULT_JOB = { name: "echo", profile: "My Server", provider: "custom", model: "echo-1", effort: "" };
+
+/** An engine with one chat. `refuses` names the profiles its agent cannot switch to. */
+function engine(session: Partial<Session>, listed: { profiles: Profile[]; active?: string; default_loadout?: typeof DEFAULT_JOB | null }, refuses: string[] = []) {
+  const record = { session_id: "s1", workspace: "/work", ...session } as Session;
+  const setSessionProfile = vi.fn(async (_id: string, name: string, model?: string, effort?: string) => {
+    if (refuses.includes(name)) throw new Error("provider initialization returned false");
+    return { ...record, profile: name, model, effort } as Session;
+  });
+  const listProfiles = vi.fn(async () => listed);
+  const api = { getSession: vi.fn(async () => record), listProfiles, setSessionProfile } as unknown as EngineApi;
+  return { api, listProfiles, setSessionProfile };
+}
+
+describe("takeReadyProvider", () => {
+  it("takes the Default of the chat's folder after the first provider is added", async () => {
+    const { api, listProfiles, setSessionProfile } = engine({ profile: "default" }, { profiles: [NO_KEY, SERVER], active: "default", default_loadout: DEFAULT_JOB });
+    await takeReadyProvider(api, "s1");
+    expect(listProfiles).toHaveBeenCalledWith("/work", "");
+    // The last argument: not a model the person picked, so it is not kept as the agent's own.
+    expect(setSessionProfile.mock.calls).toEqual([["s1", "My Server", "echo-1", "", false]]);
+  });
+
+  it("puts the chat back on its own provider once that one is fixed", async () => {
+    const fixed: Profile = { name: "work", provider: "openai", api_key_set: true };
+    const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt", effort: "high" }, { profiles: [fixed, SERVER], default_loadout: DEFAULT_JOB });
+    await takeReadyProvider(api, "s1");
+    expect(setSessionProfile.mock.calls).toEqual([["s1", "work", "gpt", "high", false]]);
+  });
+
+  it("takes the Default when the chat's own provider still refuses", async () => {
+    const own: Profile = { name: "work", provider: "openai", api_key_set: true };
+    const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, { profiles: [own, SERVER], default_loadout: DEFAULT_JOB }, ["work"]);
+    await takeReadyProvider(api, "s1");
+    expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work", "My Server"]);
+  });
+
+  it("changes nothing while no provider can answer", async () => {
+    const { api, setSessionProfile } = engine({ profile: "default" }, { profiles: [NO_KEY], active: "default", default_loadout: null });
+    await takeReadyProvider(api, "s1");
+    expect(setSessionProfile).not.toHaveBeenCalled();
+  });
+
+  it("asks the agent's own computer for its providers", async () => {
+    const { api, listProfiles } = engine({ profile: "default", device: "laptop" }, { profiles: [NO_KEY] });
+    await takeReadyProvider(api, "s1");
+    expect(listProfiles).toHaveBeenCalledWith("/work", "s1");
+  });
+});
+
+it("every chat the page opens moves this way", () => {
+  // App.tsx is not unit-tested, so this reads its source.
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  expect(app).toMatch(/new LiveChatStore\(engine, sessionId, \{[^}]*beforeResend: \(\) => takeReadyProvider\(engine, sessionId\)/);
+});
