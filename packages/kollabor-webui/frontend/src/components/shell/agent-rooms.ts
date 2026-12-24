@@ -1,13 +1,35 @@
 import { useState } from "react";
-import type { EngineApi } from "@/api";
+import type { EngineApi, LiveAgent, NetworkAgent, Session } from "@/api";
 import type { ChatSnapshot, LiveStore } from "@/chat-store";
 import { isRoomInput, newInputId, type ChatRow } from "@/chat-stream";
+import { presenceActivity, threadActivityOf } from "@/components/gems/activity";
+import { liveAgentOf } from "./live-agent";
 
 export type RoomMember = {
   id: string; name: string; gem: string; location: string; instance?: string; device?: string; network?: string;
 };
 export type Room = { id: string; name: string; members: [RoomMember, RoomMember] };
 const roomKey = "kollab.sidebar.rooms";
+
+/** Each member has its own stream. The roster supplies activity between stream updates.
+ * A missing session means useMember could not verify a live attachment. */
+export function roomMemberMotion(
+  { session, snapshot }: { session: Session | undefined; snapshot: ChatSnapshot },
+  liveAgents: readonly LiveAgent[],
+  remoteAgents: readonly NetworkAgent[],
+) {
+  if (!session) return { live: false, state: "offline", activity: null };
+  const presence = session.device
+    ? remoteAgents.find((agent) => agent.handle === session.session_id && agent.device === session.device &&
+        (!session.network || !agent.network || agent.network === session.network) && agent.state !== "offline")
+    : liveAgentOf(session, liveAgents);
+  const activity = threadActivityOf(snapshot.rows, snapshot.inputs, snapshot.running, false);
+  return {
+    live: true,
+    state: presence?.state || "idle",
+    activity: activity ?? presenceActivity(presence?.current_tool),
+  };
+}
 
 export function readRooms(raw: string | null): Room[] {
   try {
