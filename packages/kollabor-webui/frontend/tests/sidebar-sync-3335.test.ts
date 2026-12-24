@@ -15,7 +15,11 @@ function fixture() {
     read: async () => structuredClone(state),
     write: async (data: DockSnapshot) => {
       if (data.revision !== state.revision) throw Object.assign(new Error(), { status: 409 });
-      state = structuredClone({ ...data, revision: state.revision + 1 });
+      state = structuredClone({
+        ...data, revision: state.revision + 1,
+        pins_removed: state.pins_removed || state.pins.some((key) => !data.pins.includes(key)),
+        rooms_removed: state.rooms_removed || state.rooms.some((r) => !data.rooms.some((other) => r.id === other.id)),
+      });
       return structuredClone(state);
     },
   };
@@ -63,6 +67,33 @@ describe("Shared pins and room references", () => {
     await phone.sync(revision());
     expect(phone.view().rooms[0].name).toBe("Renamed");
     expect(phone.view().rooms[0].members).toBe(active.members);
+  });
+
+  it("combines two concurrent desktop imports without replacing the primary or duplicating a room", async () => {
+    const { connect, client, revision } = fixture();
+    const other = { ...room, id: "room-" + "b".repeat(24), name: "Ops" };
+    const second = createDockSync(client, () => ({
+      pins: ["c", "b", "d", "e"], rows: [2, 2], rooms: [other, { ...room, name: "Old" }],
+    }), () => {});
+    const first = connect(true);
+    await Promise.all([first.sync(0), second.sync(0)]);
+    await first.sync(revision());
+    expect(first.view()).toMatchObject({
+      pins: ["b", "a", "c", "d", "e"], rows: [1, 1, 1, 2], rooms: [room, other],
+    });
+    expect(second.view().error).toBe("");
+    expect(revision()).toBe(2);
+  });
+
+  it("brings over desktop rooms after phone pin edits without restoring unpinned agents", async () => {
+    const { connect, revision } = fixture();
+    const phone = connect();
+    await phone.sync(0);
+    await phone.edit({ pins: ["a", "b"], rows: [2] });
+    await phone.edit({ pins: ["a"], rows: [1] });
+    const desktop = connect(true);
+    await desktop.sync(revision());
+    expect(desktop.view()).toMatchObject({ pins: ["a"], rows: [1], rooms: [room] });
   });
 
   it("retries a failed import instead of silently accepting an empty sidebar", async () => {

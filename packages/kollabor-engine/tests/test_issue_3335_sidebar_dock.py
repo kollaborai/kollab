@@ -49,6 +49,20 @@ async def test_phone_restores_desktop_layout_and_room_after_restart():
 
 
 @pytest.mark.asyncio
+async def test_removing_pins_or_rooms_closes_only_that_import_even_if_an_old_client_omits_the_flag():
+    async with engine() as client:
+        assert (await client.post("/sidebar/dock", json=snapshot())).status_code == 200
+        remove_pin = dict(snapshot(), revision=1, pins=snapshot()["pins"][:2], rows=[1, 1])
+        saved = (await client.post("/sidebar/dock", json=remove_pin)).json()
+        assert saved["pins_removed"] is True and not saved.get("rooms_removed")
+        remove_room = dict(remove_pin, revision=2, rooms=[])
+        assert (await client.post("/sidebar/dock", json=remove_room)).status_code == 200
+    async with engine() as phone:
+        saved = (await phone.get("/sidebar/dock")).json()
+        assert saved["pins_removed"] is True and saved["rooms_removed"] is True
+
+
+@pytest.mark.asyncio
 async def test_concurrent_clients_never_overwrite_each_other():
     async with engine() as client:
         responses = await asyncio.gather(*(
