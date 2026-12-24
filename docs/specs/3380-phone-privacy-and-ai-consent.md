@@ -101,6 +101,7 @@ the app's saved state. Policy and support destinations are external web pages.
 - If a person starts pairing in a store app without a saved agreement, then the consent screen appears before scan or paste.
 - If the person agrees, then pairing opens and the phone remembers the answer until unpairing.
 - If the person selects **Not Now**, then the app returns to its start screen without opening pairing.
+- When the person selects **Back** on the scan screen after agreeing, the app returns to its start screen. On a phone that has a link already, it returns to the paired app.
 - If the person chooses **Try the Demo**, then the app opens the sample workspace without asking for consent; choosing **Pair a Computer** from there shows consent first.
 - If the person unpairs, then phone-local app state and the consent answer are erased; the next pairing asks again.
 - If a person opens Help in the shared Web UI, then both contact links are present.

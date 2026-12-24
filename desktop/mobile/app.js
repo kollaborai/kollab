@@ -42,7 +42,8 @@ function linkScreen() {
     node("h1", "Kollab"),
     node("p", "Open Settings\u00a0→\u00a0PhoneLink on your computer, then scan its QR code."),
     button("Scan QR Code", "fill", startScan),
-    button("Paste Link Instead", "link", () => pasteScreen())
+    button("Paste Link Instead", "link", () => pasteScreen()),
+    ...(storeBuild ? [button("Back", "link", () => (hasLink() ? location.replace("./index.html") : startScreen()))] : [])
   );
 }
 

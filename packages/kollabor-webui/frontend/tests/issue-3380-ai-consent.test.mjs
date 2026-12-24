@@ -5,7 +5,7 @@ const buttons = () => [...document.querySelectorAll("button")].map((button) => b
 const tap = (label) => [...document.querySelectorAll("button")].find((button) => button.textContent === label).click();
 const START = ["Pair a Computer", "Try the Demo"];
 const ASK = ["Agree and Continue", "Not Now"];
-const LINK = ["Scan QR Code", "Paste Link Instead"];
+const LINK = ["Scan QR Code", "Paste Link Instead", "Back"];
 
 /** Opens the store app, as a launch of the phone app does. */
 async function open(search = "") {
