@@ -148,6 +148,19 @@ def test_builtin_asset_route_checks_enabled_state_and_real_path(plugin_environme
     assert client.get("/plugins/git/web/index.js").status_code == 200
 
 
+def test_binary_builder_accepts_style_only_bundled_web_asset(tmp_path):
+    verifier = getattr(build_binary, "verify_bundled_plugin_assets", None)
+    assert callable(verifier)
+
+    wheel = tmp_path / "kollab-0.1.0-py3-none-any.whl"
+    manifest = _manifest()
+    manifest["web"] = {"style": "web/dist/index.css"}
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("bundles/plugins/git/kollab-plugin.json", json.dumps(manifest))
+        archive.writestr("bundles/plugins/git/web/dist/index.css", ".git-panel {}\n")
+    verifier([wheel])
+
+
 def test_binary_builder_rejects_missing_bundled_web_assets(tmp_path):
     verifier = getattr(build_binary, "verify_bundled_plugin_assets", None)
     assert callable(verifier), "single-file builds must verify bundled plugin assets in their wheel"
