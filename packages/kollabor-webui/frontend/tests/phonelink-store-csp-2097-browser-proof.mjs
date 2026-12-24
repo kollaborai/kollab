@@ -243,6 +243,7 @@ try {
       ) cspConsoleErrors.push(message.text());
     });
     await page.addInitScript(() => {
+      localStorage.setItem("kollab.phone.ai-consent", "1"); // asked before the link screen (#3380)
       window.__kollabPolicyViolations = [];
       window.addEventListener("securitypolicyviolation", (event) => {
         window.__kollabPolicyViolations.push({
