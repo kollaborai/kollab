@@ -1,6 +1,8 @@
 import type {
   AgentBundleEntry,
+  AgentDefinition,
   AgentPoolResponse,
+  AgentTool,
   EngineConfig,
   GemAppearance,
   HistoryMessage,
@@ -227,6 +229,24 @@ const agentBundles: AgentBundleEntry[] = [
   { name: "research", description: "Research and review agent", profile: "sample", skills: [] },
 ];
 
+/** The sample agent's own page in Agent Settings: a bundled agent without an assigned type. */
+const agentDefinition: AgentDefinition = {
+  name: "default",
+  description: "General purpose developer agent",
+  system_prompt: "You are Builder. Work in small steps, run the tests, and say what changed.",
+  tools: null,
+  skills: [],
+  layer: "bundled",
+  type: null,
+  sections: null,
+};
+
+const agentTools: AgentTool[] = [
+  { name: "terminal", description: "Run a command in the workspace.", category: "terminal" },
+  { name: "file-read", description: "Read a file.", category: "file_ops" },
+  { name: "file-edit", description: "Change part of a file.", category: "file_ops" },
+];
+
 const terminal: { sessionId: string; transcript: string; env: TerminalEnvReport } = {
   sessionId: "demo-terminal-1",
   transcript: "$ pytest -q tests/unit/test_reload.py\r\n3 passed in 0.28s\r\n$ git status --short\r\n M src/reload.py\r\n",
@@ -247,6 +267,8 @@ export const demoFixture = {
   session,
   agentPool,
   agentBundles: { bundles: agentBundles, count: agentBundles.length },
+  agentDefinition,
+  agentTools: { tools: agentTools, count: agentTools.length },
   boot,
   profiles: { profiles, active: "sample", default_loadout: null },
   loadouts: { loadouts, count: loadouts.length },

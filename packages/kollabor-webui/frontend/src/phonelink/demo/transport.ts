@@ -310,6 +310,9 @@ export class DemoTransport {
     if (path === `/sessions/${demoFixture.session.session_id}`) return jsonResponse(demoFixture.session);
     if (path === "/agents" || path === "/agents/bundles")
       return jsonResponse(path.endsWith("/bundles") ? demoFixture.agentBundles : demoFixture.agentPool);
+    if (path === `/agents/bundles/${demoFixture.session.agent}`) return jsonResponse(demoFixture.agentDefinition);
+    if (path === "/tools") return jsonResponse(demoFixture.agentTools);
+    if (path === "/skills") return jsonResponse({ skills: [], count: 0 });
     // The sample bundles have no assigned types. Keep the dock fully offline.
     if (path === "/agent-types") return jsonResponse({ types: [], count: 0 });
     if (path === "/agents/appearance") return jsonResponse(demoFixture.boot.agentAppearance);
@@ -326,6 +329,8 @@ export class DemoTransport {
     if (path === "/media") return jsonResponse(demoFixture.boot.media);
     if (path === `/sessions/${demoFixture.session.session_id}/commands`)
       return jsonResponse({ session_id: demoFixture.session.session_id, commands: [] });
+    if (path === `/sessions/${demoFixture.session.session_id}/artifacts`)
+      return jsonResponse({ session_id: demoFixture.session.session_id, artifacts: [] });
     if (path === `/sessions/${demoFixture.session.session_id}/mcp`)
       return jsonResponse(demoFixture.boot.sessionMcp);
     if (path === `/sessions/${demoFixture.session.session_id}/state`)
