@@ -407,7 +407,9 @@ def test_message_says_so_once_it_is_gone():
 async def test_a_window_attached_to_a_daemon_can_open_one_message(found):
     reply = {"message": found}
     server = RpcServer()
-    register_state_handlers(server, SimpleNamespace(hub_knocks=AsyncMock(return_value=reply)))
+    register_state_handlers(
+        server, SimpleNamespace(hub_knocks=AsyncMock(return_value=reply))
+    )
     params = {"action": "message", "args": {"id": MESSAGE}}
 
     answer = await server.handle_request(

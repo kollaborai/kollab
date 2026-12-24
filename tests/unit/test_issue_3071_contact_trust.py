@@ -96,8 +96,17 @@ class _Agents:
     def agents(self, _workspace):
         return [
             LocalAgent(
-                "1" * 32, "2" * 32, agent_id, NAMES[agent_id], False, "waiting",
-                "/tmp/workspace", "workspace", "/tmp/agent.sock", 1, time.time(),
+                "1" * 32,
+                "2" * 32,
+                agent_id,
+                NAMES[agent_id],
+                False,
+                "waiting",
+                "/tmp/workspace",
+                "workspace",
+                "/tmp/agent.sock",
+                1,
+                time.time(),
             )
             for agent_id in self.agent_ids
         ]
@@ -151,9 +160,7 @@ def wire(owner, peer, number, *, agent=AGENT, agent_id=AGENT_ID, **updates):
         "thread_id": tid(number),
         "reply_to": "",
         "from": str(RelayAddress(peer, REMOTE_WORKSPACE, REMOTE_AGENT)),
-        "to": str(
-            RelayAddress(client.public_key, client.state.workspace_id, agent_id)
-        ),
+        "to": str(RelayAddress(client.public_key, client.state.workspace_id, agent_id)),
         "from_identity": "remote",
         "from_coordinator": False,
         "to_identity": agent,
@@ -335,9 +342,7 @@ async def test_accepting_a_held_message_delivers_it_once(owner):
     owner._rpc_deliver.assert_awaited_once_with({"id": tid(7)})
 
 
-def test_a_released_message_is_not_expired_by_the_time_it_waited_held(
-    store, clock
-):
+def test_a_released_message_is_not_expired_by_the_time_it_waited_held(store, clock):
     start = clock.now
     held(store, 8, expires_at=start + 3600)
     clock.now = start + 9 * 60
@@ -428,7 +433,9 @@ async def test_declining_a_held_message_rejects_it_and_the_sender_reads_nothing_
     # Once its deadline is over it reads exactly like a message nobody answered.
     late = row | {"payload": row["payload"] | {"expires_at": 1}}
     assert owner._wire(late) == {
-        "id": tid(13), "state": "failed", "detail": "receiving queue deadline exceeded",
+        "id": tid(13),
+        "state": "failed",
+        "detail": "receiving queue deadline exceeded",
     }
 
 
@@ -473,7 +480,9 @@ async def test_a_held_message_tells_the_owner_the_device_and_agent_not_its_text(
     )
     contact(owner, SENDER, "ask", grant=AGENT)
     await send(owner, SENDER, 16, content="the launch codes are in the vault")
-    await send(owner, SENDER, 16, content="the launch codes are in the vault")  # a resend
+    await send(
+        owner, SENDER, 16, content="the launch codes are in the vault"
+    )  # a resend
     assert len(lines) == 1
     assert owner._peer_name(SENDER) in lines[0]
     assert AGENT in lines[0]
@@ -499,7 +508,13 @@ async def test_the_summary_counts_held_messages_and_names_each_device_once(owner
 
 @pytest.mark.asyncio
 async def test_network_status_reports_a_held_message_when_nobody_knocks():
-    summary = {"ringing": [], "missed": 0, "notices": [], "asks": ["ana-laptop"], "waiting": 1}
+    summary = {
+        "ringing": [],
+        "missed": 0,
+        "notices": [],
+        "asks": ["ana-laptop"],
+        "waiting": 1,
+    }
     plugin = _make_plugin(relay_agent=SimpleNamespace())
     plugin._knocks = AsyncMock(return_value={"summary": summary})
 
@@ -514,7 +529,9 @@ async def test_many_held_messages_never_outgrow_the_local_reply(owner):
     for index, peer in enumerate(peers):
         contact(owner, peer, "ask", grant=AGENT)
         for number in range(module.MAX_HELD):
-            value = wire(owner, peer, 1000 + index * 100 + number, content="\U0001f600" * 280)
+            value = wire(
+                owner, peer, 1000 + index * 100 + number, content="\U0001f600" * 280
+            )
             owner.store.admit(room, peer, value, agent_name=AGENT, hold=True)
 
     listed = await act(owner, "list")
@@ -528,13 +545,28 @@ async def test_many_held_messages_never_outgrow_the_local_reply(owner):
 
 
 def _held_snapshot():
-    row = {"id": tid(21), "agent": AGENT, "text": "Ship it?", "at": 1, "chars": 8, "expires": int(time.time()) + 540}
-    peer = {"key": SENDER, "device": "ana-laptop", "trust": "ask", "held": [row], "agents": []}
+    row = {
+        "id": tid(21),
+        "agent": AGENT,
+        "text": "Ship it?",
+        "at": 1,
+        "chars": 8,
+        "expires": int(time.time()) + 540,
+    }
+    peer = {
+        "key": SENDER,
+        "device": "ana-laptop",
+        "trust": "ask",
+        "held": [row],
+        "agents": [],
+    }
     return _snapshot(ringing=[], allow=[peer])
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key, action", [("a", "accept_message"), ("d", "decline_message")])
+@pytest.mark.parametrize(
+    "key, action", [("a", "accept_message"), ("d", "decline_message")]
+)
 async def test_the_terminal_knock_screen_answers_a_held_message(key, action):
     view, renderer, acted, _state = await _screen(_held_snapshot())
 
@@ -596,8 +628,10 @@ async def test_an_answer_to_this_agents_own_question_is_never_held(owner):
     store_of(owner).grant(client.state.room, SENDER, SCRIBE)
     asked = wire(owner, SENDER, 50)
     asked |= {
-        "from": asked["to"], "from_identity": AGENT,
-        "to": asked["from"], "to_identity": "remote",
+        "from": asked["to"],
+        "from_identity": AGENT,
+        "to": asked["from"],
+        "to_identity": "remote",
     }
     owner.store.queue_open_message(client.state.room, asked)
     on_thread = {"thread_id": tid(50), "reply_to": tid(50)}
@@ -612,9 +646,17 @@ async def test_an_answer_to_this_agents_own_question_is_never_held(owner):
 
 @pytest.mark.asyncio
 async def test_an_attached_window_reads_the_summary_through_its_daemon():
-    summary = {"ringing": [], "missed": 0, "notices": [], "asks": ["ana-laptop"], "waiting": 1}
+    summary = {
+        "ringing": [],
+        "missed": 0,
+        "notices": [],
+        "asks": ["ana-laptop"],
+        "waiting": 1,
+    }
     rpc = SimpleNamespace(call=AsyncMock(return_value={"summary": summary}))
-    assert await RemoteStateService(rpc).hub_knocks("summary", {}) == {"summary": summary}
+    assert await RemoteStateService(rpc).hub_knocks("summary", {}) == {
+        "summary": summary
+    }
 
 
 @pytest.mark.asyncio
@@ -648,8 +690,10 @@ def _ask_the_contact(owner, number, **updates):
     contact(owner, SENDER, "ask", grant=AGENT)
     sent = wire(owner, SENDER, number, **updates)
     sent |= {
-        "from": sent["to"], "from_identity": AGENT,
-        "to": sent["from"], "to_identity": "remote",
+        "from": sent["to"],
+        "from_identity": AGENT,
+        "to": sent["from"],
+        "to_identity": "remote",
     }
     owner.store.queue_open_message(owner.commands.client.state.room, sent)
 
@@ -710,5 +754,8 @@ async def test_a_message_accepted_for_a_full_agent_keeps_waiting(owner):
 
     line = (await act(owner, "accept_message", id=tid(90)))["text"]
 
-    assert line == f"connect: {AGENT} has too many messages already; accept this one again soon"
+    assert (
+        line
+        == f"connect: {AGENT} has too many messages already; accept this one again soon"
+    )
     assert await _states(owner, 90) == ["held"]

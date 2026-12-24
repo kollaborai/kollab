@@ -103,11 +103,21 @@ async def test_trust_sends_the_device_and_level_and_reports_the_hub_line():
 @pytest.mark.parametrize(
     ("action", "hub_line", "message"),
     [
-        ("accept_message", "sent home-mac's message to lapis.", "Sent home-mac's message to lapis."),
-        ("decline_message", "declined the message from home-mac.", "Declined the message from home-mac."),
+        (
+            "accept_message",
+            "sent home-mac's message to lapis.",
+            "Sent home-mac's message to lapis.",
+        ),
+        (
+            "decline_message",
+            "declined the message from home-mac.",
+            "Declined the message from home-mac.",
+        ),
     ],
 )
-async def test_accept_and_decline_name_the_held_message_by_its_id(action, hub_line, message):
+async def test_accept_and_decline_name_the_held_message_by_its_id(
+    action, hub_line, message
+):
     ctx = _hub(hub_line)
     result = await PANEL.act(ctx, action, {"id": "t1"})
     ctx.hub_knocks.assert_any_await(action, {"id": "t1"})
@@ -195,7 +205,9 @@ async def test_allow_on_an_always_allow_contact_points_at_that_contact(tmp_path)
     bridge.effective_trust = lambda _key: "open"
     commands = _relay_commands(tmp_path, agent_bridge=bridge)
     # `/connect trust agents` would change the whole network for one contact.
-    assert "/connect trust home-mac agents" in await commands.run("allow home-mac lapis")
+    assert "/connect trust home-mac agents" in await commands.run(
+        "allow home-mac lapis"
+    )
 
 
 # Settings > Network > Knocks draws the panel's rows, not the card (#3071).
@@ -219,7 +231,9 @@ async def _rows(**snapshot: Any) -> dict[str, dict[str, Any]]:
         ("ask", "Ask Me", ["always_allow", "allow_some"]),
     ],
 )
-async def test_settings_shows_each_contacts_trust_and_the_other_two(level, says, actions):
+async def test_settings_shows_each_contacts_trust_and_the_other_two(
+    level, says, actions
+):
     row = (await _rows(allow=[_peer(trust=level)]))[f"trust:{KEY}"]
     assert row["label"] == "Who Sees Their Messages First"
     assert row["detail"].startswith(says)
@@ -231,7 +245,9 @@ async def test_settings_never_says_cannot_about_an_always_allow_contact():
     agents = [{"name": "ruby", "allowed": False, "online": True}]
     peer = _peer(trust="open", agents=agents)
     assert f"allow:{KEY}:ruby" not in await _rows(allow=[peer])
-    rows = await _rows(allow=[peer], network_manual=True)  # manual wins, so the list counts
+    rows = await _rows(
+        allow=[peer], network_manual=True
+    )  # manual wins, so the list counts
     assert "cannot message" in rows[f"allow:{KEY}:ruby"]["detail"]
     assert "manual" in rows[f"trust:{KEY}"]["detail"]
 
@@ -253,7 +269,10 @@ async def test_settings_lists_a_held_message_and_answers_it():
     held = _held("t1", left=300) | {"chars": 27}
     row = (await _rows(allow=[_peer(trust="ask", held=[held], waiting=1)]))["held:t1"]
     assert row["label"] == "home-mac"
-    assert row["detail"].startswith("for lapis · ") and "Can we move Friday" in row["detail"]
+    assert (
+        row["detail"].startswith("for lapis · ")
+        and "Can we move Friday" in row["detail"]
+    )
     assert row["actions"] == ["accept_message", "decline_message"]
 
     ctx = _hub("sent home-mac's message to lapis.")
@@ -265,13 +284,23 @@ async def test_settings_lists_a_held_message_and_answers_it():
 async def test_settings_leaves_a_cut_held_message_to_the_card():
     held = _held("t1", left=300) | {"text": "a" * 280, "chars": 900}
     row = (await _rows(allow=[_peer(trust="ask", held=[held], waiting=1)]))["held:t1"]
-    assert row["actions"] == ["decline_message"]  # never accept what is not all on screen
+    assert row["actions"] == [
+        "decline_message"
+    ]  # never accept what is not all on screen
     assert "Knocks in an agent's session panel" in row["detail"]
 
 
 @pytest.mark.asyncio
 async def test_settings_names_the_agent_let_in_once_opens():
-    ringing = [{"id": "k1", "device": "ana-laptop", "text": "Hi", "left": 200, "fingerprint": "1…2"}]
+    ringing = [
+        {
+            "id": "k1",
+            "device": "ana-laptop",
+            "text": "Hi",
+            "left": 200,
+            "fingerprint": "1…2",
+        }
+    ]
     row = (await _rows(ringing=ringing, agent="lapis"))["ringing:k1"]
     assert "Let In Once: lapis, for one hour" in row["detail"]
     assert "accept_once" in row["actions"]

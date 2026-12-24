@@ -482,7 +482,9 @@ async def test_the_owners_timer_ends_a_guest_whose_hour_is_over(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_an_agent_that_does_not_own_the_relay_leaves_guests_alone(tmp_path, caplog):
+async def test_an_agent_that_does_not_own_the_relay_leaves_guests_alone(
+    tmp_path, caplog
+):
     # Every agent process runs this loop; only the relay's owner has a client.
     _plugin, bridge = _bridge(tmp_path)
     _ring(bridge)
@@ -497,7 +499,12 @@ async def test_an_agent_that_does_not_own_the_relay_leaves_guests_alone(tmp_path
     assert list(_disk(tmp_path).guests) == [_SENDER]
 
 
-_GUEST = {"route": "a1b2c3d4e5f60718", "device": "ana-laptop", "agent": "operator", "left": 3540}
+_GUEST = {
+    "route": "a1b2c3d4e5f60718",
+    "device": "ana-laptop",
+    "agent": "operator",
+    "left": 3540,
+}
 
 
 @pytest.mark.asyncio
@@ -595,7 +602,9 @@ async def test_a_guest_never_gets_more_than_its_one_agent(tmp_path):
     _plugin, bridge = _bridge(tmp_path)
     _ring(bridge)
     await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
-    refusal = "is in for one hour, with one agent; accept its next knock to give it more"
+    refusal = (
+        "is in for one hour, with one agent; accept its next knock to give it more"
+    )
 
     for level in ("open", "ask"):
         with pytest.raises(RelayError, match=refusal):
