@@ -161,7 +161,8 @@ def test_every_blocking_quarantine_filtered_pytest_step_accepts_exit_five() -> N
 
     assert filtered_steps
     for job_id, name, command in filtered_steps:
-        assert '|| [ "$?" -eq 5 ]' in command, f"{job_id}/{name} does not accept pytest exit 5"
+        accepts_empty = '|| [ "$?" -eq 5 ]' in command
+        assert accepts_empty is (job_id != "ui_stack"), f"{job_id}/{name} has unexpected exit-5 handling"
 
 
 def _pytest_test_files(command: str) -> set[str]:
@@ -260,8 +261,20 @@ def test_every_blocking_suite_is_covered_by_the_repeat_job() -> None:
         command = step.get("run", "")
         if "repeat_changed_tests.py" in command and "--suites" in command:
             repeated |= _test_roots(command.split("--suites", 1)[1])
+    # ci/ui-stack repeats its own browser file: only that job installs Chromium and bubblewrap.
+    for step in jobs["ui_stack"]["steps"]:
+        if "$(seq 20)" in (command := step.get("run", "")):
+            repeated |= _test_roots(command)
 
     assert blocking - repeated == set()
+
+
+def test_ui_stack_job_fails_when_no_browser_tests_are_collected() -> None:
+    steps = _workflow(".github/workflows/ci.yml")["jobs"]["ui_stack"]["steps"]
+    runs = [step["run"] for step in steps if "test_issue_3160_ui_stack_e2e.py" in step.get("run", "")]
+
+    assert len(runs) == 2
+    assert all('|| [ "$?" -eq 5 ]' not in command for command in runs)
 
 
 def test_a_failing_quarantine_suite_does_not_skip_the_next_ones() -> None:
