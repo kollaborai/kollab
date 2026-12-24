@@ -127,3 +127,13 @@ async def test_a_reviewer_can_still_approve_and_that_is_final(hubs):
     assert not late.success
     assert "already decided" in late.error, "the agent has to know that trying again is useless"
     assert lead._task_ledger.get("t-1").status == "closed"
+
+
+@pytest.mark.asyncio
+async def test_only_the_assigned_reviewer_can_approve_a_task(hubs):
+    lead, worker, _ = hubs
+    result = await worker._handle_task_approve_tool(
+        {"id": "a", "task_id": "t-1", "notes": "unreviewed"}
+    )
+    assert not result.success
+    assert lead._task_ledger.get("t-1").status == "active"
