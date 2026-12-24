@@ -17,11 +17,17 @@ const folders = {
   "/work/no-model": { profiles: [provider("default", true, "")] },
   "/work/model-from-profile": { profiles: [provider("default", true, "")], default_loadout: startsOn("default") },
   "/work/slow": { profiles: [provider("default", false)] },
+  "/work/slow-too": { profiles: [provider("default", false)] },
   "/work/unreadable": null,
 };
 let failedAtStart = 0; // how often the engine failed to list the providers of its own folder
-let answerSlowFolder;
-const slowFolder = new Promise((resolve) => { answerSlowFolder = resolve; });
+// The engine's answer for these folders comes when the test sends it.
+const later = Object.fromEntries(["/work/slow", "/work/slow-too"].map((path) => {
+  let send;
+  const sent = new Promise((resolve) => { send = resolve; });
+  return [path, { sent, send }];
+}));
+let refuseStart = false;
 
 const fixtures = makeFixtures({ recentFolders: Object.keys(folders).filter(Boolean) });
 const fixture = {
@@ -32,13 +38,16 @@ const fixture = {
     if (endpoint === "/profiles") {
       const path = url.searchParams.get("workspace") ?? "";
       const folder = folders[path];
-      if (path === "/work/slow") await slowFolder;
+      await later[path]?.sent;
       if (!path && failedAtStart < 2) {
         failedAtStart += 1;
         return route.fulfill({ status: 500, json: { detail: "The providers cannot be read." } });
       }
       if (!folder) return route.fulfill({ status: 400, json: { detail: "This folder cannot be read." } });
       return route.fulfill({ json: { active: "default", providers: [], default_loadout: null, ...folder } });
+    }
+    if (endpoint === "/sessions" && route.request().method() === "POST" && refuseStart) {
+      return route.fulfill({ status: 500, json: { detail: "The session could not start." } });
     }
     if (endpoint === "/profiles/choices") {
       const choices = [{ profile: "default", provider: "openai", model: "gpt-test", effort: "" }];
@@ -99,7 +108,7 @@ try {
   await chooseFolder("/work/slow");
   await home.getByText(/^Ready on /).waitFor({ state: "detached" });
   assert.equal(await home.getByText(/needs an AI provider/).count(), 0);
-  answerSlowFolder();
+  later["/work/slow"].send();
   await offersProvider("the slow folder's answer");
   await chooseFolder("/work/with-key");
   await isReady();
@@ -121,7 +130,15 @@ try {
   await chooseFolder("/work/with-key");
   await isReady();
 
-  await chooseFolder("/learn-demo");
+  // An answer that comes later takes away only what it said itself, not why a session did not start.
+  await chooseFolder("/work/slow-too");
+  refuseStart = true;
+  await home.getByRole("button", { name: "Start Session" }).click();
+  await home.getByText("The session could not start.").waitFor();
+  later["/work/slow-too"].send();
+  await home.getByRole("button", { name: "Add Provider" }).waitFor();
+  assert.equal(await home.getByText("The session could not start.").count(), 1);
+
   await home.getByRole("button", { name: "Add Provider" }).click();
   await page.getByRole("dialog").getByText("Add Provider").first().waitFor();
   assert.deepEqual(pageErrors, []);
