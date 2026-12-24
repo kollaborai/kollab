@@ -9,7 +9,8 @@ import "@/styles.css";
 document.documentElement.classList.add("dark");
 createRoot(document.getElementById("root")!, REDACTED_ROOT_ERROR_OPTIONS).render(
   <TooltipProvider>
-    <div className="h-dvh min-h-0 overflow-hidden">
+    {/* App keeps these two values at the space the keyboard leaves. */}
+    <div className="h-[var(--visual-viewport-height,100dvh)] min-h-0 translate-y-[var(--visual-viewport-offset-top,0px)] overflow-hidden">
       <App contained />
     </div>
   </TooltipProvider>,
