@@ -151,10 +151,12 @@ ID and two session references. Refresh from `GET /sidebar/dock` when
 require the current revision. A stale writer reloads before retrying an
 independent change. Concurrent edits to the same list require user review.
 
-On an uninitialized engine, the first desktop browser with saved pins or
-rooms imports them. An empty client leaves the import open. A PhoneLink
-origin can serve multiple computers, so it never seeds the shared list.
-Once saved, even an empty list supersedes older browser copies.
+Desktop browsers contribute missing pins and rooms, keeping the shared
+primary, pin order and room names. Additional custom rows follow existing
+rows. After the first unpin or room removal the engine stops automatic
+imports for that list, so old browsers cannot restore removed entries.
+Explicit edits continue to work. A PhoneLink origin can serve multiple
+computers, so it never imports its browser data.
 
 Keep folds, column presets and display switches per device. Show names, activity and provider
 icons by default. Motion respects the system preference. The settings gear

@@ -201,9 +201,10 @@ show a pin again in its saved position without reloading.
 Drop on the center of another agent’s portrait to name a room.
 
 Connect your phone to the same computer with PhoneLink to see your pins,
-primary agent, custom rows and rooms. After an update, open the original
-desktop browser once to bring over its saved sidebar before making changes
-on another device. Each device keeps its own display settings, column preset
+primary agent, custom rows and rooms. After updating, open each desktop
+browser with a saved sidebar once. Missing pins and rooms join the shared
+lists. Unpinning an agent stops further imports of old pins. Removing a room
+does the same for old rooms. Each device keeps its own display settings, column preset
 and folded folders. A custom drop saves the row breaks for the shared sidebar.
 
 Choose two running agents you trust to share answers. Each message goes to both

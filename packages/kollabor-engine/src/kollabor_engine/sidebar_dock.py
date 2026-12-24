@@ -41,6 +41,10 @@ class Dock(_Record):
     pins: list[str] = Field(max_length=sidebar_order.MAX_KEYS)
     rows: list[Annotated[int, Field(ge=1, le=4)]] | None = Field(max_length=sidebar_order.MAX_KEYS)
     rooms: list[Room] = Field(max_length=256)
+    # Once someone removes an entry, old browser copies of that list must
+    # never bring it back. Keep only these flags, no list of removed IDs.
+    pins_removed: bool = False
+    rooms_removed: bool = False
 
     @model_validator(mode="after")
     def valid_layout(self) -> Self:
@@ -91,6 +95,11 @@ def save(dock: Dock) -> Dock:
         members = {room.id: room.members for room in current.rooms}
         if any(room.id in members and members[room.id] != room.members for room in dock.rooms):
             raise DockConflict
-        saved = dock.model_copy(update={"revision": current.revision + 1})
+        update = {"revision": current.revision + 1}
+        if current.pins_removed or set(current.pins).difference(dock.pins):
+            update["pins_removed"] = True
+        if current.rooms_removed or members.keys() - {room.id for room in dock.rooms}:
+            update["rooms_removed"] = True
+        saved = dock.model_copy(update=update)
         sidebar_order.write_sidebar_json(path, saved.model_dump(exclude_none=False, exclude_unset=True))
         return saved

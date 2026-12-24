@@ -1,15 +1,34 @@
 import type { Room } from "./agent-rooms";
+import { pinRows } from "./pin-rows";
 
 type Pins = { pins: string[]; rows: number[] | null };
 type Rooms = { rooms: Room[] };
 export type DockContent = Pins & Rooms;
-export type DockSnapshot = DockContent & { revision: number };
+export type DockSnapshot = DockContent & { revision: number; pins_removed?: boolean; rooms_removed?: boolean };
 type DockClient = {
   read(): Promise<DockSnapshot>;
   write(next: DockSnapshot): Promise<DockSnapshot>;
 };
 const empty: DockSnapshot = { revision: 0, pins: [], rows: null, rooms: [] };
 const conflict = (reason: unknown) => (reason as { status?: number })?.status === 409;
+
+// Preserve the shared primary, row breaks and names. Another desktop can
+// contribute its missing entries until the first removal from each list.
+function importFromBrowser(current: DockSnapshot, local: DockContent) {
+  const keys = new Set(current.pins);
+  const ids = new Set(current.rooms.map((room) => room.id));
+  const extra = current.pins_removed ? [] : local.pins.filter((key) => !keys.has(key));
+  const rooms = current.rooms_removed ? [] : local.rooms.filter((room) => !ids.has(room.id));
+  if (!extra.length && !rooms.length) return current;
+  let rows = current.rows;
+  if (extra.length && (current.rows || local.rows)) {
+    const kept = pinRows(current.pins, current.rows ?? "auto").map((row) => row.length);
+    const added = pinRows(local.pins, local.rows ?? "auto")
+      .map((row) => row.filter((key) => !keys.has(key)).length).filter(Boolean);
+    rows = [...kept, ...added];
+  }
+  return { ...current, pins: [...current.pins, ...extra], rows, rooms: [...current.rooms, ...rooms] };
+}
 
 // A roster refresh or a pin change must not dispose the two active chat streams.
 function reconcile(old: Room[], incoming: Room[]) {
@@ -43,25 +62,29 @@ export function createDockSync(
     loaded = true;
   };
 
-  async function write(data: Pins | Rooms) {
+  async function write(data: Pins | Rooms | DockContent) {
     const base = saved;
+    const importing = "pins" in data && "rooms" in data;
+    const apply = (current: DockSnapshot) => {
+      const next = importing ? importFromBrowser(current, data) : { ...current, ...data };
+      return next === current ? current : client.write(next);
+    };
     try {
-      return await client.write({ ...base, ...data });
+      return await apply(base);
     } catch (reason) {
       if (!conflict(reason)) throw reason;
       // Reapply a room edit over a pin change or vice versa, at most once.
-      // Treat the initial import as a change to both, including empty lists.
       const latest = await client.read();
       accept(latest);
-      if (("pins" in data && "rooms" in data) ||
-          ("pins" in data && (JSON.stringify(base.pins) !== JSON.stringify(latest.pins) ||
+      if (importing) return apply(latest);
+      if (("pins" in data && (JSON.stringify(base.pins) !== JSON.stringify(latest.pins) ||
             JSON.stringify(base.rows) !== JSON.stringify(latest.rows))) ||
           ("rooms" in data && JSON.stringify(base.rooms) !== JSON.stringify(latest.rooms))) throw reason;
-      return client.write({ ...latest, ...data });
+      return apply(latest);
     }
   }
 
-  function edit(patch: Pins | Rooms | ((rooms: Room[]) => Room[])): Promise<boolean> {
+  function edit(patch: Pins | Rooms | DockContent | ((rooms: Room[]) => Room[])): Promise<boolean> {
     if (!loaded) {
       publish(undefined, "Waiting for the saved sidebar. Try again when connected.");
       return Promise.resolve(false);
@@ -71,7 +94,7 @@ export function createDockSync(
     const ticket = ++generation;
     const batch = epoch;
     pending++;
-    if ("pins" in patch) publish({ pins: patch.pins, rows: patch.rows });
+    if ("pins" in patch && !("rooms" in patch)) publish({ pins: patch.pins, rows: patch.rows });
     const run = async () => {
       try {
         if (batch !== epoch) return false;
@@ -84,7 +107,7 @@ export function createDockSync(
         // Later gestures were based on the rejected position. Never replay
         // them over a newer revision from another device.
         epoch++;
-        if (saved.revision === 0 && "pins" in patch && "rooms" in patch) loaded = false;
+        if ("pins" in patch && "rooms" in patch) loaded = false;
         publish(undefined, conflict(reason)
           ? "The sidebar changed on another device. Check it and try again."
           : "Could not save pinned agents and rooms. Check the connection and try again.");
@@ -114,19 +137,13 @@ export function createDockSync(
       return;
     }
     const ticket = ++generation;
-    if (!loaded && revision === 0) {
-      accept(empty);
-      const existing = readExisting();
-      if (existing && (existing.pins.length || existing.rooms.length)) {
-        await edit(existing);
-      } else publish();
-      return;
-    }
     try {
-      const next = await client.read();
+      const next = !loaded && revision === 0 ? empty : await client.read();
       if (ticket !== generation) return;
+      const existing = !loaded && readExisting();
       accept(next);
-      publish();
+      if (existing && (existing.pins.length || existing.rooms.length)) await edit(existing);
+      else publish();
     } catch {
       if (ticket === generation) publish(undefined, "Could not load pinned agents and rooms. Reconnecting…");
     }
