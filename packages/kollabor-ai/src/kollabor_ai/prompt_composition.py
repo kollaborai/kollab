@@ -100,11 +100,41 @@ def compose_base_wrapper(path: Path, content: str) -> str:
 
 
 def is_base_section(path: Any) -> bool:
-    """True for a section file inside an agents _base directory."""
+    """True for a section file inside an agents _base/sections directory."""
     try:
-        return "_base" in Path(path).parts
+        parts = Path(path).parts
+        return any(parts[i : i + 2] == ("_base", "sections") for i in range(len(parts) - 1))
     except TypeError:
         return False
+
+
+def resolve_shared_include(file_path: str, base_path: Path, agent_manager: Any) -> Path:
+    """Resolve shared agent includes with the same tier rules for rendering and inspection."""
+    include = Path(file_path)
+    path = (include if include.is_absolute() else base_path / include).resolve()
+    if include.is_absolute() or include.parts[:2] != ("..", "_base"):
+        return path
+    invalid = Path("/__kollab_invalid_agent_tier_include__")
+    try:
+        from kollabor_config.config_utils import get_agent_tier_dirs
+
+        tiers = get_agent_tier_dirs(getattr(agent_manager, "project_path", None))
+        resolved_agent = base_path.resolve()
+        resolved_tiers = [Path(tier).resolve() for tier in tiers]
+        agent_tier = next(
+            (tier for tier in resolved_tiers if resolved_agent.is_relative_to(tier)),
+            resolved_agent.parent,
+        )
+        if path.is_relative_to(agent_tier) and path.is_file():
+            return path
+        shared_relative = Path(*include.parts[1:])
+        for tier in resolved_tiers:
+            candidate = (tier / shared_relative).resolve()
+            if candidate.is_relative_to(tier) and candidate.is_file():
+                return candidate
+    except Exception as exc:
+        logger.debug("Could not resolve shared agent include %s: %s", file_path, exc)
+    return invalid
 
 
 def list_user_libraries() -> List[str]:

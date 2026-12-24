@@ -162,11 +162,12 @@ export function roleGroups(
       overridden: s.overridden,
     }));
   const overridden = new Set(roleSections.filter((s) => s.overridden).map((s) => s.key));
+  const baseKeys = new Set(roleSections.filter((s) => isBaseSection(s.source_path)).map((s) => s.key));
   const groups: SectionGroup[] = [];
   if (own.length) groups.push({ id: "role", name: "Role Sections", library: null, rows: own });
   let perTurn: SectionRow[] = [];
   for (const library of libraries) {
-    const rows = library.sections.map((s) => {
+    const rows = library.sections.filter((s) => !library.builtin || baseKeys.has(s.key)).map((s) => {
       const ref = library.builtin ? s.key : `${library.name}/${s.key}`;
       const included = library.builtin ? !variant.exclude.includes(s.key) : variant.add.includes(ref);
       const row = libraryRow(library, s, included, true);

@@ -305,9 +305,17 @@ async def list_libraries() -> Dict[str, Any]:
     walker = get_walker()
     roles = _role_names(walker)
     libs = library_store()
+    role_sections = {
+        role: {s.key for s in walker.walk(role) if s.source_path and is_base_section(s.source_path)}
+        for role in roles
+    }
 
     def used_by(library: str, key: str) -> int:
-        return sum(1 for role in roles if _uses(role, key, library))
+        return sum(
+            1 for role in roles
+            if (library != DEFAULTS_LIBRARY or key in role_sections[role])
+            and _uses(role, key, library)
+        )
 
     defaults = []
     for s in _defaults_sections(walker):

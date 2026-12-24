@@ -26,6 +26,7 @@ from .prompt_composition import (
     compose_base_wrapper,
     is_base_section,
     library_store,
+    resolve_shared_include,
 )
 from .prompt_overrides import (
     DEFAULT_BUNDLE,
@@ -311,12 +312,7 @@ class PromptSectionWalker:
                 if depth == 0 and len(inline) >= 20:
                     add_section(inline, None)
                 rel_path = match.group(1).strip()
-                path = Path(rel_path)
-                resolved = path if path.is_absolute() else (current_dir / path)
-                try:
-                    resolved = resolved.resolve()
-                except OSError:
-                    resolved = current_dir / path
+                resolved = resolve_shared_include(rel_path, current_dir, self.agent_manager)
                 if not self._can_read_source(resolved):
                     pos = match.end()
                     continue

@@ -27,10 +27,18 @@ import {
   FIXTURE_LIBRARIES,
   FIXTURE_PREVIEW,
   FIXTURE_PROMPTS,
-  FIXTURE_ROLE_SECTIONS,
+  FIXTURE_ROLE_SECTIONS as BASE_ROLE_SECTIONS,
   FIXTURE_ROLES,
   fixtureTransport,
 } from "./fixtures/prompts";
+
+// This fixture role includes all four Defaults rows.
+const FIXTURE_ROLE_SECTIONS = [
+  ...BASE_ROLE_SECTIONS,
+  ...FIXTURE_LIBRARIES[0].sections.filter((s) => s.key !== "tool-workflow").map((s, index) => ({
+    ...s, order: index + 6, overridden: false,
+  })),
+];
 
 describe("PromptsApi", () => {
   it("lists prompts from GET /prompts", async () => {
@@ -45,7 +53,7 @@ describe("PromptsApi", () => {
     const fixture = fixtureTransport();
     const api = new PromptsApi(fixture.transport);
     const result = await api.listSections("coder");
-    expect(result.sections).toEqual(FIXTURE_ROLE_SECTIONS);
+    expect(result.sections).toEqual(BASE_ROLE_SECTIONS);
     expect(fixture.calls[0].path).toBe("/prompts/coder/sections");
   });
 

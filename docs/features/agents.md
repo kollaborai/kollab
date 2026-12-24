@@ -101,6 +101,11 @@ open in a read-only view because those files are not writable from the project
 editor. Use the Web UI's System Prompts page to edit their prompt sections, or
 create a project-local agent to change an agent's settings.
 
+In System Prompts, each role lists the Defaults sections its prompt includes.
+The Defaults library's Used by count reflects the roles that include each
+section and have not excluded it in their All Models variant. Include-only
+packs are assembled from their sections and do not appear as sections themselves.
+
 The engine exposes the effective agent definition and skills catalog for Web UI
 Agent Settings through `GET /agents/bundles/{name}` and `GET /skills`. Prompt and
 metadata writes use `PUT /agents/bundles/{name}/prompt` and
