@@ -86,6 +86,14 @@ describe("home", () => {
     expect(onStart).toHaveBeenCalledOnce();
   });
 
+  it("claims nothing while the chosen folder's provider is not known yet", () => {
+    const { onStart } = render({ providerReady: undefined, modelLabel: "qwen3-32b" });
+    expect(container.textContent).not.toContain("Ready on");
+    expect(container.textContent).not.toContain("needs an AI provider");
+    act(() => button("Start Session")?.click());
+    expect(onStart).toHaveBeenCalledOnce(); // a start reads the folder itself (#957)
+  });
+
   it("keeps the connecting state and a real error ahead of the provider line", () => {
     render({ busy: true });
     expect(container.textContent).toContain("Connecting to kollab…");

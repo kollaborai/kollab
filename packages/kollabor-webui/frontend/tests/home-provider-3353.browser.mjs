@@ -16,16 +16,23 @@ const folders = {
   },
   "/work/no-model": { profiles: [provider("default", true, "")] },
   "/work/model-from-profile": { profiles: [provider("default", true, "")], default_loadout: startsOn("default") },
+  "/work/slow": { profiles: [provider("default", false)] },
+  "/work/unreadable": null,
 };
+let answerSlowFolder;
+const slowFolder = new Promise((resolve) => { answerSlowFolder = resolve; });
 
 const fixtures = makeFixtures({ recentFolders: Object.keys(folders).filter(Boolean) });
 const fixture = {
   ...fixtures,
-  respond(route) {
+  async respond(route) {
     const url = new URL(route.request().url());
     const endpoint = url.pathname.replace(/^\/api(?=\/)/, "");
     if (endpoint === "/profiles") {
-      const folder = folders[url.searchParams.get("workspace") ?? ""];
+      const path = url.searchParams.get("workspace") ?? "";
+      const folder = folders[path];
+      if (path === "/work/slow") await slowFolder;
+      if (!folder) return route.fulfill({ status: 400, json: { detail: "This folder cannot be read." } });
       return route.fulfill({ json: { active: "default", providers: [], default_loadout: null, ...folder } });
     }
     if (endpoint === "/profiles/choices") {
@@ -75,6 +82,20 @@ try {
   await isReady();
   await chooseFolder("/work/no-model");
   await offersProvider("a key, and no model to ask");
+
+  // Home says nothing about a folder it has no answer for: not while the engine works on it, not when it fails.
+  await chooseFolder("/work/with-key");
+  await isReady();
+  await chooseFolder("/work/slow");
+  await home.getByText(/^Ready on /).waitFor({ state: "detached" });
+  assert.equal(await home.getByText(/needs an AI provider/).count(), 0);
+  answerSlowFolder();
+  await offersProvider("the slow folder's answer");
+  await chooseFolder("/work/with-key");
+  await isReady();
+  await chooseFolder("/work/unreadable");
+  await home.getByText("This folder cannot be read.").waitFor();
+  assert.equal(await home.getByText(/^Ready on /).count(), 0);
 
   // A model picked by hand stays picked, and its provider is still the one of the chosen folder.
   await chooseFolder("/work/with-key");
