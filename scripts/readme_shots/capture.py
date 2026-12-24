@@ -161,8 +161,6 @@ def show_workspace_view(page: Page, tab: str) -> None:
 
 
 def capture(out: Path, port: int) -> None:
-    from playwright.sync_api import TimeoutError as PlaywrightTimeout
-
     deny = deny_pattern()
     launch_args = os.environ.get("README_SHOTS_CHROMIUM_ARGS")
     args = launch_args.split() if launch_args else (
@@ -193,10 +191,9 @@ def capture(out: Path, port: int) -> None:
 
         context, page = open_page()
         dismiss_notices(page)
-        try:
-            page.get_by_role("button", name=re.compile(r"^Koordinator(?:\s|$)", re.I)).first.click(timeout=20000)
-        except PlaywrightTimeout:
-            page.get_by_text("Koordinator", exact=False).first.click(timeout=10000)
+        page.locator("[data-sidebar-agent-row]").get_by_role(
+            "button", name="Koordinator", exact=True
+        ).first.click(timeout=20000)
         composer = page.get_by_role("textbox", name="Message input")
         composer.wait_for(state="visible", timeout=20000)
         if not (composer.get_attribute("placeholder") or "").startswith("Message Koordinator"):
@@ -221,7 +218,9 @@ def capture(out: Path, port: int) -> None:
         save(page, output / "shot-apps-dark.png", deny)
 
         page.keyboard.press("Escape")
-        page.get_by_role("button", name=re.compile("Claude Code CLI", re.I)).first.click(timeout=20000)
+        page.locator("[data-sidebar-agent-row]").get_by_role(
+            "button", name="Claude", exact=True
+        ).first.click(timeout=20000)
         page.wait_for_timeout(700)
         cards = page.get_by_text(re.compile(r"^\d+ tool calls?$")).last
         if cards.count():
@@ -256,7 +255,9 @@ def capture(out: Path, port: int) -> None:
              clip={"x": 0, "y": 0, "width": 320, "height": 800})
 
         # Show the workspace tools with the expanded session controls visible.
-        page.get_by_role("button", name=re.compile(r"^Koordinator(?:\s|$)", re.I)).first.click(timeout=20000)
+        page.locator("[data-sidebar-agent-row]").get_by_role(
+            "button", name="Koordinator", exact=True
+        ).first.click(timeout=20000)
         for tab, stem in WORKSPACE_VIEWS:
             show_workspace_view(page, tab)
             dismiss_notices(page)
@@ -269,7 +270,7 @@ def capture(out: Path, port: int) -> None:
         if sidebar_toggle.count() and sidebar_toggle.first.is_visible():
             sidebar_toggle.first.click()
             mobile.wait_for_timeout(300)
-        koordinator = mobile.get_by_role("button", name=re.compile("Koordinator", re.I))
+        koordinator = mobile.locator("[data-sidebar-agent-row]").get_by_role("button", name="Koordinator", exact=True)
         if koordinator.count():
             koordinator.first.click()
             mobile.wait_for_timeout(400)
