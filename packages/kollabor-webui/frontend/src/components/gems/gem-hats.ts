@@ -355,7 +355,7 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
       }
       ctx.beginPath();ctx.ellipse(0,0,0.18*k,0.035*k,0,Math.PI,TAU);ctx.strokeStyle=sideFill(ctx,color,-0.18*k,0.18*k,0.6);ctx.lineWidth=0.025*k;ctx.stroke();
       if (hat === "bunny") {
-        for(const side of [-1,1]) {ctx.save();ctx.translate(side*0.095*k,-0.12*k);ctx.rotate(side*0.24);ctx.beginPath();ctx.ellipse(0,0,0.055*k,0.16*k,0,0,TAU);ctx.fillStyle=domeFill(ctx,color,0,0,0.055*k,0.16*k);ctx.fill();ctx.beginPath();ctx.ellipse(0,-0.01*k,0.025*k,0.115*k,0,0,TAU);ctx.fillStyle="#e6a6b5";ctx.fill();ctx.restore();}
+        for(const side of [-1,1]) {ctx.save();ctx.translate(side*0.095*k,-0.12*k);ctx.rotate(side*0.24);ctx.beginPath();ctx.ellipse(0,0,0.055*k,0.16*k,0,0,TAU);ctx.fillStyle=domeFill(ctx,color,0,0,0.055*k,0.16*k);ctx.fill();edge(ctx,color,k);ctx.beginPath();ctx.ellipse(0,-0.01*k,0.025*k,0.115*k,0,0,TAU);ctx.fillStyle="#e6a6b5";ctx.fill();ctx.restore();}
       } else if (hat === "heartband" || hat === "shamrock") {
         for(const side of [-1,1]) {const x=side*0.11*k, y=-0.20*k;ctx.strokeStyle=hat === "heartband" ? "#cbaab4" : "#388252";ctx.lineWidth=0.012*k;ctx.beginPath();ctx.moveTo(side*0.09*k,0);ctx.quadraticCurveTo(x,-0.08*k,x,y);ctx.stroke();ctx.fillStyle=domeFill(ctx,color,x,y,0.055*k,0.055*k,0.3);ctx.beginPath();if(hat === "heartband") {ctx.moveTo(x,y+0.045*k);ctx.bezierCurveTo(x-0.1*k,y-0.015*k,x-0.045*k,y-0.08*k,x,y-0.035*k);ctx.bezierCurveTo(x+0.045*k,y-0.08*k,x+0.1*k,y-0.015*k,x,y+0.045*k);}else {for(let i=0;i<3;i++){const a=i*TAU/3;ctx.moveTo(x+Math.cos(a)*0.027*k+0.027*k,y+Math.sin(a)*0.027*k);ctx.arc(x+Math.cos(a)*0.027*k,y+Math.sin(a)*0.027*k,0.027*k,0,TAU);}}ctx.fill();}
       } else if (hat === "rose") {
@@ -375,11 +375,11 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
         }
       } else if (hat === "tiara") {
         ctx.strokeStyle=sideFill(ctx,color,-0.18*k,0.18*k,0.8);ctx.lineWidth=0.014*k;
-        ctx.beginPath();ctx.moveTo(-0.17*k,-0.005*k);ctx.quadraticCurveTo(-0.12*k,-0.13*k,-0.07*k,-0.04*k);ctx.quadraticCurveTo(0,-0.21*k,0.07*k,-0.04*k);ctx.quadraticCurveTo(0.12*k,-0.13*k,0.17*k,-0.005*k);ctx.stroke();
-        for(const [x,y] of [[-0.12,-0.075],[0,-0.13],[0.12,-0.075]]){ctx.beginPath();ctx.arc(x*k,y*k,0.022*k,0,TAU);ctx.fillStyle=domeFill(ctx,color,x*k,y*k,0.022*k,0.022*k,1);ctx.fill();glint(ctx,(x-0.006)*k,(y-0.006)*k,0.012*k,0.012*k,0.9);}
+        ctx.beginPath();ctx.moveTo(-0.17*k,-0.005*k);ctx.quadraticCurveTo(-0.12*k,-0.13*k,-0.07*k,-0.04*k);ctx.quadraticCurveTo(0,-0.21*k,0.07*k,-0.04*k);ctx.quadraticCurveTo(0.12*k,-0.13*k,0.17*k,-0.005*k);ctx.save();ctx.strokeStyle=tone(color,-0.62);ctx.lineWidth=0.025*k;ctx.stroke();ctx.restore();ctx.stroke();
+        for(const [x,y] of [[-0.12,-0.075],[0,-0.13],[0.12,-0.075]]){ctx.beginPath();ctx.arc(x*k,y*k,0.022*k,0,TAU);ctx.fillStyle=domeFill(ctx,color,x*k,y*k,0.022*k,0.022*k,1);ctx.fill();edge(ctx,color,k);glint(ctx,(x-0.006)*k,(y-0.006)*k,0.012*k,0.012*k,0.9);}
       } else {
         // Lady Liberty's crown: seven verdigris rays fanning out from a windowed band.
-        for(let i=-3;i<=3;i++){ctx.save();ctx.translate(0,0.02*k);ctx.rotate(i*0.27);ctx.beginPath();ctx.moveTo(-0.022*k,-0.05*k);ctx.lineTo(0,-0.25*k);ctx.lineTo(0.022*k,-0.05*k);ctx.closePath();ctx.fillStyle=sideFill(ctx,color,-0.022*k,0.022*k,0.6);ctx.fill();edge(ctx,color,k,0.5);ctx.restore();}
+        for(let i=-3;i<=3;i++){ctx.save();ctx.translate(0,0.02*k);ctx.rotate(i*0.27);ctx.beginPath();ctx.moveTo(-0.022*k,-0.05*k);ctx.lineTo(0,-0.25*k);ctx.lineTo(0.022*k,-0.05*k);ctx.closePath();ctx.fillStyle=sideFill(ctx,color,-0.022*k,0.022*k,0.6);ctx.fill();edge(ctx,color,k);ctx.restore();}
         ctx.beginPath();ctx.ellipse(0,-0.01*k,0.17*k,0.055*k,0,Math.PI,TAU);ctx.lineTo(0.17*k,0.01*k);ctx.ellipse(0,0.01*k,0.17*k,0.03*k,0,0,Math.PI);ctx.closePath();ctx.fillStyle=sideFill(ctx,color,-0.17*k,0.17*k,0.6);ctx.fill();edge(ctx,color,k,0.5);
         ctx.fillStyle="rgba(230,250,240,0.75)";for(let i=-2;i<=2;i++){ctx.beginPath();ctx.ellipse(i*0.055*k,-0.035*k+Math.abs(i)*0.008*k,0.012*k,0.009*k,0,0,TAU);ctx.fill();}
       }
@@ -644,7 +644,7 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
       ctx.closePath();
       ctx.fillStyle = sideFill(ctx, cotton, -0.18 * k, 0.18 * k);
       ctx.fill();
-      edge(ctx, hex("#8a8a96"), k, 0.6);
+      edge(ctx, hex("#8a8a96"), k);
       ctx.save();
       ctx.clip();
       ctx.setLineDash([0.012 * k, 0.012 * k]);
@@ -682,6 +682,7 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
         ctx.beginPath();
         ctx.arc(x * k, y * k, r * k, 0, TAU);
         ctx.fill();
+        edge(ctx, linen, k);
       }
       ctx.beginPath();
       ctx.roundRect(-0.15 * k, -0.13 * k, 0.3 * k, 0.14 * k, 0.02 * k);
@@ -1035,6 +1036,7 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
         ctx.beginPath();
         ctx.ellipse(side * 0.09 * spread * k, -0.23 * k, Math.max(0.01, 0.09 * spread) * k, 0.022 * k, side * 0.15, 0, TAU);
         ctx.fill();
+        edge(ctx, hex("#4db2df"), k);
       }
       ctx.fillStyle = domeFill(ctx, hex("#e94f46"), 0, -0.235 * k, 0.018 * k, 0.014 * k, 0.6);
       ctx.beginPath();
@@ -1154,6 +1156,15 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
       ctx.quadraticCurveTo(0.12 * k, -0.2 * k, 0.2 * k, -0.18 * k);
       ctx.stroke();
       const fur = hex("#f6f3ee");
+      // Outline the tufts first; the following fills hide their overlapping seams.
+      for (let i = 0; i <= 10; i += 1) {
+        const x = (-0.19 + i * 0.038) * k;
+        const y = (-0.02 + 0.006 * Math.sin(i * 2.3)) * k;
+        const r = (0.036 + 0.006 * Math.sin(i * 1.7)) * k;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, TAU);
+        edge(ctx, fur, k);
+      }
       for (let i = 0; i <= 10; i += 1) {
         const x = (-0.19 + i * 0.038) * k;
         const y = (-0.02 + 0.006 * Math.sin(i * 2.3)) * k;
