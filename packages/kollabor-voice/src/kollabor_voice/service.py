@@ -142,11 +142,24 @@ class VoiceService:
             from .audio import LocalModels, StreamPlayer
             from .output import SpeechQueue
             from .speech import SpeechEngine
+            from .speech_settings import load_speech_preferences
             from .transcription import TranscriptionEngine
 
             loop = asyncio.get_running_loop()
+            preferences = load_speech_preferences(self.root)
+            # These bundles download even when another engine is selected: they
+            # transcribe or speak while it prepares. Say so in the banner.
+            fallbacks = {
+                "whisper-base": preferences.get("stt_engine") != "whisper",
+                "kokoro": preferences.get("tts_engine") != "kokoro",
+            }
 
             def update(**state):
+                detail = state.get("detail")
+                if detail and state.get("state") in {"downloading", "checking"}:
+                    head, sep, tail = detail.partition(" / ")
+                    if fallbacks.get(head.removeprefix("Verifying ")):
+                        state["detail"] = f"{head} (fallback){sep}{tail}"
                 loop.call_soon_threadsafe(lambda: self.progress(**state))
 
             paths = await asyncio.to_thread(

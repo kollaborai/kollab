@@ -668,7 +668,7 @@ class Worker:
             if ready.state == "error":  # includes "Parakeet is not selected"
                 self.error("models_not_ready", ready.detail, ready.retryable)
                 raise AdapterError("models_not_ready", ready.detail, ready.retryable)
-            key = (ready.state, ready.bytes_done)
+            key = (ready.state, ready.bytes_done, ready.detail)
             if key != last:
                 last = key
                 if ready.state == "downloading":
