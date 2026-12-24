@@ -10,6 +10,7 @@ import { AgentTools } from "../src/components/panels/AgentTools";
 import { AgentTypeAssignment } from "../src/components/panels/AgentTypeAssignment";
 import { PanelHost } from "../src/components/panels/PanelHost";
 import { APP_SETTINGS_TABS } from "../src/components/panels/panel-model";
+import { createTerminalSocket } from "../src/components/terminal/terminal-http-socket";
 import { demoFixture } from "../src/phonelink/demo/fixture";
 import { DemoTransport } from "../src/phonelink/demo/transport";
 
@@ -33,6 +34,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  demo.restore();
   vi.unstubAllGlobals();
 });
 
@@ -61,6 +63,15 @@ describe("pages that read as unfinished (#3362)", () => {
       expect(page?.textContent).toBe(`Pair a computer to use ${label}.`);
     },
   );
+
+  it("the demo's Terminal opens in the iPhone app, whose address is not http", async () => {
+    demo.install();
+    const socket = createTerminalSocket(`tauri://localhost/sessions/${sessionId}/code/terminal`, sessionId);
+    const received: string[] = [];
+    socket.onmessage = ({ data }) => received.push(JSON.parse(data as string).type);
+    socket.onopen = () => socket.send(JSON.stringify({ type: "open", cols: 80, rows: 24 }));
+    await vi.waitFor(() => expect(received).toEqual(["ready", "output"]));
+  });
 
   it("the demo's Gallery is empty, not broken", async () => {
     await act(async () => root.render(<GalleryView api={new EngineApi(origin)} sessionId={sessionId} />));
