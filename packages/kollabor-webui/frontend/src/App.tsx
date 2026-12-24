@@ -13,7 +13,7 @@ import { respondToPermission } from "./permission-respond";
 import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
-import { RefreshFilled, AddFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
+import { RefreshFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
 import { useRooms } from "./components/shell/agent-rooms";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
@@ -74,6 +74,7 @@ import { AgentVersionNotice, agentVersionNotice, versionNoticeKey } from "@/comp
 import type { DaemonNoticeProps } from "@/components/code/DaemonNotice";
 import { agentSettingsAreas, liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
 import { PanelHost } from "@/components/panels/PanelHost";
+import { HomeStart } from "@/components/shell/HomeStart";
 import { WaiterChat } from "@/components/shell/WaiterChat";
 import { panelHostMount } from "@/components/panels/panel-model";
 import type {
@@ -140,6 +141,7 @@ import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
 import { startingChoice } from "@/components/shell/starting-choice";
+import { providerReady } from "@/provider-readiness";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { navigateToLearn } from "@/learn/navigation";
 import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
@@ -2278,27 +2280,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                 <h1 className="text-2xl font-semibold tracking-tight">
                   {nextGem ? agentName(nextGem.name, nextGem.display_name) : "Start a Session"}
                 </h1>
-                <p
-                  className={
-                    error
-                      ? "text-destructive max-w-md text-sm"
-                      : "text-muted-foreground max-w-md text-sm"
-                  }
+                <HomeStart
+                  error={error}
+                  busy={busy}
+                  busyMessage={busyMessage}
+                  modelLabel={selectedModelLabel}
+                  providerReady={providerReady(profiles.find((profile) => profile.name === selectedProfile))}
+                  onStart={() => void createSession()}
+                  onAddProvider={() => openSettings({ tab: "providers", intent: "add_provider" })}
                 >
-                  {error ||
-                    (busy
-                      ? busyMessage
-                      : `Ready on ${selectedModelLabel}. Start a session to begin.`)}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button
-                    type="button"
-                    onClick={() => void createSession()}
-                    disabled={busy}
-                  >
-                    {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <AddFilled className="size-4" />}
-                    {busy ? "Starting…" : "Start Session"}
-                  </Button>
                   <Button
                     type="button"
                     variant="outline"
@@ -2316,7 +2306,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     <Routing2Filled className="size-4" />
                     Guided Setup
                   </Button>
-                </div>
+                </HomeStart>
               </div>
             </>
           )}

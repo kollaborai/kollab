@@ -30,6 +30,7 @@ import {
   ReasoningText,
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
+import { OpenPanelContext, ProviderUnavailableNotice } from "@/components/assistant-ui/provider-unavailable";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import {
   ToolGroupContent,
@@ -50,6 +51,7 @@ import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-mode
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { cn } from "@/lib/utils";
+import { beforeProviderUnavailable } from "@/provider-readiness";
 import {
   loadComposerAttachments,
   loadComposerDraft,
@@ -387,6 +389,7 @@ export const Thread: FC<ThreadProps> = ({
   return (
     <SendNowAllowedContext.Provider value={!harness}>
       <ThreadComponentsContext.Provider value={components}>
+        <OpenPanelContext.Provider value={onOpenPanel}>
         <ThreadRoot
           isEmpty={isEmpty}
           agents={agents}
@@ -400,6 +403,7 @@ export const Thread: FC<ThreadProps> = ({
           queuePanel={queuePanel}
           composerNotice={composerNotice}
         />
+        </OpenPanelContext.Provider>
       </ThreadComponentsContext.Provider>
     </SendNowAllowedContext.Provider>
   );
@@ -2257,6 +2261,15 @@ const AssistantMessage: FC = () => {
                     <PluginTaggedText text={text} />
                   </TextMessagePartProvider>
                 );
+                const beforeNotice = rowStatus === "failed" ? beforeProviderUnavailable(part.text) : null;
+                if (beforeNotice !== null) {
+                  return (
+                    <>
+                      {beforeNotice ? renderText(beforeNotice) : null}
+                      <ProviderUnavailableNotice />
+                    </>
+                  );
+                }
                 return preview && rowStatus === "streaming" ? (
                   <ChatStreamStreamingContent
                     marker={preview}
