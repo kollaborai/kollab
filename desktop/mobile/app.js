@@ -3,11 +3,16 @@
 import { launchDirectory, parseInvite } from "./invite.js";
 
 const DIRECTORY = "kollab.phone.directory";
+const AI_CONSENT = "kollab.phone.ai-consent";
 const NOT_PHONELINK = "This is not a PhoneLink link. Copy it from Settings\u00a0→\u00a0PhoneLink on your computer.";
 
 const root = document.getElementById("app");
 const scanner = (command, args) => window.__TAURI_INTERNALS__.invoke("plugin:barcode-scanner|" + command, args);
 const storeBuild = document.documentElement.dataset.storeBuild === "true";
+
+// App Store Review Guideline 5.1.2(i): a person agrees before anything they write can reach an AI provider.
+let agreed = !storeBuild;
+try { agreed ||= localStorage.getItem(AI_CONSENT) === "1"; } catch { /* ask again */ }
 
 let scanning = false;
 
@@ -32,11 +37,13 @@ function show(...children) {
 }
 
 function linkScreen() {
+  if (!agreed) return consentScreen();
   show(
     node("h1", "Kollab"),
     node("p", "Open Settings\u00a0→\u00a0PhoneLink on your computer, then scan its QR code."),
     button("Scan QR Code", "fill", startScan),
-    button("Paste Link Instead", "link", () => pasteScreen())
+    button("Paste Link Instead", "link", () => pasteScreen()),
+    ...(storeBuild ? [button("Back", "link", () => (hasLink() ? location.replace("./index.html") : startScreen()))] : [])
   );
 }
 
@@ -46,8 +53,32 @@ function startScreen() {
     node("h1", "Kollab"),
     node("p", "Pair a computer to run real agents, or try a sample workspace."),
     button("Pair a Computer", "fill", linkScreen),
-    button("Try the Demo", "link", () => location.replace("./index.html?demo=1"))
+    button("Try the Demo", "link", () => location.replace("./index.html?demo=1")),
+    privacyLink()
   );
+}
+
+function consentScreen() {
+  show(
+    node("h1", "Where Your Messages Go"),
+    node("p", "What you type, say and attach goes to your own computer. It is encrypted on the way."),
+    node("p", "To get an answer, your computer sends it to the AI provider set up there, such as Anthropic, OpenAI or Google. That company's privacy policy then applies."),
+    button("Agree and Continue", "fill", () => {
+      agreed = true;
+      try { localStorage.setItem(AI_CONSENT, "1"); } catch { /* asked again at the next launch */ }
+      linkScreen();
+    }),
+    button("Not Now", "link", startScreen),
+    privacyLink()
+  );
+}
+
+function privacyLink() {
+  const link = node("a", "Privacy Policy");
+  link.href = "https://kollabor.ai/privacy";
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  return link;
 }
 
 function pasteScreen(value = "", error = "") {
