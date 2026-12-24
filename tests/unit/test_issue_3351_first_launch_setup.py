@@ -22,6 +22,7 @@ from kollabor.application import TerminalLLMChat
 from kollabor.daemon import LAUNCH_ARGS_ENV
 from kollabor.panels.setup import PROVIDERS
 from kollabor.state.handlers import register_state_handlers
+from kollabor.state.interface import ProfileActivationError
 from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
 from kollabor.state.snapshots import ProfileSnapshot
@@ -29,7 +30,7 @@ from kollabor_ai.jobs import get_jobs, resolve
 from kollabor_ai.profile_manager import ProfileManager
 from kollabor_config.service import ConfigService
 from kollabor_events.models import CommandResult, EventType
-from kollabor_rpc.errors import RpcMethodNotFound, RpcTimeoutError
+from kollabor_rpc.errors import RpcError, RpcMethodNotFound, RpcTimeoutError
 from plugins.altview.add_provider_altview import AddProviderAltView
 
 
@@ -361,7 +362,7 @@ class _Daemon:
 SWITCHED = ProfileSnapshot(name="local", provider="custom").to_dict()
 
 
-def _add_provider(tmp_path, monkeypatch, *answers):
+def _add_provider(tmp_path, monkeypatch, *answers, port=1):
     """Add Provider in an attached window, filled in for a local server, over a real config file."""
     monkeypatch.setenv("HOME", str(tmp_path))
     config = ConfigService(tmp_path / ".kollab" / "config.json", None, fast_mode=True)
@@ -376,7 +377,7 @@ def _add_provider(tmp_path, monkeypatch, *answers):
     )
     view._provider = next(p for p in PROVIDERS if p.key == "local")
     view._name = "local"
-    view._values = {"base_url": "http://127.0.0.1:1/v1", "model": "m", "api_key": ""}
+    view._values = {"base_url": f"http://127.0.0.1:{port}/v1", "model": "m", "api_key": ""}
     return view, profiles, config, window_service
 
 
@@ -404,21 +405,71 @@ def test_a_refused_provider_can_be_corrected_and_saved_again(tmp_path, monkeypat
     window_service.switch_profile.assert_not_awaited()
 
 
-def test_a_switch_the_daemon_did_not_confirm_is_not_called_failed(tmp_path, monkeypatch):
-    view, profiles, config, window_service = _add_provider(
-        tmp_path, monkeypatch, RpcTimeoutError("no reply in 10 s")
-    )
+def _saved_addresses(tmp_path):
+    saved = json.loads((tmp_path / ".kollab" / "config.json").read_text())
+    return {name: entry.get("base_url") for name, entry in saved["kollabor"]["llm"]["profiles"].items() if name.startswith("local")}
+
+
+def test_two_windows_that_add_the_same_provider_keep_both(tmp_path, monkeypatch):
+    first, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED, port=1001)
+    second, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED, port=1002)
+
+    asyncio.run(first._save())
+    asyncio.run(second._save())
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1001/v1", "local-2": "http://127.0.0.1:1002/v1"}
+
+
+NOT_RESTORED = {
+    "error": "provider activation failed; previous profile restoration failed",
+    "error_code": ProfileActivationError.ERROR_CODE,
+    "previous_profile_restored": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        (RpcTimeoutError("no reply in 10 s"), "not confirmed"),
+        # The connection can close after the daemon switched and before its answer arrives.
+        (RpcError("client closed"), "not confirmed"),
+        (NOT_RESTORED, "could not be restored"),
+    ],
+    ids=["timeout", "connection lost", "previous provider not restored"],
+)
+def test_a_switch_the_daemon_did_not_confirm_is_not_called_failed(tmp_path, monkeypatch, answer, says):
+    view, profiles, config, window_service = _add_provider(tmp_path, monkeypatch, answer)
 
     asyncio.run(view._save())
     # The switch may still finish, so the provider stays and the screen is done: saving again would add a second one.
     assert view.result_saved
     assert view.result_profile_name == "local"
     assert "'local' is saved" in view.result_summary
-    assert "not confirmed" in view.result_summary
+    assert says in view.result_summary
     assert "ready" not in view.result_summary
-    assert profiles.get_profile("local") is not None
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
     assert resolve(config, profiles, "default").provider_profile == "local"
     window_service.switch_profile.assert_not_awaited()
+
+
+def test_a_provider_in_use_that_is_not_the_default_yet_is_not_saved_twice(tmp_path, monkeypatch):
+    view, profiles, config, _ = _add_provider(tmp_path, monkeypatch, SWITCHED)
+    monkeypatch.setattr(config, "reload", lambda: False)
+
+    asyncio.run(view._save())
+    assert view.result_saved
+    assert "'local' is saved" in view.result_summary
+    assert "default" in view.result_summary
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
+
+
+def test_a_refused_provider_that_cannot_be_removed_is_called_saved(tmp_path, monkeypatch):
+    view, profiles, config, _ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
+    monkeypatch.setattr(profiles, "delete_profile", lambda name: False)
+
+    asyncio.run(view._save())
+    assert view.result_saved
+    assert "'local' is saved" in view.result_summary
+    assert "the address is wrong" in view.result_summary
 
 
 # ------------------------------------------------------ the question to the daemon
