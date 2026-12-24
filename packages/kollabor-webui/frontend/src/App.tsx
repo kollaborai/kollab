@@ -1446,9 +1446,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         }
         setStartedFor(folder);
       })
-      .catch(() => {});
+      .catch((reason) => {
+        if (!stale) setError(errorText(reason));
+      });
     return () => {
       stale = true;
+      setError(null); // it was about the folder that is left now
     };
   }, [workspacePath, startedFor]);
 
@@ -2295,7 +2298,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   busy={busy}
                   busyMessage={busyMessage}
                   modelLabel={selectedModelLabel}
-                  providerReady={providerReady(profiles.find((profile) => profile.name === selectedProfile), selectedPick.model)}
+                  providerReady={
+                    startedFor === workspacePath.trim()
+                      ? providerReady(profiles.find((profile) => profile.name === selectedProfile), selectedPick.model)
+                      : undefined
+                  }
                   onStart={() => void createSession()}
                   onAddProvider={() => openSettings({ tab: "providers", intent: "add_provider" })}
                 >

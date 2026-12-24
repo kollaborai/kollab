@@ -13,18 +13,20 @@ export const HomeStart: FC<{
   busy: boolean;
   busyMessage: string;
   modelLabel: string;
-  providerReady: boolean;
+  /** Undefined while the engine has not answered for the chosen folder: home then claims nothing. */
+  providerReady: boolean | undefined;
   onStart: () => void;
   onAddProvider: () => void;
   /** The buttons after the first one. */
   children?: ReactNode;
 }> = ({ error, busy, busyMessage, modelLabel, providerReady, onStart, onAddProvider, children }) => {
-  const needsProvider = !busy && !providerReady;
+  const needsProvider = !busy && providerReady === false;
+  const status = providerReady ? `Ready on ${modelLabel}. Start a session to begin.` : "\u00a0";
   return (
     <>
       <p className={error ? "text-destructive max-w-md text-sm" : "text-muted-foreground max-w-md text-sm"}>
         {error ||
-          (busy ? busyMessage : needsProvider ? HOME_NEEDS_PROVIDER : `Ready on ${modelLabel}. Start a session to begin.`)}
+          (busy ? busyMessage : needsProvider ? HOME_NEEDS_PROVIDER : status)}
       </p>
       <div className="flex flex-wrap items-center justify-center gap-2">
         {needsProvider ? (
