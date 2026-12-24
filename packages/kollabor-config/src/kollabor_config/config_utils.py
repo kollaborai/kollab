@@ -1381,6 +1381,8 @@ def _copy_seed_agents_to_global(
 
 SEED_BACKUP_DIR_NAME = ".seed-backup"
 AGENT_SEED_HASHES_NAME = "agent-seed-hashes.json"
+# No bundled agent file comes near this, so a larger global file is the user's own.
+AGENT_SEED_MAX_BYTES = 1024 * 1024
 SKILL_SEED_HASHES_NAME = "skill-seed-hashes.json"
 
 
@@ -1471,7 +1473,7 @@ def _agent_seed_files(root: Path, *, reject_links: bool = False) -> dict[str, Pa
 
 
 def _seed_file_sha256(path: Path) -> Optional[str]:
-    """Hash one unchanged regular file, returning None for unsafe or unreadable paths."""
+    """Hash one unchanged regular file, or None if unsafe, unreadable or too big."""
     try:
         before = path.lstat()
         if _is_link_or_reparse(path) or not stat.S_ISREG(before.st_mode):
@@ -1483,6 +1485,7 @@ def _seed_file_sha256(path: Path) -> Optional[str]:
             current = path.lstat()
             if (
                 not stat.S_ISREG(current.st_mode)
+                or opened.st_size > AGENT_SEED_MAX_BYTES
                 or _is_link_or_reparse(path)
                 or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
                 or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino)
@@ -1617,7 +1620,8 @@ def _sync_agent_seed_files(
         if global_hash is None:
             if bundled_file is not None:
                 logger.warning(
-                    "Preserving unreadable or linked global agent file: %s (bundle: %s)",
+                    "Preserving unreadable, linked or oversized global agent file: %s "
+                    "(bundle: %s)",
                     target,
                     bundled_file,
                 )

@@ -31,6 +31,7 @@ def test_seed_history_includes_current_bundled_agent_files() -> None:
                 continue
             # Git checkouts can seed the same text with either line ending.
             content = path.read_bytes().replace(b"\r\n", b"\n")
+            assert len(content) * 2 < config_utils.AGENT_SEED_MAX_BYTES, path
             known = history.get(agent.name, {}).get(relative, set())
             for version in (content, content.replace(b"\n", b"\r\n")):
                 if hashlib.sha256(version).hexdigest() not in known:
