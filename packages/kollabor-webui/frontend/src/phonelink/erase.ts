@@ -66,6 +66,10 @@ export async function erasePhoneData(online: boolean): Promise<void> {
   const clearStorage = () => {
     try {
       localStorage.clear();
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
       sessionStorage.clear();
     } catch (error) {
       failures.push(error);
