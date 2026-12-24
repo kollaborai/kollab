@@ -99,12 +99,14 @@ with wheels picked for macOS 11 and glibc 2.28, never for the build host;
 `/upgrade` swaps in the latest release's binary after checking its SHA-256 and
 that it starts (`kollabor/updates/auto_update.py:_upgrade_binary`).
 
-**Apple Silicon builds run on the project's own Mac** (runner label `kollab-ci-macos-arm64`), both
-the CLI and the desktop app; hosted Apple Silicon machines are often unavailable. If a job is
-cancelled with "The job was not acquired by Runner of type hosted", its `runs-on` asks for a hosted
-machine: move the job to that label instead of rerunning it.
-`tests/unit/test_issue_3284_mac_cli_build_runner.py` fails when a job outside its short list asks for
-one, or for a runner label it does not know. The Mac takes one job at a time, so a queued job there is waiting its turn.
+**Apple Silicon release builds run on the project's own Mac** (runner label `kollab-ci-macos-arm64`),
+both the CLI and the desktop app; hosted Apple Silicon machines are often unavailable. If one of those
+builds is cancelled with "The job was not acquired by Runner of type hosted", its `runs-on` asks for a
+hosted machine: move it to that label instead of rerunning it. That Mac only runs trusted code, so a
+job that a pull request from a fork can start stays on a hosted machine.
+`tests/unit/test_issue_3284_mac_cli_build_runner.py` fails when a job outside its short list can wait
+for a hosted Apple Silicon Mac, or asks for a runner label it does not know. The project's Mac takes
+one job at a time, so a queued job there is waiting its turn.
 
 **Code that starts kollab again** (re-exec, service units, spawned daemons) uses
 `kollabor.binary.kollab_argv()`, never `sys.executable -m kollabor_cli_main`:
