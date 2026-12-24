@@ -243,8 +243,8 @@ report progress on tasks within a session:
 
   <task_checkpoint id="task-id">made progress on X</task_checkpoint>  progress update
   <task_complete id="task-id">finished X</task_complete>               mark task done
-  <task_approve id="task-id">looks good</task_approve>                  approve a task
-  <task_reject id="task-id">reason for rejection</task_reject>          reject a task
+  <task_reject id="task-id">what to change</task_reject>                send a finished task back
+  <task_approve id="task-id">looks good</task_approve>                  optional: a finished task counts as approved
 
 ### work lanes (file ownership)
 

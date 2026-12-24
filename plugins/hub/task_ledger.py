@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 TERMINAL_TASK_STATUSES = frozenset(
     {"done", "failed", "closed", "cancelled", "obsolete"}
 )
+#: The note on a card closed because its report reached the reviewer, who may still approve or reject it.
+APPROVED_ON_RECEIPT = "auto-approved on receipt"
 _PENDING_REPLY_FIELDS = frozenset(
     {
         "task_id",
@@ -745,16 +747,26 @@ class TaskLedger:
                 read_errors.append(task_id)
             return None
 
-    def _load_mutable(self, task_id: str, operation: str) -> Optional[TaskCard]:
+    def _load_mutable(
+        self, task_id: str, operation: str, reviewer: str = ""
+    ) -> Optional[TaskCard]:
         """Load a task only when a late operation may still mutate it.
 
         Terminal cards are durable acknowledgements for stale or superseded
         work. Once a card is terminal, progress, completion, QA, and snooze
-        directives must not reopen it or change its audit record.
+        directives must not reopen it or change its audit record. The one
+        exception is ``reviewer``, the agent the card reports to, deciding on
+        a card that was only approved on receipt.
         """
         card = self._load(task_id, for_mutation=True)
         if card is None:
             return None
+        if (
+            card.status == "closed"
+            and card.qa_notes == APPROVED_ON_RECEIPT
+            and card.report_to == reviewer
+        ):
+            return card
         if card.status in self.TERMINAL_STATUSES:
             logger.info(
                 "Ignoring %s for terminal task %s (%s)",
@@ -1218,7 +1230,7 @@ class TaskLedger:
     def qa_approve(
         self, task_id: str, reviewer: str, notes: str = ""
     ) -> Optional[TaskCard]:
-        card = self._load_mutable(task_id, "qa_approve")
+        card = self._load_mutable(task_id, "qa_approve", reviewer)
         if not card:
             return None
         card.status = "closed"
@@ -1231,8 +1243,8 @@ class TaskLedger:
         return card
 
     def qa_reject(self, task_id: str, reviewer: str, notes: str) -> Optional[TaskCard]:
-        card = self._load_mutable(task_id, "qa_reject")
-        if not card or card.status != "qa_review":
+        card = self._load_mutable(task_id, "qa_reject", reviewer)
+        if not card or card.status not in ("qa_review", "closed"):
             return None
         card.status = "active"  # re-activate for rework
         card.qa_reviewer = reviewer

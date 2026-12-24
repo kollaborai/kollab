@@ -1691,6 +1691,8 @@ class ToolExecutor:
         """
         if tool_type in {"terminal_status", "terminal_output", "terminal_kill"}:
             return "terminal"
+        if tool_type == "hub_reply":
+            return "hub-msg"  # the same send, kept in the thread it answers
 
         # Internal dispatch types — not agent-facing tools
         if tool_type in self._INTERNAL_TYPES:
@@ -1806,8 +1808,9 @@ class ToolExecutor:
         Args:
             tool_type: matches tool_type from parser registration
             handler: async function that executes the tool and returns ToolExecutionResult
-            bypass_scope: a control channel of the runtime itself (goal_report),
-                not an agent capability; bundle and run tool scopes never block it
+            bypass_scope: a control channel of the runtime itself (goal_report, the tags
+                the hub asks agents to answer with), not an agent capability; bundle
+                and run tool scopes never block it
         """
         self._plugin_handlers[tool_type] = handler
         if bypass_scope:
