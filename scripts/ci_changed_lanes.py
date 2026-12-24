@@ -40,6 +40,32 @@ def ui_stack_needed(paths: list[str]) -> bool:
     return any(p in UI_STACK_FILES or p.startswith(UI_STACK_PREFIXES) for p in paths)
 
 
+# The Mac sandbox check runs the agent shell on the project's one Mac, which also builds releases, so
+# only code its tests exercise asks for it. The Linux jobs run on every change.
+MAC_SANDBOX_PREFIXES = (
+    "packages/kollabor-agent/",
+    "packages/kollabor-config/",
+    *SHARED_PREFIXES,
+)
+MAC_SANDBOX_FILES = SHARED_FILES | {
+    "scripts/ci_changed_lanes.py",
+    "tests/conftest.py",
+    "tests/unit/conftest.py",
+    "tests/unit/test_issue_1037_agent_shell_os_sandbox.py",
+    "tests/unit/test_issue_1915_agent_shell_zsh_macos.py",
+    "tests/unit/test_issue_1920_platform_sandbox_gates.py",
+}
+
+
+def mac_sandbox_needed(paths: list[str]) -> bool:
+    """Return whether the macOS agent shell sandbox must be checked for these changed paths (#3294)."""
+    if not paths:
+        return True
+    return any(
+        p in MAC_SANDBOX_FILES or p.startswith(MAC_SANDBOX_PREFIXES) for p in paths
+    )
+
+
 def lanes_for(paths: list[str]) -> dict[str, bool]:
     """Return which lanes must run for these changed paths."""
     if not paths:
@@ -61,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("webui", "voice"):
         print(f"{name}={str(lanes[name]).lower()}")
     print(f"ui_stack={str(ui_stack_needed(paths)).lower()}")
+    print(f"mac_sandbox={str(mac_sandbox_needed(paths)).lower()}")
     return 0
 
 

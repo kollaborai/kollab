@@ -106,7 +106,9 @@ hosted machine: move it to that label instead of rerunning it. That Mac only run
 job that a pull request from a fork can start stays on a hosted machine.
 `tests/unit/test_issue_3284_mac_cli_build_runner.py` fails when a job outside its short list can wait
 for a hosted Apple Silicon Mac, or asks for a runner label it does not know. The project's Mac takes
-one job at a time, so a queued job there is waiting its turn.
+one job at a time, so a queued job there is waiting its turn. To keep that queue short, a pull request
+runs `ci/agent-shell-sandbox-macos` only when it touches what those tests cover (`mac_sandbox_needed` in
+`scripts/ci_changed_lanes.py`); every push to `main` runs it.
 
 **Code that starts kollab again** (re-exec, service units, spawned daemons) uses
 `kollabor.binary.kollab_argv()`, never `sys.executable -m kollabor_cli_main`:
