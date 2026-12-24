@@ -2,11 +2,7 @@
 
 import pytest
 from kollabor_engine.routes import sessions as sessions_route
-from test_network_snapshot import (
-    _status,
-    local_agents,
-    registry,
-)  # noqa: F401 (fixtures)
+from test_network_snapshot import _status, local_agents, registry  # noqa: F401
 
 QUIET = {"ringing": [], "missed": 0, "notices": []}
 
@@ -28,8 +24,8 @@ QUIET = {"ringing": [], "missed": 0, "notices": []}
     ],
 )
 async def test_held_messages_ride_the_knock_summary(
-    registry, local_agents, sent, kept
-):  # noqa: F811
+    registry, local_agents, sent, kept  # noqa: F811
+):
     local_agents.answers["/s/home.sock"] = {
         **_status("mac-net", "mac-box"),
         "knocks": {**QUIET, **sent},
