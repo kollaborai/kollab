@@ -62,6 +62,7 @@ const harness = spawn(
       KOLLAB_NO_KEYRING: "1",
       KOLLAB_PHONELINK_ORIGIN: origin,
       KOLLAB_TEST_LOADER_DIR: mobileRoot,
+      KOLLAB_TEST_TERMINAL_AGENT: "1",
       PYTHONPATH: importPaths.map((entry) => path.join(repoRoot, entry)).join(path.delimiter),
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -182,11 +183,13 @@ try {
       );
     });
 
+    // The computer's only agent was started in the terminal. A new phone opens its chat by itself (#3369).
     const threadViewport = page.locator('[data-slot="aui_thread-viewport"]');
-    if (!(await threadViewport.isVisible().catch(() => false))) {
-      await page.getByText("Synthetic PhoneLink History", { exact: true }).first().click();
-    }
-    await threadViewport.waitFor({ state: "visible", timeout: 30_000 });
+    await threadViewport.waitFor({ state: "visible", timeout: 60_000 }).catch(async (error) => {
+      await page.screenshot({ path: path.join(screenshotDir, "phonelink-store-connected-2559-failed.png") });
+      throw error;
+    });
+    assert.equal(await page.getByRole("dialog").count(), 0, "a dialog covers the chat");
     await page.getByText("synthetic-history-219", { exact: false }).waitFor({ state: "visible", timeout: 30_000 });
     const composer = page.getByRole("textbox", { name: "Message input" });
     await composer.waitFor({ state: "visible", timeout: 30_000 });
