@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDockSync, type DockSnapshot } from "@/components/shell/dock-sync";
-import type { Room } from "@/components/shell/agent-rooms";
+import { readRooms, type Room } from "@/components/shell/agent-rooms";
 
 const room: Room = {
   id: "room-" + "a".repeat(24), name: "Weekly", members: [
@@ -24,6 +24,14 @@ function fixture() {
 }
 
 describe("Shared pins and room references", () => {
+  it("imports only room references and fits old generated names to the room editor", () => {
+    const legacy = {
+      ...room, name: "A".repeat(90), draft: "private",
+      members: [{ ...room.members[0], notes: "private" }, room.members[1]],
+    };
+    expect(readRooms(JSON.stringify([legacy]))).toEqual([{ ...room, name: "A".repeat(80) }]);
+  });
+
   it("imports desktop data once even if an empty phone opened first", async () => {
     const { connect, revision } = fixture();
     const desktop = connect(true);
