@@ -131,18 +131,18 @@ try {
   await chooseFolder("/work/with-key");
   await isReady();
 
-  // An answer that comes later says nothing about why a session did not start, and does not take that away.
+  // An answer that comes later stands beside the reason a session did not start, and does not take that away.
   refuseStart = true;
-  for (const folder of ["/work/slow-unreadable", "/work/slow-too"]) {
+  const startFailsThenAnswer = async (folder, arrived) => {
     await chooseFolder(folder);
     await home.getByRole("button", { name: "Start Session" }).click();
     await home.getByText("The session could not start.").waitFor();
-    const answered = page.waitForResponse((response) => response.url().includes(encodeURIComponent(folder)));
     later[folder].send();
-    await (await answered).finished();
-    await page.evaluate(() => new Promise((shown) => requestAnimationFrame(() => requestAnimationFrame(shown))));
+    await arrived.waitFor();
     assert.equal(await home.getByText("The session could not start.").count(), 1, folder);
-  }
+  };
+  await startFailsThenAnswer("/work/slow-unreadable", home.getByText("This folder cannot be read."));
+  await startFailsThenAnswer("/work/slow-too", home.getByRole("button", { name: "Add Provider" }));
 
   await home.getByRole("button", { name: "Add Provider" }).click();
   await page.getByRole("dialog").getByText("Add Provider").first().waitFor();
