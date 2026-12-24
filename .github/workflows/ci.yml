@@ -383,6 +383,9 @@ jobs:
       - name: Install workspace
         run: uv sync --all-packages --extra dev
 
+      - name: Run telemetry default-off structural baseline
+        run: uv run python -m pytest tests/integration/test_telemetry_default_off*.py -q -m "not quarantine" -n auto || [ "$?" -eq 5 ]
+
       # These two tests have failed only under parallel load; keep them serial
       # until fixed (#470).
       - name: Run isolation-sensitive unit tests
@@ -477,7 +480,15 @@ jobs:
 
       - name: Install Chromium for browser acceptance
         working-directory: packages/kollabor-webui/frontend
-        run: npx playwright-core install --with-deps chromium
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --kill-after=10s 3m npx playwright-core install --with-deps chromium; then
+              exit 0
+            fi
+            echo "Chromium download/install attempt $attempt failed or timed out"
+          done
+          echo "::error::Chromium download/install failed after three attempts"
+          exit 1
 
       - name: Run web UI tests
         if: matrix.lane == 'core'
