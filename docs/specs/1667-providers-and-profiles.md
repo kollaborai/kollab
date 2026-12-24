@@ -1,9 +1,10 @@
 # Providers and Profiles
 
-Issues: #1667 (design, web UI), #908 (terminal UI), #2393 (environment-backed API keys), #2345 (OpenCode and Antigravity CLI harnesses). Design: the approved canvas v6
-(Providers page, Add Provider in three steps, Profiles table with job cells, launch with a
-Profile per member). This spec covers the whole app: data, engine, web UI, terminal UI,
-launch flows and CLI flags.
+Issues: #1667 (design, web UI), #908 (terminal UI), #2393 (environment-backed API keys),
+#2345 (OpenCode and Antigravity CLI harnesses), #3298 (copy ChatGPT sign-in code). Design:
+the approved canvas v6 (Providers page, Add Provider in three steps, Profiles table with job
+cells, launch with a Profile per member). This spec covers the whole app: data, engine, web UI,
+terminal UI, launch flows and CLI flags.
 
 ## Problem
 
@@ -49,6 +50,12 @@ its model and effort. Choosing Default explicitly uses the Profile assigned to t
 even when the agent declares a Profile; if no Default job Profile is set, the active provider
 connection supplies its own model. The New
 Session model picker is unchanged. Team launch continues to choose a Profile per member.
+
+For ChatGPT sign-in, the Connect step shows the one-time code with a copy icon beside it. The
+icon copies exactly the code, then shows a check mark for three seconds. If the browser blocks
+clipboard access, the dialog explains that copying failed and leaves the code selectable. The
+icon has an accessible name and a phone-sized touch target. The setup guide's sign-in step keeps
+its existing Copy button.
 
 In the web Add Provider step 1, **More API providers** searches OpenAI-format hosted APIs by
 provider name and displays each match's API host. The initial list is Cerebras, DeepInfra,
@@ -216,6 +223,8 @@ secrets. Harness environment values show masked, as today.
 7. Terminal: `/profiles` lists the same table with job marks; the same picks change both UIs.
 8. Add a direct API-key Provider with an environment-backed key: only the variable name is saved;
    using that Profile reads the key from the engine environment.
+9. ChatGPT sign-in: copying the one-time code puts exactly that code on the clipboard and shows
+   a check mark for three seconds.
 
 ## Failure modes
 
@@ -228,6 +237,8 @@ secrets. Harness environment values show masked, as today.
   too, in one confirmation.
 - An environment-backed Profile's variable is unset: Check Connection and the terminal wizard
   show which variable is missing and let the person set it or paste a key.
+- The browser blocks copying a ChatGPT sign-in code: the dialog says copying failed and leaves
+  the code selectable.
 
 ## Decisions
 
@@ -272,7 +283,9 @@ activates its provider connection, model and effort in that member's session; si
 tests Profile selection, Default job resolution and fallback to the active connection. Lane 3: a
 tmux spec per panel. Issue #2393: test that an explicitly named environment key round-trips without
 saving its value, that a missing variable reports a clear error without falling back, and that
-web and terminal Add Provider preserve, clear and validate the selection.
+web and terminal Add Provider preserve, clear and validate the selection. Issue #3298: test that
+copying places the exact ChatGPT sign-in code on the clipboard and that clipboard refusal shows
+the failure message while leaving the code selectable.
 
 ## Measuring success
 
