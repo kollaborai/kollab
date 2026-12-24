@@ -499,8 +499,12 @@ def _download(url: str) -> BinaryIO:
                 if spool.tell() + len(chunk) > DOWNLOAD_MAX_BYTES:
                     raise ValueError("the skill's repo archive is larger than 300 MB")
                 spool.write(chunk)
-    except BaseException:
+    except BaseException as exc:
         spool.close()
+        if isinstance(exc, urllib.error.URLError) and not isinstance(exc, urllib.error.HTTPError):
+            raise ConnectionError(
+                "this computer could not reach GitHub. Check its internet connection and try again."
+            ) from exc
         raise
     spool.seek(0)
     return spool  # type: ignore[return-value]
