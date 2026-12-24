@@ -1199,9 +1199,12 @@ class APICommunicationService:
         raise asyncio.CancelledError("API request cancelled during retry backoff")
 
     def _global_oauth(self) -> bool:
+        """Whether this service uses the machine's ChatGPT login file."""
         return self._profile.auth_type == "oauth" and self._profile.name == "openai-oauth"
 
     async def _reload_global_oauth(self) -> None:
+        """Follow the login file: another process, or a network device, may have
+        refreshed, replaced or removed the login since the last request."""
         from kollabor_ai.oauth import OAuthTokenStorage
 
         storage = OAuthTokenStorage()
@@ -1209,11 +1212,18 @@ class APICommunicationService:
             mtime = storage._token_path("openai").stat().st_mtime_ns
         except FileNotFoundError:
             mtime = None
-        if mtime == getattr(self, "_oauth_login_mtime", object()):
+        seen = getattr(self, "_oauth_login_mtime", None)
+        if mtime is None:
+            if seen is not None:
+                removed = (
+                    "The ChatGPT login was removed from this computer. "
+                    "Sign in again (/login openai, or Settings > Providers)."
+                )
+                raise AuthenticationError(removed, "openai", safe_message=removed)
+            return
+        if mtime == seen:
             return
         self._oauth_login_mtime = mtime
-        if mtime is None:
-            return
         before = (self._profile.api_key, (self._profile.extra_headers or {}).get("ChatGPT-Account-Id"))
         await self._refresh_oauth_token()
         after = (self._profile.api_key, (self._profile.extra_headers or {}).get("ChatGPT-Account-Id"))
@@ -1252,10 +1262,14 @@ class APICommunicationService:
                 raise
             rejected_key = self._profile.api_key
             result = await send()
-        if self._global_oauth():
+        if self._global_oauth() and rejected_key != getattr(self, "_oauth_served_key", None):
             from kollabor_ai.oauth import OAuthTokenStorage
 
-            await OAuthTokenStorage().login_served("openai", rejected_key)
+            self._oauth_served_key = rejected_key
+            try:
+                await OAuthTokenStorage().login_served("openai", rejected_key)
+            except OSError as error:  # bookkeeping never costs the answer
+                logger.warning("could not record the served login (%s)", type(error).__name__)
         return result
 
     async def _refresh_oauth_after_401(self, rejected_key: str) -> bool:

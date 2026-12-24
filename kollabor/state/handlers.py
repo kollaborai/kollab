@@ -114,7 +114,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.hub_enroll              (private typed enrollment submission)
         state.hub_enroll_status       (where a submitted join request stands)
         state.hub_connect_snapshot    (Connect screen data for an attached window)
-        state.hub_connect_decide      (accept or reject one join request)
+        state.hub_connect_decide      (accept, accept and share the login, or reject)
         state.hub_knocks              (one knock action on the relay's owner)
         state.get_panel               (describe a kollabor.panels panel)
         state.panel_action            (run one panel action)
@@ -680,7 +680,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             set(params) != {"enrollment_id", "decision"}
             or not isinstance(enrollment_id, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}", enrollment_id)
-            or decision not in {"accept", "reject"}
+            or decision not in {"accept", "share", "reject"}
         ):
             return {"error": "invalid connect decision"}
         try:

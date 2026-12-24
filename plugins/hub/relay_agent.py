@@ -37,7 +37,7 @@ from .device_names import (
 )
 from .device_record import computer_keys
 from .local_directory import LocalAgentDirectory
-from .login_sync_service import LoginSync
+from .login_sync_service import LoginSync, share_line
 from .membership_runtime import MembershipContext, Memberships
 from .models import HubMessage, MessageScope
 from .network_attach import ATTACH_METHODS, AttachRefused, NetworkAttach
@@ -205,6 +205,7 @@ class _MembershipEnrollmentBridge:
         self.plugin = parent.plugin
         self.identity = parent.identity
         self.config_sync = None
+        self.login_sync = None  # the ChatGPT login is shared on the primary network only
         self._closed = False
         self._state_store = None
         self._enrollment_issuer = None
@@ -254,7 +255,11 @@ class _MembershipEnrollmentBridge:
         )
         if source_agent != self.identity.agent_id:
             raise RelayError("only the active local issuer agent can decide requests")
-        return await self._enrollment_issuer.decide(enrollment_id, decision=decision)
+        if decision == "share":
+            raise RelayError(share_line("no_network", "it")[1])
+        result = await self._enrollment_issuer.decide(enrollment_id, decision=decision)
+        result.pop("device_key", None)
+        return result
 
 
 
@@ -1688,8 +1693,21 @@ class RelayAgentBridge:
         self._local_agent(source_agent)
         if decision != "reject":
             self._admit_refusal()
+        # `share` accepts and puts the device on the ChatGPT login's list. Said
+        # before the accept when there is nothing to share, so nobody is
+        # accepted by a request that half failed.
+        share = decision == "share"
+        if share:
+            from .halt_runtime import tool_shell_refusal
+
+            if tool_shell_refusal():  # an agent's shell never hands out a login
+                raise RelayError(tool_shell_refusal())
+            refusal = await self.login_sync.share_refusal() if self.login_sync is not None else "no_network"
+            if refusal:
+                raise RelayError(share_line(refusal, "that device")[1])
+            decision = "accept"
         try:
-            return await self._ensure_enrollment_issuer().decide(
+            result = await self._ensure_enrollment_issuer().decide(
                 enrollment_id, decision=decision
             )
         except RelayError:
@@ -1708,6 +1726,15 @@ class RelayAgentBridge:
             if isinstance(code, str) and code.isidentifier():
                 raise RelayError(f"enrollment decision unavailable ({code})") from None
             raise RelayError("enrollment decision unavailable") from None
+        device = result.pop("device_key", "")
+        if device and decision == "accept" and self.login_sync is not None:
+            if share:
+                status = await self.login_sync.share(device, joining=True)
+                if not share_line(status, "")[0]:
+                    logger.warning("the accepted device was not given the ChatGPT login: %s", status)
+            else:
+                self.login_sync.forget(device)  # accepted without the login
+        return result
 
     async def _rpc_enroll_device(self, params, on_submitted=None):
         self._require_human_network_context("remote model turns cannot enroll devices")
@@ -2398,7 +2425,7 @@ class RelayAgentBridge:
             return await self.peer_mesh.handle_exchange(peer, payload)
         if method == "login_sync":
             if stranger or self.login_sync is None:
-                return {"none": True}
+                return {"status": "off"}
             return await self.login_sync.receive(peer, payload)
         if method == "config_sync":
             if self.config_sync is None:
@@ -3443,18 +3470,23 @@ class RelayAgentBridge:
         return self.membership_sync
 
     def make_login_sync(self) -> LoginSync:
-        from kollabor_ai.oauth.token_storage import OAuthTokenStorage
+        """Shares the machine's ChatGPT login with the devices a person picked."""
+        from kollabor_ai.oauth import OAuthTokenStorage
 
         client = self.commands.client
         config = getattr(self.plugin, "config", None)
-        async def applied():
-            await self._config_applied(Applied(profiles_changed=True))
-
         self.login_sync = LoginSync(
-            client=client, transport=self.secure_transport, online=self._members_online,
+            client=client,
+            transport=self.secure_transport,
+            online=self._members_online,
             storage=OAuthTokenStorage(),
-            enabled=lambda: config.get("plugins.hub.login_sync_enabled", True) if config else True,
-            device_name=self._peer_name, notice=self._config_notice, after_apply=applied,
+            enabled=lambda: config is None or bool(config.get("plugins.hub.login_sync_enabled", True)),
+            device_name=lambda key: self.device_name() if key == client.public_key else self._peer_name(key),
+            notice=self._config_notice,
+            network_name=lambda: client.state.network_name,
+            # The ChatGPT profile registers, and a synced loadout that waited
+            # for a login is activated.
+            after_apply=lambda: self._config_applied(Applied(profiles_changed=True)),
         )
         return self.login_sync
 
@@ -3611,8 +3643,9 @@ class RelayAgentBridge:
             try:
                 await state_service.set_active_profile(active or "default", reload_profile=True)
             except ValueError:
-                # The primary's loadout needs a login this device lacks (OAuth
-                # never travels); the settings still show as managed.
+                # The primary's loadout needs a login this device lacks. The
+                # settings still show as managed; a ChatGPT login that is shared
+                # later runs this again (make_login_sync).
                 logger.info("config sync: the synced loadout cannot be activated here")
         if applied.mcp_changed:
             await state_service.reload_mcp_servers()

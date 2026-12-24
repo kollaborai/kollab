@@ -27,6 +27,7 @@ import asyncio
 import base64
 import json as _json
 import logging
+import os
 import time
 import webbrowser
 from dataclasses import dataclass, field
@@ -123,6 +124,7 @@ def extract_account_id_from_token(token: str) -> Optional[str]:
 
 
 def token_identity(access_token: str) -> str | None:
+    """Which person in which ChatGPT account the token is for."""
     claims = _parse_jwt_claims(access_token)
     auth = claims.get("https://api.openai.com/auth") if isinstance(claims, dict) else None
     identity = auth.get("chatgpt_account_user_id") if isinstance(auth, dict) else None
@@ -130,11 +132,21 @@ def token_identity(access_token: str) -> str | None:
 
 
 def token_times(access_token: str) -> tuple[int, int] | None:
+    """When the token was made and when it ends, from the token itself.
+
+    KOLLAB_LOGIN_LIFETIME_SECONDS shortens the life for the live rigs, which
+    cannot wait ten days for a refresh (tests/live/m5).
+    """
     claims = _parse_jwt_claims(access_token)
     if not isinstance(claims, dict):
         return None
     iat, exp = claims.get("iat"), claims.get("exp")
-    return (iat, exp) if type(iat) is int and type(exp) is int else None
+    if type(iat) is not int or type(exp) is not int:
+        return None
+    shorter = os.environ.get("KOLLAB_LOGIN_LIFETIME_SECONDS", "")
+    if shorter.isascii() and shorter.isdigit() and int(shorter):
+        exp = min(exp, iat + int(shorter))
+    return iat, exp
 
 
 @dataclass
@@ -145,9 +157,11 @@ class OAuthTokens:
     refresh_token: str = field(repr=False)
     expires_at: float  # unix timestamp
     account_id: Optional[str] = field(default=None)
-    shared_by: Optional[str] = None
-    made_by: Optional[str] = None
-    network_from: Optional[str] = None  # peer device key a network record came from
+    # A login shared with network devices (plugins/hub/login_sync_service.py).
+    shared_by: Optional[str] = None  # the network connection here that shares it
+    made_by: Optional[str] = None  # the device that refreshed it; None: logged in here
+    network_from: Optional[str] = None  # the device it arrived from
+    served: bool = False  # OpenAI answered a request with this network login
 
     @property
     def is_expired(self) -> bool:
@@ -170,6 +184,8 @@ class OAuthTokens:
             result["made_by"] = self.made_by
         if self.network_from is not None:
             result["network_from"] = self.network_from
+        if self.served:
+            result["served"] = True
         return result
 
     @classmethod
@@ -182,6 +198,7 @@ class OAuthTokens:
             shared_by=data.get("shared_by"),
             made_by=data.get("made_by"),
             network_from=data.get("network_from"),
+            served=data.get("served") is True,
         )
 
 

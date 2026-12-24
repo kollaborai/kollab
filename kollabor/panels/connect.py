@@ -131,8 +131,13 @@ async def start_new_network(ctx: Any) -> tuple[bool, str]:
 
 
 def login_summary(login: str) -> str:
-    return {"shared": "chatgpt (shared)", "local": "chatgpt, this computer only",
-            "other_network": "The ChatGPT login on this computer is shared by another network."}.get(login, "none")
+    """The Connect screen's login row, in the terminal and on the web; "" hides it."""
+    return {
+        "shared": "chatgpt (shared)",
+        "local": "chatgpt, this computer only",
+        "other_network": "chatgpt, shared by another network",
+        "none": "none",
+    }.get(login, "")
 
 
 class ConnectPanel:
@@ -166,7 +171,8 @@ class ConnectPanel:
                 **({"copyable": True} if contact_route else {}),
             },
         ]
-        panel["summary"].append({"label": "Login", "value": login_summary(snap.get("login", "none"))})
+        if login := login_summary(snap.get("login", "")):
+            panel["summary"].append({"label": "Login", "value": login})
         try:
             halt_snap, halt_names = await _halt_data(ctx)
             panel["summary"].append({"label": "Network State", "value": halt_state_line(halt_snap, halt_names)})
@@ -204,7 +210,7 @@ class ConnectPanel:
         ]
         panel["row_actions"] = [
             {"id": "accept", "label": "Accept", "payload_key": "enrollment_id"},
-            {"id": "share", "label": "Share Login", "payload_key": "enrollment_id"},
+            {"id": "share", "label": "Accept and Share ChatGPT Login", "payload_key": "enrollment_id"},
             {"id": "reject", "label": "Reject", "confirm": True, "payload_key": "enrollment_id"},
         ]
         panel["toolbar_actions"] = [
@@ -224,11 +230,29 @@ class ConnectPanel:
                 help="1-63 characters: a-z, 0-9 and dashes.",
             ),
         ]
+        if snap.get("login_without"):
+            panel["controls"].append(
+                make_field(
+                    "share_login", "dropdown", "Share ChatGPT Login", action="share_login",
+                    value="", options=list(snap["login_without"]), placeholder="Choose a device",
+                    help="The device can use your ChatGPT plan. Later sign-ins reach it by themselves.",
+                )
+            )
         return panel
 
     async def act(self, ctx: Any, action: str, payload: dict) -> dict:
         if action in ("accept", "reject", "share"):
             return await self._decide(ctx, action, payload)
+        if action == "share_login":
+            snap = await _writable_snapshot(ctx)
+            device = str(payload.get("share_login") or "")
+            if device not in snap.get("login_without", []):
+                raise PanelError("Choose a device from the list.", errors={"share_login": "Choose a device."})
+            text = str(await ctx.hub_connect(f"share {device}"))
+            fresh = await self.describe(ctx, {})
+            message = text.removeprefix("connect: ").replace("chatgpt login", "ChatGPT login")
+            message = message[:1].upper() + message[1:]
+            return error_result(message, panel=fresh) if _failed(text) else ok_result(message, panel=fresh)
         if action == "new_code":
             snap = await _writable_snapshot(ctx)
             offer = await ctx.hub_enrollment_offer(snap["domain"] or DEFAULT_DOMAIN)
@@ -260,20 +284,15 @@ class ConnectPanel:
         row = next((r for r in snap["requests"] if r["enrollment_id"] == request_id), None)
         if row is None:
             raise PanelError("that join request is no longer pending", status=404)
-        if decision == "share" and not snap.get("login_sharing_enabled"):
-            return error_result("connect: ChatGPT login sharing is off")
-        if decision == "share" and snap.get("login") not in ("local", "shared"):
-            return error_result("connect: no local ChatGPT login to share; run /login here")
-        reason = await ctx.hub_connect_decide(request_id, "accept" if decision == "share" else decision)
+        reason = await ctx.hub_connect_decide(request_id, decision)
         who = row["device"] or "that device"
-        if not reason and decision == "share":
-            reason = await ctx.hub_connect(f"share {row['device']}")
-            if reason.startswith("chatgpt login shared with "):
-                reason = ""
         fresh = await self.describe(ctx, {})
         if reason:
-            return error_result(f"Could not {decision} {who}: {reason}", panel=fresh)
-        verb = "Accepted" if decision in ("accept", "share") else "Rejected"
+            verb = "accept" if decision == "share" else decision
+            return error_result(f"Could not {verb} {who}: {reason}", panel=fresh)
+        if decision == "share":
+            return ok_result(f"Accepted {who} and shared the ChatGPT login.", panel=fresh)
+        verb = "Accepted" if decision == "accept" else "Rejected"
         return ok_result(f"{verb} {who}.", panel=fresh)
 
     async def _set(self, ctx: Any, action: str, payload: dict) -> dict:

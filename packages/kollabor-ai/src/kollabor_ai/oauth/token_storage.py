@@ -89,7 +89,7 @@ def stored_login_mark(provider: str, profile_name: str | None = None) -> str | N
 
 
 class RefreshResult(NamedTuple):
-    status: str
+    status: str  # "ok", "refused", "no_answer", "gone" (no login) or "newer" (it moved)
     tokens: OAuthTokens | None
 
 
@@ -174,13 +174,16 @@ class OAuthTokenStorage:
             return None
 
     async def read_login(self, provider: str) -> OAuthTokens | None:
+        """The machine's login as the file has it; never refreshes."""
         path = next((p for p in self._token_path_candidates(provider) if p.exists()), None)
         return self._read_tokens_file(path, provider) if path else None
 
     def is_off(self, provider: str) -> bool:
+        """Whether a person logged out here, so no network record refills it."""
         return (self._oauth_dir / f"{provider}.off").exists()
 
     async def logout(self, provider: str) -> bool:
+        """Remove the login and keep network records out until the next /login."""
         async with self._exclusive_lock(provider):
             existed = False
             for path in self._token_path_candidates(provider):
@@ -192,6 +195,7 @@ class OAuthTokenStorage:
             return existed
 
     async def claim_shared_by(self, provider: str, device_key: str) -> str:
+        """Mark who shares the file: "claimed", "mine", "other" or "none" (no login)."""
         async with self._exclusive_lock(provider):
             current = await self.read_login(provider)
             if current is None:
@@ -203,6 +207,7 @@ class OAuthTokenStorage:
             return "claimed"
 
     async def release_shared_by(self, provider: str, device_key: str) -> bool:
+        """Clear this device's mark, so the login refreshes on demand again."""
         async with self._exclusive_lock(provider):
             current = await self.read_login(provider)
             if current is None or current.shared_by != device_key:
@@ -226,22 +231,23 @@ class OAuthTokenStorage:
         self, provider: str, tokens: OAuthTokens, *, keep_previous: bool,
         accept: Callable[[OAuthTokens | None], bool],
     ) -> str:
+        """Write an arriving record if ``accept(current)`` says so under the lock.
+
+        "ok", "stale" (accept refused), "off" (logged out here) or "ignored"
+        (OpenAI rejected this token here before).
+        """
         async with self._exclusive_lock(provider):
             if self.is_off(provider):
                 return "off"
-            ignored_path = self._oauth_dir / f"{provider}.ignored"
-            try:
-                ignored = json.loads(ignored_path.read_text())
-            except FileNotFoundError:
-                ignored = []
-            digest = hashlib.sha256(tokens.access_token.encode()).hexdigest()
-            if digest in ignored:
+            if self.is_ignored(provider, tokens.access_token):
                 return "ignored"
             current = await self.read_login(provider)
             if not accept(current):
                 return "stale"
-            if current and keep_previous:
-                self._atomic_write(self._oauth_dir / f"{provider}.prev.json", json.dumps(current.to_dict()))
+            prev = self._oauth_dir / f"{provider}.prev.json"
+            if current and keep_previous and not prev.exists():
+                # An unserved login never displaces the last one that worked.
+                self._atomic_write(prev, json.dumps(current.to_dict()))
             if current and not tokens.shared_by:
                 tokens.shared_by = current.shared_by
             self._atomic_write(self._token_path(provider), json.dumps(tokens.to_dict(), indent=2))
@@ -250,6 +256,7 @@ class OAuthTokenStorage:
     async def refresh_now(
         self, provider: str, *, made_by: str, expect: Callable[[OAuthTokens], bool],
     ) -> RefreshResult:
+        """Spend the file's refresh token once, unless ``expect(current)`` says it moved."""
         async with self._exclusive_lock(provider):
             current = await self.read_login(provider)
             if current is None:
@@ -270,32 +277,43 @@ class OAuthTokenStorage:
             self._atomic_write(self._token_path(provider), json.dumps(fresh.to_dict(), indent=2))
             return RefreshResult("ok", fresh)
 
+    def _ignored(self, provider: str) -> list[str]:
+        try:
+            ignored = json.loads((self._oauth_dir / f"{provider}.ignored").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return ignored if isinstance(ignored, list) else []
+
+    def is_ignored(self, provider: str, access_token: str) -> bool:
+        """Whether OpenAI rejected this access token here."""
+        return hashlib.sha256(access_token.encode()).hexdigest() in self._ignored(provider)
+
     async def login_served(self, provider: str, access_token: str) -> None:
+        """OpenAI answered a request with this token: stop keeping the one before it."""
         prev = self._oauth_dir / f"{provider}.prev.json"
-        if not prev.exists():
-            return
         async with self._exclusive_lock(provider):
             current = await self.read_login(provider)
-            if current and current.access_token == access_token:
-                prev.unlink(missing_ok=True)
+            if current is None or current.access_token != access_token:
+                return
+            prev.unlink(missing_ok=True)
+            if current.network_from and not current.served:
+                current.served = True
+                self._atomic_write(self._token_path(provider), json.dumps(current.to_dict(), indent=2))
 
     async def login_rejected(self, provider: str, access_token: str) -> OAuthTokens | None:
+        """OpenAI rejected a shared login: never take it again, and go back to the
+        login it replaced when there is one."""
         prev = self._oauth_dir / f"{provider}.prev.json"
-        if not prev.exists():
-            return None
         async with self._exclusive_lock(provider):
             current = await self.read_login(provider)
-            previous = self._read_tokens_file(prev, provider) if prev.exists() else None
-            if not current or current.access_token != access_token or not previous:
+            if not current or current.access_token != access_token or not current.shared_by:
                 return None
-            ignored_path = self._oauth_dir / f"{provider}.ignored"
-            try:
-                ignored = json.loads(ignored_path.read_text())
-            except FileNotFoundError:
-                ignored = []
             digest = hashlib.sha256(access_token.encode()).hexdigest()
-            ignored = [item for item in ignored if item != digest] + [digest]
-            self._atomic_write(ignored_path, json.dumps(ignored[-64:]))
+            ignored = [item for item in self._ignored(provider) if item != digest] + [digest]
+            self._atomic_write(self._oauth_dir / f"{provider}.ignored", json.dumps(ignored[-64:]))
+            previous = self._read_tokens_file(prev, provider) if prev.exists() else None
+            if previous is None:
+                return None
             previous.shared_by = current.shared_by
             self._atomic_write(self._token_path(provider), json.dumps(previous.to_dict(), indent=2))
             prev.unlink(missing_ok=True)
@@ -333,8 +351,10 @@ class OAuthTokenStorage:
                 tokens.shared_by = current.shared_by
             tokens.made_by = None
             tokens.network_from = None
+            tokens.served = False
             self._atomic_write(path, json.dumps(tokens.to_dict(), indent=2))
-            (self._oauth_dir / f"{provider}.off").unlink(missing_ok=True)
+            for stale in ("off", "prev.json"):
+                (self._oauth_dir / f"{provider}.{stale}").unlink(missing_ok=True)
         logger.info(f"Stored OAuth tokens for {provider}")
 
     async def load_tokens(

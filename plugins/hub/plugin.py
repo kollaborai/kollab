@@ -984,6 +984,15 @@ class HubPlugin(BasePlugin):
                 },
                 {
                     "type": "checkbox",
+                    "label": "ChatGPT Login Sharing",
+                    "config_path": "plugins.hub.login_sync_enabled",
+                    "help": (
+                        "Send and take a ChatGPT login that a person shared with "
+                        "this device. Off: this computer keeps its own login."
+                    ),
+                },
+                {
+                    "type": "checkbox",
                     "label": "Koordinator Refresh Job",
                     "config_path": "plugins.hub.hub_jobs.koordinator_refresh.enabled",
                     "help": (
@@ -14945,7 +14954,10 @@ class HubPlugin(BasePlugin):
         return await commands.connect_snapshot()
 
     async def _decide_join_request(self, enrollment_id: str, decision: str) -> str:
-        """Accept or reject one join request; "" when decided, else the reason."""
+        """Accept, share (accept and share the login) or reject one join request.
+
+        Returns "" when decided, else the reason.
+        """
         from .relay_state import RelayError
 
         ok, reason = await self._connect_via_owner(
@@ -15004,14 +15016,6 @@ class HubPlugin(BasePlugin):
 
             async def decide(row, decision: str):
                 """None when decided; otherwise the reason it was not."""
-                sharing = decision == "share"
-                if sharing:
-                    snapshot = await load()
-                    if not snapshot.login_sharing_enabled:
-                        return "connect: ChatGPT login sharing is off"
-                    if snapshot.login not in ("local", "shared"):
-                        return "connect: no local ChatGPT login to share; run /login here"
-                    decision = "accept"
                 if self._attached():
                     state = self.event_bus.get_service("state_service")
                     reason = await state.hub_connect_decide(row.enrollment_id, decision)
@@ -15019,13 +15023,6 @@ class HubPlugin(BasePlugin):
                     reason = await self._decide_join_request(
                         row.enrollment_id, decision
                     )
-                if not reason and sharing:
-                    if self._attached():
-                        result = await state.hub_connect(f"share {row.device}")
-                    else:
-                        result = await self._run_connect_command(f"share {row.device}")
-                    if not result.startswith("chatgpt login shared with "):
-                        return result
                 return reason or None
 
             stack_mgr = self._altview_stack()

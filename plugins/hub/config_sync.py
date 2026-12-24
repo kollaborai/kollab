@@ -5,7 +5,8 @@ to every device it accepted. Constitution section 9:
 
   synced      global ``~/.kollab/config.json`` overrides, ``agents/``,
               ``skills/``, MCP servers, API keys
-  never       OAuth logins, project ``.kollab/``, vaults, conversations,
+  never       OAuth logins (a person shares a ChatGPT login on its own path,
+              ``login_sync_service``), project ``.kollab/``, vaults, conversations,
               scratchpads, and the keys listed in ``LOCAL_ONLY`` below
   primary wins on every key it sends; a secondary marks them managed
 

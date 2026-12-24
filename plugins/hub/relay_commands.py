@@ -73,8 +73,12 @@ class ConnectSnapshot:
     # Public contact route of this workspace's network connection. It rings the
     # device, not an individual agent; empty when the owner cannot supply one.
     contact_route: str = ""
-    login: str = "none"
-    login_sharing_enabled: bool = False
+    # This computer's ChatGPT login: shared, local, none or other_network, and
+    # the name of the device that refreshes a shared one. "" when this process
+    # cannot say. Never an account or a token.
+    login: str = ""
+    login_refreshed_by: str = ""
+    login_without: tuple[str, ...] = ()  # devices a person could still share it with
 
     def to_wire(self) -> dict[str, Any]:
         """Plain JSON types, for the daemon's reply to an attached window.
@@ -96,7 +100,8 @@ class ConnectSnapshot:
             "config_from": self.config_from,
             "contact_route": self.contact_route,
             "login": self.login,
-            "login_sharing_enabled": self.login_sharing_enabled,
+            "login_refreshed_by": self.login_refreshed_by,
+            "login_without": list(self.login_without),
             "requests": [
                 {
                     "enrollment_id": row.enrollment_id,
@@ -133,9 +138,11 @@ class ConnectSnapshot:
         # stays unavailable instead of being inferred by an attached viewer.
         if (
             not isinstance(value, dict)
-            or not fields <= set(value) <= fields | {"read_only", "contact_route", "login", "login_sharing_enabled"}
+            or not fields
+            <= set(value)
+            <= fields | {"read_only", "contact_route", "login", "login_refreshed_by", "login_without"}
             or not isinstance(value.get("read_only", False), bool)
-            or not isinstance(value.get("login_sharing_enabled", False), bool)
+            or value.get("login", "") not in {"", "shared", "local", "none", "other_network"}
         ):
             raise ValueError("invalid connect snapshot")
         knocks = value["knocks"]
@@ -194,10 +201,9 @@ class ConnectSnapshot:
             read_only=value.get("read_only", False),
             config_from=_wire_text(value["config_from"]) if value["config_from"] else "",
             contact_route=contact_route,
-            login_sharing_enabled=value.get("login_sharing_enabled", False),
-            login=(value.get("login", "none")
-                   if value.get("login", "none") in {"shared", "local", "none", "other_network"}
-                   else "none"),
+            login=value.get("login", ""),
+            login_refreshed_by=_wire_text(value.get("login_refreshed_by", "")),
+            login_without=_wire_texts(value.get("login_without", [])),
         )
 
 
@@ -500,12 +506,7 @@ class RelayCommands:
             for row in self._pending_rows()
         )
         sync = getattr(self.agent_bridge, "login_sync", None)
-        if sync is not None:
-            login = sync.status().get("login", "none")
-        else:
-            from kollabor_ai.oauth import OAuthTokenStorage
-
-            login = "local" if await OAuthTokenStorage().read_login("openai") else "none"
+        login = await sync.status() if sync is not None else {}
         return ConnectSnapshot(
             network=self._network_name(domain),
             domain=domain,
@@ -526,8 +527,9 @@ class RelayCommands:
             ),
             config_from=self._config_from(),
             contact_route=contact_route,
-            login=login,
-            login_sharing_enabled=sync is not None,
+            login=login.get("login", ""),
+            login_refreshed_by=login.get("refreshed_by", ""),
+            login_without=tuple(login.get("without", ())),
         )
 
     def _config_from(self) -> str:
@@ -551,6 +553,17 @@ class RelayCommands:
         if not isinstance(rows, (list, tuple)):
             return []
         return [row for row in rows if isinstance(row, dict)]
+
+    def _still_holds(self, devices: list[str]) -> str:
+        """What to do about a ChatGPT login that removed devices keep."""
+        network = self._network_name(self.client.state.origin.removeprefix("https://"))
+        names = ", ".join(devices)
+        one = len(devices) == 1
+        return (
+            f"{names} still {'holds' if one else 'hold'} the ChatGPT login. Sign in here again "
+            f"(/login, or Settings > Providers) to move {network} to a new one. If "
+            f"{names if one else 'one of them'} was lost or stolen, first log out of all devices at chatgpt.com."
+        )
 
     async def _resolve_peer_key(self, token: str) -> str:
         """A device name resolves to its peer key (a pasted 64-hex key passes).
@@ -1086,17 +1099,18 @@ class RelayCommands:
         if head == "share":
             if not rest:
                 return "usage: /connect share <device>"
+            from .halt_runtime import tool_shell_refusal
+            from .login_sync_service import share_line
+
+            if tool_shell_refusal():  # an agent's shell never hands out a login
+                return tool_shell_refusal()
             sync = getattr(self.agent_bridge, "login_sync", None)
-            if sync is None:
-                return "connect: ChatGPT login sharing is off"
-            key = await self._resolve_peer_key(rest)
-            state = self.client.state
-            if key not in state.approvals or key in state.links or key in state.revoked:
-                return "connect: that device is not a member of this network"
-            if sync.status().get("login") in ("none", "other_network"):
-                return "connect: no local ChatGPT login to share; run /login here"
-            await sync.share(key)
-            return f"chatgpt login shared with {rest}"
+            try:
+                key = await self._resolve_peer_key(rest)
+            except ValueError as exc:
+                return f"connect: {exc}"
+            listed, line = share_line(await sync.share(key) if sync is not None else "no_network", rest)
+            return line if listed else f"connect: {line}"
         if head == "revoke":
             from .halt_runtime import tool_shell_refusal
 
@@ -1124,8 +1138,7 @@ class RelayCommands:
                 # counting machine signs the same (network_halt.revocations_to_apply).
                 self.client.control.sign_revocation(key)
             sync = getattr(self.agent_bridge, "login_sync", None)
-            if sync is not None:
-                sync.forget_share(key)
+            holds_login = sync.forget(key) if sync is not None else False
             self.client.revoke(key, announce=network_wide)  # refused here at once
             if self.agent_bridge is not None:
                 self.agent_bridge._state()
@@ -1138,6 +1151,7 @@ class RelayCommands:
                 f"device revoked: {rest}\n"
                 "Its grants are gone and it gets no more of your sealed config. "
                 "Provider credentials it copied are not revoked at the provider."
+                + (f"\n{self._still_holds([rest])}" if holds_login else "")
             )
         if head == "primary":
             return self._set_primary_network(rest)
@@ -1170,13 +1184,16 @@ class RelayCommands:
                 await sync_links(force=True, keys=[])  # while still connected
             sync = getattr(self.agent_bridge, "login_sync", None)
             dropped = await sync.leave() if sync is not None else False
-            network = self._network_name(origin.removeprefix("https://")) or origin.removeprefix("https://")
+            network = self._network_name(origin.removeprefix("https://"))
             await self.client.leave()
             # The synced settings stay, as this device's own from now on. Rotate
             # blanks the inviter, so clear the record whoever set it.
             clear_managed_config()
             if dropped:
-                return f"Left {network}. The ChatGPT login stays with the network; run /login here for one of your own."
+                return (
+                    f"Left {network}. The ChatGPT login stays with the network; "
+                    "sign in here for one of your own (/login, or Settings > Providers)."
+                )
             return "left the network; this device can join another with a code"
         if head == "rotate":
             origin = self.client.state.origin
@@ -1185,9 +1202,13 @@ class RelayCommands:
             result, ca, cidrs, _ = await self._discover(origin)
             if not self._relay_url(result):
                 return "beacon: relay not currently advertised; room unchanged"
+            sync = getattr(self.agent_bridge, "login_sync", None)
+            holders = await sync.clear() if sync is not None else []
+            still_holds = self._still_holds(holders) if holders else ""
             await self.client.close()
             self.client.rotate_room()
-            return await self._attach(result, ca, cidrs)
+            attached = await self._attach(result, ca, cidrs)
+            return f"{attached}\n{still_holds}" if still_holds else attached
         if head == "help":
             from .plugin import format_connect_help
 

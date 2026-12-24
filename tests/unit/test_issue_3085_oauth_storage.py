@@ -14,6 +14,7 @@ import pytest
 from kollabor_ai.api_communication_service import APICommunicationService
 from kollabor_ai.oauth import openai_oauth as oauth
 from kollabor_ai.oauth import token_storage as ts
+from kollabor_ai.providers.errors import AuthenticationError
 
 
 def jwt(iat=100, exp=None, identity="person"):
@@ -221,3 +222,62 @@ async def test_drop_shared_login_only_for_its_owner(storage):
     assert await storage.drop_shared_login("openai", "a" * 64) is True
     assert await storage.read_login("openai") is None
     assert not storage.is_off("openai")
+
+
+@pytest.mark.asyncio
+async def test_a_removed_login_stops_the_next_request(storage):
+    await storage.store_tokens("openai", tokens())
+    service = APICommunicationService.__new__(APICommunicationService)
+    service._profile = SimpleNamespace(name="openai-oauth", auth_type="oauth", api_key="", extra_headers={}, model="m")
+    service.enable_streaming = False
+    service._provider_generation = 0
+    service._oauth_refresh_lock = asyncio.Lock()
+    service._initialize_provider = AsyncMock()
+    service._call_provider_nonstream = AsyncMock(return_value="ok")
+    assert await service._call_provider([], None, None) == "ok"
+    await storage.logout("openai")
+    with pytest.raises(AuthenticationError, match="removed from this computer"):
+        await service._call_provider([], None, None)
+    assert service._call_provider_nonstream.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_network_login_is_marked_served_once(storage):
+    taken = tokens(network_from="c" * 64)
+    await storage.replace_login("openai", taken, keep_previous=True, accept=lambda current: True)
+    login = await storage.read_login("openai")
+    assert login.served is False
+    await storage.login_served("openai", login.access_token)
+    assert (await storage.read_login("openai")).served is True
+    await storage.store_tokens("openai", tokens(jwt(iat=300)))
+    assert (await storage.read_login("openai")).served is False
+
+
+@pytest.mark.asyncio
+async def test_two_unserved_logins_keep_the_last_one_that_worked(storage):
+    good, first, second = tokens(jwt(iat=1)), tokens(jwt(iat=2)), tokens(jwt(iat=3))
+    await storage.store_tokens("openai", good)
+    for new in (first, second):
+        new.shared_by = "a" * 64
+        await storage.replace_login("openai", new, keep_previous=True, accept=lambda current: True)
+    assert (await storage.login_rejected("openai", second.access_token)).access_token == good.access_token
+
+
+@pytest.mark.asyncio
+async def test_a_login_made_here_is_never_undone_by_an_older_network_one(storage):
+    await storage.store_tokens("openai", tokens(jwt(iat=1)))
+    taken = tokens(jwt(iat=2), shared_by="a")
+    await storage.replace_login("openai", taken, keep_previous=True, accept=lambda current: True)
+    own = tokens(jwt(iat=3))
+    await storage.store_tokens("openai", own)
+    assert await storage.login_rejected("openai", own.access_token) is None
+    assert (await storage.read_login("openai")).access_token == own.access_token
+    assert storage.is_ignored("openai", own.access_token)
+
+
+@pytest.mark.asyncio
+async def test_an_unshared_login_keeps_no_rejection_list(storage):
+    own = tokens()
+    await storage.store_tokens("openai", own)
+    assert await storage.login_rejected("openai", own.access_token) is None
+    assert not storage.is_ignored("openai", own.access_token)

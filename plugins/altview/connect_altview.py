@@ -931,7 +931,8 @@ def connect_screen_lines(
         lines += _block("this device", [snapshot.device or "unnamed"], width)
         from kollabor.panels.connect import login_summary
 
-        lines += _block("login", [login_summary(snapshot.login)], width)
+        if login := login_summary(snapshot.login):
+            lines += _block("login", [login], width)
         if snapshot.config_from:
             source = display_name(snapshot.config_from)
             lines += _block(
@@ -1257,7 +1258,8 @@ class ConnectScreenAltView(AltView):
         finally:
             self._deciding = False
         if isinstance(reason, str) and reason:
-            self._notice = (f"could not {decision} {who}: {reason}",)
+            verb = "accept" if decision == "share" else decision
+            self._notice = (f"could not {verb} {who}: {reason}",)
             return
         if decision in ("accept", "share"):
             self._notice = (
