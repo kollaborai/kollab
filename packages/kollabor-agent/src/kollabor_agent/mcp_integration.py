@@ -27,7 +27,7 @@ from kollabor_config.config_utils import (
 )
 from kollabor_events.models import EventType
 
-from .runtime import get_agent_tool_scope
+from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
 
 if TYPE_CHECKING:
     from kollabor_events.bus import EventBus
@@ -1905,10 +1905,8 @@ class MCPIntegration:
         """A room invitation adds one control channel to the role, within run limits."""
         from .tool_registry import get_registry
 
-        # An agent's role is separate from the CLI and plugin-run allowlists.
-        for limit in (self._run_tools, get_agent_tool_scope(None)):
-            if limit is not None and "room-reply" not in limit:
-                return None
+        if not room_reply_allowed_by_run(self._run_tools):
+            return None
         config = getattr(self, "config", None)
         if config and not config.get("kollabor.tool_registry.use_registry", True):
             return None

@@ -22,8 +22,10 @@ has its closing tag.
 An agent can use `room_reply(invitation, message)` to share an answer in a
 [two-agent room](../agents.md). On a room turn, Kollab offers this tool to
 native models even when the agent's usual tools omit it. The addition lasts
-for that invitation only. Explicit run limits and requests that withhold
-tools still apply. The session checks the invitation before accepting a post.
+for that invitation only. Requests that withhold tools still do so.
+Explicit CLI and plugin tool limits apply to both native and XML replies,
+even if the model sends the call without seeing the tool. The session checks
+the invitation before accepting a post.
 
 ### Web Search
 

@@ -123,9 +123,11 @@ async def test_room_handler_cannot_override_an_explicit_run_limit(monkeypatch, l
     bus.emit_with_hooks = AsyncMock(return_value={})
     executor = ToolExecutor(mcp_integration=None, event_bus=bus)
     executor.set_bundle_scope(["file-read"])
-    handler = AsyncMock(return_value=ToolExecutionResult(
-        tool_id="post", tool_type="room_reply", success=True, output="posted"
-    ))
+    handler = AsyncMock(
+        return_value=ToolExecutionResult(
+            tool_id="post", tool_type="room_reply", success=True, output="posted"
+        )
+    )
     executor.register_plugin_handler("room_reply", handler, bypass_scope=True)
     post = {"type": "room_reply", "id": "post", "invitation": FIRST, "message": "hello"}
 

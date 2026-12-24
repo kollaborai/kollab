@@ -116,6 +116,14 @@ def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
     return limit if scope is None else [name for name in scope if name in limit]
 
 
+def room_reply_allowed_by_run(run_tools: Optional[List[str]]) -> bool:
+    """A room invitation can extend a role, but never the run's explicit limits."""
+    return all(
+        limit is None or "room-reply" in limit
+        for limit in (run_tools, get_agent_tool_scope(None))
+    )
+
+
 def _bundle_tool_scope(agent: Any) -> Optional[List[str]]:
     """Return the active agent's bundle tool scope, if one is defined.
 
