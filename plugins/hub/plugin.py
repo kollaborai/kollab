@@ -10570,6 +10570,7 @@ class HubPlugin(BasePlugin):
                         task_id,
                         self._identity.identity,
                         notes=APPROVED_ON_RECEIPT,
+                        receipt_review_pending=True,
                     )
                     logger.info(
                         f"Auto-approved task {task_id} from " f"{message.from_identity}"
