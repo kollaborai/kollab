@@ -431,8 +431,6 @@ def _can_start(fields: Dict[str, Any]) -> bool:
     The model is left to the caller, who knows whether a Profile names one for a
     provider that has none.
     """
-    if fields.get("sign_in_status") == "not_signed_in":
-        return False
     try:
         create_config_from_profile({**fields, "model": fields.get("model") or "any"})
     except Exception:  # noqa: BLE001 - a start fails on the same error
@@ -457,9 +455,10 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
             result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
-    # A harness signs in and picks its model itself; it says so when it is asked to start.
-    is_harness = str(getattr(profile, "provider", "")).lower() == "acp"
-    result["ready"] = is_harness or _can_start(result)
+    # A harness brings its own sign-in, so only a check that found none speaks against it.
+    result["ready"] = result.get("sign_in_status") != "not_signed_in" and (
+        str(getattr(profile, "provider", "")).lower() == "acp" or _can_start(result)
+    )
     for key in (
         "api_key",
         "api_token",
