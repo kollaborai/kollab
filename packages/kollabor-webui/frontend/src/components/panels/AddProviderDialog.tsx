@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CopyFilled, Server, SquareTerminal, TickCircleFilled } from "@aliimam/icons";
-import type { EngineApi, Profile, ProfileUpdate, ProfileWrite } from "@/api";
+import { ApiError, type EngineApi, type Profile, type ProfileUpdate, type ProfileWrite } from "@/api";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { ProviderMark } from "@/components/icons/ProviderMark";
 import { Button } from "@/components/ui/button";
@@ -234,14 +234,36 @@ export function AddProviderDialog({
 
   useEffect(() => {
     if (!open || !flowId || oauthContext.oauth_status === "signed_in") return;
-    const timer = window.setTimeout(() => {
-      void api.panelAction("", "setup", "oauth_poll", { flow_id: flowId }).then((result) => {
-        const context = (result.panel?.context ?? {}) as Record<string, unknown>;
-        setOauthContext(context);
-        setStatus(String(context.oauth_message ?? context.oauth_status ?? "Waiting for sign-in"));
-      }).catch((reason: unknown) => setError(errorText(reason)));
-    }, 1500);
-    return () => window.clearTimeout(timer);
+    let active = true;
+    let timer: number;
+    const poll = () => {
+      timer = window.setTimeout(() => {
+        void api.panelAction("", "setup", "oauth_poll", { flow_id: flowId }).then((result) => {
+          if (!active) return;
+          if (!result.ok && !result.poll) {
+            setFlowId("");
+            setOauthContext({});
+            setStatus("");
+            setError(result.message || "Sign-in failed. Start again.");
+            return;
+          }
+          const context = (result.panel?.context ?? {}) as Record<string, unknown>;
+          setError("");
+          setOauthContext(context);
+          setStatus(String(context.oauth_message ?? context.oauth_status ?? "Waiting for sign-in"));
+        }).catch((reason: unknown) => {
+          if (!active) return;
+          setError(errorText(reason));
+          if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) {
+            setFlowId("");
+            setOauthContext({});
+            setStatus("");
+          } else poll();
+        });
+      }, 1500);
+    };
+    poll();
+    return () => { active = false; window.clearTimeout(timer); };
   }, [api, flowId, oauthContext, open]);
 
   const userCode = String(oauthContext.user_code ?? "");
