@@ -16,7 +16,7 @@ def _browser_steps():
         for job in workflow.get("jobs", {}).values():
             for step in job.get("steps", []):
                 command = step.get("run", "")
-                if "playwright-core install" in command:
+                if "install-playwright-chromium.sh" in command:
                     yield path.name, step.get("name"), command
 
 
@@ -34,6 +34,9 @@ def test_browser_downloads_have_bounded_retries(tmp_path, failures):
         'exec "$@"\n'
     )
     timeout.chmod(0o755)
+    sudo = tmp_path / "sudo"
+    sudo.write_text("#!/bin/bash\nexit 0\n")
+    sudo.chmod(0o755)
     npx = tmp_path / "npx"
     npx.write_text(
         '#!/bin/bash\n'
@@ -52,6 +55,7 @@ def test_browser_downloads_have_bounded_retries(tmp_path, failures):
         env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}",
                    ATTEMPTS=str(attempts), LIMITS=str(limits), FAILURES=str(failures))
         result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command],
+                                cwd=ROOT / "packages/kollabor-webui/frontend",
                                 env=env, capture_output=True, text=True, timeout=5)
         assert attempts.read_text().count("attempt") == min(failures + 1, 3), (workflow, name)
         assert limits.exists() and limits.read_text().count("timeout") == min(failures + 1, 3), (workflow, name)
