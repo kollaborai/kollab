@@ -441,7 +441,8 @@ def terminate_owned(home: Path, processes: list[subprocess.Popen]) -> None:
         for process in psutil.process_iter(["pid", "environ"]):
             try:
                 process_env = process.info.get("environ") or process.environ()
-                if process.pid != os.getpid() and process_env.get("HOME") == str(home):
+                # Agents of a source checkout run with HOME set to a folder inside this one.
+                if process.pid != os.getpid() and Path(process_env.get("HOME", "/")).is_relative_to(home):
                     owned.append(process)
             except (psutil.AccessDenied, psutil.NoSuchProcess):
                 continue
