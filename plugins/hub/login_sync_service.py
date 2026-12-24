@@ -608,11 +608,11 @@ class LoginSync:
         if opened is None:
             return {"error": "invalid"}
         incoming, info, listed = opened
-        verdict, moved, own = "ok", True, ""
+        verdict, moved, own, proven = "ok", True, "", False
 
         def accept(current: OAuthTokens | None) -> bool:
             """Runs under the file lock, against the login as it is there."""
-            nonlocal verdict, moved, own
+            nonlocal verdict, moved, own, proven
             if current is None:
                 if not self._takes_first_from(peer):
                     verdict = "not_primary"
@@ -634,6 +634,8 @@ class LoginSync:
                 shares_with_anyone=bool(sharing),
             )
             moved, own = old.identity != info.identity, old.digest
+            # Used since the last tick: the login that replaces it carries no mark of that.
+            proven = bool(current.network_from and current.served and not moved)
             return verdict == "ok"
 
         result = await self._storage.replace_login(PROVIDER, incoming, keep_previous=True, accept=accept)
@@ -648,7 +650,7 @@ class LoginSync:
             if await self._storage.claim_shared_by(PROVIDER, self._key) in ("mine", "claimed"):
                 self._join(peer, listed, info, proven=True)
         elif verdict == "ok" or (verdict in ("same", "older") and peer in self._devices()):
-            self._join(peer, listed, info)
+            self._join(peer, listed, info, proven=proven)
         if verdict == "ok":
             self._newer_seen = None
             self._next_ask = 0.0
