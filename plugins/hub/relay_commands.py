@@ -324,6 +324,10 @@ class RelayCommands:
             device_name=self._device_name,
             bind_incoming=lambda key, device: agent_bridge._bind_knock_peer(key, device),
             bind_outgoing=lambda key, agent: agent_bridge._bind_knocked_peer(key, agent),
+            bind_guest=lambda key, device, agent: agent_bridge._bind_guest_peer(
+                key, device, agent
+            ),
+            end_guest=lambda route: agent_bridge._end_guest_route(route),
             links_changed=self._links_changed,
             setting=self._setting,
         )

@@ -27,6 +27,7 @@ from .config_sync import Applied
 from .config_sync_service import ConfigSyncService
 from .device_names import (
     NAME_RE,
+    contact_route_hex,
     default_device_name,
     format_handle,
     key_label,
@@ -56,9 +57,11 @@ from .relay_conversations import (
 )
 from .relay_owner import WorkspaceRelayOwner, local_relay_rpc
 from .relay_state import (
+    GUEST_SECONDS,
     ID,
     KEY,
     MAX_APPROVALS,
+    MAX_GUESTS,
     RelayError,
     RelayStateStore,
     failure_text,
@@ -88,6 +91,7 @@ KNOCK_ACTIONS = frozenset(
     {
         "list", "summary", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
         "stop", "mode", "block_route", "unblock", "expect", "unexpect",
+        "accept_once", "end_guest",
     }
 )
 LINK_RETRY_SECONDS = 60
@@ -327,6 +331,8 @@ class RelayAgentBridge:
         relay refusing the decision). Failures are never swallowed.
         """
         client = self.commands.client
+        if sender_key in self._state().state.guests:
+            self._release_guest(sender_key)  # a normal Accept ends a guest first
         was_approved = sender_key in client.state.approvals
         state = self._state().state
         name = state.peer_devices.get(sender_key)
@@ -390,6 +396,86 @@ class RelayAgentBridge:
             self.store.revoke(client.state.room, recipient_key)
             raise
 
+    def _bind_guest_peer(self, sender_key: str, device_name: str, agent_name: str):
+        """Let one device message one local agent for an hour, saved nowhere (#3073).
+
+        Refused, with nothing changed, when the device is already saved or already
+        in, the agent is not running here, or the guest list is full. Otherwise the
+        device is bound as an accepted knock is (name, `agents` trust, link and
+        approval), granted that one agent, and recorded with its expiry in the
+        relay state. Returns the undo for a later failure, such as the answer not
+        reaching the knocker.
+        """
+        client = self.commands.client
+        state = self._state().state
+        if sender_key in state.guests:
+            raise RelayError(f"{device_name} is already in for an hour", "already_in")
+        if (
+            sender_key in client.state.approvals
+            or sender_key in state.links
+            or sender_key in state.peer_devices
+        ):
+            raise RelayError(
+                f"{device_name} is already saved on this network", "already_saved"
+            )
+        running = {agent.name for agent in self.directory.agents(self.workspace)}
+        if not isinstance(agent_name, str) or agent_name not in running:
+            raise RelayError(f"{agent_name} is not running here", "agent_offline")
+        if len(state.guests) >= MAX_GUESTS:
+            raise RelayError("too many guests right now", "too_many_guests")
+        self._bind_knock_peer(sender_key, device_name)
+        try:
+            self.store.grant(client.state.room, sender_key, agent_name)
+            store = self._state()
+            store.state.guests[sender_key] = {
+                "agent": agent_name,
+                "expires": int(self._wall_clock()) + GUEST_SECONDS,
+            }
+            store.save()
+        except Exception:
+            self._release_guest(sender_key)
+            raise
+        return lambda: self._release_guest(sender_key)
+
+    def _release_guest(self, key: str) -> None:
+        """End a guest now: grants, then the binding, then its row."""
+        self.store.revoke(self.commands.client.state.room, key)
+        self.commands.client.revoke(key)  # also drops the name, trust and link
+        store = self._state()
+        store.state.guests.pop(key, None)
+        store.save()
+
+    async def _drop_guest(self, key: str) -> None:
+        """End a guest, then tell the directory. A failure keeps its row."""
+        if key not in self._state().state.guests:
+            return
+        self._release_guest(key)
+        await self.sync_links()
+
+    async def _drop_expired_guests(self) -> None:
+        """End every guest whose hour is over: at startup, and on each tick."""
+        now = self._wall_clock()
+        for key, row in list(self._state().state.guests.items()):
+            if not self._guest_live(row, now):
+                try:
+                    await self._drop_guest(key)
+                except Exception:
+                    logger.warning("could not end an expired guest; will retry")
+
+    async def _end_guest_route(self, route: str) -> str | None:
+        """End the guest with this route now; its device name, or None if none has it."""
+        for key in list(self._state().state.guests):
+            if contact_route_hex(key) == route:
+                device = self._peer_name(key)
+                await self._drop_guest(key)
+                return device
+        return None
+
+    @staticmethod
+    def _guest_live(row: dict, now: float) -> bool:
+        """A guest is live while 0 < expires - now <= an hour (#3073)."""
+        return 0 < row["expires"] - now <= GUEST_SECONDS
+
     def _knock_allow(self) -> list[dict]:
         """Accepted knocks (`agents` trust) and which local agents each may message.
 
@@ -414,6 +500,7 @@ class RelayAgentBridge:
             }
             for key in client.state.approvals
             if self.effective_trust(key) == "agents"
+                and key not in self._state().state.guests
         ]
 
     def is_stranger(self, address: str) -> bool:
@@ -1212,6 +1299,7 @@ class RelayAgentBridge:
             )
             self.plugin._relay_commands = self.commands
             self._state()
+            await self._drop_expired_guests()  # before the relay connects
             self.secure_transport = SecureConversationTransport(
                 self.commands.client, self.commands.client._store.key.encode()
             )
@@ -1638,7 +1726,19 @@ class RelayAgentBridge:
         agent = self._local_agent(params["agent_id"])
         service = self.commands.knocks
         if params["action"] == "list":
-            return {"snapshot": {**service.snapshot(), "allow": self._knock_allow()}}
+            now = self._wall_clock()
+            guests = [
+                {
+                    "route": contact_route_hex(key),
+                    "device": self._peer_name(key),
+                    "agent": row["agent"],
+                    "left": int(row["expires"] - now),
+                }
+                for key, row in self._state().state.guests.items()
+                if self._guest_live(row, now)
+            ]
+            snapshot = {**service.snapshot(), "allow": self._knock_allow()}
+            return {"snapshot": {**snapshot, "guests": guests, "agent": agent.name}}
         if params["action"] == "summary":
             return {"summary": service.summary()}
         try:
@@ -2315,6 +2415,14 @@ class RelayAgentBridge:
         if commands is None:
             raise RelayError("workspace relay owner changed; retry")
         client = commands.client
+        guest = self._state().state.guests.get(peer)
+        if guest is not None and not self._guest_live(guest, self._wall_clock()):
+            # An expired guest is refused and ended now, not at the next tick.
+            try:
+                await self._drop_guest(peer)
+            except Exception:
+                logger.warning("could not end an expired guest; will retry")
+            raise RelayError("peer is not approved")
         if peer not in client.state.approvals:
             raise RelayError("peer is not approved")
         if _commands is not None:
@@ -3801,6 +3909,7 @@ class RelayAgentBridge:
 
     async def _tick(self):
         self._state()
+        await self._drop_expired_guests()
         await self._consume_acp_returns()
         await self._wake_pending_events()
         llm = self.llm

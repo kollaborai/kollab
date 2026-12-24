@@ -427,6 +427,8 @@ def _card_data(snap: dict, overview: Optional[dict]) -> dict:
             for row in snap["missed"]
         ],
         "expected": [row["route"] for row in snap["contacts"]],
+        "guests": [dict(row) for row in snap.get("guests") or []],
+        "agent": snap.get("agent") or "",
         "blocked": [{"route": row["route"], "device": row["device"]} for row in snap["blocked"]],
         "contacts": [
             {
@@ -440,7 +442,8 @@ def _card_data(snap: dict, overview: Optional[dict]) -> dict:
     }
 
 _KNOCK_ROW_ACTIONS = {
-    "ringing": ["accept", "reject", "block"],
+    "ringing": ["accept", "accept_once", "reject", "block"],
+    "guest": ["end_guest"],
     "call": ["stop"],
     "missed": ["knock_back", "block", "delete"],
     "blocked": ["unblock"],
@@ -499,6 +502,11 @@ class ConnectKnocksPanel:
         for row in snap["contacts"]:
             rows.append(("contact", row["route"], row["route"],
                          "First knock accepted" if row["expected"] else "", "Contacts"))
+        for row in snap.get("guests") or []:
+            rows.append((
+                "guest", row["route"], row["device"],
+                f"{row['agent']} · {_clock(row['left'])} left", "In For An Hour",
+            ))
         allow = snap.get("allow") or []
         panel["rows"] = [
             {
@@ -600,11 +608,16 @@ class ConnectKnocksPanel:
                 if match is None:
                     return error_result("That is not a contact route.", {field: "domain/c/16 hex"})
                 args = {"route": match.group(1).lower()}
-        elif action in ("accept", "reject", "block", "stop", "delete", "unblock", "unexpect", "knock_back"):
+        elif action in (
+            "accept", "accept_once", "reject", "block", "stop", "delete", "unblock",
+            "unexpect", "knock_back", "end_guest",
+        ):
             kind, _, key = str(payload.get("id") or "").partition(":")
             if action not in _KNOCK_ROW_ACTIONS.get(kind, ()):
                 raise PanelError("that knock is gone", status=404)
-            args = {"id": key} if kind in ("ringing", "missed") else {"route": key}
+            args = {"id": key} if kind in ("ringing", "missed", "guest") else {"route": key}
+            if action == "accept_once" and payload.get("agent"):
+                args["agent"] = str(payload["agent"])
             if action == "knock_back":
                 args["text"] = KNOCK_BACK_TEXT
         else:
