@@ -29,6 +29,17 @@ describe("room member mascots", () => {
     expect(roomMemberMotion({ session: remote, snapshot }, [jade], [search]).activity).toBe("searching");
   });
 
+  it("stops a stale remote action when the agent or its network reports offline before the stream closes", () => {
+    const remote = { ...session, device: "studio", network: "home" };
+    const peer = { session: remote, snapshot: { ...snapshot, running: true } };
+    const agent = { name: "jade", handle: "a", device: "studio", network: "home", state: "working" };
+    const offline = { state: "offline", live: false, activity: null };
+    expect(roomMemberMotion(peer, [], [{ ...agent, state: "offline" }])).toEqual(offline);
+    expect(roomMemberMotion(peer, [], [agent], false)).toEqual(offline);
+    expect(roomMemberMotion(peer, [], [agent], true)).toMatchObject({ state: "working", live: true });
+    expect(roomMemberMotion({ session, snapshot }, [jade], [], false).activity).toBe("reading");
+  });
+
   it("prefers the live stream to a stale tool and drops motion when the session goes away", () => {
     const speaking: ChatSnapshot = { ...snapshot, running: true, rows: [{
       id: "answer", turn_id: "t", kind: "reply", role: "assistant", status: "running", seq: 1,
