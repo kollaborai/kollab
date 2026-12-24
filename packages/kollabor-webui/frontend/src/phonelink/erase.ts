@@ -2,6 +2,7 @@ import { appRelink, phoneAppLinkBridge } from "./loader/app-shell";
 
 const IDENTITY = "kollab.phonelink.identity.v1";
 const PENDING = "kollab.phonelink.pending.v1";
+const DIRECTORY = "kollab.phone.directory"; // saved by desktop/mobile/app.js
 
 /** Shown before an offline unpair: the computer keeps its record of this phone. */
 export const OFFLINE_UNPAIR_MESSAGE =
@@ -69,6 +70,7 @@ export async function erasePhoneData(online: boolean): Promise<void> {
   try {
     localStorage.removeItem(IDENTITY);
     localStorage.removeItem(PENDING);
+    localStorage.removeItem(DIRECTORY);
   } catch (error) {
     failures.push(error);
   }
