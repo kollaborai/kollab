@@ -202,6 +202,12 @@ export class DemoTransport {
       this.answer(JSON.parse(String(init?.body)) as InputRequest);
       return jsonResponse({ ok: true }, 202);
     }
+    // The Git page reads with POST too.
+    if (method === "POST" && path === `/sessions/${demoFixture.session.session_id}/code/git`) {
+      const { action } = JSON.parse(String(init?.body)) as { action: string };
+      if (action in demoFixture.git)
+        return jsonResponse({ success: true, data: demoFixture.git[action as keyof typeof demoFixture.git] });
+    }
     if (method !== "GET" && method !== "HEAD") {
       this.writes.push(`${method} ${path}`);
       try { this.onWriteAttempt(); } catch { /* a notice must never make an attempted write throw */ }

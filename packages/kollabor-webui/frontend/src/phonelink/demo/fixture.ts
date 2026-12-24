@@ -20,6 +20,7 @@ import type {
 } from "@/api";
 import type { ChatRow, ChatStreamEvent } from "@/chat-stream";
 import type { TerminalEnvReport } from "@/components/terminal/terminal-env";
+import type { GitBranchListResult, GitStashListResult, GitStatusResult } from "@/components/code/git/git-types";
 
 export type DemoFileNode = {
   name: string;
@@ -247,6 +248,20 @@ const agentTools: AgentTool[] = [
   { name: "file-edit", description: "Change part of a file.", category: "file_ops" },
 ];
 
+/** What the Git page reads, by request: the sample change in reload.py, no other branch, stash or commit. */
+const git = {
+  status: {
+    branch: "sample", upstream: null, ahead: 0, behind: 0,
+    files: [{ path: "src/reload.py", name: "reload.py", staged: false, unstaged: true, untracked: false, statusCode: " M" }],
+  } satisfies GitStatusResult,
+  show: {
+    content: "from pathlib import Path\n\n\ndef reload_config(path: Path) -> bool:\n    replace_active_config(read_config(path))\n    return True\n",
+  },
+  log: { entries: [] },
+  list_branches: { branches: [{ name: "sample", isCurrent: true, isRemote: false }], current: "sample" } satisfies GitBranchListResult,
+  list_stashes: { ok: true, stashes: [] } satisfies GitStashListResult,
+};
+
 const terminal: { sessionId: string; transcript: string; env: TerminalEnvReport } = {
   sessionId: "demo-terminal-1",
   transcript: "$ pytest -q tests/unit/test_reload.py\r\n3 passed in 0.28s\r\n$ git status --short\r\n M src/reload.py\r\n",
@@ -285,5 +300,6 @@ export const demoFixture = {
     sourceEntries: [{ name: "reload.py", path: `${workspace}/src/reload.py`, type: "file" as const }],
     content: "from pathlib import Path\n\n\ndef reload_config(path: Path) -> bool:\n    candidate = read_config(path)\n    if not candidate.valid:\n        return False\n    replace_active_config(candidate)\n    return True\n",
   },
+  git,
   terminal,
 } as const;
