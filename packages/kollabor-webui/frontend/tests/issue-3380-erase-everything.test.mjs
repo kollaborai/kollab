@@ -38,4 +38,11 @@ describe("Unpair This Phone (#3380)", () => {
     await erasePhoneData(false);
     expect(Object.keys(localStorage)).toEqual([]);
   });
+
+  it("also erases the time that the app lock saves when the page closes", async () => {
+    window.addEventListener("pagehide", () => localStorage.setItem("kollab.phone.hidden-at.1", "1"), { once: true });
+    await erasePhoneData(false);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
 });
