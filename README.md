@@ -326,8 +326,11 @@ in the composer to prevent more follow-ups. Work already in progress can finish.
 Choose an agent in the right panel to inspect that agent's tools or settings.
 The room input still sends to both agents. Use **Open Direct Chat** for a
 private message.
-Pins, display preferences and the room list stay in
-this browser. Use the room's three-dot menu to select **Rename Room** or
+
+When your phone connects to this computer, it shares your pins, primary
+agent, custom rows and rooms. After updating, open each desktop browser
+with saved pins or rooms once to import them. Display settings and folded folders stay
+on each device. Use the room's three-dot menu to select **Rename Room** or
 **Remove Room** and then **Confirm Removal**. Both chats stay intact.
 
 <p align="center">

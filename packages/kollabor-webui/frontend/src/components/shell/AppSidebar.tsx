@@ -22,6 +22,7 @@ import { useMascotHop } from "./mascot-hop";
 import { pinRows, resizeRows } from "./pin-rows";
 import { AgentSidebarList } from "@/components/shell/AgentSidebarRow";
 import type { DockDrop } from "./pin-placement";
+import type { SharedDock } from "./dock-sync";
 import { resolveSidebarAgentType } from "./sidebar-agent-type";
 import { DeviceSidebarList } from "@/components/shell/DeviceSidebarList";
 import { relayDetachedTouches } from "@/components/shell/touch-relay";
@@ -166,6 +167,7 @@ export function AppSidebar({
   offline,
   hiddenAgents,
   sidebarOrder,
+  sharedDock,
   bundles,
   selectedProfile,
   selectedIdentity,
@@ -227,6 +229,7 @@ export function AppSidebar({
   hiddenAgents: HiddenAgents;
   /** The saved order of this computer's agents, kept by the engine. */
   sidebarOrder: SidebarOrder;
+  sharedDock?: SharedDock;
   bundles: AgentBundleEntry[];
   selectedProfile: string;
   selectedIdentity: string;
@@ -378,7 +381,7 @@ export function AppSidebar({
   // This computer's rows grouped by folder, in the order the engine saved.
   // Duplicate live sessions have distinct session/conversation keys; persona
   // anchors keep order stable when a session becomes offline or its id rotates.
-  const dock = useDockSettings();
+  const dock = useDockSettings(sharedDock);
   const folderGroups = useMemo(
     () => groupByFolder<LocalRow>(buildLocalOrderRows(visibleSessions, visibleOffline, [...sidebarOrder.order, ...dock.pins]), sidebarOrder.order),
     [visibleSessions, visibleOffline, sidebarOrder.order, dock.pins],
@@ -508,7 +511,7 @@ export function AppSidebar({
   const setPin = (key: string, index: number | null) => {
     const pins = index === null ? dock.pins.filter((pin) => pin !== key) : placePin(dock.pins, key, index);
     shelf.reveal.current = index !== null && pins.indexOf(key) !== dock.pins.indexOf(key) ? { key, previewed: false } : null;
-    dock.save({ pins, layout: resizeRows(dock.pins, dock.layout, key, index) });
+    dock.savePins(pins, resizeRows(dock.pins, sharedDock?.rows ?? dock.layout, key, index));
     if (index !== null) { fold("pins", true); setSearch(null); }
   };
   const drop = (key: string, target: DockDrop) => {
@@ -521,7 +524,11 @@ export function AppSidebar({
       // Sorting within a row should not silently switch off a chosen preset.
       const sameShape = target.rows.length === preset.length &&
         target.rows.every((row, i) => row.length === preset[i].length);
-      dock.save({ pins, layout: sameShape && !Array.isArray(dock.layout) ? dock.layout : target.rows.map((row) => row.length) });
+      if (sameShape && !Array.isArray(dock.layout)) {
+        dock.savePins(pins, resizeRows(dock.pins, sharedDock?.rows ?? dock.layout, key, pins.indexOf(key)));
+      } else {
+        dock.savePins(pins, target.rows.map((row) => row.length), true);
+      }
     } else {
       setPin(key, 0);
     }
@@ -889,6 +896,7 @@ export function AppSidebar({
       </Suspense> : null}
 
       <SidebarFooter className="@container p-2 md:px-1.5">
+        {sharedDock?.error && <p role="alert" className="text-destructive px-2 pb-1 text-xs break-words">{sharedDock.error}</p>}
         {hiddenError && !hiddenOpen ? (
           <p role="alert" className="text-destructive px-2 pb-1 text-xs break-words">{hiddenError}</p>
         ) : null}

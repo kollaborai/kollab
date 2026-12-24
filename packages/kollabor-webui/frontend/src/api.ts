@@ -1431,6 +1431,7 @@ export class EngineApi {
       order?: string[];
       order_revision?: number;
       order_warning?: string | null;
+      dock_revision?: number | null;
     }>("/sessions", signal ? { signal } : undefined);
   }
 
