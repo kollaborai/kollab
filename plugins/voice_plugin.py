@@ -257,19 +257,25 @@ class VoicePlugin(BasePlugin):
         """Record from Settings. Voice that is off is on only for the recording."""
         from kollabor_voice.client import VoiceClient
 
+        from kollabor_agent.agent_manager import default_display_name
+
         if self.recording:
             return
         if not self.requested:
-            owner = None
+            voice = {}
             try:
-                owner = (await VoiceClient().call("status")).get("owner")
+                voice = await VoiceClient().call("status")
             except TimeoutError:
                 raise RuntimeError("Voice is busy. Try again in a moment.") from None
             except OSError, ValueError, RuntimeError:
                 pass  # no voice service yet, so nobody is talking to it
-            if owner:
+            if voice.get("owner"):
+                names = voice.get("owner_names") or []  # Kollab, then the agent's own name
                 raise RuntimeError(
-                    "Voice is in use in a chat. Turn it off there, then record."
+                    f"Voice is on in the chat with {default_display_name(names[1])}. "
+                    "Press the microphone there to turn it off, then record."
+                    if len(names) > 1
+                    else "Voice is on in another chat. Turn it off there, then record."
                 )
         self.recording_seen = time.monotonic()
         self._recording = asyncio.create_task(

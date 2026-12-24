@@ -258,6 +258,7 @@ class VoiceService:
             "instance_id": self.instance_id,
             "install": self.install,
             "owner": self.owner["client_id"] if self.owner else None,
+            "owner_names": self.owner.get("names", []) if self.owner else [],
             "owner_epoch": self.owner["epoch"] if self.owner else None,
             "device": getattr(self.recorder, "device_name", None),
             "frame_age": age,
