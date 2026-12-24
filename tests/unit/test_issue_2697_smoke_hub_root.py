@@ -166,17 +166,12 @@ def test_upgrade_config_loader_layers_project_state_only_on_stable_channel(
         global_config.parent / "projects" / encode_project_path(project) / "config.json"
     )
     project_config.parent.mkdir(parents=True)
-    project_config.parent.chmod(0o700)
     project_config.write_text(json.dumps({"upgrade_probe": "saved project config"}))
 
     monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "stable")
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(project))
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_DIR", str(project_config.parent))
     stable = ConfigLoader(ConfigManager(global_config), fast_mode=True)
     assert stable._load_user_config_with_fallback()["upgrade_probe"] == "saved project config"
 
-    monkeypatch.delenv("KOLLAB_PROJECT_DATA_PROJECT")
-    monkeypatch.delenv("KOLLAB_PROJECT_DATA_DIR")
     monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
     dev = ConfigLoader(ConfigManager(global_config), fast_mode=True)
     assert "upgrade_probe" not in dev._load_user_config_with_fallback()

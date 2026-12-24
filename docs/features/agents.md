@@ -315,16 +315,13 @@ Kollab only loads skills that match the [Agent Skills](https://agentskills.io/sp
 ## Project directory lifecycle
 
 Each project gets a session directory under `~/.kollab/projects/`, named with
-an identifier derived from the resolved project path. On POSIX, new project
-state has a private ownership marker. When Kollab finds an existing unmarked
-legacy directory, the first project to open it claims it in place and keeps its
-saved sessions. A colliding project sees the owner marker and gets its own new
-directory; no files are moved or merged. Read-only lookups do not write a marker.
-A conflicting marker or multiple state directories stop startup until the
-correct directory is selected. New and older running Hub processes use different
-POSIX socket keys;
-restart the affected peers together to restore discovery. Old processes still
-using the old shared key can collide with one another until restarted. Kollab
+an identifier derived from the resolved project path. On macOS and Linux that
+name is unique for each path, and a private marker inside says which project the
+directory belongs to. Directories from older versions had names that two projects
+could share. The first project that opens such a directory keeps it, with its
+saved sessions; a second one gets a new directory of its own. Nothing is moved,
+merged or deleted, and there is nothing to do after an update.
+Processes of an older version find the others again after a restart. Kollab
 keeps project directories safe:
 
 - **Reserved names** (`default`, `hub`, `logs`, `voice`, `_trash`) and

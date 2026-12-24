@@ -24,9 +24,6 @@ To view logs, resolve the current project's location through Kollab:
 tail -f "$(python -c 'from kollabor_config.config_utils import get_logs_dir; print(get_logs_dir())')/kollab.log"
 ```
 
-Kollab claims an unmarked existing POSIX directory in place on first startup
-and preserves its files.
-
 ## Debug Mode
 
 Enable debug logging:

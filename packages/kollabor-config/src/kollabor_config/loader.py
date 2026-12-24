@@ -41,22 +41,8 @@ _UNTRACKED = object()
 
 
 def _project_config_dirs(project_path: Optional[Path] = None) -> list[Path]:
-    """Read POSIX project paths without creating state, except for an explicit claim."""
-    if config_utils.IS_WINDOWS:
-        # Windows startup claims its own state; explicit folder probes remain read-only.
-        return get_project_data_dir_candidates(project_path, create_new=project_path is None)
-    selected = os.environ.get("KOLLAB_PROJECT_DATA_PROJECT", "").strip()
-    directory = os.environ.get("KOLLAB_PROJECT_DATA_DIR", "").strip()
-    # Explicit recovery is an operator-requested write, only for the working
-    # project. A lookup of another project must never claim its state.
-    if (
-        project_path is None
-        and selected
-        and directory
-        and os.path.normcase(str(Path(selected).resolve())) == os.path.normcase(str(Path.cwd().resolve()))
-    ):
-        get_project_data_dir_candidates(create_new=True)
-    return get_project_data_dir_candidates(project_path, create_new=False)
+    """Where a project's config can be. Reading it creates nothing; only a start on Windows claims its own state."""
+    return get_project_data_dir_candidates(project_path, create_new=config_utils.IS_WINDOWS and project_path is None)
 
 
 class ConfigurationValidationError(Exception):

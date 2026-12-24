@@ -247,12 +247,10 @@ def _windows_project_state_dir(
     selection_prefix: str = "KOLLAB_PROJECT_DATA",
     identity: str | None = None,
     create_new: bool = True,
-    current_name: str | None = None,
-    claim_selection: bool = False,
 ) -> Path:
-    """Select project state without moving or silently claiming existing data."""
+    """Reuse an existing Windows project directory without moving or merging it."""
     project = project_path.resolve()
-    current = root / "projects" / (current_name or encode_project_path(project))
+    current = root / "projects" / encode_project_path(project)
     legacy_raw = root / "projects" / _legacy_encode_project_path(project)
     selection = os.environ.get(f"{selection_prefix}_DIR", "").strip()
     selected_project = os.environ.get(f"{selection_prefix}_PROJECT", "").strip()
@@ -269,26 +267,7 @@ def _windows_project_state_dir(
         selected = Path(selection).expanduser()
         if not selected.is_absolute() or not selected.is_dir():
             raise ProjectStateLocationError(f"{selection_prefix}_DIR must name an existing absolute directory")
-        if claim_selection:
-            from .private_fs import check_private_dir
-
-            try:
-                check_private_dir(selected)
-            except OSError as exc:
-                raise ProjectStateLocationError(
-                    f"Selected project state is not a private directory: {selected}"
-                ) from exc
         recorded = _read_project_owner(selected)
-        if claim_selection and recorded is None and not create_new:
-            raise ProjectStateLocationError(f"Selected project state has no ownership claim: {selected}")
-        if claim_selection and recorded is None and create_new:
-            try:
-                _write_project_owner(selected, _project_owner(project, identity))
-            except FileExistsError:
-                pass  # Another process published a claim first.
-            except OSError as exc:
-                raise ProjectStateLocationError(f"Could not claim selected project state: {selected}") from exc
-            recorded = _read_project_owner(selected)
         if recorded is not None and recorded != _project_owner(project, identity):
             raise ProjectStateLocationError(f"Selected project state belongs to another project: {selected}")
         return selected.resolve()
@@ -313,11 +292,6 @@ def _windows_project_state_dir(
         if not stat.S_ISDIR(info.st_mode) or reparse:
             raise ProjectStateLocationError(f"Project state location is not a regular directory: {candidate}")
         resolved = candidate.resolve()
-        if current_name is not None and candidate == legacy_raw and candidate != current:
-            recorded = _read_project_owner(candidate)
-            if recorded is not None and recorded != _project_owner(project, identity):
-                # A trusted claim proves the old collision belongs elsewhere.
-                continue
         if all(os.path.normcase(str(resolved)) != os.path.normcase(str(p)) for p in existing):
             existing.append(resolved)
     if len(existing) > 1:
@@ -328,33 +302,8 @@ def _windows_project_state_dir(
         )
     if existing:
         recorded = _read_project_owner(existing[0])
-        is_legacy = any(
-            os.path.normcase(str(existing[0])) == os.path.normcase(str(candidate.resolve()))
-            for candidate in legacy_paths
-        ) and os.path.normcase(str(existing[0])) != os.path.normcase(str(current.resolve()))
-        if current_name is not None and is_legacy and recorded is None:
-            if not create_new:
-                return existing[0]
-            try:
-                _write_project_owner(existing[0], _project_owner(project, identity))
-            except FileExistsError:
-                pass
-            except OSError as exc:
-                raise ProjectStateLocationError(
-                    f"Could not claim existing project state: {existing[0]}"
-                ) from exc
-            recorded = _read_project_owner(existing[0])
-            if recorded == _project_owner(project, identity):
-                return existing[0]
-            if recorded is None:
-                raise ProjectStateLocationError(
-                    f"Cannot establish ownership of existing project state: {existing[0]}"
-                )
-            # A colliding project claimed the legacy folder first. Continue to
-            # the identity-addressed directory below.
-            existing = []
         if (
-            existing and recorded is None and identity is None
+            recorded is None and identity is None
             and os.path.normcase(str(existing[0])) == os.path.normcase(str(current.resolve()))
         ):
             # A second process may observe the new directory between mkdir and
@@ -363,7 +312,7 @@ def _windows_project_state_dir(
             while recorded is None and time.monotonic() < deadline:
                 time.sleep(min(_PROJECT_OWNER_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
                 recorded = _read_project_owner(existing[0])
-        if existing and recorded == _project_owner(project, identity):
+        if recorded == _project_owner(project, identity):
             # A legacy candidate might have appeared while we waited for the
             # claim. Do not start using the new location if that happened.
             for candidate in legacy_paths:
@@ -375,20 +324,15 @@ def _windows_project_state_dir(
                     continue
                 except OSError as exc:
                     raise ProjectStateLocationError(f"Cannot inspect project state location: {candidate}") from exc
-                if current_name is not None:
-                    recorded = _read_project_owner(candidate)
-                    if recorded is not None and recorded != _project_owner(project, identity):
-                        continue
                 raise ProjectStateLocationError(f"Multiple project state locations exist: {existing[0]}, {candidate}")
             return existing[0]
-        if existing and recorded is not None:
+        if recorded is not None:
             raise ProjectStateLocationError(f"Project state belongs to another project: {existing[0]}")
-        if existing:
-            identity_help = f", {selection_prefix}_IDENTITY" if identity else ""
-            raise ProjectStateLocationError(
-                f"Cannot establish ownership of existing project state: {existing[0]}. Inspect it, then select it "
-                f"with {selection_prefix}_PROJECT{identity_help} and {selection_prefix}_DIR"
-            )
+        identity_help = f", {selection_prefix}_IDENTITY" if identity else ""
+        raise ProjectStateLocationError(
+            f"Cannot establish ownership of existing project state: {existing[0]}. Inspect it, then select it "
+            f"with {selection_prefix}_PROJECT{identity_help} and {selection_prefix}_DIR"
+        )
     if identity or not create_new:
         # Read-side probes must not claim a project or create a nested vault.
         return current
@@ -402,8 +346,7 @@ def _windows_project_state_dir(
         # A competing startup created it after our scan. Read its claim; an
         # incomplete or absent claim is never adopted as this project.
         return _windows_project_state_dir(
-            project, root, selection_prefix=selection_prefix, identity=identity, create_new=create_new,
-            current_name=current_name, claim_selection=claim_selection,
+            project, root, selection_prefix=selection_prefix, identity=identity, create_new=create_new
         )
     except OSError as exc:
         raise ProjectStateLocationError(f"Could not create project state: {current}") from exc
@@ -420,10 +363,6 @@ def _windows_project_state_dir(
                 continue
             except OSError as exc:
                 raise ProjectStateLocationError(f"Cannot inspect project state location: {candidate}") from exc
-            if current_name is not None:
-                recorded = _read_project_owner(candidate)
-                if recorded is not None and recorded != _project_owner(project, identity):
-                    continue
             raise ProjectStateLocationError(f"A legacy project state appeared during startup: {candidate}")
     return current.resolve()
 
@@ -433,11 +372,50 @@ def _posix_project_state_name(project_path: Path) -> str:
     return "project-" + hashlib.sha256(os.fsencode(str(project_path.resolve()))).hexdigest()
 
 
+def _mark_project_state(directory: Path, owner: dict) -> dict:
+    """Mark an unmarked directory with its owner, and return the owner it has now: another process may be faster."""
+    recorded = _read_project_owner(directory)
+    if recorded is None:
+        try:
+            _write_project_owner(directory, owner)
+        except FileExistsError:
+            recorded = _read_project_owner(directory)
+        except OSError as exc:  # a file system without hard links, a full disk: no reason to refuse a project
+            logger.warning("Could not mark %s with its project: %s", directory, exc)
+    return recorded or owner
+
+
 def _posix_project_state_dir(project_path: Path, root: Path, *, create_new: bool = True) -> Path:
-    return _windows_project_state_dir(
-        project_path, root, create_new=create_new,
-        current_name=_posix_project_state_name(project_path), claim_selection=True,
-    )
+    """The project's own directory, or the old one whose name other projects can share (#1201).
+
+    The first project that opens an old directory without an owner keeps it. Nothing is moved, merged or deleted.
+    """
+    project = project_path.resolve()
+    owner = _project_owner(project, None)
+    own = root / "projects" / _posix_project_state_name(project)
+    old = root / "projects" / _legacy_encode_project_path(project)
+    for directory in (own, old):
+        try:
+            mode = directory.lstat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            raise ProjectStateLocationError(f"Cannot inspect project state location: {directory}") from exc
+        if not stat.S_ISDIR(mode):
+            raise ProjectStateLocationError(f"Project state location is not a regular directory: {directory}")
+        if directory == own:  # no other project can have this name
+            return own.resolve()
+        if (_mark_project_state(old, owner) if create_new else _read_project_owner(old) or owner) == owner:
+            return old.resolve()
+    if not create_new:
+        return own
+    try:
+        own.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        own.mkdir(exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise ProjectStateLocationError(f"Could not create project state: {own}") from exc
+    _mark_project_state(own, owner)  # the name does not tell which project it is
+    return own.resolve()
 
 
 def get_project_data_dir_candidates(
@@ -446,7 +424,6 @@ def get_project_data_dir_candidates(
     """Return project data directories in read precedence order.
 
     A project's state is claimed on first use; ``create_new=False`` only reads.
-    Existing unclaimed state requires explicit selection.
     """
     if project_path is None:
         project_path = Path.cwd()
