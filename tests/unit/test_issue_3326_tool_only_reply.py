@@ -172,7 +172,10 @@ def test_text_before_a_reply_of_only_tools_is_settled_at_the_end(chat):
     assert rows[0]["status"] == "completed"
 
 
-@pytest.mark.parametrize("part", [{"type": "text"}, {"type": "text", "text": None}])
+@pytest.mark.parametrize(
+    "part",
+    [{"type": "text"}, {"type": "text", "text": None}, {"type": "text", "text": 123}],
+)
 def test_a_saved_text_part_without_text_does_not_stop_the_chat_from_loading(chat, part):
     state, stream = chat
     call = {
