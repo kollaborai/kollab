@@ -4303,8 +4303,7 @@ class ChatStreamService:
                 explicit_reply_id = metadata.get("reply_id")
                 segment_index = None
                 if display_calls and not any(
-                    part["type"] != "text" or str(part.get("text") or "").strip()
-                    for part in parts
+                    part["type"] != "text" or part["text"].strip() for part in parts
                 ):
                     parts = []  # blank text around tool calls is no reply (#3326)
                 skip_empty_tool_reply = (
@@ -4620,6 +4619,8 @@ class ChatStreamService:
                 parts.append({"type": "text", "text": str(raw_part)})
                 continue
             part_type = raw_part.get("type")
+            if part_type in {"text", "reasoning"} and not isinstance(raw_part.get("text"), str):
+                continue  # a row with such a part would stop the whole chat from loading
             if part_type in supported:
                 parts.append(copy.deepcopy(raw_part))
                 continue
