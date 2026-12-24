@@ -109,7 +109,7 @@ async def test_a_join_request_can_be_accepted_with_the_login():
     assert [action["id"] for action in (await panel.describe(ctx, {}))["row_actions"]] == ["accept", "share", "reject"]
     done = await panel.act(ctx, "share", {"enrollment_id": "receipt"})
     decide.assert_awaited_once_with("receipt", "share")
-    assert done["ok"] and done["message"] == "Accepted server and shared the ChatGPT login."
+    assert done["ok"] and done["message"] == "Accepted server. The ChatGPT login is on its way there."
     decide.return_value = "this computer has no ChatGPT login to share"
     failed = await panel.act(ctx, "share", {"enrollment_id": "receipt"})
     assert not failed["ok"]
@@ -216,7 +216,7 @@ def connect(tmp_path):
     sync = SimpleNamespace(
         share=AsyncMock(return_value="shared"),
         forget=MagicMock(return_value="holds"),
-        leave=AsyncMock(return_value=True),
+        leave=AsyncMock(return_value="holds"),
         clear=AsyncMock(return_value={"server": "holds"}),
         status=AsyncMock(return_value={"login": "shared", "refreshed_by": "mac"}),
     )
@@ -272,7 +272,13 @@ async def test_connect_leave_says_what_happened_to_the_login(connect):
         "sign in here for one of your own (/login, or Settings > Providers)."
     )
     connect.client.state.origin = "https://example.com"
-    connect.sync.leave.return_value = False
+    connect.sync.leave.return_value = "sent"  # a device was sent it and never answered
+    assert await connect._run("leave", source_agent=None) == (
+        "Left home-net. Another device may hold the ChatGPT login, so it was removed here; "
+        "sign in here for one of your own (/login, or Settings > Providers)."
+    )
+    connect.client.state.origin = "https://example.com"
+    connect.sync.leave.return_value = ""
     assert await connect._run("leave", source_agent=None) == (
         "left the network; this device can join another with a code"
     )

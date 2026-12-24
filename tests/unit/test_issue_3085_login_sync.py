@@ -70,7 +70,9 @@ class Device:
             patch.setattr(token_storage, "get_config_directory", lambda: folder)
             self.storage = token_storage.OAuthTokenStorage()
         self.storage._token_path_candidates = lambda provider: [folder / "oauth" / f"{provider}.json"]
-        self.state = SimpleNamespace(login_group={}, login_told=[], revoked=[], inviter="", config_recipients=[])
+        self.state = SimpleNamespace(
+            login_group={}, login_told=[], revoked=[], inviter="", config_recipients=[], trust="open", peer_trust={}
+        )
         self.notices, self.applied, self.on = [], [], True
         self.restart()
 
@@ -664,11 +666,11 @@ async def test_logout_keeps_records_out_until_the_next_login(net):
 @pytest.mark.asyncio
 async def test_leaving_drops_the_copy_unless_nobody_else_has_it(net):
     server, mac = await shared(net, 2)
-    assert await server.sync.leave() is True
+    assert await server.sync.leave() == "holds"
     assert await server.token() is None and not server.storage.is_off("openai")
     net.members.remove(server.key)
     await net.settle()
-    assert await mac.sync.leave() is False
+    assert not await mac.sync.leave()
     assert await mac.token() is not None
     assert (await mac.storage.read_login("openai")).shared_by is None
 
@@ -677,8 +679,34 @@ async def test_leaving_drops_the_copy_unless_nobody_else_has_it(net):
 async def test_leaving_right_after_the_other_one_logged_out_keeps_the_login(net):
     server, mac = await shared(net, 2)
     await server.storage.logout("openai")
-    assert await mac.sync.leave() is False
+    assert not await mac.sync.leave()
     assert await mac.token() is not None
+
+
+@pytest.mark.asyncio
+async def test_leaving_never_keeps_a_login_that_another_device_may_hold(net):
+    mac, server = net.add("mac"), net.add("server")
+    await mac.login()
+    net.lost.add(server.key)
+    assert await mac.sync.share(server.key) == "silent"
+    assert await mac.sync.leave() == "sent"  # two devices with one refresh token sign each other out
+    assert await mac.token() is None and await server.token()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trust, peer_trust", [("agents", None), ("manual", None), ("open", "agents")])
+async def test_a_device_that_is_not_open_takes_a_first_login_only_from_its_primary(net, trust, peer_trust):
+    mac, server, other = net.add("mac"), net.add("server"), net.add("other")
+    server.state.inviter, server.state.trust = mac.key, trust
+    if peer_trust:
+        server.state.peer_trust[other.key] = peer_trust
+    await other.login("somebody-else")
+    assert await other.sync.share(server.key) == "not_primary"
+    assert await server.token() is None and server.state.login_group == {}
+    assert "takes a ChatGPT login only from the device that accepted it" in share_line("not_primary", "server")[1]
+    token = await mac.login()
+    assert await mac.sync.share(server.key) == "shared"
+    assert await server.token() == token
 
 
 @pytest.mark.asyncio
