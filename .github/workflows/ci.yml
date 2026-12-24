@@ -188,7 +188,7 @@ jobs:
   agent_shell_sandbox_macos:
     name: ci/agent-shell-sandbox-macos
     # The project has one Mac and release builds wait for it too, so a PR uses it only when it touches
-    # what these tests cover (#3294). Every push to main runs them. Only an explicit "false" skips.
+    # what these tests cover, their setup or the install (#3294). Every push to main runs them. Only an explicit "false" skips.
     needs: [supporting_tests]
     if: ${{ !cancelled() && needs.supporting_tests.outputs.mac_sandbox != 'false' }}
     # Run repository-owned PRs and trusted events on the configured Mac. Forks use GitHub's

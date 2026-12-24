@@ -41,20 +41,33 @@ def ui_stack_needed(paths: list[str]) -> bool:
 
 
 # The Mac sandbox check runs the agent shell on the project's one Mac, which also builds releases, so
-# only code its tests exercise asks for it. The Linux jobs run on every change.
+# only the code its tests exercise, their setup and the workspace install ask for it. The Linux jobs run on
+# every change. tests/unit/test_issue_3294_mac_sandbox_lane.py fails when a file is missing here.
 MAC_SANDBOX_PREFIXES = (
     "packages/kollabor-agent/",
     "packages/kollabor-config/",
     *SHARED_PREFIXES,
 )
 MAC_SANDBOX_FILES = SHARED_FILES | {
+    "MANIFEST.in",
+    "setup.py",
     "scripts/ci_changed_lanes.py",
+    # The test setup and the modules it loads.
     "tests/conftest.py",
+    "tests/process_scan_guard.py",
     "tests/unit/conftest.py",
+    "tests/unit/test_relay_agent_bridge.py",
+    "packages/kollabor-ai/src/kollabor_ai/acp_options.py",
+    "plugins/hub/halt_runtime.py",
+    "plugins/hub/presence.py",
+    "plugins/hub/relay_client.py",
+    # The tests the job runs.
     "tests/unit/test_issue_1037_agent_shell_os_sandbox.py",
     "tests/unit/test_issue_1915_agent_shell_zsh_macos.py",
     "tests/unit/test_issue_1920_platform_sandbox_gates.py",
 }
+# Each workspace package's own install files.
+MAC_SANDBOX_NAMES = ("/pyproject.toml", "/hatch_build.py")
 
 
 def mac_sandbox_needed(paths: list[str]) -> bool:
@@ -62,7 +75,10 @@ def mac_sandbox_needed(paths: list[str]) -> bool:
     if not paths:
         return True
     return any(
-        p in MAC_SANDBOX_FILES or p.startswith(MAC_SANDBOX_PREFIXES) for p in paths
+        p in MAC_SANDBOX_FILES
+        or p.startswith(MAC_SANDBOX_PREFIXES)
+        or p.endswith(MAC_SANDBOX_NAMES)
+        for p in paths
     )
 
 
