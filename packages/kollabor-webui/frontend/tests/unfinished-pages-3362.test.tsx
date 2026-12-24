@@ -5,9 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineApi } from "../src/api";
 import { GalleryView } from "../src/components/media/gallery-view";
 import { AgentPlugins } from "../src/components/panels/AgentMcpServers";
+import { AgentSkills } from "../src/components/panels/AgentSkills";
+import { AgentTools } from "../src/components/panels/AgentTools";
 import { AgentTypeAssignment } from "../src/components/panels/AgentTypeAssignment";
+import { PanelHost } from "../src/components/panels/PanelHost";
+import { APP_SETTINGS_TABS } from "../src/components/panels/panel-model";
 import { demoFixture } from "../src/phonelink/demo/fixture";
 import { DemoTransport } from "../src/phonelink/demo/transport";
+
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
+vi.mock("@/utils/page-route", async (load) => ({ ...(await load<object>()), inStoreDemo: () => true }));
 
 const origin = "https://store.example.test";
 const { session_id: sessionId, agent, workspace } = demoFixture.session;
@@ -30,16 +37,30 @@ afterEach(async () => {
 });
 
 describe("pages that read as unfinished (#3362)", () => {
-  it("the demo answers for the sample agent's type", async () => {
-    await act(async () => root.render(
-      <AgentTypeAssignment api={new EngineApi(origin)} agent={agent!} agentName="Builder" workspace={workspace!} />,
-    ));
-    await vi.waitFor(() => expect(demo.fixtureFetches.length).toBeGreaterThan(1));
-    await act(async () => {});
+  it.each([
+    ["Agent Type", "No shared types yet.", AgentTypeAssignment],
+    ["Tools", "All available tools are enabled for this agent.", AgentTools],
+    ["Skills", "No skills found.", AgentSkills],
+  ])("the demo answers for the sample agent's %s page", async (_name, text, Page) => {
+    const names = { agentName: "Builder", displayName: "Builder" };
+    await act(async () => root.render(<Page api={new EngineApi(origin)} agent={agent!} workspace={workspace!} {...names} />));
+    await vi.waitFor(() => expect(host.textContent).toContain(text));
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.textContent).not.toContain("Try Again");
     expect(demo.unhandledFetches).toEqual([]);
   });
+
+  it.each(APP_SETTINGS_TABS.filter((page) => page.id !== "agent-types" && page.id !== "sidebar"))(
+    "the demo's $label page asks for a computer instead of showing an error",
+    async ({ id, label }) => {
+      const ignore = () => {};
+      await act(async () => root.render(
+        <PanelHost api={new EngineApi(origin)} session={demoFixture.session} profiles={[]} open onOpenChange={ignore}
+          tab={id} onTabChange={ignore} intent={null} onChanged={ignore} onSessionUpdated={ignore} />,
+      ));
+      const page = document.body.querySelector(`[role="tabpanel"][aria-label="${label}"]`);
+      expect(page?.textContent).toBe(`Pair a computer to use ${label}.`);
+    },
+  );
 
   it("the demo's Gallery is empty, not broken", async () => {
     await act(async () => root.render(<GalleryView api={new EngineApi(origin)} sessionId={sessionId} />));
