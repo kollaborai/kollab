@@ -188,9 +188,9 @@ def test_a_refused_message_is_listed_and_still_refused(store):
     assert [row["outcome"] for row in rows] == ["refused"]
 
 
-def test_a_refused_text_is_kept_to_4000_characters(store):
+def test_a_refused_text_is_kept_whole(store):
     store.note_refused(ROOM, PEER, message(1, content="y" * 5000), "sapphire")
-    assert store.contact_message(ROOM, [PEER], message(1)["id"]) == "y" * 4000
+    assert store.contact_message(ROOM, [PEER], message(1)["id"]) == "y" * 5000
 
 
 def test_a_flood_from_one_peer_keeps_its_newest_20_and_admit_still_accepts(store):
@@ -419,10 +419,15 @@ async def test_a_window_attached_to_a_daemon_can_open_one_message(found):
     assert await remote.hub_knocks("message", {"id": MESSAGE}) == reply
 
 
-def test_a_refused_text_is_deleted_after_a_day_even_with_no_new_refusal(store):
+def test_a_refused_text_is_deleted_after_a_day_even_with_no_new_message(store):
     store.note_refused(ROOM, PEER, message(1), "sapphire")
     set_created(store, "contact_refusals", message(1)["id"], int(time.time()) - DAY - 1)
 
-    admit(store, message(2))
+    store.expire_queued()  # the relay owner's own sweep, every few seconds
 
     assert count(store, "contact_refusals") == 0
+
+
+def test_a_message_held_for_the_owner_says_so(store):
+    store.admit(ROOM, PEER, message(3), agent_name="sapphire", hold=True)
+    assert store.recent_from_contacts(ROOM, [PEER])[0]["outcome"] == "held"

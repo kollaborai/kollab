@@ -4,6 +4,7 @@ Runs on a real client, bridge and knock service, as tests/unit/test_knock_accept
 does; only the answer's trip through the directory is stood in for.
 """
 
+import asyncio
 import json
 import time
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 from nacl.signing import SigningKey
 
+from plugins.hub import relay_agent as relay_agent_module
 from plugins.hub.device_names import contact_route_hex
 from plugins.hub.knocks import KnockService, Ringing
 from plugins.hub.relay_agent import RelayAgentBridge
@@ -171,7 +173,7 @@ async def test_an_expired_guest_is_refused_at_its_next_call_without_a_tick(tmp_p
 
 @pytest.mark.asyncio
 async def test_an_expired_guest_is_removed_at_startup_before_the_relay_connects(
-    tmp_path,
+    tmp_path, monkeypatch
 ):
     _plugin, bridge = _bridge(tmp_path)
     _ring(bridge)
@@ -181,8 +183,22 @@ async def test_an_expired_guest_is_removed_at_startup_before_the_relay_connects(
     # The device restarts after the hour; the saved guest is still on disk.
     _plugin, restarted = _bridge(tmp_path, now=NOW + HOUR + 1)
     assert _SENDER in restarted.commands.client.state.approvals
-    await restarted._drop_expired_guests()  # what startup runs before connecting
+    commands, restarted.commands = restarted.commands, None
+    restarted.owner.acquire = lambda *_args: True
+    restarted.plugin._identity.socket_path = "/tmp/agent.sock"
+    restarted.plugin.config = None
+    monkeypatch.setattr(relay_agent_module, "RelayCommands", lambda *_a, **_k: commands)
+    at_connect = []
 
+    def transport(*_args):
+        at_connect.append(_disk(tmp_path).approvals)
+        raise RuntimeError("the connection itself is not under test")
+
+    monkeypatch.setattr(relay_agent_module, "SecureConversationTransport", transport)
+    with pytest.raises(RuntimeError, match="not under test"):
+        await restarted._ensure_owner()
+
+    assert at_connect == [[]]
     disk = _disk(tmp_path)
     assert disk.guests == {} and disk.approvals == [] and disk.links == []
     assert _grants(restarted) == []
@@ -497,3 +513,78 @@ async def test_the_terminal_knock_screen_lets_in_once_and_ends_a_guest():
     ]
     assert "ana-laptop" in renderer.text() and "operator" in renderer.text()
     assert "59:00" in renderer.text()
+
+
+# --- findings of the first source review ------------------------------------------
+
+
+def test_the_expiry_is_saved_before_the_device_is_let_in(tmp_path):
+    # A crash between the two must leave an hour that still ends, never open access.
+    _plugin, bridge = _bridge(tmp_path)
+    client, seen = bridge.commands.client, []
+    approve = client.approve
+
+    def watched(key):
+        seen.append(list(_disk(tmp_path).guests))
+        approve(key)
+
+    client.approve = watched
+    bridge._bind_guest_peer(_SENDER, "ana-laptop", "operator")
+    assert seen == [[_SENDER]]
+
+
+def test_a_guest_never_gets_an_agent_from_an_earlier_visit(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    bridge._state()
+    bridge.store.grant(bridge.commands.client.state.room, _SENDER, "reviewer")
+    bridge._bind_guest_peer(_SENDER, "ana-laptop", "operator")
+    assert _grants(bridge) == [(_SENDER, "operator")]
+
+
+@pytest.mark.asyncio
+async def test_rejecting_while_the_answer_is_on_its_way_wins(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    _ring(bridge)
+
+    async def answer(_entry, _answer):
+        await _act(bridge, "reject", {"id": _KNOCK})
+        return "answered"
+
+    bridge.commands.knocks._send_answer = answer
+    result = await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+    assert result["text"].startswith("connect:")
+    assert _disk(tmp_path).guests == {} and _disk(tmp_path).approvals == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_let_in_once_lets_nobody_in(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    _ring(bridge)
+    bridge.commands.knocks._send_answer = AsyncMock(side_effect=asyncio.CancelledError)
+    with pytest.raises(asyncio.CancelledError):
+        await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+    assert _disk(tmp_path).guests == {} and _disk(tmp_path).approvals == []
+
+
+def test_a_late_failure_never_removes_a_contact_accepted_since(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    undo = bridge._bind_guest_peer(_SENDER, "ana-laptop", "operator")
+    bridge._bind_knock_peer(_SENDER, "ana-laptop")  # a second knock, accepted for good
+    undo()
+    assert _disk(tmp_path).approvals == [_SENDER]
+    assert _disk(tmp_path).links == [_SENDER]
+
+
+@pytest.mark.asyncio
+async def test_a_guest_of_another_network_is_refused_after_its_hour_too(tmp_path):
+    # A folder on two networks keeps one state file for each.
+    _plugin, bridge = _bridge(tmp_path)
+    other = RelayClient(tmp_path, state_dir=tmp_path / "second-network")
+    other.approve(_SENDER)
+    other.state.links = [_SENDER]
+    other.state.guests = {_SENDER: {"agent": "operator", "expires": NOW - 1}}
+    other._store.save()
+    with pytest.raises(RelayError, match="peer is not approved"):
+        await bridge._receive(
+            _SENDER, "secure_identity", {}, _commands=SimpleNamespace(client=other)
+        )

@@ -6,7 +6,7 @@ import type { AgentNetwork, EngineApi } from "@/api";
 import { KnocksCardBody, SessionKnocks, type KnocksView } from "@/components/shell/SessionKnocks";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { knockNotice } from "@/knock-notice";
-import { type KnocksCardData, knockCounts } from "@/knocks-card";
+import { type KnocksCardData, knockCounts, recentOutcome } from "@/knocks-card";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -180,5 +180,52 @@ describe("the owner hears about a message that waits (#3071)", () => {
       ),
     );
     expect(host.textContent).toContain("2 waiting");
+  });
+});
+
+describe("what the first source review found (#3071, #3073, #3074)", () => {
+  const long = "a".repeat(280);
+  const whole = `${long} and wire the money`;
+
+  it("reads a cut held message in full before the owner answers it", async () => {
+    vi.useFakeTimers();
+    const api = {
+      getPanel: vi.fn(async () => ({ knocks: card(contact({ trust: "ask", held: [held("m1", 540, long)], waiting: 1 })) })),
+      panelAction: vi.fn(async () => ({ ok: true, message: whole })),
+    };
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <SessionKnocks api={api as unknown as EngineApi} sessionId="s1" counts={{ ringing: 0, missed: 0, waiting: 1 }} />
+        </TooltipProvider>,
+      );
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(4500));
+    expect(host.textContent).toContain("and wire the money");
+    expect(api.panelAction.mock.calls.filter((call: unknown[]) => call[2] === "message")).toEqual([["s1", "connect-knocks", "message", { id: "m1" }]]);
+    vi.useRealTimers();
+  });
+
+  it("says when the network setting overrides Always Allow, and shows the agents that count then", () => {
+    show(contactView, { ...card(contact({ trust: "open" })), network_manual: true });
+    expect(host.textContent).toContain("Network trust is set to manual, which overrides Always Allow");
+    expect(host.querySelector(allowSwitch)).not.toBeNull();
+    show({ name: "list" }, { ...card(contact({ trust: "open" })), network_manual: true });
+    expect(host.textContent).toContain("May message 1 agent");
+    expect(host.textContent).not.toContain("Always allowed");
+  });
+
+  it("offers Let In Once only when it can name the agent", () => {
+    const ringing = [{ id: "k1", device: "ana-laptop", text: "Ana from Acme", left: 200 }];
+    const ring = { name: "ring", id: "k1", step: 1 } as KnocksView;
+    show(ring, { ...card(), ringing });
+    expect(button("Let In Once")).toBeUndefined();
+    show(ring, { ...card(), ringing, agent: "lapis" });
+    expect(button("Let In Once")).toBeDefined();
+  });
+
+  it("says a held message waits for the owner, not for the agent", () => {
+    expect(recentOutcome({ id: "m1", device: "home-mac", agent: "lapis", text: "", at: 1, outcome: "held" })).toBe("Waiting for you");
   });
 });

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from nacl.signing import SigningKey
 
+from kollabor.state.remote import RemoteStateService
 from plugins.hub import device_names
 from plugins.hub import relay_conversations as module
 from plugins.hub.local_directory import LocalAgent
@@ -394,7 +395,7 @@ def test_revoking_a_peer_cancels_its_held_messages(store):
 
 
 @pytest.mark.asyncio
-async def test_declining_a_held_message_rejects_it_and_the_sender_reads_failed(
+async def test_declining_a_held_message_rejects_it_and_the_sender_reads_nothing_new(
     owner,
 ):
     contact(owner, SENDER, "ask", grant=AGENT)
@@ -407,9 +408,14 @@ async def test_declining_a_held_message_rejects_it_and_the_sender_reads_failed(
     status = await owner._receive(
         SENDER, "status", status_request(owner, 13), _secure=True
     )
-    assert status["state"] == "failed"
+    assert (status["state"], status["detail"]) == ("queued", "")
     again = await send(owner, SENDER, 13)
-    assert again["state"] == "failed"
+    assert again["state"] == "queued"
+    # Once its deadline is over it reads exactly like a message nobody answered.
+    late = row | {"payload": row["payload"] | {"expires_at": 1}}
+    assert owner._wire(late) == {
+        "id": tid(13), "state": "failed", "detail": "receiving queue deadline exceeded",
+    }
 
 
 # --- the knock list, the trust action and the owner's line -----------------------
@@ -437,8 +443,10 @@ async def test_the_trust_action_sets_a_contact_and_refuses_a_member(owner):
     assert not changed["text"].startswith("connect:")
     assert owner._state().state.peer_trust[SENDER] == "ask"
     owner.commands.client.approve(MEMBER)
-    refused = await act(owner, "trust", key=MEMBER, level="open")
-    assert refused["text"].startswith("connect:")
+    for level in ("open", "agents"):  # a member, or a contact removed meanwhile
+        refused = await act(owner, "trust", key=MEMBER, level=level)
+        assert refused["text"].startswith("connect:")
+    assert MEMBER not in owner._state().state.peer_trust
 
 
 @pytest.mark.asyncio
@@ -451,6 +459,7 @@ async def test_a_held_message_tells_the_owner_the_device_and_agent_not_its_text(
     )
     contact(owner, SENDER, "ask", grant=AGENT)
     await send(owner, SENDER, 16, content="the launch codes are in the vault")
+    await send(owner, SENDER, 16, content="the launch codes are in the vault")  # a resend
     assert len(lines) == 1
     assert owner._peer_name(SENDER) in lines[0]
     assert AGENT in lines[0]
@@ -505,7 +514,7 @@ async def test_many_held_messages_never_outgrow_the_local_reply(owner):
 
 
 def _held_snapshot():
-    row = {"id": tid(21), "agent": AGENT, "text": "Ship it?", "at": 1, "expires": int(time.time()) + 540}
+    row = {"id": tid(21), "agent": AGENT, "text": "Ship it?", "at": 1, "chars": 8, "expires": int(time.time()) + 540}
     peer = {"key": SENDER, "device": "ana-laptop", "trust": "ask", "held": [row], "agents": []}
     return _snapshot(ringing=[], allow=[peer])
 
@@ -520,3 +529,98 @@ async def test_the_terminal_knock_screen_answers_a_held_message(key, action):
     await _press(view, key)
 
     assert acted == [(action, {"id": tid(21)})]
+
+
+# --- findings of the first source review ------------------------------------------
+
+
+def test_a_repeat_knock_keeps_the_level_the_owner_chose(owner):
+    contact(owner, SENDER, "ask", grant=AGENT)
+    undo = owner._bind_knock_peer(SENDER, "ana-laptop")
+    assert owner._state().state.peer_trust[SENDER] == "ask"
+
+    # The owner changes it while the answer is on its way, then the answer fails.
+    owner.set_peer_trust(SENDER, "agents")
+    undo()
+    assert owner._state().state.peer_trust[SENDER] == "agents"
+    assert SENDER in owner._state().state.links
+
+
+def test_a_held_or_declined_message_opens_no_way_to_answer(store):
+    held(store, 30)
+    held(store, 31)
+    assert not store.open_request(ROOM, PEER, tid(30), "sapphire")
+    assert store.transition(tid(31), "rejected")
+    assert not store.open_request(ROOM, PEER, tid(31), "sapphire")
+    assert store.release_held(tid(30))
+    assert store.open_request(ROOM, PEER, tid(30), "sapphire")
+
+
+def test_sending_and_cancelling_cannot_fill_the_history_everyone_shares(
+    store, monkeypatch
+):
+    monkeypatch.setattr(module, "MAX_HELD_KEPT", 3, raising=False)
+    for number in range(40, 43):
+        held(store, number)
+        store.cancel(ROOM, PEER, tid(number))
+    with pytest.raises(RelayError, match="queue is full"):
+        held(store, 43)
+
+
+def test_an_accepted_message_is_never_offered_past_its_deadline(store, clock):
+    held(store, 44, expires_at=clock.now + 60)
+    assert store.release_held(tid(44))
+    assert [row["id"] for row in store.queued(LOCAL_AGENT)] == [tid(44)]
+    clock.now += 61  # before the next sweep marks it failed
+    assert store.queued(LOCAL_AGENT) == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_to_this_agents_own_question_is_never_held(owner):
+    contact(owner, SENDER, "ask", grant=AGENT)
+    client = owner.commands.client
+    store_of(owner).grant(client.state.room, SENDER, SCRIBE)
+    asked = wire(owner, SENDER, 50)
+    asked |= {
+        "from": asked["to"], "from_identity": AGENT,
+        "to": asked["from"], "to_identity": "remote",
+    }
+    owner.store.queue_open_message(client.state.room, asked)
+    on_thread = {"thread_id": tid(50), "reply_to": tid(50)}
+
+    await send(owner, SENDER, 51, **on_thread)
+    await send(owner, SENDER, 52)  # its own message, on its own thread
+    await send(owner, SENDER, 53, agent=SCRIBE, agent_id=SCRIBE_ID, **on_thread)
+
+    states = {number: owner.store.task(tid(number))["state"] for number in (51, 52, 53)}
+    assert states == {51: "queued", 52: "held", 53: "held"}
+
+
+@pytest.mark.asyncio
+async def test_an_attached_window_reads_the_summary_through_its_daemon():
+    summary = {"ringing": [], "missed": 0, "notices": [], "asks": ["ana-laptop"], "waiting": 1}
+    rpc = SimpleNamespace(call=AsyncMock(return_value={"summary": summary}))
+    assert await RemoteStateService(rpc).hub_knocks("summary", {}) == {"summary": summary}
+
+
+@pytest.mark.asyncio
+async def test_a_cut_held_message_says_how_much_more_there_is(owner):
+    contact(owner, SENDER, "ask", grant=AGENT)
+    await send(owner, SENDER, 54, content="Ship it? " * 100)
+    row = (await act(owner, "list"))["snapshot"]["allow"][0]["held"][0]
+    assert (len(row["text"]), row["chars"]) == (280, 900)
+
+    snapshot = _held_snapshot()
+    snapshot["allow"][0]["held"] = [row | {"expires": int(time.time()) + 540}]
+    _view, renderer, _acted, _state = await _screen(snapshot)
+    shown = " ".join(renderer.text().split())
+    assert shown.count("Ship it?") >= 30  # the whole preview, not one clipped line
+    assert "620 more characters" in shown
+
+
+@pytest.mark.asyncio
+async def test_the_list_says_when_the_network_overrides_always_allow(owner):
+    state = owner._state()
+    state.state.trust = "manual"
+    state.save()
+    assert (await act(owner, "list"))["snapshot"]["network_manual"] is True
