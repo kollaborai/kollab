@@ -57,6 +57,20 @@ async def test_speech_waits_for_the_speaker_model_and_stays_from_the_agent(servi
     assert service.gate.status()["enrollment"]["seconds"] == 3
 
 
+@pytest.mark.asyncio
+async def test_a_busy_computer_does_not_lose_the_reading(service, root):  # noqa: F811
+    client = VoiceClient(root)
+    _, auth = await claim(client)
+    await client.call("speaker_enroll", **auth)
+    await hear(service, speech(4))
+    service.owner["heartbeat"] -= 8  # the chat was frozen, then came back
+    await asyncio.sleep(0.1)  # a few rounds of the watch that closes a lost chat
+    assert (await client.call("heartbeat", **auth))["speaker"]["enrollment"]["seconds"] == 4
+    service.owner["heartbeat"] -= 20  # the chat is gone: the microphone closes
+    await until(lambda: service.owner is None)
+    assert service.gate.enrollment is None
+
+
 def test_a_failed_model_ends_the_recording_and_says_why(root, monkeypatch):  # noqa: F811
     def unreachable(*_args):
         raise OSError("no connection")
