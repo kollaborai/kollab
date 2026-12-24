@@ -120,7 +120,7 @@ export function NewRoom({ entries, pair, onCreate, onClose }: {
   const left = entries.get(pair[0]);
   const right = entries.get(other);
   const choices = [...entries.values()].filter((item) => item.member && item.member.id !== left?.member?.id);
-  const suggested = left && right ? left.name + " & " + right.name : "";
+  const suggested = left && right ? Array.from(left.name + " & " + right.name).slice(0, 80).join("") : "";
   const ready = left?.member && right?.member && left.member.id !== right.member.id;
   return <Dialog open onOpenChange={(value) => { if (!value) onClose(); }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-sm">
