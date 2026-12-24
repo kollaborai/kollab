@@ -372,17 +372,19 @@ def _posix_project_state_name(project_path: Path) -> str:
     return "project-" + hashlib.sha256(os.fsencode(str(project_path.resolve()))).hexdigest()
 
 
-def _mark_project_state(directory: Path, owner: dict) -> dict:
+def _mark_project_state(directory: Path, owner: dict) -> dict | None:
     """Mark an unmarked directory with its owner, and return the owner it has now: another process may be faster."""
     recorded = _read_project_owner(directory)
-    if recorded is None:
-        try:
-            _write_project_owner(directory, owner)
-        except FileExistsError:
-            recorded = _read_project_owner(directory)
-        except OSError as exc:  # a file system without hard links, a full disk: no reason to refuse a project
-            logger.warning("Could not mark %s with its project: %s", directory, exc)
-    return recorded or owner
+    if recorded is not None:
+        return recorded
+    try:
+        _write_project_owner(directory, owner)
+    except FileExistsError:
+        return _read_project_owner(directory)
+    except OSError as exc:  # a file system without hard links, a full disk: no reason to refuse a project
+        logger.warning("Could not mark %s with its project: %s", directory, exc)
+        return None
+    return owner
 
 
 def _posix_project_state_dir(project_path: Path, root: Path, *, create_new: bool = True) -> Path:
