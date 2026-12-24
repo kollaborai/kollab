@@ -18,7 +18,45 @@ export type KnocksCardData = {
   blocked: { route: string; device: string }[];
   /** Accepted devices, and which local agents each may message. */
   contacts: { key: string; device: string; route: string; agents: { name: string; allowed: boolean; online: boolean }[] }[];
+  /** Optional: a panel from before the Recent list (#3074) has none. Newest first. */
+  recent?: RecentMessage[];
+  /** The hub could not read the Recent list; the rest of the card still shows. */
+  recent_error?: boolean;
 };
+
+/** One message from a contact, as the Recent list shows it (#3074). */
+export type RecentMessage = {
+  id: string;
+  device: string;
+  agent: string;
+  /** Cut to RECENT_CUT_CHARS characters by the hub. */
+  text: string;
+  /** Epoch seconds when it arrived. */
+  at: number;
+  /** delivered, refused, waiting, ended, declined, or unknown:<state>. */
+  outcome: string;
+};
+
+/** How many characters the hub keeps of a message for its Recent row; a row at that length was cut (#3074). */
+export const RECENT_CUT_CHARS = 280;
+
+/** The muted line under a Recent row: what became of the message (#3074). */
+export function recentOutcome(row: RecentMessage): string {
+  switch (row.outcome) {
+    case "delivered":
+      return `Delivered to ${row.agent}`;
+    case "refused":
+      return `Refused: not allowed to message ${row.agent}`;
+    case "waiting":
+      return `Waiting for ${row.agent}`;
+    case "ended":
+      return "Ended before an answer";
+    case "declined":
+      return "Declined";
+    default:
+      return `Unknown outcome (${row.outcome.replace(/^unknown:/, "")})`;
+  }
+}
 
 /**
  * What rings and what was missed on one folder's device, or null when that folder has no network. The hub leaves the

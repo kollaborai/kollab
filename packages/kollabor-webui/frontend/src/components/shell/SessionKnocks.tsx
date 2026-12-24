@@ -17,7 +17,15 @@ import { MENU_COLORS, MenuHoverCard, type MenuCard } from "@/components/shell/Me
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { callCovers, KNOCKS_OPEN_EVENT, type KnocksCardData, takeKnocksOpen } from "@/knocks-card";
+import {
+  callCovers,
+  KNOCKS_OPEN_EVENT,
+  type KnocksCardData,
+  RECENT_CUT_CHARS,
+  type RecentMessage,
+  recentOutcome,
+  takeKnocksOpen,
+} from "@/knocks-card";
 import { cn } from "@/lib/utils";
 
 /**
@@ -122,6 +130,64 @@ function AgentRows({ contact, busy, onAct }: { contact: KnocksCardData["contacts
   );
 }
 
+/** The Recent list (#3074): messages from contacts and what became of each, newest first. */
+function RecentRows({
+  rows,
+  error,
+  full,
+  onRead,
+}: {
+  rows: RecentMessage[];
+  error: boolean;
+  full: Record<string, string | null>;
+  onRead: (id: string) => void;
+}) {
+  return (
+    <>
+      <Label>Recent</Label>
+      {error ? (
+        <Note>Recent messages could not be read.</Note>
+      ) : rows.length ? (
+        <ul className="flex flex-col gap-2">
+          {rows.map((row) => {
+            const when = new Date(row.at * 1000).toLocaleString(undefined, {
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            });
+            const outcome = recentOutcome(row);
+            // Only a row the hub cut has more text to fetch; hovering or tapping it asks once.
+            const ask = [...row.text].length >= RECENT_CUT_CHARS ? () => onRead(row.id) : undefined;
+            const got = full[row.id];
+            return (
+              <li
+                key={row.id}
+                aria-label={`${row.device}, ${when}, ${outcome}`}
+                className="flex min-w-0 flex-col gap-1 pointer-coarse:min-h-11"
+                onPointerEnter={ask}
+                onClick={ask}
+              >
+                <div className="text-xs">
+                  <span className="font-medium">{row.device}</span>
+                  <span className="text-muted-foreground"> · {when}</span>
+                </div>
+                <ClampText
+                  text={got === null ? "This message is no longer kept." : (got ?? row.text)}
+                  title={`${row.device}'s message`}
+                />
+                <div className="text-muted-foreground text-[11px]">{outcome}</div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <Note>No messages from contacts yet.</Note>
+      )}
+    </>
+  );
+}
+
 /** The card's views, drawn from data alone so each can be checked without an engine. */
 export function KnocksCardBody({
   data,
@@ -134,6 +200,8 @@ export function KnocksCardBody({
   onAct,
   onClose,
   onCopy,
+  full = {},
+  onRead = () => {},
 }: {
   data: KnocksCardData | null;
   view: KnocksView;
@@ -145,6 +213,9 @@ export function KnocksCardBody({
   onAct: Act;
   onClose: () => void;
   onCopy: () => void;
+  /** Full texts already read for Recent rows, by row id; null when the message is gone. */
+  full?: Record<string, string | null>;
+  onRead?: (id: string) => void;
 }) {
   const [address, setAddress] = useState("");
   const [expectRoute, setExpectRoute] = useState("");
@@ -265,6 +336,12 @@ export function KnocksCardBody({
           </MenuHoverCard>
           <Note>Blocking stops its knocks only. The agents you allow above can still be messaged. Unblock it under Blocked in Knocks.</Note>
         </div>
+        <RecentRows
+          rows={(data.recent ?? []).filter((row) => row.device === contact.device)}
+          error={Boolean(data.recent_error)}
+          full={full}
+          onRead={onRead}
+        />
       </>
     ) : (
       <>
@@ -458,6 +535,7 @@ export function KnocksCardBody({
             </div>
           </>
         ) : null}
+        <RecentRows rows={data.recent ?? []} error={Boolean(data.recent_error)} full={full} onRead={onRead} />
       </>
     );
   }
@@ -514,6 +592,9 @@ export function SessionKnocks({
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
+  // A Recent row's full text, asked for once when its cut preview is hovered or tapped (#3074).
+  const [full, setFull] = useState<Record<string, string | null>>({});
+  const asked = useRef(new Set<string>());
   // An open from the knock notice lands on the first ringing knock once the card has its data.
   const wantRing = useRef(false);
   // An open from the notice also brings the card on screen: on a phone it sits below the sheet's rows.
@@ -528,6 +609,8 @@ export function SessionKnocks({
     setData(null);
     setLoaded(false);
     setMessage("");
+    setFull({});
+    asked.current = new Set();
     // The folded rail's peek is only a hover preview: the panel opens in full for a notice's View instead.
     if (cardSurface === "peek") return;
     const open = () => {
@@ -627,6 +710,23 @@ export function SessionKnocks({
     document.getElementById("session-knocks-card")?.scrollIntoView({ block: "nearest" });
   }, [expanded, loaded, view]);
 
+  // Not an act: a read leaves the busy state and the status line alone.
+  const read = (id: string) => {
+    if (asked.current.has(id)) return;
+    asked.current.add(id);
+    const requested = sessionId;
+    void api
+      .panelAction(requested, "connect-knocks", "message", { id })
+      .then((result) => {
+        if (current.current !== requested) return;
+        const text = result.ok && typeof result.message === "string" ? result.message : null;
+        setFull((prev) => ({ ...prev, [id]: text }));
+      })
+      .catch(() => {
+        // A failed read is not a message that is gone: the preview stays, and the row is not asked again.
+      });
+  };
+
   const copy = () => {
     if (!data?.address) return;
     void copyText(data.address).then(() => {
@@ -651,6 +751,8 @@ export function SessionKnocks({
         onAct={act}
         onClose={() => setExpanded(false)}
         onCopy={copy}
+        full={full}
+        onRead={read}
       />
     ) : null;
 
