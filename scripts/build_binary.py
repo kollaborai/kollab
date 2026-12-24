@@ -226,6 +226,8 @@ def verify_bundled_plugin_assets(wheels: list[Path]) -> None:
             plugin_id = manifest.get("id")
             if not isinstance(plugin_id, str) or package != f"{prefix}{plugin_id}":
                 raise SystemExit(f"{core.name} contains an invalid bundled plugin id: {name}")
+            if manifest.get("builtin") is not True:
+                continue
             web = manifest.get("web")
             if web is None:
                 continue
@@ -751,13 +753,13 @@ def main() -> int:
                 env["KOLLAB_FRONTEND_DIST"] = str(args.frontend_dist.absolute())
             run(["uv", "build", "--all-packages", "--wheel", "--out-dir", str(wheel_dir)], cwd=ROOT, env=env)
         wheels = sorted(p for p in wheel_dir.glob("*.whl") if not p.name.startswith(BUNDLED))
-        verify_bundled_plugin_assets(wheels)
         if args.frontend_dist is not None:
             verify_frontend(wheels, args.frontend_dist)
         version = kollab_version(wheels)
         if args.expect_version and args.expect_version.removeprefix("v") != version:
             raise SystemExit(f"the wheels are kollab {version}, not {args.expect_version}")
         expected_build_line = kollab_build_line(wheels)
+        verify_bundled_plugin_assets(wheels)
         binary = build(wheels, args.out.resolve(), Path(scratch))
         smoke(binary, version, expected_build_line)
 

@@ -11,6 +11,8 @@ from setuptools import setup
 from setuptools.command.build_py import build_py
 from setuptools.command.sdist import sdist
 
+from scripts.bundled_plugin_assets import stage_bundled_plugin_assets
+
 ROOT = Path(__file__).resolve().parent
 _BUILD_INFO = Path("kollabor") / "_build_info.py"
 
@@ -36,23 +38,42 @@ def _capture_build_provenance():
 
 
 class BuildPyWithProvenance(build_py):
-    """Embed provenance in the package copied into wheels and binaries."""
+    """Embed provenance and stage bundled web assets for wheel builds."""
 
     def run(self) -> None:
         super().run()
         write_embedded_provenance(
             Path(self.build_lib) / _BUILD_INFO, _capture_build_provenance()
         )
+        self._bundled_plugin_outputs = []
+        if (
+            "bdist_wheel" in self.distribution.command_obj
+            and "editable_wheel" not in self.distribution.command_obj
+        ):
+            self._bundled_plugin_outputs = stage_bundled_plugin_assets(
+                ROOT, Path(self.build_lib)
+            )
+
+    def get_outputs(self, include_bytecode: int = 1) -> list[str]:
+        outputs = super().get_outputs(include_bytecode)
+        known = set(outputs)
+        outputs.extend(
+            str(path)
+            for path in getattr(self, "_bundled_plugin_outputs", [])
+            if str(path) not in known
+        )
+        return outputs
 
 
 class SdistWithProvenance(sdist):
-    """Carry checkout provenance into source archives for later wheel builds."""
+    """Carry provenance and built-in plugin assets into source archives."""
 
     def make_release_tree(self, base_dir: str, files: list[str]) -> None:
         super().make_release_tree(base_dir, files)
         write_embedded_provenance(
             Path(base_dir) / _BUILD_INFO, _capture_build_provenance()
         )
+        stage_bundled_plugin_assets(ROOT, Path(base_dir))
 
 
 setup(cmdclass={"build_py": BuildPyWithProvenance, "sdist": SdistWithProvenance})

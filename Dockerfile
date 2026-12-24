@@ -11,6 +11,7 @@ WORKDIR /src/packages/kollabor-webui/frontend
 COPY packages/kollabor-webui/frontend/package.json packages/kollabor-webui/frontend/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY packages/kollabor-webui/frontend/ ./
+COPY bundles/plugins /src/bundles/plugins
 COPY kollabor/updates/CHANGELOG.md /src/kollabor/updates/CHANGELOG.md
 RUN npm run build -- --outDir /frontend-dist
 
