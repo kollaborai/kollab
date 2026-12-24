@@ -90,16 +90,18 @@ def test_an_imported_class_is_not_mistaken_for_the_base_class_by_its_own_name(
     assert list(discovery.loaded_classes) == ["OtherPlugin"]
 
 
-def test_an_unrelated_class_with_the_base_class_name_still_loads(tmp_path):
+@pytest.mark.parametrize("name", ["BasePlugin", "ExampleContextPlugin"])
+def test_a_persons_own_class_with_a_reserved_name_still_loads(tmp_path, name):
     discovery = _discovery(
         tmp_path,
         own_plugin=(
-            "class BasePlugin:\n"
+            f"class {name}:\n"
             "    @staticmethod\n    def get_config_widgets():\n        return {}\n"
         ),
     )
 
     assert discovery.load_module("own_plugin") is True
+    assert list(discovery.loaded_classes) == [name]
 
 
 def test_a_start_logs_no_error_for_the_base_class(tmp_path, caplog):
