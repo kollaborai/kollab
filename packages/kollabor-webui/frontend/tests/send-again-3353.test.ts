@@ -124,6 +124,18 @@ describe("takeReadyProvider", () => {
     expect(setSessionProfile.mock.calls).toEqual([["s1", "work", "gpt", "high", false]]);
   });
 
+  it.each([
+    { model: "gpt-env", model_override_env: "KOLLAB_WORK_MODEL" },
+    { effort: "low", effort_override_env: "KOLLAB_WORK_EFFORT" },
+  ])("stays on its own fixed provider when the environment sets the model or effort (%o)", async (runs) => {
+    const fixed: Profile = { name: "work", provider: "openai", ready: true };
+    const own = { profile: "work", provider: "openai", model: "gpt", effort: "high" };
+    const { api, setSessionProfile } = engine(own, { profiles: [fixed, SERVER], default_loadout: DEFAULT_JOB });
+    setSessionProfile.mockResolvedValueOnce({ session_id: "s1", ...own, ...runs } as Session);
+    await takeReadyProvider(api, "s1");
+    expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work"]);
+  });
+
   it("takes the Default when the chat's own provider still refuses", async () => {
     const own: Profile = { name: "work", provider: "openai", ready: true };
     const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, { profiles: [own, SERVER], default_loadout: DEFAULT_JOB }, ["work"]);
