@@ -1,5 +1,5 @@
-// Run from the frontend folder with: node tests/knocks-3075-browser-proof.mjs <output-folder>
-// Saves notice, ringing, unselected permission, and selected permission states at 390, 820, and 1280px in both themes.
+// Run from the frontend folder with: node tests/knocks-3318-browser-proof.mjs <output-folder>
+// Saves the phone refusal and agent confirmation, with the surrounding flow.
 // The browser uses a local API fixture for a ringing peer, its acceptance, and the agent permission action.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -101,7 +101,7 @@ try {
       await page.goto(`${origin}/tests/knocks-3075.fixture.html`, { waitUntil: "domcontentloaded" });
       await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
       const notice = page.locator('[data-slot="knock-notice"]');
-      await notice.getByText(`${device} is knocking.`).waitFor({ timeout: 10000 }).catch((e) => { console.error("page errors:", pageErrors); throw e; });
+      await notice.getByText(`${device} is knocking.`).waitFor();
       await page.screenshot({ path: path.join(output, `knocks-3075-notice-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
 
       await notice.getByRole("button", { name: "View", exact: true }).click();
@@ -111,6 +111,8 @@ try {
       await page.getByRole("button", { name: "Accept", exact: true }).click();
       const error = page.getByText(refusal, { exact: true });
       await error.waitFor();
+      assert.equal(await error.getAttribute("role"), "alert");
+      assert.ok((await error.getAttribute("class")).includes("text-destructive"));
       const errorBox = await error.boundingBox();
       assert.ok(errorBox && errorBox.y >= 0 && errorBox.y + errorBox.height <= height, "Accept refusal must be visible within the phone viewport");
       await page.screenshot({ path: path.join(output, "knocks-3318-refusal.png"), animations: "disabled" });
@@ -125,6 +127,7 @@ try {
       await page.waitForFunction(() => document.querySelector('[role="switch"]')?.getAttribute("aria-checked") === "true");
       const confirmation = page.getByText("Agent allowed.", { exact: true });
       await confirmation.waitFor();
+      assert.equal(await confirmation.getAttribute("role"), "status");
       const confirmationBox = await confirmation.boundingBox();
       assert.ok(confirmationBox && confirmationBox.y >= 0 && confirmationBox.y + confirmationBox.height <= height, "Agent confirmation must be visible within the phone viewport");
       await page.screenshot({ path: path.join(output, "knocks-3318-confirmation.png"), animations: "disabled" });
@@ -136,7 +139,7 @@ try {
       await page.close();
     }
   }
-  console.log("PASS: ringing notice opens the two-step Knocks answer and agent permission flow at 390, 820, and 1280px in light and dark themes");
+  console.log("PASS: phone refusal and agent confirmation are visible and distinguished");
   console.log(`SCREENSHOTS: ${output}`);
 } finally {
   await browser?.close();
