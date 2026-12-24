@@ -88,6 +88,7 @@ export async function erasePhoneData(online: boolean): Promise<void> {
   }
 
   clearStorage(); // the app is still open, so it may have saved something since
+  window.addEventListener("pagehide", clearStorage); // the app lock saves the time when the page closes
 
   if (failures.length)
     throw new Error("Kollab could not erase all saved data on this phone. Close other Kollab tabs and try again.");
