@@ -220,15 +220,17 @@ def test_a_member_device_can_only_be_agents(owner):
 
 def test_a_failed_save_puts_the_old_level_back(owner, monkeypatch):
     contact(owner, SENDER, "agents")
-    state = owner._state()
+    used = []  # _state() opens a new store per call, so record the one that saved
 
-    def disk_full():
+    def disk_full(store):
+        used.append(store)
         raise OSError("disk full")
 
-    monkeypatch.setattr(state, "save", disk_full)
+    monkeypatch.setattr(RelayStateStore, "save", disk_full)
     with pytest.raises(OSError):
         owner.set_peer_trust(SENDER, "ask")
-    assert state.state.peer_trust[SENDER] == "agents"
+    assert used[0].state.peer_trust[SENDER] == "agents"
+    assert owner._state().state.peer_trust[SENDER] == "agents"  # still on disk
 
 
 # --- admission, the hold and the directory ------------------------------------------
