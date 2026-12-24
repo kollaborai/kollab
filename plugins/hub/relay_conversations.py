@@ -34,6 +34,8 @@ NUMBER_KEEP = 2048
 NUMBER_KINDS = frozenset({"request", "question"})
 MAX_ACTIVE = 64
 MAX_AGENT_ACTIVE = 8
+# Held messages per peer, waiting for the owner (#3071). Held rows are not active.
+MAX_HELD = 20
 # Most replies a turn-end frame can announce; more than the receiving agent's
 # queue holds is not a real turn.
 MAX_TURN_REPLIES = 64
@@ -551,7 +553,8 @@ class ConversationStore:
                 )
             query = (
                 "UPDATE tasks SET state='cancelled', detail='permission revoked', updated=? "
-                "WHERE room=? AND peer=? AND state IN ('queued','running','waiting_answer','reply_pending')"
+                "WHERE room=? AND peer=? AND state IN "
+                "('queued','running','waiting_answer','reply_pending','held')"
             )
             args = [int(time.time()), room, peer]
             if agent is not None:
@@ -1647,6 +1650,7 @@ class ConversationStore:
         *,
         agent_name: str,
         require_grant: bool = True,
+        hold: bool = False,
     ) -> dict:
         self._scope(room, peer)
         payload = validate_message(
@@ -1709,10 +1713,21 @@ class ConversationStore:
                 "AND state IN ('queued','running','waiting_answer','reply_pending')",
                 (destination.agent_id,),
             ).fetchone()[0]
-            if active >= MAX_ACTIVE or local_active >= MAX_AGENT_ACTIVE:
+            # A held message waits for the owner outside the active limits (#3071).
+            held_now = hold and not expected
+            if held_now:
+                held_count = db.execute(
+                    "SELECT count(*) FROM tasks "
+                    "WHERE room=? AND peer=? AND state='held'",
+                    (room, peer),
+                ).fetchone()[0]
+                if held_count >= MAX_HELD:
+                    raise RelayError("receiving agent queue is full")
+            elif active >= MAX_ACTIVE or local_active >= MAX_AGENT_ACTIVE:
                 raise RelayError("receiving agent queue is full")
+            state = "held" if held_now else "queued"
             db.execute(
-                "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,'queued',?,?,'')",
+                "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,'')",
                 (
                     payload["id"],
                     room,
@@ -1722,6 +1737,7 @@ class ConversationStore:
                     fingerprint,
                     encoded,
                     int(expected),
+                    state,
                     now,
                     now,
                 ),
@@ -1735,7 +1751,46 @@ class ConversationStore:
                     "UPDATE outbound_grants SET state='completed' WHERE id=? AND state='sent'",
                     (payload["reply_to"],),
                 )
-            return {"id": payload["id"], "state": "queued", "duplicate": False}
+            return {"id": payload["id"], "state": state, "duplicate": False}
+
+    def held(self, room: str, peers) -> list[dict]:
+        """Messages held for the owner from these peers, newest first (#3071)."""
+        keys = set(peers)
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, peer, agent_name, agent_id, payload, created FROM tasks "
+                "WHERE room=? AND state='held' ORDER BY created DESC, rowid DESC",
+                (room,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            if row["peer"] in keys:
+                payload = json.loads(row["payload"])
+                out.append(
+                    {
+                        "id": row["id"],
+                        "peer": row["peer"],
+                        "agent": row["agent_name"],
+                        "agent_id": row["agent_id"],
+                        "text": payload["content"][:280],
+                        "at": row["created"],
+                        "expires": payload["expires_at"],
+                    }
+                )
+        return out
+
+    def release_held(self, task_id: str) -> bool:
+        """Queue a held message the owner accepted, unless its deadline has passed."""
+        now = int(time.time())
+        with self._connect() as db:
+            return bool(
+                db.execute(
+                    "UPDATE tasks SET state='queued', updated=? WHERE id=? "
+                    "AND state='held' "
+                    "AND coalesce(json_extract(payload,'$.expires_at'),0)>?",
+                    (now, task_id, now),
+                ).rowcount
+            )
 
     def task(
         self, task_id: str, *, room: str | None = None, peer: str | None = None
@@ -1795,8 +1850,11 @@ class ConversationStore:
         with self._connect() as db:
             return db.execute(
                 "UPDATE tasks SET state='failed', detail='receiving queue deadline exceeded', updated=? "
-                "WHERE state='queued' AND (created<? OR coalesce(json_extract(payload,'$.expires_at'),0)<=?)",
-                (now, now - max_age, now),
+                "WHERE (state='queued' AND "
+                "(updated<? OR coalesce(json_extract(payload,'$.expires_at'),0)<=?)) "
+                "OR (state='held' AND "
+                "coalesce(json_extract(payload,'$.expires_at'),0)<=?)",
+                (now, now - max_age, now, now),
             ).rowcount
 
     def transition(self, task_id: str, state: str, *, detail: str = "") -> bool:
@@ -1813,6 +1871,13 @@ class ConversationStore:
                 query = (
                     "UPDATE tasks SET state=?, detail=?, updated=? WHERE id=? "
                     "AND state IN ('queued','waiting_answer')"
+                )
+            elif state in TERMINAL:
+                # A held message (#3071) is declined, cancelled or expires; never runs.
+                query = (
+                    "UPDATE tasks SET state=?, detail=?, updated=? WHERE id=? "
+                    "AND state IN ('queued','running','waiting_answer',"
+                    "'reply_pending','held')"
                 )
             return bool(
                 db.execute(query, (state, detail, int(time.time()), task_id)).rowcount

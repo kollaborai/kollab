@@ -18,7 +18,13 @@ from kollabor_paths import get_config_directory
 from nacl.exceptions import CryptoError
 from nacl.signing import SigningKey, VerifyKey
 
-from .device_names import default_device_name, validate_device_name, validate_network_name, validate_trust
+from .device_names import (
+    default_device_name,
+    validate_device_name,
+    validate_network_name,
+    validate_peer_trust,
+    validate_trust,
+)
 from .dns.discovery import normalize_target
 
 KEY = re.compile(r"[0-9a-f]{64}\Z")
@@ -488,8 +494,7 @@ class RelayStateStore:
             for name in value.peer_devices.values():
                 validate_device_name(name)
             for level in value.peer_trust.values():
-                if level not in ("open", "agents"):
-                    raise ValueError("peer trust must be open or agents")
+                validate_peer_trust(level)
         except ValueError as exc:
             # device_names raises plain ValueError; every failure out of this
             # store must be the operator-visible RelayError, like every other
