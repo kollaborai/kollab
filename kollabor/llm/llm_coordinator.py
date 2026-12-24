@@ -1355,7 +1355,9 @@ class LLMService:
         # Wire up cancellation callback so tool executor can check for user cancellation
         self.tool_executor.set_cancel_callback(lambda: self.cancel_processing)
         self.tool_executor.set_operation_observer(self._observe_tool_operation)
-        self.tool_executor.register_plugin_handler("room_reply", self._room_reply)
+        self.tool_executor.register_plugin_handler(
+            "room_reply", self._room_reply, bypass_scope=True
+        )
         # Issue #202: tool loads change the dynamic scope inside the
         # executor; refresh the native API schemas so loaded tools are
         # callable in native mode immediately.
