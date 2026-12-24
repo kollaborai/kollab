@@ -1649,6 +1649,19 @@
     "deepseek/deepseek-v4.1-flash-1017": {
       "provider": "openrouter",
       "context_window": 1048576,
+      "max_output": 393216,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.098,
+      "pricing_out": 0.294,
+      "pricing_cached_in": 0.0029,
+      "released": "2026-10-17",
+      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
+    },
+    "deepseek/deepseek-v4.1-flash-1017:tee": {
+      "provider": "openrouter",
+      "context_window": 1048576,
       "max_output": 65536,
       "supports_vision": true,
       "supports_tools": true,
@@ -5659,6 +5672,19 @@
     },
     "thinkingmachines/inkling-2-small": {
       "provider": "openrouter",
+      "context_window": 1048576,
+      "max_output": 943718,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.15,
+      "pricing_out": 0.5,
+      "pricing_cached_in": 0.03,
+      "released": "2026-11-09",
+      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
+    },
+    "thinkingmachines/inkling-2-small:tee": {
+      "provider": "openrouter",
       "context_window": 524288,
       "max_output": 471859,
       "supports_vision": true,
@@ -6214,6 +6240,19 @@
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
     "~deepseek/deepseek-flash-latest": {
+      "provider": "openrouter",
+      "context_window": 1048576,
+      "max_output": 384000,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.02,
+      "pricing_out": 0.1,
+      "pricing_cached_in": 0.018,
+      "released": "2026-09-14",
+      "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
+    },
+    "~deepseek/deepseek-flash-latest:tee": {
       "provider": "openrouter",
       "context_window": 1048576,
       "max_output": 65536,
@@ -6993,6 +7032,19 @@
       "notes": "Auto-generated from models.dev on 2026-12-12; review capability and pricing before relying on them."
     },
     "deepseek/deepseek-v4.1-flash-1214": {
+      "provider": "openrouter",
+      "context_window": 1048576,
+      "max_output": 384000,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.02,
+      "pricing_out": 0.1,
+      "pricing_cached_in": 0.018,
+      "released": "2026-12-14",
+      "notes": "Auto-generated from OpenRouter on 2026-12-15; review capability and pricing before relying on them."
+    },
+    "deepseek/deepseek-v4.1-flash-1214:tee": {
       "provider": "openrouter",
       "context_window": 1048576,
       "max_output": 65536,
