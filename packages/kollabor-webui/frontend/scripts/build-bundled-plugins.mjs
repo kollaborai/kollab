@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
 } from "node:fs";
 import os from "node:os";
@@ -33,7 +34,7 @@ export async function buildBundledPluginAssets({
     throw new Error("Bundled plugin root must be a real directory");
   }
   const nodeModules = path.resolve(toolchainNodeModules);
-  if (!existsSync(nodeModules) || !lstatSync(nodeModules).isDirectory()) {
+  if (!existsSync(nodeModules) || !statSync(nodeModules).isDirectory()) {
     throw new Error("Frontend node_modules are required to build bundled plugin assets");
   }
   if (typeof build !== "function") throw new TypeError("A Vite build function is required");
