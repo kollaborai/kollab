@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -396,3 +397,23 @@ def test_binary_verifier_checks_builtin_assets_only(tmp_path):
         archive.writestr("bundles/plugins/git/web/dist/index.js", "entry")
     with pytest.raises(SystemExit, match="missing bundled plugin asset"):
         verify_bundled_plugin_assets([wheel])
+
+
+def test_setup_loads_without_the_checkout_on_the_import_path(tmp_path):
+    """An isolated build runs setup.py without the checkout on sys.path."""
+    script = (
+        "import runpy, sys, setuptools; "
+        "setuptools.setup = lambda **kwargs: print(sorted(kwargs[\"cmdclass\"])); "
+        "runpy.run_path(sys.argv[1])"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", script, str(ROOT / "setup.py")],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "['build_py', 'sdist']"
