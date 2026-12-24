@@ -18,6 +18,7 @@ import {
   type InputRequest,
   type TurnInfo,
 } from "./chat-stream";
+import { beforeProviderUnavailable } from "./provider-readiness";
 
 /** `outdated`: the agent predates the chat stream (426) and needs a restart; the store stops retrying. */
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "failed" | "outdated";
@@ -258,6 +259,7 @@ export class LiveChatStore implements LiveStore {
   private savedRows: readonly ChatRow[] | null = null;
   private synced = false;
   private readonly cache: ChatRowCache | undefined;
+  private readonly beforeResend: (() => Promise<void>) | undefined;
   private attempts = 0;
   private started = false;
   private disposed = false;
@@ -287,11 +289,14 @@ export class LiveChatStore implements LiveStore {
       maxUnconfirmedGoalPolls?: number;
       goalReplyPollIntervalMs?: number;
       cache?: ChatRowCache;
+      /** Awaited before a send that follows a reply no provider could give, to move the chat to one that can (#3353). */
+      beforeResend?: () => Promise<void>;
     } = {},
   ) {
     this.transport = transport;
     this.sessionId = sessionId;
     this.cache = options.cache;
+    this.beforeResend = options.beforeResend;
     this.enc = encodeURIComponent(sessionId);
     this.retryBaseMs = options.retryBaseMs ?? 500;
     this.maxAttempts = options.maxAttempts ?? 8;
@@ -398,9 +403,12 @@ export class LiveChatStore implements LiveStore {
       this.goalReplyOwners.set(input.id, input.goal_reply_id);
       this.setGoalReplyPending(input.id);
     }
+    const resend = this.lastReplyHadNoProvider();
     const localSend = this.beginSend(input);
     let response: Response;
     try {
+      // A chat that could not be moved still sends: its reply says again what is missing.
+      if (resend) await this.beforeResend?.().catch(() => {});
       response = await this.transport.request(`/sessions/${this.enc}/inputs`, {
         method: "POST",
         body: JSON.stringify(input),
@@ -429,6 +437,13 @@ export class LiveChatStore implements LiveStore {
       throw new Error(`send failed: ${response.status}`);
     }
     if (input.goal_reply_id && tracksGoalReply) this.markGoalReplyAdmitted(input.id, input.goal_reply_id);
+  }
+
+  /** Whether the chat's last reply failed because its provider cannot be used. */
+  private lastReplyHadNoProvider(): boolean {
+    const reply = [...this.state.rows].reverse().find((row) => row.kind === "reply");
+    return reply?.status === "failed"
+      && reply.parts.some((part) => part.type === "text" && beforeProviderUnavailable(part.text) !== null);
   }
 
   /** Adds the pending row at the end of the rows. A send whose id is already on screen adds nothing. */

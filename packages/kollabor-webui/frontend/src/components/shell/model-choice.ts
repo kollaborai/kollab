@@ -1,5 +1,7 @@
 import type { EngineApi, ModelChoice, Profile, Session } from "@/api";
+import { providerReady } from "../../provider-readiness.ts";
 import { providerProfileLabel } from "../panels/provider-profile-label.ts";
+import { startingChoice } from "./starting-choice.ts";
 
 /** Every typed word is part of the row's profile, model or effort: "codex luna max". */
 export function matchesChoice(choice: ModelChoice, query: string): boolean {
@@ -127,6 +129,23 @@ export async function applyModelChoice(
   const shown = await api.getSession(session.session_id);
   // A pick that applied but could not be kept for a restart travels with the session it describes (#2312).
   return result_warning ? { ...shown, pick_save_warning: result_warning } : shown;
+}
+
+/**
+ * Moves a chat whose provider could not answer to one that can: its own, if that one was fixed, else what a new
+ * session in its folder starts on. The agent decides, by taking the switch or refusing it. Nobody picked this, so it
+ * is not kept as the agent's own model (#3353).
+ */
+export async function takeReadyProvider(api: EngineApi, sessionId: string): Promise<void> {
+  const session = await api.getSession(sessionId);
+  const { profiles, active, default_loadout } = await api.listProfiles(session.workspace ?? "", session.device ? sessionId : "");
+  const own: ModelChoice = {
+    profile: session.profile ?? "", provider: session.provider ?? "", model: session.model ?? "", effort: session.effort ?? "",
+  };
+  for (const choice of [own, startingChoice(profiles, active, default_loadout)]) {
+    if (!providerReady(profiles.find((profile) => profile.name === choice.profile))) continue;
+    if (await applyModelChoice(api, session, choice, false).then(() => true, () => false)) return;
+  }
 }
 
 export const sameChoice = (a: Partial<ModelChoice>, b: Partial<ModelChoice>) =>

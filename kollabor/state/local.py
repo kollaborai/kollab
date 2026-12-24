@@ -1973,9 +1973,23 @@ class LocalStateService(StateService):
             raise ValueError("profile manager not available")
         # A client may have created or edited this profile in config while the
         # daemon's registry was already running. Reload before activation when
-        # the caller explicitly asks for a hot reload (setup/model updates).
+        # the caller explicitly asks for a hot reload (setup/model updates), and
+        # when no turn can run: the fix saved since is what this switch is for
+        # (#3353). An ACP harness never uses this service's provider.
+        api_service = getattr(self._llm_service, "api_service", None)
+        provider_available = getattr(api_service, "is_provider_available", None)
+        cannot_answer = (
+            callable(provider_available)
+            and provider_available() is False
+            and str(
+                getattr(self._profile_manager.get_active_profile(), "provider", "")
+            ).lower()
+            != "acp"
+        )
         reloaded = False
-        if reload_profile and hasattr(self._profile_manager, "reload"):
+        if (reload_profile or cannot_answer) and hasattr(
+            self._profile_manager, "reload"
+        ):
             try:
                 self._profile_manager.reload()
                 reloaded = True
