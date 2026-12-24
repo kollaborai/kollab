@@ -172,7 +172,8 @@ class ConnectPanel:
             },
         ]
         if login := login_summary(snap.get("login", "")):
-            panel["summary"].append({"label": "Login", "value": login})
+            shown = login.replace("chatgpt", "ChatGPT").replace("none", "None")
+            panel["summary"].append({"label": "Login", "value": shown})
         try:
             halt_snap, halt_names = await _halt_data(ctx)
             panel["summary"].append({"label": "Network State", "value": halt_state_line(halt_snap, halt_names)})

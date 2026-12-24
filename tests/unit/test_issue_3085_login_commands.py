@@ -64,7 +64,7 @@ async def test_both_connect_screens_show_the_login_row(login, text):
     assert ConnectSnapshot.from_wire(json.loads(json.dumps(wire))) == snapshot(login=login, login_refreshed_by="mac")
     panel = await ConnectPanel().describe(SimpleNamespace(hub_connect_snapshot=AsyncMock(return_value=wire)), {})
     rows = {row["label"]: row["value"] for row in panel["summary"]}
-    assert rows.get("Login", "") == text
+    assert rows.get("Login", "") == text.replace("chatgpt", "ChatGPT").replace("none", "None")
     if text:
         assert text in screen(login=login)
 

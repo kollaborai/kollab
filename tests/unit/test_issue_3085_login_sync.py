@@ -39,13 +39,16 @@ class OpenAI:
 
     def __init__(self, net):
         self.net, self.live, self.refreshes, self.down, self.count = net, {}, [], False, 0
+        self.issued = []  # every token ever handed out
 
     def login(self, identity="person", iat=None):
         self.count += 1
         refresh = f"refresh-secret-{self.count}"
         self.live[refresh] = identity
         iat = self.net.now if iat is None else iat
-        return openai_oauth.OAuthTokens(jwt(iat, identity, extra=str(self.count)), refresh, iat + LIFE, "account")
+        access = jwt(iat, identity, extra=str(self.count))
+        self.issued += [access, refresh]
+        return openai_oauth.OAuthTokens(access, refresh, iat + LIFE, "account")
 
     async def refresh(self, _client, refresh_token, previous_account_id=None):
         self.refreshes.append(refresh_token)
@@ -800,6 +803,9 @@ async def test_no_token_shows_anywhere(net, caplog):
     for device in net.devices.values():
         seen += [*device.notices, json.dumps(vars(device.state)), json.dumps(await device.sync.status())]
     text = "\n".join(seen)
-    assert "refresh-secret" not in text and "eyJ" not in text and ".signature" not in text
+    # Not a search for "eyJ": sealed records are random text, which holds it by chance.
+    assert len(net.openai.issued) >= 4 and "refresh-secret" not in text and ".signature" not in text
+    for token in net.openai.issued:
+        assert token not in text and token.split(".")[1 if "." in token else 0] not in text
     # Only a digest of the access token travels in the clear.
     assert hashlib.sha256((await owner.token()).encode()).hexdigest() in text

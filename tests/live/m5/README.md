@@ -20,7 +20,7 @@ spent, and nothing reaches the internet.
 | `accept alone shares nothing`, `another account keeps its login`, `/connect share` | who gets the login |
 | `one refresh, by the mac`, `everyone follows within 60 s` | one refresh per window |
 | `one other machine refreshes once`, `the mac comes back and only follows` | the fallback |
-| `no refresh while it is down`, `exactly one after it returns` | the directory is paused through the window |
+| `no refresh while it is down`, `exactly one after it returns` | the directory is stopped through the window |
 | `no refresh, and the one line`, `one refresh once they are back` | back with an expired login and nobody answering |
 | `one refresh request` | two programs on one machine at the same moment |
 | `revoke says who still holds it`, `the new login reaches the server`, `two windows, two refreshes, nobody signed out`, `the lost machine never gets it` | a lost machine |

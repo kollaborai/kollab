@@ -1166,7 +1166,7 @@ Known limits, so nobody claims more:
 
 - Two holders that cannot reach each other but both reach OpenAI can both
   refresh. One is then signed out, and every holder is if OpenAI ends the
-  whole login on reuse, which milestone 5 measures. Recovery is one `/login`
+  whole login on reuse, which has not been measured. Recovery is one `/login`
   on any holder.
 - A refresh OpenAI processed but whose answer was lost (lid closed, Wi-Fi
   gone) spends the token with nobody holding the new pair: the holders are
@@ -1289,33 +1289,34 @@ prints both. Operator detail is in
    static server: two devices join a network on that domain and exchange a
    message, a restart of the command keeps the published key and both devices
    come back, and nothing touches kollabor.ai (`tests/live/m4`).
-5. **Shared login.** Section 9, "The shared login". Proven on the Mac and
-   server from installed packages (`tests/live/m5`), with the m3 relay-less
-   device on the server as a third holder and the test-only
-   `KOLLAB_LOGIN_LIFETIME_SECONDS` (a token counts as expiring at its `iat`
-   plus this; W is a tenth of it):
+5. **Shared login.** Section 9, "The shared login". Proven on three machines
+   from installed packages (`tests/live/m5`: containers, called Mac, server
+   and third below, with a stand-in for OpenAI whose refresh tokens work once)
+   and the test-only `KOLLAB_LOGIN_LIFETIME_SECONDS` (a token counts as
+   expiring at its `iat` plus this; W is a tenth of it):
    - `s` at accept and `/connect share`: the server, with no login of its own,
      runs a ChatGPT turn within 60 seconds, holding the same login digest at
      mode 0600; `a` alone shares nothing.
-   - Exactly one refresh request per window across all three logs, and every
-     holder on the new version within 60 seconds.
+   - Exactly one refresh request per window, and every holder on the new
+     version within 60 seconds.
    - Mac stopped: the fallback refreshes once, and the returning Mac takes its
      record without refreshing.
-   - Directory stopped through W/2: no refresh while it is down, exactly one
-     after it returns.
+   - Directory stopped through the window: no refresh while it is down,
+     exactly one after it returns.
    - The Mac comes back with an expired login while the others are
      unreachable: no refresh, and the one line.
    - Revoke an offline holder, then `/login` on the Mac: no sign-out over the
      next two windows.
-   - Logout survives the next record, leave drops the copy, a device logged in
-     as another identity keeps its login and shares nothing, and a record
-     whose claim names another identity is refused.
+   - Logout survives the next record, leave drops the copy, and a device
+     logged in as another identity keeps its login and shares nothing.
    - Two processes forced to refresh at once on one machine make one refresh
      request.
-   - No pane, log, event, tool result, model request, history, or attach or
-     daemon reply on any host shows a token.
-   - Once, on a separate `/login` chain, reuse a spent refresh token and record
-     whether the newer pair still refreshes. The answer goes into Known limits.
+   - No pane, log, conversation or other file on any machine or the relay holds
+     a token, apart from the login files.
+
+   Not proven yet: a holder reached only through the mesh, and OpenAI itself.
+   Once, on a separate `/login` chain, reuse a spent refresh token and record
+   whether the newer pair still refreshes. The answer goes into Known limits.
 
 6. **Knocks as calls.** Story 5. Proven on the Mac and server from installed
    packages (`tests/live/m6`): a knock rings and is accepted; an offline device

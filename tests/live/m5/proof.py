@@ -232,33 +232,38 @@ def scenario() -> None:
 
     say("the directory is down through the window")
     count = refreshes()
-    run("docker", "pause", "m5-relay")
+    run("docker", "stop", "-t", "3", "m5-relay")
     time.sleep(LIFE - AGE + 10)
     row("no refresh while it is down", refreshes() == count)
-    run("docker", "unpause", "m5-relay")
-    until(lambda: refreshes() > count, 240)
+    run("docker", "start", "m5-relay")
+    # A holder that was on the roster and silent blocks the refresher for 10 minutes.
+    until(lambda: refreshes() > count, 720)
     settled = until(lambda: same(*MACHINES), 90)
     time.sleep(20)
     row("exactly one after it returns", bool(settled) and refreshes() == count + 1, openai()[-3:])
 
     say("the mac comes back with an expired login and nobody answers")
     count, earlier = refreshes(), peek("mac").get("told", [])
+    # The relay stops with them: devices that drop together lock its room (#3366).
+    run("docker", "stop", "-t", "3", "m5-relay")
     for name in MACHINES:
         plug(name, False)
     time.sleep(LIFE - AGE + 10)
+    run("docker", "start", "m5-relay")
     plug("mac", True)
     told = until(lambda: [mark for mark in peek("mac").get("told", []) if mark not in earlier], 150)
-    row("no refresh, and the one line", refreshes() == count and len(told or []) == 1 and told[0].startswith("expired:"), told)
+    one_line = len(told or []) == 1 and told[0].startswith("expired:")
+    row("no refresh, and the one line", refreshes() == count and one_line, told)
     plug("server", True)
     plug("third", True)
-    until(lambda: refreshes() > count, 240)
+    until(lambda: refreshes() > count, 720)
     settled = until(lambda: same(*MACHINES), 120)
     time.sleep(20)
     row("one refresh once they are back", bool(settled) and refreshes() == count + 1, openai()[-3:])
 
     say("two programs on one machine refresh at the same moment")
     count = refreshes()
-    force = ["docker", "exec", "m5-mac", "python", "/rig/peek.py", "refresh"]
+    force = ["docker", "exec", "m5-mac", "python", "/rig/peek.py", "refresh", str(time.time() + 15)]
     pair = [subprocess.Popen(force, stdout=subprocess.PIPE, text=True) for _ in range(2)]
     results = sorted(json.loads(each.communicate(timeout=90)[0])["status"] for each in pair)
     row("one refresh request", refreshes() == count + 1 and results == ["newer", "ok"], results)
@@ -318,7 +323,6 @@ def leaks() -> None:
 
 
 def down() -> None:
-    run("docker", "unpause", "m5-relay", check=False)
     run("docker", "stop", "-t", "2", *(f"m5-{name}" for name in IPS), check=False)
     run("docker", "network", "rm", NET, check=False)
 

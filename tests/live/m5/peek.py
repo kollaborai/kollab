@@ -1,7 +1,7 @@
 """What one machine knows about the shared login, without a token in sight.
 
     python peek.py                 digest, mode, sharer, maker, list states, notices said
-    python peek.py refresh         refresh now, as a second program would
+    python peek.py refresh AT      read the login now, refresh it at that time, as a second program would
     python peek.py logout          what `/login logout` runs
     python peek.py forget          a computer that never signed in
 """
@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import sys
+import time
 from pathlib import Path
 
 HOME = Path.home() / ".kollab"
@@ -42,6 +43,7 @@ async def force() -> dict:
     storage = OAuthTokenStorage()
     before = await storage.read_login("openai")
     seen = before.access_token
+    await asyncio.sleep(max(0.0, float(sys.argv[2]) - time.time()))
     result = await storage.refresh_now("openai", made_by="", expect=lambda now: now.access_token == seen)
     return {"status": result.status}
 
