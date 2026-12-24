@@ -3,7 +3,7 @@
 import os
 
 import pytest
-from kollabor_engine.routes.profiles import _redacted_profile_dict
+from kollabor_engine.routes import profiles as routes
 
 from kollabor_ai import LLMProfile
 
@@ -85,7 +85,7 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
     profile = LLMProfile(**{"name": "p", "model": "gpt-5.4", **fields})
-    assert _redacted_profile_dict(profile)["ready"] is ready
+    assert routes._redacted_profile_dict(profile)["ready"] is ready
 
 
 @pytest.mark.parametrize(("login", "ready"), [("token", True), ("", False)])
@@ -100,6 +100,21 @@ def test_a_chatgpt_sign_in_that_is_gone_is_not_ready(monkeypatch, login, ready):
         auth_type="oauth",
         api_key="t" * 60,
     )
-    answer = _redacted_profile_dict(profile)
+    answer = routes._redacted_profile_dict(profile)
     assert answer["ready"] is ready
     assert "t" * 60 not in str(answer)
+
+
+@pytest.mark.parametrize(
+    ("last_check", "ready"),
+    [("not_signed_in", False), ("signed_in", True), (None, True)],
+)
+def test_a_harness_is_ready_unless_its_last_check_found_no_sign_in(
+    monkeypatch, last_check, ready
+):
+    profile = LLMProfile(name="p", provider="acp", command=("codex",))
+    if last_check:
+        monkeypatch.setitem(
+            routes._HARNESS_SIGN_IN, "p", (routes._launch_digest(profile), last_check)
+        )
+    assert routes._redacted_profile_dict(profile)["ready"] is ready
