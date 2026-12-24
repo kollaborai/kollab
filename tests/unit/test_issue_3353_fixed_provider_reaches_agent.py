@@ -86,3 +86,15 @@ async def test_an_agent_that_can_answer_keeps_the_profiles_it_holds():
 
     assert profiles.reloads == 0
     assert api.keys == ["in-use"]
+
+
+@pytest.mark.asyncio
+async def test_a_harness_agent_keeps_the_profiles_it_holds():
+    # A harness answers by itself, so its missing API provider means nothing.
+    state, profiles, _api = _agent(available=False, provider="acp")
+    profiles.held.command = ["harness"]
+
+    with pytest.raises(ValueError):
+        await state.set_active_profile("work", model="m")
+
+    assert profiles.reloads == 0
