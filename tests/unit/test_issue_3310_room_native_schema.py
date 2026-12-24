@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+
 from kollabor_agent.mcp_integration import MCPIntegration
 from kollabor_agent.native_tools_handler import NativeToolsHandler
 
