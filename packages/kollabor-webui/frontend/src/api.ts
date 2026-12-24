@@ -941,6 +941,17 @@ export type PanelFieldType =
   | "textarea"
   | "label";
 
+export type PanelAction = {
+  id: string;
+  label?: string | null;
+  /** Save-style actions get one button per target (`local`, `global`). */
+  targets?: string[] | null;
+  /** Ask once more before sending (true, or the question to show). */
+  confirm?: boolean | string | null;
+  /** Row actions: payload key that carries the row id, besides `id`. */
+  payload_key?: string | null;
+};
+
 /** One setting, as built by the daemon's `make_field`. */
 export type PanelField = {
   /** Config path (forms) or payload key (wizards, picker controls). */
@@ -966,21 +977,16 @@ export type PanelField = {
   is_set?: boolean;
   /** Picker controls only: action to send on change (default: `path`). */
   action?: string | null;
+  /** Label rows only: buttons that run at once and send no unsaved edits. */
+  actions?: PanelAction[] | null;
+  /** Label rows only: how far the running work is, 0 to 1. */
+  progress?: number | null;
+  /** Label rows only: a text to read, larger than the help text. */
+  body?: string | null;
 };
 
 /** `open`: starts expanded even in a long form. */
 export type PanelSection = { id: string; title: string; open?: boolean; fields: PanelField[] };
-
-export type PanelAction = {
-  id: string;
-  label?: string | null;
-  /** Save-style actions get one button per target (`local`, `global`). */
-  targets?: string[] | null;
-  /** Ask once more before sending (true, or the question to show). */
-  confirm?: boolean | string | null;
-  /** Row actions: payload key that carries the row id, besides `id`. */
-  payload_key?: string | null;
-};
 
 export type PanelRow = {
   id: string;
@@ -1006,6 +1012,8 @@ type PanelBase = {
   notice?: string | null;
   /** Opaque state the daemon wants back unchanged in every form action. */
   context?: Record<string, unknown> | null;
+  /** Work is running: send this action, as an answer's own `poll` asks for. */
+  poll?: PanelPoll | null;
 };
 
 export type PanelForm = PanelBase & {

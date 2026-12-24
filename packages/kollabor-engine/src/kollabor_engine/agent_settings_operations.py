@@ -153,9 +153,7 @@ async def _device_panel(operation: str, data: dict, state, writable: bool) -> di
             if isinstance(result.get("panel"), dict):
                 _remote_network_panel(result["panel"], writable)
             return result
-        sections = description.get("sections", [])
-        for section in sections:
-            section["fields"] = [field for field in section["fields"] if not field.get("secret")]
+        sections = _remote_form(description)
         if operation == "read_panel":
             if not writable:
                 description["actions"] = []
@@ -171,11 +169,22 @@ async def _device_panel(operation: str, data: dict, state, writable: bool) -> di
         allow_prompt_templates(changes)
         result = await state.panel_action(panel, "save", body)
         if isinstance(result.get("panel"), dict):
-            for section in result["panel"].get("sections", []):
-                section["fields"] = [field for field in section["fields"] if not field.get("secret")]
+            _remote_form(result["panel"])
         return result
     except PanelError as exc:
         raise HTTPException(exc.status, exc.message) from None
+
+
+def _remote_form(description: dict) -> list:
+    """Leave out secrets, and row buttons: they work only on the computer they are about."""
+    description.pop("poll", None)
+    sections = description.get("sections", [])
+    for section in sections:
+        section["fields"] = [field for field in section["fields"] if not field.get("secret")]
+        for field in section["fields"]:
+            if field.pop("actions", None):
+                field["help"] = "Change this in Settings on that computer."
+    return sections
 
 
 def _remote_network_panel(description: dict, writable: bool) -> None:
