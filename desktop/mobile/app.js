@@ -196,7 +196,11 @@ async function openInvite(text) {
     if (!reachableDirectory) return pasteScreen(String(text).trim(), cantReach(invite.directory));
   }
   try { localStorage.setItem(DIRECTORY, invite.directory); } catch { /* the link still opens now */ }
-  if (storeBuild) return location.replace("./index.html" + new URL(invite.url).hash);
+  if (storeBuild) {
+    // A reload, because at index.html itself only the hash changes and replace() would load nothing.
+    history.replaceState(null, "", "./index.html" + new URL(invite.url).hash);
+    return location.reload();
+  }
   location.replace(invite.url);
 }
 
