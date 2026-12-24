@@ -138,6 +138,9 @@ Configure the HTTPS reverse proxy for the same origin:
   `GET /relay/v1/phone/` (path prefix, including `status` and assets) to them.
   Deploy the matching browser bundle on every worker. PhoneLink must not be
   offered until the public status reports ready and the portal assets load.
+- Write no access log for those two phone routes, and only critical errors to their error log (nginx: `access_log off;`
+  and `error_log <file> crit;` in both locations). A log line holds the phone's address, and the phone app's store pages
+  say that no data is collected ([App privacy](../store/app-privacy.md)).
 - Forward `POST /relay/v1/enrollment/` (path prefix) to the private worker listeners. Without this route, `/connect code`, joining with a code, `/connect accept`, and `/connect reject` cannot reach the relay. See the [beacon HTTP contract](../specs/agent-public-beacon.md#http-and-websocket-contract) for the exact route list.
 - Knocks, contact-route lookups and cross-room link declarations ride the WebSocket; there is no `/relay/v1/contact/` route to forward (a proxy that still forwards it gets 404s from the relay).
 - Do not publish `/relay/v1/metrics`. Keep worker listeners and metrics private.
