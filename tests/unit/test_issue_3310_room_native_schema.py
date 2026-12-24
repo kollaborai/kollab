@@ -185,19 +185,29 @@ def test_room_reply_xml_uses_named_attributes_and_body(queue):
 
 @pytest.mark.asyncio
 async def test_invited_room_reply_bypasses_role_scope_only(monkeypatch):
+    from kollabor.llm.llm_coordinator import LLMService
+
     monkeypatch.delenv("KOLLAB_PLUGIN_RUN_TOOLS", raising=False)
-    bus = MagicMock()
-    bus.emit_with_hooks = AsyncMock(return_value={})
-    executor = ToolExecutor(mcp_integration=None, event_bus=bus)
-    executor.set_bundle_scope(["file-read"])
     handler = AsyncMock(
         return_value=ToolExecutionResult(
             tool_id="post", tool_type="room_reply", success=True, output="posted"
         )
     )
-    # Match the production room handler registration: run restrictions remain
-    # enforced by ToolExecutor even though the invitation bypasses role scope.
-    executor.register_plugin_handler("room_reply", handler)
+    config = SimpleNamespace(get=lambda key, default=None: default)
+    stub = SimpleNamespace(
+        agent_manager=None,
+        config=config,
+        conversation_manager=MagicMock(),
+        cancel_processing=False,
+        _observe_tool_operation=MagicMock(),
+        _refresh_native_tools_after_scope_change=MagicMock(),
+        _room_reply=handler,
+    )
+    bus = MagicMock()
+    bus.emit_with_hooks = AsyncMock(return_value={})
+    LLMService._init_tools_and_parsers(stub, config, bus, MagicMock())
+    executor = stub.tool_executor
+    executor.set_bundle_scope(["file-read"])
     post = {"type": "room_reply", "id": "post", "invitation": FIRST, "message": "hello"}
 
     result = await executor.execute_tool(dict(post))
