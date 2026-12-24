@@ -41,3 +41,11 @@ def test_sidebar_row_exposes_agent_name_as_button_accessible_name():
     assert 'aria-label={agent.name}' in dock
     assert 'data-sidebar-agent-row' in row
     assert '{cloneElement(children,' in row
+
+
+def test_capture_opens_the_tool_group_by_a_slot_the_thread_has():
+    capture = (ROOT / "scripts/readme_shots/capture.py").read_text()
+    group = (ROOT / "packages/kollabor-webui/frontend/src/components/assistant-ui/tool-group.tsx").read_text()
+    assert """page.locator('[data-slot="tool-group-trigger"]')""" in capture
+    assert 'data-slot="tool-group-trigger"' in group
+    assert "tool calls?" not in capture  # the label says "6 steps" since #3011
