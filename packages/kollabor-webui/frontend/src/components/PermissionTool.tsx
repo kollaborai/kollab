@@ -120,7 +120,6 @@ export type RecoveredPermissionRowContext = {
 export function permissionSummary(payload: PermissionArgs): string {
   const name = payload.tool_name || payload.tool_type || (payload.title !== "Permission requested" ? payload.title : undefined) || "Action";
   const input = payload.input ?? { command: payload.command, file_path: payload.file_path };
-  if (!payload.input && !payload.command && !payload.file_path) return name;
   return summarizeToolCall(name, JSON.stringify(input));
 }
 

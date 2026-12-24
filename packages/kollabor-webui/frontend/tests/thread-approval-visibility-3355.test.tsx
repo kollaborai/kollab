@@ -83,7 +83,7 @@ it("keeps a pending approval alive when a new message is submitted", async () =>
 
   expect(store.send).not.toHaveBeenCalled();
   expect(container.textContent).toContain("Answer the approval first, or tap Deny and Send.");
-  expect(container.textContent).toContain("Permission required: terminal");
+  expect(container.textContent).toContain("Permission required: Run Command");
 }, 30_000);
 
 it("hides the dock when the pending card is fully visible and restores it when scrolled away", async () => {
