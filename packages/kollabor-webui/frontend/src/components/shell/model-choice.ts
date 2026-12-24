@@ -1,4 +1,5 @@
 import type { EngineApi, ModelChoice, Profile, Session } from "@/api";
+import { ApiError } from "../../api.ts";
 import { providerReady } from "../../provider-readiness.ts";
 import { providerProfileLabel } from "../panels/provider-profile-label.ts";
 import { startingChoice } from "./starting-choice.ts";
@@ -14,13 +15,10 @@ export function matchesChoice(choice: ModelChoice, query: string): boolean {
 /** A pick that did not fully apply. The message says what runs, and ``session`` is that state. */
 export class PickError extends Error {
   session?: Session;
-  /** The provider was taken; only the model or effort is another than the picked one. */
-  applied: boolean;
 
-  constructor(message: string, session?: Session, applied = false) {
-    super(message);
+  constructor(message: string, session?: Session, options?: ErrorOptions) {
+    super(message, options);
     this.session = session;
-    this.applied = applied;
   }
 }
 
@@ -59,7 +57,7 @@ async function switchProfile(api: EngineApi, ...args: Parameters<EngineApi["setS
     const now = await api.getSession(args[0]).catch(() => undefined);
     if (!now) throw error;
     const failed = (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");
-    throw new PickError(`${failed} It now runs ${[now.profile, label(now)].filter(Boolean).join(" · ")}.`, now);
+    throw new PickError(`${failed} It now runs ${[now.profile, label(now)].filter(Boolean).join(" · ")}.`, now, { cause: error });
   }
 }
 
@@ -100,7 +98,6 @@ export async function applyModelChoice(
         `${choice.profile} kept ${[next.model, next.effort].filter(Boolean).join(" · ")}. ` +
           reason,
         next, // the switch applied: the panel shows what runs
-        true,
       );
     }
     return next;
@@ -135,6 +132,12 @@ export async function applyModelChoice(
   return result_warning ? { ...shown, pick_save_warning: result_warning } : shown;
 }
 
+/** The agent said no to a switch. One that applied with another model, or whose answer got lost, may be in place. */
+function agentRefused(reason: unknown): boolean {
+  const answer = reason instanceof PickError ? reason.cause : reason;
+  return answer instanceof ApiError && answer.status < 500;
+}
+
 /**
  * Moves a chat whose provider could not answer to one that can: its own, if that one was fixed, else what a new
  * session in its folder starts on. The agent decides, by taking the switch or refusing it. Nobody picked this, so it
@@ -148,11 +151,7 @@ export async function takeReadyProvider(api: EngineApi, sessionId: string): Prom
   };
   for (const choice of [own, startingChoice(profiles, active, default_loadout)]) {
     if (!providerReady(profiles.find((profile) => profile.name === choice.profile), choice.model)) continue;
-    const taken = await applyModelChoice(api, session, choice, false).then(
-      () => true,
-      (reason: unknown) => reason instanceof PickError && reason.applied,
-    );
-    if (taken) return;
+    if (!(await applyModelChoice(api, session, choice, false).then(() => false, agentRefused))) return;
   }
 }
 
