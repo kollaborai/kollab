@@ -25,7 +25,7 @@ from kollabor_ai.oauth.openai_oauth import OAuthTokens
 
 from . import login_sync as rules
 from .config_sync import ConfigSyncError, open_sealed, seal
-from .login_sync import GONE, HOLDS, NEW, LoginVersion
+from .login_sync import GONE, HOLDS, NEW, SENT, LoginVersion
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ def share_line(status: str, device: str) -> tuple[bool, str]:
         "no_login": "this computer has no ChatGPT login to share. Sign in first (/login, or Settings > Providers)",
         "other_network": "the ChatGPT login on this computer is shared by another network",
         "not_member": f"{device} is not a member of this network",
-        "full": f"a ChatGPT login is shared with {rules.MAX_DEVICES} devices at most",
+        "full": f"a ChatGPT login is shared with {rules.MAX_DEVICES} devices at most. Revoke one you no longer use",
         "own_account": f"{device} is logged in to a different ChatGPT account and keeps it",
         "own_login": f"{device} has a newer ChatGPT login of its own and keeps it. Share that one from {device}",
         "not_shared": f"{device} already shares this ChatGPT login with other devices. Share it from one of them",
@@ -117,6 +117,9 @@ class LoginSync:
         self._failures: dict[str, int] = {}
         self._retry_at: dict[str, float] = {}
         self._answers_none: set[str] = set()
+        # Shared with, and not heard from yet: a person was told it is coming.
+        # ponytail: forgotten on a restart; keep it in the list if that matters.
+        self._promised: set[str] = set()
         # What the refresh rules remember about the version they watch.
         self._version: tuple[int, str] | None = None
         self._last_tick = 0.0
@@ -242,7 +245,7 @@ class LoginSync:
                 return False
             self._save(self._new_group(info, moved, mine=list(moved)))
             return True
-        revoked = [key for key in self._client.state.revoked if group["devices"].get(key) in (HOLDS, GONE)]
+        revoked = [key for key in self._client.state.revoked if group["devices"].get(key) in (SENT, HOLDS, GONE)]
         if revoked or (tokens.network_from and tokens.served and not group.get("proven")):
             for key in revoked:
                 self._drop(key)
@@ -264,6 +267,7 @@ class LoginSync:
         self._group["devices"].pop(device, None)
         if device in self._group["mine"]:
             self._group["mine"].remove(device)
+        self._promised.discard(device)
         for table in (self._synced, self._failures, self._retry_at):
             table.pop(device, None)
 
@@ -316,26 +320,35 @@ class LoginSync:
         self._wake.set()
         session = self._online().get(device)
         if joining or session is None:
+            self._promised.add(device)
             return "queued"
+        self._promised.discard(device)
         status = await self._compare(device, session, tokens, info)
         if status is None:
+            self._promised.add(device)
             return "silent"
+        return self._outcome(status)
+
+    @staticmethod
+    def _outcome(status: str) -> str:
+        """A device's answer to a record, as ``share`` reports it."""
         if status in ("ok", "same", "older", "synced"):
             return "shared"
         return f"peer_{status}" if status in ("off", "other_network") else status
 
-    def forget(self, device: str) -> bool:
-        """Stop sending to a revoked device; True when it still holds the login."""
-        held = self._group.get("devices", {}).get(device) == HOLDS
+    def forget(self, device: str) -> str:
+        """Stop sending to a revoked device; HOLDS or SENT when it has, or may have, a copy."""
+        state = self._group.get("devices", {}).get(device, "")
         if self._group:
             self._drop(device)
             self._save()
-        return held
+        return state if state in (HOLDS, SENT) else ""
 
-    async def clear(self) -> list[str]:
-        """Stop sharing with everyone (`/connect rotate`); names who still holds it."""
-        held = [self._device_name(key) for key, state in self._devices().items() if state == HOLDS]
+    async def clear(self) -> dict[str, str]:
+        """Stop sharing with everyone (`/connect rotate`); name -> HOLDS or SENT for each copy left."""
+        held = {self._device_name(key): state for key, state in self._devices().items() if state in (HOLDS, SENT)}
         self._synced.clear()
+        self._promised.clear()
         if self._group:
             self._save({})
             await self._storage.release_shared_by(PROVIDER, self._key)
@@ -346,6 +359,10 @@ class LoginSync:
         tokens = await self._storage.read_login(PROVIDER)
         info = rules.inspect_token(tokens.access_token, now=self._clock()) if tokens else None
         shared = info is not None and self._group.get("identity") == info.identity
+        if shared:
+            # A device may have logged out since it last answered.
+            online = self._online()
+            await asyncio.gather(*(self._ask(peer, info) for peer in self._devices() if peer in online))
         held_elsewhere = shared and HOLDS in self._devices().values()
         dropped = held_elsewhere and await self._storage.drop_shared_login(PROVIDER, self._key)
         await self.clear()
@@ -439,6 +456,9 @@ class LoginSync:
         if len(sealed) >= MAX_RECORD_BYTES:
             logger.warning("login sync: the login record is too large to send")
             return "too_large"
+        first = devices.get(peer) in (NEW, SENT)
+        if first:
+            self._mark(peer, SENT)
         reply = await self._request(peer, {"op": "record", "bundle": base64.b64encode(sealed).decode()})
         status = reply.get("status") if reply else None
         if not isinstance(status, str):
@@ -447,8 +467,13 @@ class LoginSync:
             self._answers_none.discard(peer)
             self._group["version"] = info.digest
             self._mark(peer, HOLDS)
-        elif self._group.get("devices", {}).get(peer) == HOLDS:
-            self._mark(peer, GONE)
+        else:
+            self._mark(peer, NEW if first else GONE)
+        if peer in self._promised:
+            self._promised.discard(peer)
+            taken, line = share_line(self._outcome(status), self._device_name(peer))
+            if not taken:
+                self._notice(line)
         return status
 
     async def _compare(self, peer: str, session: str, tokens: OAuthTokens, info: LoginVersion) -> str | None:
@@ -458,7 +483,7 @@ class LoginSync:
         if self._synced.get(peer) == agreed or self._clock() < self._retry_at.get(peer, 0):
             return "synced"
         status: str | None
-        if self._devices().get(peer) == NEW:
+        if self._devices().get(peer) in (NEW, SENT):
             status = await self._send(peer, tokens, info)
         else:
             answer = await self._ask(peer, info)

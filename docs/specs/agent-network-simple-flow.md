@@ -1003,8 +1003,9 @@ Who gets it:
   make up a token with any account id, so holding an id never earns a login.
 - The list: a person's `s` or `/connect share` puts a device on it, and every
   record carries it, sealed, from device to device. Only a sealed record adds a
-  device; an answer never does. A list has at most 32 devices. Two devices that
-  each ran `/login` for the same account do not share until a person shares.
+  device; an answer never does. A list has at most 32 devices; one that left
+  the network counts until a person revokes it. Two devices that each ran
+  `/login` for the same account do not share until a person shares.
 - Where a login may go. One that came from the list may go to the whole list.
   One a person made on this device (`/login`) goes to the devices picked on this
   device; it goes to the rest of the list only when OpenAI has served or
@@ -1069,8 +1070,10 @@ Which record wins:
   the identity claim, has an `iat` more than 10 minutes ahead, an `exp` not
   after its `iat`, or more than 30 days between them. An older or replayed
   record is ignored.
-- A device that shares the login takes a newer record only from a device on its
-  list.
+- A device with no login takes a record from any device of its network, and says
+  which one: `The ChatGPT login arrived from <device>.` The person who shares
+  picks the receiver; the receiver is not asked. A device that already shares a
+  login takes a newer record only from a device on its list.
 - A device keeps the login a record replaced until the new access token has
   served one request. If OpenAI rejects the new one, the device goes back and
   ignores that version. A `/login` made on the device is never undone.
@@ -1132,7 +1135,8 @@ Off, logout, leave, revoke:
   only that marker. It says: `Logged out on this computer. The other devices
   keep the ChatGPT login; to end it everywhere, log out of all devices at
   chatgpt.com.` The second sentence shows only for a shared login.
-- `/connect leave` by a holder drops its copy unless it is the only holder:
+- `/connect leave` by a holder first asks the holders it can reach whether they
+  still have the login, then drops its copy unless it is the only holder:
   `Left <network>. The ChatGPT login stays with the network; sign in here for
   one of your own (/login, or Settings > Providers).`
 - `/connect revoke <device>` of a holder, and `/connect rotate`, stop sending
@@ -1140,7 +1144,8 @@ Off, logout, leave, revoke:
   again (/login, or Settings > Providers) to move <network> to a new one. If <device> was lost or stolen, first
   log out of all devices at chatgpt.com.` The new login starts a new token
   chain that every holder takes; the old holder can only spend its own copy.
-  Revoking never revokes the login at OpenAI.
+  Revoking never revokes the login at OpenAI. A device that was sent the login
+  and never answered is named too: `<device> may still hold the ChatGPT login.`
 
 Screens. Notices name both ways to sign in, because the web, desktop and phone
 screens show them too:
@@ -1149,7 +1154,9 @@ screens show them too:
   Share ChatGPT Login`. After `a`, the accept line (Story 1 and the accept
   bullet above) is `sealed config queued: settings, agents, skills, mcp, api
   keys`; after `s` it adds `chatgpt login shared with <device>`. With no login to
-  share, `s` accepts nobody and says why.
+  share, `s` accepts nobody and says why. A device that turns the login down
+  after it joined (sharing off, logged out, or another account) is named in a
+  notice with the reason.
 - The web's Access tab shares with a device that already joined: `Share ChatGPT
   Login`, a device, `Apply`.
 - Story 1's line under the joined line says a login comes along only when a

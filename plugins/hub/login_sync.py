@@ -22,8 +22,9 @@ MAX_DEVICES = 32  # devices one login is shared with; keeps a record under 8 KiB
 MAX_IDENTITY = 512
 
 # What this device knows about another one the login was shared with.
-NEW, HOLDS, GONE = "new", "holds", "gone"
-STATES = frozenset({NEW, HOLDS, GONE})
+# SENT: a record went out and no answer came back, so it may hold the login.
+NEW, SENT, HOLDS, GONE = "new", "sent", "holds", "gone"
+STATES = frozenset({NEW, SENT, HOLDS, GONE})
 
 _KEY = re.compile(r"[0-9a-f]{64}\Z")
 

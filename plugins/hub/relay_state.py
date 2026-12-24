@@ -147,7 +147,7 @@ def valid_login_group(group: Any) -> bool:
         and 0 < len(group["identity"]) <= 512
         and isinstance(devices, dict)
         and len(devices) <= MAX_APPROVALS
-        and all(KEY.fullmatch(key) and state in ("new", "holds", "gone") for key, state in devices.items())
+        and all(KEY.fullmatch(key) and state in ("new", "sent", "holds", "gone") for key, state in devices.items())
         and isinstance(mine, list)
         and all(isinstance(key, str) and KEY.fullmatch(key) for key in mine)
         and type(group["proven"]) is bool

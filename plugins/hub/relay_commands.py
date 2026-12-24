@@ -554,13 +554,15 @@ class RelayCommands:
             return []
         return [row for row in rows if isinstance(row, dict)]
 
-    def _still_holds(self, devices: list[str]) -> str:
-        """What to do about a ChatGPT login that removed devices keep."""
+    def _still_holds(self, devices: dict[str, str]) -> str:
+        """What to do about a ChatGPT login that removed devices keep (name -> "holds" or "sent")."""
         network = self._network_name(self.client.state.origin.removeprefix("https://"))
         names = ", ".join(devices)
         one = len(devices) == 1
+        sure = set(devices.values()) == {"holds"}
         return (
-            f"{names} still {'holds' if one else 'hold'} the ChatGPT login. Sign in here again "
+            f"{names} {('still holds' if one else 'still hold') if sure else 'may still hold'} the ChatGPT login. "
+            "Sign in here again "
             f"(/login, or Settings > Providers) to move {network} to a new one. If "
             f"{names if one else 'one of them'} was lost or stolen, first log out of all devices at chatgpt.com."
         )
@@ -1138,7 +1140,7 @@ class RelayCommands:
                 # counting machine signs the same (network_halt.revocations_to_apply).
                 self.client.control.sign_revocation(key)
             sync = getattr(self.agent_bridge, "login_sync", None)
-            holds_login = sync.forget(key) if sync is not None else False
+            holds_login = sync.forget(key) if sync is not None else ""
             self.client.revoke(key, announce=network_wide)  # refused here at once
             if self.agent_bridge is not None:
                 self.agent_bridge._state()
@@ -1151,7 +1153,7 @@ class RelayCommands:
                 f"device revoked: {rest}\n"
                 "Its grants are gone and it gets no more of your sealed config. "
                 "Provider credentials it copied are not revoked at the provider."
-                + (f"\n{self._still_holds([rest])}" if holds_login else "")
+                + (f"\n{self._still_holds({rest: holds_login})}" if holds_login else "")
             )
         if head == "primary":
             return self._set_primary_network(rest)
@@ -1203,7 +1205,7 @@ class RelayCommands:
             if not self._relay_url(result):
                 return "beacon: relay not currently advertised; room unchanged"
             sync = getattr(self.agent_bridge, "login_sync", None)
-            holders = await sync.clear() if sync is not None else []
+            holders = await sync.clear() if sync is not None else {}
             still_holds = self._still_holds(holders) if holders else ""
             await self.client.close()
             self.client.rotate_room()
