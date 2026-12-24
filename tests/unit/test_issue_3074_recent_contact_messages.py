@@ -6,11 +6,15 @@ import asyncio
 import sqlite3
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from kollabor_rpc import RpcRequest, RpcServer
 
 from kollabor.panels import connect as connect_panel
+from kollabor.state.handlers import register_state_handlers
+from kollabor.state.remote import RemoteStateService
 from plugins.hub import relay_agent as relay_agent_module
 from plugins.hub.relay_conversations import (
     ConversationRejection,
@@ -396,3 +400,29 @@ def test_message_says_so_once_it_is_gone():
     result = asyncio.run(KNOCKS.act(ctx, "message", {"id": MESSAGE}))
     assert result["ok"] is False
     assert result["message"] == "This message is no longer kept."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found", [{"id": MESSAGE, "text": "the whole text"}, None])
+async def test_a_window_attached_to_a_daemon_can_open_one_message(found):
+    reply = {"message": found}
+    server = RpcServer()
+    register_state_handlers(server, SimpleNamespace(hub_knocks=AsyncMock(return_value=reply)))
+    params = {"action": "message", "args": {"id": MESSAGE}}
+
+    answer = await server.handle_request(
+        RpcRequest(request_id="r", method="state.hub_knocks", params=params)
+    )
+    remote = RemoteStateService(SimpleNamespace(call=AsyncMock(return_value=reply)))
+
+    assert answer.result == reply
+    assert await remote.hub_knocks("message", {"id": MESSAGE}) == reply
+
+
+def test_a_refused_text_is_deleted_after_a_day_even_with_no_new_refusal(store):
+    store.note_refused(ROOM, PEER, message(1), "sapphire")
+    set_created(store, "contact_refusals", message(1)["id"], int(time.time()) - DAY - 1)
+
+    admit(store, message(2))
+
+    assert count(store, "contact_refusals") == 0
