@@ -295,7 +295,7 @@ export function SessionPanel({
   sheetOpen: boolean;
   onSheetOpenChange: (open: boolean) => void;
   /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
-  knocks?: { ringing: number; missed: number } | null;
+  knocks?: { ringing: number; missed: number; waiting?: number } | null;
 }) {
   const isMobile = useIsMobile(SIDEBAR_BREAKPOINT);
   const hasFolder = Boolean(session.workspace);

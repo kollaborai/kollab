@@ -17,7 +17,18 @@ export type KnocksCardData = {
   expected: string[];
   blocked: { route: string; device: string }[];
   /** Accepted devices, and which local agents each may message. */
-  contacts: { key: string; device: string; route: string; agents: { name: string; allowed: boolean; online: boolean }[] }[];
+  contacts: {
+    key: string;
+    device: string;
+    route: string;
+    /** open (Always Allow), agents (Allow Some Agents) or ask (Ask Me); absent from an older daemon, which means agents. */
+    trust?: "open" | "agents" | "ask";
+    /** The newest held messages from this device, with the time each has left (#3071). */
+    held?: { id: string; agent: string; text: string; at: number; left: number }[];
+    /** Every message from this device that waits, which can be more than `held` lists. */
+    waiting?: number;
+    agents: { name: string; allowed: boolean; online: boolean }[];
+  }[];
 };
 
 /**
@@ -25,14 +36,15 @@ export type KnocksCardData = {
  * knock summary out when nothing waits, so a networked folder without one counts zero: its row still copies the
  * address and knocks.
  */
-export function knockCounts(network: AgentNetwork | null | undefined, folder: string | null | undefined): { ringing: number; missed: number } | null {
+export function knockCounts(network: AgentNetwork | null | undefined, folder: string | null | undefined): { ringing: number; missed: number; waiting: number } | null {
   const blocks = (network?.networks ?? []).filter((item) => item.folder === folder);
   if (!blocks.length) return null;
   const block = blocks.find((item) => item.knocks);
-  if (!block?.knocks) return { ringing: 0, missed: 0 };
+  if (!block?.knocks) return { ringing: 0, missed: 0, waiting: 0 };
   return {
     ringing: (block.knocks.ringing ?? []).filter((name) => typeof name === "string" && name).length,
     missed: typeof block.knocks.missed === "number" ? block.knocks.missed : 0,
+    waiting: typeof block.knocks.waiting === "number" ? block.knocks.waiting : 0,
   };
 }
 

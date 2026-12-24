@@ -122,6 +122,69 @@ function AgentRows({ contact, busy, onAct }: { contact: KnocksCardData["contacts
   );
 }
 
+// Who sees a contact's messages first (#3071): each choice, with the one line under it.
+const TRUST_CHOICES = [
+  { level: "open", label: "Always Allow", line: "Straight to any of your agents. Nobody is asked." },
+  { level: "agents", label: "Allow Some Agents", line: "Only the agents you allow below." },
+  { level: "ask", label: "Ask Me", line: "Every message waits for you first." },
+] as const;
+
+/** Messages that wait for the owner (#3071): each with its device, agent, time left, and Accept or Decline. */
+function HeldRows({ rows, waiting, busy, onAct }: { rows: { device: string; id: string; agent: string; text: string; at: number; left: number }[]; waiting: number; busy: string; onAct: Act }) {
+  if (!rows.length && !waiting) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      {rows.map((row) => (
+        <div key={row.id} className="flex gap-2">
+          <Dot tone="live" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs">
+              <span className="font-medium">{row.device}</span>
+              <span className="text-muted-foreground"> · {row.agent} · {clock(row.left)} left</span>
+            </div>
+            <ClampText text={row.text} title={`${row.device}'s message`} />
+            <div className="mt-1 flex gap-1">
+              <Button type="button" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("accept_message", { id: row.id })}>
+                Accept
+              </Button>
+              <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("decline_message", { id: row.id })}>
+                Decline
+              </Button>
+            </div>
+          </div>
+        </div>
+      ))}
+      {waiting > rows.length ? <Note>{waiting - rows.length} more waiting</Note> : null}
+    </div>
+  );
+}
+
+/** The three choices as one radio group (#3071). The saved choice is checked; a change saves at once. */
+function TrustChoices({ contact, busy, onAct }: { contact: KnocksCardData["contacts"][number]; busy: string; onAct: Act }) {
+  const trust = contact.trust ?? "agents";
+  return (
+    <div role="radiogroup" aria-label="Who Sees Their Messages First" className="flex flex-col gap-1.5">
+      {TRUST_CHOICES.map((choice) => (
+        <label key={choice.level} className="flex cursor-pointer items-start gap-2 text-xs pointer-coarse:min-h-11">
+          <input
+            type="radio"
+            name={`trust-${contact.key}`}
+            value={choice.level}
+            checked={trust === choice.level}
+            disabled={Boolean(busy)}
+            onChange={() => onAct("trust", { key: contact.key, level: choice.level })}
+            className="mt-0.5 accent-highlight"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">{choice.label}</span>
+            <span className="text-muted-foreground block text-[11px]">{choice.line}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 /** The card's views, drawn from data alone so each can be checked without an engine. */
 export function KnocksCardBody({
   data,
@@ -239,12 +302,24 @@ export function KnocksCardBody({
       <>
         <Back onClick={() => onView({ name: "list" })}>Knock List</Back>
         <div className="text-xs font-semibold">{contact.device}</div>
-        <MenuHoverCard card={KNOCK_CARDS.mayMessage}>
-          <div className="w-fit">
-            <Label>May Message</Label>
-          </div>
-        </MenuHoverCard>
-        <AgentRows contact={contact} busy={busy} onAct={onAct} />
+        <HeldRows
+          rows={(contact.held ?? []).map((row) => ({ device: contact.device, ...row }))}
+          waiting={contact.waiting ?? 0}
+          busy={busy}
+          onAct={onAct}
+        />
+        <Label>Who Sees Their Messages First</Label>
+        <TrustChoices contact={contact} busy={busy} onAct={onAct} />
+        {(contact.trust ?? "agents") === "open" ? null : (
+          <>
+            <MenuHoverCard card={KNOCK_CARDS.mayMessage}>
+              <div className="w-fit">
+                <Label>May Message</Label>
+              </div>
+            </MenuHoverCard>
+            <AgentRows contact={contact} busy={busy} onAct={onAct} />
+          </>
+        )}
         {status}
         {call ? (
           <CallRow call={call} busy={busy} onAct={onAct} />
@@ -319,6 +394,12 @@ export function KnocksCardBody({
       <>
         {head(data.online ? null : "Offline")}
         {data.online ? null : <Note>This device is offline: knocks cannot reach it.</Note>}
+        <HeldRows
+          rows={data.contacts.flatMap((item) => (item.held ?? []).map((row) => ({ device: item.device, ...row }))).sort((a, b) => b.at - a.at)}
+          waiting={data.contacts.reduce((sum, item) => sum + (item.waiting ?? 0), 0)}
+          busy={busy}
+          onAct={onAct}
+        />
         <MenuHoverCard card={KNOCK_CARDS.copy}>
           <Button type="button" variant="secondary" size="xs" className="h-7 w-full pointer-coarse:min-h-11" disabled={!data.address} onClick={onCopy}>
             {copied ? <CopySuccessFilled className="size-3.5" /> : <CopyFilled className="size-3.5" />}
@@ -373,7 +454,7 @@ export function KnocksCardBody({
                   <span className="min-w-0 flex-1 text-left">
                     <span className="block truncate font-medium">{contact.device}</span>
                     <span className="text-muted-foreground block text-[11px]">
-                      {allowed ? `May message ${allowed} ${allowed === 1 ? "agent" : "agents"}` : "May message no agents yet"}
+                      {contact.trust === "open" ? "Always allowed" : contact.trust === "ask" ? "Asks you first" : allowed ? `May message ${allowed} ${allowed === 1 ? "agent" : "agents"}` : "May message no agents yet"}
                     </span>
                   </span>
                   <ArrowRight2Filled className="text-muted-foreground size-3 shrink-0" />
@@ -503,7 +584,7 @@ export function SessionKnocks({
 }: {
   api: EngineApi;
   sessionId: string;
-  counts: { ringing: number; missed: number };
+  counts: { ringing: number; missed: number; waiting?: number };
   cardHost?: HTMLElement | null;
   cardSurface?: "panel" | "sheet" | "peek";
 }) {
@@ -678,6 +759,8 @@ export function SessionKnocks({
             <span className="ml-auto text-[11px] tabular-nums">
               {counts.ringing ? (
                 <span className="text-highlight font-medium">{counts.ringing} ringing</span>
+              ) : counts.waiting ? (
+                <span className="text-highlight font-medium">{counts.waiting} waiting</span>
               ) : counts.missed ? (
                 <span className="text-muted-foreground">{counts.missed} missed</span>
               ) : null}
