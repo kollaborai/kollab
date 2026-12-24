@@ -32,7 +32,8 @@ describe("phone store Content Security Policy (#2097)", () => {
 
   it("keeps executable content and frames on the bundled app origin", () => {
     const { csp } = ios.app.security;
-    expect(sources(csp, "script-src")).toEqual(["'self'"]);
+    // The encryption library behind pairing is WebAssembly (#3309). JavaScript eval stays blocked.
+    expect(sources(csp, "script-src")).toEqual(["'self'", "'wasm-unsafe-eval'"]);
     expect(csp).not.toContain("'unsafe-eval'");
     expect(sources(csp, "object-src")).toEqual(["'none'"]);
     expect(sources(csp, "base-uri")).toEqual(["'none'"]);

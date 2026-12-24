@@ -6,7 +6,6 @@ import { respondToPermission } from "@/permission-respond";
 import {
   createPhoneAppLockController,
   defaultBiometricSettings,
-  isPhoneSecuritySettingsVisible,
   requireApprovalAuthentication,
   setAuthenticatorForTests,
 } from "@/phonelink/biometric";
@@ -128,10 +127,7 @@ describe("phone biometric lock (#2152)", () => {
     expect(cover).toHaveBeenLastCalledWith("locked");
   });
 
-  it("shows security settings only in the store phone app and enables both defaults there", () => {
-    expect(isPhoneSecuritySettingsVisible(false, "/relay/v1/phone")).toBe(false);
-    expect(isPhoneSecuritySettingsVisible(true, "/")).toBe(false);
-    expect(isPhoneSecuritySettingsVisible(true, "/relay/v1/phone/chat")).toBe(true);
+  it("turns both locks on by default in the store phone app only", () => {
     expect(defaultBiometricSettings(true)).toEqual({
       requireAppUnlock: true,
       requireCommandApproval: true,

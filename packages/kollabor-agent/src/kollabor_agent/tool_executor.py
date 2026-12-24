@@ -25,6 +25,7 @@ from kollabor_events.models import EventType
 
 from .file_operations_executor import FileOperationsExecutor
 from .mcp_integration import MCPIntegration
+from .runtime import room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
 from .shell_executor import ShellExecutor
 from .tool_output_budget import ToolOutputArtifactStore
@@ -1734,6 +1735,13 @@ class ToolExecutor:
         Returns:
             None if allowed, error message string if denied.
         """
+        # A room handler can be exempt from role checks. It still publishes
+        # to a peer, so enforce run limits even for XML and unadvertised calls.
+        if tool_type in ("room_reply", "room-reply") and not room_reply_allowed_by_run(
+            self._run_tools
+        ):
+            return "This run does not allow the room-reply tool."
+
         if not self._enforce_bundle_scope and self._run_tools is None:
             return None
 

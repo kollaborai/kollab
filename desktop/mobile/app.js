@@ -197,9 +197,8 @@ async function openInvite(text) {
   }
   try { localStorage.setItem(DIRECTORY, invite.directory); } catch { /* the link still opens now */ }
   if (storeBuild) {
-    // A reload, because at index.html itself only the hash changes and replace() would load nothing.
-    history.replaceState(null, "", "./index.html" + new URL(invite.url).hash);
-    return location.reload();
+    history.replaceState(null, "", location.pathname + new URL(invite.url).hash);
+    return startStoreLoader();
   }
   location.replace(invite.url);
 }
