@@ -88,6 +88,7 @@ export type PluginEntry = {
     modals: Declared[];
     slash: Declared[];
     renderers: Declared[];
+    editorPanels?: { id: string; label: string }[];
   };
   services: PluginService[];
   settings?: PanelField[];
