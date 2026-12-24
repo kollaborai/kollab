@@ -316,23 +316,13 @@ Kollab only loads skills that match the [Agent Skills](https://agentskills.io/sp
 
 Each project gets a session directory under `~/.kollab/projects/`, named with
 an identifier derived from the resolved project path. On POSIX, new project
-state has a private ownership marker. Old directory names can identify more
-than one project, so Kollab will not automatically adopt an unmarked directory.
-Inspect the old directory before selecting it for a project. To use it in place,
-set both variables for that project before starting Kollab:
-
-```sh
-export KOLLAB_PROJECT_DATA_PROJECT="/absolute/path/to/project"
-export KOLLAB_PROJECT_DATA_DIR="/absolute/path/to/existing/private/state"
-```
-
-Every existing POSIX project with an unmarked state directory needs this
-selection on first start after upgrading, including projects whose path has no
-underscores. The selected directory must be private and is marked with the
-chosen project's identity; its saved sessions stay in place. Later starts reuse
-that marker automatically unless multiple state directories exist. A conflicting
-marker or multiple candidates stop startup until the correct directory is
-selected. New and older running Hub processes use different POSIX socket keys;
+state has a private ownership marker. When Kollab finds an existing unmarked
+legacy directory, the first project to open it claims it in place and keeps its
+saved sessions. A colliding project sees the owner marker and gets its own new
+directory; no files are moved or merged. Read-only lookups do not write a marker.
+A conflicting marker or multiple state directories stop startup until the
+correct directory is selected. New and older running Hub processes use different
+POSIX socket keys;
 restart the affected peers together to restore discovery. Old processes still
 using the old shared key can collide with one another until restarted. Kollab
 keeps project directories safe:

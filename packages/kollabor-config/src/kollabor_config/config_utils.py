@@ -328,8 +328,33 @@ def _windows_project_state_dir(
         )
     if existing:
         recorded = _read_project_owner(existing[0])
+        is_legacy = any(
+            os.path.normcase(str(existing[0])) == os.path.normcase(str(candidate.resolve()))
+            for candidate in legacy_paths
+        ) and os.path.normcase(str(existing[0])) != os.path.normcase(str(current.resolve()))
+        if current_name is not None and is_legacy and recorded is None:
+            if not create_new:
+                return existing[0]
+            try:
+                _write_project_owner(existing[0], _project_owner(project, identity))
+            except FileExistsError:
+                pass
+            except OSError as exc:
+                raise ProjectStateLocationError(
+                    f"Could not claim existing project state: {existing[0]}"
+                ) from exc
+            recorded = _read_project_owner(existing[0])
+            if recorded == _project_owner(project, identity):
+                return existing[0]
+            if recorded is None:
+                raise ProjectStateLocationError(
+                    f"Cannot establish ownership of existing project state: {existing[0]}"
+                )
+            # A colliding project claimed the legacy folder first. Continue to
+            # the identity-addressed directory below.
+            existing = []
         if (
-            recorded is None and identity is None
+            existing and recorded is None and identity is None
             and os.path.normcase(str(existing[0])) == os.path.normcase(str(current.resolve()))
         ):
             # A second process may observe the new directory between mkdir and
@@ -338,7 +363,7 @@ def _windows_project_state_dir(
             while recorded is None and time.monotonic() < deadline:
                 time.sleep(min(_PROJECT_OWNER_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
                 recorded = _read_project_owner(existing[0])
-        if recorded == _project_owner(project, identity):
+        if existing and recorded == _project_owner(project, identity):
             # A legacy candidate might have appeared while we waited for the
             # claim. Do not start using the new location if that happened.
             for candidate in legacy_paths:
@@ -356,13 +381,14 @@ def _windows_project_state_dir(
                         continue
                 raise ProjectStateLocationError(f"Multiple project state locations exist: {existing[0]}, {candidate}")
             return existing[0]
-        if recorded is not None:
+        if existing and recorded is not None:
             raise ProjectStateLocationError(f"Project state belongs to another project: {existing[0]}")
-        identity_help = f", {selection_prefix}_IDENTITY" if identity else ""
-        raise ProjectStateLocationError(
-            f"Cannot establish ownership of existing project state: {existing[0]}. Inspect it, then select it "
-            f"with {selection_prefix}_PROJECT{identity_help} and {selection_prefix}_DIR"
-        )
+        if existing:
+            identity_help = f", {selection_prefix}_IDENTITY" if identity else ""
+            raise ProjectStateLocationError(
+                f"Cannot establish ownership of existing project state: {existing[0]}. Inspect it, then select it "
+                f"with {selection_prefix}_PROJECT{identity_help} and {selection_prefix}_DIR"
+            )
     if identity or not create_new:
         # Read-side probes must not claim a project or create a nested vault.
         return current

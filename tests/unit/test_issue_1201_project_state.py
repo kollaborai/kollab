@@ -191,13 +191,8 @@ def test_normal_project_recovers_existing_sessions_after_selection(tmp_path, mon
     saved = sessions / "session_existing.jsonl"
     original = b'{"type":"conversation_metadata","cwd":"/earlier/workspace"}\n'
     saved.write_bytes(original)
-    with pytest.raises(paths.ProjectStateLocationError, match="Cannot establish ownership"):
-        paths._posix_project_state_dir(project, root)
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(project))
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_DIR", str(old))
-    assert (paths._posix_project_state_dir(project, root) / "conversations" / saved.name).read_bytes() == original
-    monkeypatch.delenv("KOLLAB_PROJECT_DATA_PROJECT")
-    monkeypatch.delenv("KOLLAB_PROJECT_DATA_DIR")
+    assert paths._posix_project_state_dir(project, root) == old.resolve()
+    assert paths._read_project_owner(old) == paths._project_owner(project, None)
     assert (paths._posix_project_state_dir(project, root) / "conversations" / saved.name).read_bytes() == original
 
 
