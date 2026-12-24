@@ -246,16 +246,16 @@ class ActivationUnconfirmed(RuntimeError):
     add a second provider.
     """
 
-    def __init__(
-        self,
-        name: str,
-        what: str = "The agent has not confirmed the switch to it yet",
-    ) -> None:
-        super().__init__(
-            f"Provider '{name}' is saved. {what.rstrip('.')}: "
-            "/llm shows the model in use."
-        )
+    def __init__(self, name: str, *open_points: str) -> None:
         self.name = name
+        self.open_points = open_points or (
+            "The agent has not confirmed the switch to it yet",
+        )
+        super().__init__(
+            f"Provider '{name}' is saved. "
+            + " ".join(f"{point.rstrip('.')}." for point in self.open_points)
+            + " Check which model is shown before you send a message."
+        )
 
 
 async def create_and_activate_profile(
@@ -287,65 +287,71 @@ async def create_and_activate_profile(
     """
     if not profile_manager:
         raise RuntimeError("profile manager unavailable")
-    # Another window may have added a provider since this one read the config.
-    reload_profiles = getattr(profile_manager, "reload", None)
-    if callable(reload_profiles):
-        reload_profiles()
     name = (name or provider.key).strip()
     if not name or not name.isprintable():
         raise ValueError("Provider name must be printable and non-empty")
+
+    def create(name: str) -> bool:
+        description = f"Created via Add Provider ({provider.label.strip()})"
+        if provider.provider == "acp":
+            from kollabor_ai.profile_manager import LLMProfile
+
+            profile = LLMProfile(
+                name=name,
+                provider="acp",
+                command=tuple(command),
+                env=dict(env or {}),
+                model="",
+                description=description,
+            )
+            return bool(profile_manager.add_profile(profile, save_to_config=True))
+        return bool(
+            profile_manager.create_profile(
+                name=name,
+                base_url=base_url or "",
+                model=model,
+                api_key=api_key or None,
+                api_key_env=api_key_env,
+                provider=provider.provider,
+                supports_tools=True,
+                description=description,
+                save_to_config=True,
+            )
+        )
+
+    # Another window can add a provider at any moment, also between the choice
+    # of the name and the save. The save refuses a name that is taken by then.
+    reload_profiles = getattr(profile_manager, "reload", lambda: None)
+    reload_profiles()
     if profile_manager.get_profile(name) is not None:
         name = unique_profile_name(profile_manager, provider.key)
-    if provider.provider == "acp":
-        from kollabor_ai.profile_manager import LLMProfile
+    while not create(name):
+        reload_profiles()
+        if profile_manager.get_profile(name) is None:
+            raise RuntimeError(f"could not create profile '{name}'")
+        name = unique_profile_name(profile_manager, provider.key)
 
-        profile = LLMProfile(
-            name=name,
-            provider="acp",
-            command=tuple(command),
-            env=dict(env or {}),
-            model="",
-            description=f"Created via Add Provider ({provider.label.strip()})",
-        )
-        created = profile_manager.add_profile(profile, save_to_config=True)
-    else:
-        created = profile_manager.create_profile(
-            name=name,
-            base_url=base_url or "",
-            model=model,
-            api_key=api_key or None,
-            api_key_env=api_key_env,
-            provider=provider.provider,
-            supports_tools=True,
-            description=f"Created via Add Provider ({provider.label.strip()})",
-            save_to_config=True,
-        )
-    if not created:
-        raise RuntimeError(f"could not create profile '{name}'")
-
-    unconfirmed: ActivationUnconfirmed | None = None
+    open_points: list[str] = []
     try:
         await _activate(profile_manager, name, api_key, state_service, llm_service)
     except ActivationUnconfirmed as exc:
-        unconfirmed = exc
+        open_points.extend(exc.open_points)
     except Exception as exc:
         # The form stays open to be corrected. Kept, the refused provider would
         # sit beside the corrected one, and the first Default would stay on it.
         forget = getattr(profile_manager, "delete_profile", None)
         if not callable(forget) or forget(name):
             raise
-        unconfirmed = ActivationUnconfirmed(name, str(exc))
+        open_points.append(str(exc))
     try:
         # Also when the switch is not confirmed: without a Default the next
         # session would start on no provider at all.
         _use_as_first_default(profile_manager, provider, name, model)
     except Exception as exc:  # noqa: BLE001 - saved and maybe in use by now
         logger.warning("setup: no default after adding '%s': %s", name, exc)
-        unconfirmed = unconfirmed or ActivationUnconfirmed(
-            name, f"It is not the default for new sessions ({exc})"
-        )
-    if unconfirmed:
-        raise unconfirmed
+        open_points.append(f"It is not the default for new sessions ({exc})")
+    if open_points:
+        raise ActivationUnconfirmed(name, *open_points)
     return name
 
 
@@ -421,11 +427,6 @@ async def _activate(
                 name, persist=True, reload_profile=True
             )
             activated = True
-            # Keep this process's manager aligned without writing config twice.
-            try:
-                profile_manager.set_active_profile(name, persist=False)
-            except TypeError:
-                profile_manager.set_active_profile(name)
         except ProfileActivationError as exc:
             logger.warning(
                 "setup: provider activation failed (previous profile restored=%s)",
@@ -448,13 +449,29 @@ async def _activate(
 
             if isinstance(state_service, RemoteStateService):
                 # The daemon runs the turns. Switching the service of this
-                # attached window instead would only look like a success.
-                if isinstance(exc, (ValueError, RpcHandlerError, RpcMethodNotFound)):
+                # attached window instead would only look like a success. An
+                # error can also come after the switch, so ask what it runs on.
+                try:
+                    in_use = (await state_service.get_active_profile()).name
+                except Exception:  # noqa: BLE001 - no answer, so nothing is certain
+                    in_use = ""
+                refused = isinstance(
+                    exc, (ValueError, RpcHandlerError, RpcMethodNotFound)
+                )
+                if in_use == name:
+                    activated = True
+                elif in_use and refused:
                     raise RuntimeError(
                         f"The agent did not take '{name}', so it is not saved: {reason}"
                     ) from None
-                # No answer at all: the daemon may still switch, or already has.
-                raise ActivationUnconfirmed(name) from None
+                else:  # the daemon may still switch
+                    raise ActivationUnconfirmed(name) from None
+        if activated:
+            # Keep this process's manager aligned without writing config twice.
+            try:
+                profile_manager.set_active_profile(name, persist=False)
+            except TypeError:
+                profile_manager.set_active_profile(name)
     if not activated:
         if llm_service is None:
             # First-run setups without an LLM service can update the manager directly.
