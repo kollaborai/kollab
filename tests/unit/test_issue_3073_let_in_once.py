@@ -17,6 +17,7 @@ from plugins.hub.knocks import KnockService, Ringing
 from plugins.hub.relay_agent import RelayAgentBridge
 from plugins.hub.relay_client import RelayClient
 from plugins.hub.relay_state import RelayError, RelayStateStore
+from tests.unit.test_knocks_altview import _press, _screen, _snapshot
 
 NOW = 1_800_000_000
 HOUR = 3600
@@ -194,7 +195,7 @@ async def test_end_now_removes_the_guest_at_once(tmp_path):
     _ring(bridge)
     await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
 
-    result = await _act(bridge, "end_guest", {"id": contact_route_hex(_SENDER)})
+    result = await _act(bridge, "end_guest", {"route": contact_route_hex(_SENDER)})
 
     assert result == {"text": "ana-laptop is no longer let in"}
     disk = _disk(tmp_path)
@@ -397,3 +398,102 @@ async def test_the_knock_list_names_guests_by_route_and_never_by_key(tmp_path):
     ]
     assert _SENDER not in json.dumps(snapshot)
     await bridge.close()
+
+
+@pytest.mark.asyncio
+async def test_a_client_save_keeps_a_new_guest_and_never_revives_an_ended_one(tmp_path):
+    # The client saves its whole long-lived copy, so it must take the guests from disk.
+    _plugin, bridge = _bridge(tmp_path)
+    _ring(bridge)
+    await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+    bridge.commands.client.remember_announced([_SECOND])
+    assert list(_disk(tmp_path).guests) == [_SENDER]
+
+    await _act(bridge, "end_guest", {"route": contact_route_hex(_SENDER)})
+    bridge.commands.client.remember_announced([_THIRD])
+    assert _disk(tmp_path).guests == {}
+
+
+@pytest.mark.asyncio
+async def test_a_removed_guest_can_be_let_in_again_within_the_hour(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    _ring(bridge)
+    await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+
+    bridge.commands.client.revoke(_SENDER)
+
+    assert _disk(tmp_path).guests == {}
+    _ring(bridge, knock_id=_SECOND)
+    again = await _act(bridge, "accept_once", {"id": _SECOND, "agent": "operator"})
+    assert again == {"text": _LET_IN}
+
+
+@pytest.mark.asyncio
+async def test_a_new_room_has_no_guests(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    _ring(bridge)
+    await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+
+    bridge.commands.client.rotate_room()
+
+    assert _disk(tmp_path).guests == {}
+
+
+async def _one_loop(bridge):
+    """One pass of the bridge's own loop, with only the knock timer due."""
+    for name in ("directory", "busy_directory", "arrivals", "peer_refresh", "outbox"):
+        setattr(bridge, f"_next_{name}", time.monotonic() + HOUR)
+
+    async def stop():
+        bridge._closed = True
+        raise RuntimeError("the rest of the pass is not under test")
+
+    bridge._consume_acp_returns = stop
+    await bridge._run()
+
+
+@pytest.mark.asyncio
+async def test_the_owners_timer_ends_a_guest_whose_hour_is_over(tmp_path):
+    _plugin, bridge = _bridge(tmp_path)
+    _ring(bridge)
+    await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+    bridge._wall_clock.now = NOW + HOUR
+
+    await _one_loop(bridge)
+
+    assert _disk(tmp_path).guests == {}
+    assert _disk(tmp_path).approvals == []
+
+
+@pytest.mark.asyncio
+async def test_an_agent_that_does_not_own_the_relay_leaves_guests_alone(tmp_path, caplog):
+    # Every agent process runs this loop; only the relay's owner has a client.
+    _plugin, bridge = _bridge(tmp_path)
+    _ring(bridge)
+    await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+    bridge._wall_clock.now = NOW + HOUR
+    bridge.commands = None
+    bridge._ensure_owner = AsyncMock()
+
+    await _one_loop(bridge)
+
+    assert "could not end an expired guest" not in caplog.text
+    assert list(_disk(tmp_path).guests) == [_SENDER]
+
+
+_GUEST = {"route": "a1b2c3d4e5f60718", "device": "ana-laptop", "agent": "operator", "left": 3540}
+
+
+@pytest.mark.asyncio
+async def test_the_terminal_knock_screen_lets_in_once_and_ends_a_guest():
+    view, renderer, acted, _state = await _screen(_snapshot(guests=[_GUEST]))
+
+    await _press(view, "o")
+    await _press(view, "ArrowDown", "e")
+
+    assert acted == [
+        ("accept_once", {"id": "1" * 32}),
+        ("end_guest", {"route": _GUEST["route"]}),
+    ]
+    assert "ana-laptop" in renderer.text() and "operator" in renderer.text()
+    assert "59:00" in renderer.text()
