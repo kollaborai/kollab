@@ -23,8 +23,10 @@ from .control import (
     MAX_REQUEST,
     PROTOCOL,
     RECORDING_LEASE_SECONDS,
+    SetupWanted,
     VoiceError,
     atomic_json,
+    end_setup_processes,
     install_identity,
     prepare_root,
     service_root,
@@ -49,8 +51,10 @@ class VoiceService:
         recorder_factory=None,
         segmenter_factory=None,
         player=None,
+        while_wanted=None,
     ):
         self.root = root
+        self.while_wanted = while_wanted
         prepare_root(root)
         self.instance_id = str(uuid.uuid4())
         self.install = install_identity()  # the code it started with, kept until it exits
@@ -137,6 +141,27 @@ class VoiceService:
             asyncio.create_task(self.transcribe(), name="voice-transcribe"),
         ]
         self.setup_task = asyncio.create_task(self.prepare(), name="voice-setup")
+        if self.while_wanted:
+            self.tasks.append(asyncio.create_task(self.end_unwanted_setup(), name="voice-setup-wanted"))
+
+    async def end_unwanted_setup(self):
+        """End the first setup when nobody waits for it any more (#2975). A finished setup stays, a used one too."""
+        wanted = SetupWanted(self.root, self.while_wanted)
+        while wanted():
+            tasks = (self.setup_task, self.speech_prepare_task, self.stt_prepare_task)
+            loading = any(task and not task.done() for task in tasks)
+            if self.owner or (self.setup["state"] in {"ready", "error"} and not loading):
+                return
+            await asyncio.sleep(min(1, self.while_wanted / 2))
+        log.info("Nobody waits for the voice setup any more: ending it")
+        (self.root / "setup.json").unlink(missing_ok=True)
+        self.end_process()
+
+    def end_process(self):
+        """At once. close() would wait for a download that no longer answers."""
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        end_setup_processes()
+        os._exit(0)
 
     async def prepare(self):
         try:
@@ -144,11 +169,24 @@ class VoiceService:
             from .audio import LocalModels, StreamPlayer
             from .output import SpeechQueue
             from .speech import SpeechEngine
+            from .speech_settings import load_speech_preferences
             from .transcription import TranscriptionEngine
 
             loop = asyncio.get_running_loop()
+            preferences = load_speech_preferences(self.root)
+            # These bundles download even when another engine is selected: they
+            # transcribe or speak while it prepares. Say so in the banner.
+            fallbacks = {
+                "whisper-base": preferences.get("stt_engine") != "whisper",
+                "kokoro": preferences.get("tts_engine") != "kokoro",
+            }
 
             def update(**state):
+                detail = state.get("detail")
+                if detail and state.get("state") in {"downloading", "checking"}:
+                    head, sep, tail = detail.partition(" / ")
+                    if fallbacks.get(head.removeprefix("Verifying ")):
+                        state["detail"] = f"{head} (fallback){sep}{tail}"
                 loop.call_soon_threadsafe(lambda: self.progress(**state))
 
             paths = await asyncio.to_thread(
@@ -962,8 +1000,8 @@ class VoiceService:
             path.unlink()
 
 
-async def serve(root):
-    service = VoiceService(root)
+async def serve(root, while_wanted=None):
+    service = VoiceService(root, while_wanted=while_wanted)
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, service.shutdown.set)
@@ -981,6 +1019,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=service_root())
     parser.add_argument("--lock-fd", type=int)
+    parser.add_argument("--while-wanted", type=float)
     args = parser.parse_args()
     prepare_root(args.root)
     logging.basicConfig(level=logging.INFO)
@@ -991,7 +1030,7 @@ def main():
     )
     if not file_lock.try_lock(lock.fileno()):
         return
-    asyncio.run(serve(args.root))
+    asyncio.run(serve(args.root, args.while_wanted))
 
 
 if __name__ == "__main__":

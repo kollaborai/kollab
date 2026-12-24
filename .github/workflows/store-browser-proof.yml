@@ -63,15 +63,7 @@ jobs:
         working-directory: packages/kollabor-webui/frontend
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
-        run: |
-          for attempt in 1 2 3; do
-            if timeout --kill-after=10s 3m npx playwright-core install --with-deps chromium; then
-              exit 0
-            fi
-            echo "Chromium download/install attempt $attempt failed or timed out"
-          done
-          echo "::error::Chromium download/install failed after three attempts"
-          exit 1
+        run: bash ../../../scripts/install-playwright-chromium.sh
 
       - name: Build store app and run every store browser proof
         working-directory: packages/kollabor-webui/frontend

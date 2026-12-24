@@ -487,13 +487,14 @@ class VoicePlugin(BasePlugin):
 
     async def _run(self):
         from kollabor_voice.client import VoiceClient
-        from kollabor_voice.control import VoiceError
+        from kollabor_voice.control import VoiceError, want_setup
 
         self._client = VoiceClient()
         activated = time.time()
         try:
 
             def update(state):
+                want_setup(self._client.root)  # /voice off ends a setup nobody else waits for (#2975)
                 self._state = state
                 self._refresh()
 

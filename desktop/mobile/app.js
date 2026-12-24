@@ -165,7 +165,10 @@ async function openInvite(text) {
     if (!reachableDirectory) return pasteScreen(String(text).trim(), cantReach(invite.directory));
   }
   try { localStorage.setItem(DIRECTORY, invite.directory); } catch { /* the link still opens now */ }
-  if (storeBuild) return location.replace("./index.html" + new URL(invite.url).hash);
+  if (storeBuild) {
+    history.replaceState(null, "", location.pathname + new URL(invite.url).hash);
+    return startStoreLoader();
+  }
   location.replace(invite.url);
 }
 
@@ -181,12 +184,22 @@ async function resume(directory) {
   location.replace(directory);
 }
 
+// The directory is saved before pairing starts, so it alone does not mean this phone has a link. The names are
+// the ones in packages/kollabor-webui/frontend/src/phonelink/phone-transport.ts: a link, and a code that is still pairing.
+function hasLink() {
+  try {
+    return !!(localStorage.getItem("kollab.phonelink.identity.v1") || sessionStorage.getItem("kollab.phonelink.pending.v1"));
+  } catch {
+    return false;
+  }
+}
+
 let saved = null;
 try { saved = localStorage.getItem(DIRECTORY); } catch { /* no saved directory */ }
 const directory = launchDirectory(saved, location.search);
 const query = new URLSearchParams(location.search);
 if (storeBuild && query.has("demo")) startStoreLoader();
 else if (storeBuild && query.has("relink")) linkScreen();
-else if (storeBuild && (directory || new URLSearchParams(location.hash.slice(1)).has("room"))) startStoreLoader();
-else if (directory) resume(directory);
+else if (storeBuild && ((directory && hasLink()) || new URLSearchParams(location.hash.slice(1)).has("room"))) startStoreLoader();
+else if (!storeBuild && directory) resume(directory);
 else startScreen();

@@ -100,11 +100,46 @@ def compose_base_wrapper(path: Path, content: str) -> str:
 
 
 def is_base_section(path: Any) -> bool:
-    """True for a section file inside an agents _base directory."""
+    """True for a section file in an agents _base/sections folder.
+
+    base_prompt.md and the packs beside it only list includes. They are never a section: leaving one out of a role
+    would drop everything it includes.
+    """
     try:
-        return "_base" in Path(path).parts
+        parts = Path(path).parts
     except TypeError:
         return False
+    return ("_base", "sections") in zip(parts, parts[1:])
+
+
+def resolve_include(file_path: str, base_path: Path, project_path: Optional[Path] = None) -> Optional[Path]:
+    """The file an include names, or None for a shared _base file no agent tier has.
+
+    A copied agent keeps includes such as ../_base/base_prompt.md, but its own tier may not have a sibling _base
+    directory. In that case, resolve shared base files by agent tier so user overrides win and bundled files continue
+    to receive releases.
+    """
+    include = Path(file_path)
+    path = (Path(base_path) / include).resolve()
+    if include.is_absolute() or include.parts[:2] != ("..", "_base"):
+        return path
+    # A symlink can make the direct relative path appear to exist while resolving outside every agent tier. Shared
+    # base includes are only valid when their final target remains in the tier that owns them.
+    try:
+        from kollabor_config.config_utils import get_agent_tier_dirs
+
+        agent = Path(base_path).resolve()
+        tiers = [Path(tier).resolve() for tier in get_agent_tier_dirs(project_path)]
+        own_tier = next((tier for tier in tiers if agent.is_relative_to(tier)), agent.parent)
+        if path.is_relative_to(own_tier) and path.is_file():
+            return path
+        for tier in tiers:
+            candidate = tier.joinpath(*include.parts[1:]).resolve()
+            if candidate.is_relative_to(tier) and candidate.is_file():
+                return candidate
+    except Exception as exc:
+        logger.debug(f"Could not resolve shared agent include {file_path}: {exc}")
+    return None
 
 
 def list_user_libraries() -> List[str]:

@@ -239,6 +239,11 @@ in `PANEL_LOCATIONS["apps"] = "Apps (sidebar)"`.
 - Add with inputs renders the returned `apps-install` form inside the modal
   with the existing `FormPanel`, with a Back button.
 - 390px and 820px: no horizontal scroll, names and buttons never overlap.
+- **Plugins** section (#3070): drawn by the web UI from the plugin inventory, not from `sections`. It sits after
+  CLI Tools and before the skill sections, and lists installed and dev plugins only: name, "Works In" label, the
+  manifest description, a background-process count and an on/off switch (the Settings > Plugins routes). Built-in
+  plugins stay in Settings behind **Manage Built In Plugins**. **Add Plugin** opens the Settings review dialog. A
+  search matches name and description; the Installed filter hides the section when nothing matches.
 
 ## MCP Registry
 

@@ -74,7 +74,6 @@ import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { BiometricSettingsPanel } from "./BiometricSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
-import { isPhoneSecuritySettingsVisible } from "@/phonelink/biometric";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
@@ -1071,11 +1070,10 @@ export function PanelHost({
     </SettingsShell>
   );
 
-  const showPhoneSecurity = isPhoneSecuritySettingsVisible(__KOLLAB_STORE_BUILD__, window.location.pathname);
   const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
   const appAreas = SETTINGS_TABS.filter((item) =>
     item.id === "security"
-      ? showPhoneSecurity && !session.device
+      ? __KOLLAB_STORE_BUILD__ && !session.device
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||

@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import {
   createPhoneAppLockController,
-  isPhoneSecuritySettingsVisible,
   readBiometricSettings,
   requireUnlock,
   shouldLockOnPhoneAppStart,
@@ -11,9 +10,7 @@ import {
 } from "./biometric";
 
 export function PhoneAppSecurityBoundary({ children }: { children: ReactNode }) {
-  if (!isPhoneSecuritySettingsVisible(__KOLLAB_STORE_BUILD__, window.location.pathname)) {
-    return children;
-  }
+  if (!__KOLLAB_STORE_BUILD__) return children;
   return <PhoneAppSecurityBoundaryContent>{children}</PhoneAppSecurityBoundaryContent>;
 }
 
