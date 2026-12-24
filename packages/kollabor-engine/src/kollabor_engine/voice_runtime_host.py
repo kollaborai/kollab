@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import platform
-import sys
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -201,7 +199,7 @@ class EngineRuntimeHost:
             raise RuntimeHostError(
                 "unsupported_platform",
                 422,
-                "Voice mode requires an Apple Silicon macOS host.",
+                UNSUPPORTED_PLATFORM_DETAIL,
             )
 
         target = await self._session_resolver.resolve(owner_id, control_session_id, request.selected_thread_id)
@@ -940,7 +938,15 @@ def _to_view(record: _SessionRecord) -> VoiceSessionView:
 
 
 def _is_supported_platform() -> bool:
-    return sys.platform == "darwin" and platform.machine().lower() in {"arm64", "aarch64"}
+    # The panel asks the same function, so it never promises what this refuses.
+    from kollabor_voice.speech_settings import apple_silicon
+
+    return apple_silicon()
+
+
+# What a person sees on a computer that cannot run voice: the engine errors and the
+# Settings > Voice panel both use this one sentence (#3393).
+UNSUPPORTED_PLATFORM_DETAIL = "Voice mode needs a Mac with Apple Silicon (M1 or newer)."
 
 
 def _unsupported_platform_status() -> RuntimeStatus:
@@ -948,6 +954,6 @@ def _unsupported_platform_status() -> RuntimeStatus:
         state="error",
         component="livekit_server",
         progress=None,
-        detail="Voice mode requires an Apple Silicon macOS host.",
+        detail=UNSUPPORTED_PLATFORM_DETAIL,
         retryable=False,
     )

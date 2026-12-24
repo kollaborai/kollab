@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+from kollabor_voice import speech_settings
 from kollabor_voice.bootstrap import prepared_runtime_python
 from kollabor_voice.control import service_root
 from kollabor_voice.speech_settings import (
@@ -33,6 +34,8 @@ from .base import (
 from .config import apply_config_changes, validate_config_changes
 
 TITLE = "Voice Configuration"
+# Settings > Voice on a computer that cannot run voice (#3393).
+NOT_AVAILABLE_STATUS = "Not available on this computer"
 
 # Voice Prompt rows (#295) live in the engine's prompt store and config.
 PROMPT_FIELDS = ("voice_prompt", "voice_personality", "voice_reasoning")
@@ -59,6 +62,8 @@ def voice_plugin(ctx):
 def setup_status() -> str:
     from kollabor_voice.client import VoiceClient
 
+    if not speech_settings.apple_silicon():
+        return NOT_AVAILABLE_STATUS
     if prepared_runtime_python():
         return "Installed"
     if VoiceClient().setup_status().get("state") == "installing":
@@ -157,6 +162,8 @@ def _save_prompt(config_service, changes: dict) -> dict[str, str]:
 
 def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
     """One field definition for both interfaces and both speech engines."""
+    from kollabor_engine.voice_runtime_host import UNSUPPORTED_PLATFORM_DETAIL
+
     preferences = load_preferences()
     state = {**plugin.status(), **(live or {})}
     from kollabor_voice.control import manifest
@@ -183,6 +190,8 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Voice sets itself up the first time you turn it on: the microphone "
                         "button in a chat, or /voice on. That first start installs voice "
                         "support and downloads the selected models, which takes a few minutes."
+                        if speech_settings.apple_silicon()
+                        else UNSUPPORTED_PLATFORM_DETAIL
                     ),
                 ),
             ],

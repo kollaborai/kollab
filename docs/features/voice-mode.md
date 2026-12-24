@@ -82,7 +82,8 @@ latest transcript. The web UI shows the same line above the message box while
   Select Whisper Base or Parakeet v3 under Transcription Engine (see
   [Select a transcription engine](#select-a-transcription-engine)), and Kokoro or
   VibeVoice and their voices under Speech Engine. The panel also shows whether voice is
-  installed (Voice Setup), microphone, operating state, transcription readiness and speech readiness. Saving does not enable the microphone.
+  installed (Voice Setup; a computer without Apple silicon shows Not available on this
+  computer), microphone, operating state, transcription readiness and speech readiness. Saving does not enable the microphone.
   Preferences are shared across chats on the device running Kollab; an attached
   remote host's web settings apply to that host.
   `/voicemode`, `/vm`, `/voicemodels` and `/vmodels` are no longer registered.
