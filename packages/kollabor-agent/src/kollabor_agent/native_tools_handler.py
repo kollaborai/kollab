@@ -119,11 +119,12 @@ class NativeToolsHandler:
 
         try:
             tools = self.mcp_integration.get_tool_definitions_for_api()
+            # An empty role can still receive an invitation. None means native
+            # calling is unavailable, including profiles that only accept XML.
+            self.tools = tools
             if tools:
-                self.tools = tools
                 logger.info(f"Loaded {len(tools)} tools for native API calling")
             else:
-                self.tools = None
                 logger.debug("No native tools available for native calling")
         except Exception as e:
             logger.warning(f"Failed to load native tools: {e}")

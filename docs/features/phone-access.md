@@ -60,7 +60,9 @@ cross-origin reads and is never cached.
   an approval or revocation made from a phone with the client kind `phone`.
 - A phone runs the app and reaches the engine roots that app calls:
   `sessions`, `agents`, `profiles`, `workspaces`, `mcp`, `hub`, `sidebar`,
-  `rosters`, `teams`, `prompts`, `update`, `phone-app`, selected voice routes, and
+  `rosters`, `teams`, `prompts`, `update`, `phone-app`, `agent-types`,
+  `device-settings`, `jobs`, `loadouts`, `media`, `skills`, `tools`, selected voice
+  call routes, and
   the management roots `phonelink`, `setup` and `network` through the routes the
   app calls (`API_ROOTS` and `management_route_allowed` in
   `kollabor_engine/phone_link.py`). From a phone you check for updates, close or
@@ -68,7 +70,7 @@ cross-origin reads and is never cached.
   open the setup and connect panels, join a network, and use the Halt and Resume
   panels, the same as on the computer (#3081). A plugin route allow-list also
   permits plugin API calls, change events, settings, usage and redacted service
-  logs; plugin management and voice settings remain computer-only for now (#3082).
+  logs; plugin management remains computer-only for now (#3082).
   The operator-only review invite (`POST /phonelink/review-invite`) stays on the
   computer. The store phone app also shows its Paired Computer section, where its
   owner unpairs that phone.

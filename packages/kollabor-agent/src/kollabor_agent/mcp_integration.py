@@ -27,7 +27,7 @@ from kollabor_config.config_utils import (
 )
 from kollabor_events.models import EventType
 
-from .runtime import get_agent_tool_scope
+from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
 
 if TYPE_CHECKING:
     from kollabor_events.bus import EventBus
@@ -1900,6 +1900,18 @@ class MCPIntegration:
         if allowed_tools is not None and "*" in allowed_tools:
             allowed_tools = None
         self._run_tools = list(allowed_tools) if allowed_tools is not None else None
+
+    def room_reply_schema(self) -> dict[str, Any] | None:
+        """A room invitation adds one control channel to the role, within run limits."""
+        from .tool_registry import get_registry
+
+        if not room_reply_allowed_by_run(self._run_tools):
+            return None
+        config = getattr(self, "config", None)
+        if config and not config.get("kollabor.tool_registry.use_registry", True):
+            return None
+        tool = get_registry().get("room-reply")
+        return tool.to_json_schema() if tool and tool.expose_native else None
 
     def _get_registry_tools(self) -> Optional[List[Dict[str, Any]]]:
         """Get built-in tools from the unified tool registry.
