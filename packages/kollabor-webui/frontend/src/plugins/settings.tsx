@@ -78,7 +78,7 @@ function serviceStatus(service: PluginService, now: number): string {
   }
 }
 
-function pluginStatus(entry: PluginEntry, record: PluginRecord | undefined): string {
+export function pluginStatus(entry: PluginEntry, record: PluginRecord | undefined): string {
   const failure = failureOf(entry, record);
   if (failure !== null)
     return record?.status === "failed" || entry.state === "error" ? "Failed to Load" : "Error";
@@ -272,7 +272,7 @@ export function pluginRowControls(entry: Pick<PluginEntry, "kind" | "shadowed" |
   };
 }
 
-const SURFACE_LABELS = { both: "Terminal and web UI", terminal: "Terminal only", web: "Web UI only" } as const;
+export const SURFACE_LABELS = { both: "Terminal and web UI", terminal: "Terminal only", web: "Web UI only" } as const;
 
 function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange, onDirtyChange, onRemoved, operationBusy, detailRef }: {
   entry: PluginEntry; record: PluginRecord | undefined; api: EngineApi; remote: boolean; now: number; onUpdate: (id: string, opener: HTMLElement) => void;
@@ -529,7 +529,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
       {snapshot.off ? <p className="text-muted-foreground mb-4 text-sm">Plugins are off for this page. Remove <code>?plugins=off</code> and reload.</p> : null}
       {remote ? <p className="text-muted-foreground mb-4 text-sm">Manage plugins on this computer</p> : null}
       {inventory.error ? <p role="alert" className="text-destructive mb-4 break-words text-sm">{inventory.error}</p> : null}
-      {!snapshot.listed && !snapshot.off ? <p className="text-muted-foreground mb-4 text-sm">Loading plugins…</p> : null}
+      {!snapshot.listed && !snapshot.off && !inventory.error ? <p className="text-muted-foreground mb-4 text-sm">Loading plugins…</p> : null}
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] md:gap-8">
         <nav ref={listRef} tabIndex={-1} aria-label="Plugin list" className="min-w-0">
           {groups.filter((group) => group.entries.length || group.title === "Installed").map((group) => (

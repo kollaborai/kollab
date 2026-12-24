@@ -17,6 +17,7 @@ const screenshotDir = path.resolve(
 );
 const appRoot = path.join(mobileRoot, "dist/phonelink/app");
 const bannerText = "Demo — pair your computer to run real agents.";
+const replyText = "This is a sample workspace, so nothing runs here. Pair a computer and your agents will do this on your own files.";
 const mimeTypes = new Map([
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
@@ -186,6 +187,40 @@ try {
       await page.locator("#root").getByText("I traced the reload path", { exact: false }).waitFor();
       await page.screenshot({ path: path.join(screenshotDir, `chat-${viewport.name}.png`), animations: "disabled" });
 
+      // A typed message is answered in the chat, with no send error (#3292).
+      await page.getByRole("textbox", { name: "Message input" }).fill("Plan a small settings page");
+      await page.getByRole("button", { name: "Send message" }).click();
+      await page.locator("#root").getByText(replyText, { exact: true }).waitFor();
+      assert.deepEqual(await page.locator("#root").getByRole("alert").allInnerTexts(), [], "The demo chat shows an error after a send");
+      assert.equal(await page.getByRole("textbox", { name: "Message input" }).inputValue(), "", "The sent message stayed in the composer");
+      await page.screenshot({ path: path.join(screenshotDir, `chat-sent-${viewport.name}.png`), animations: "disabled" });
+
+      // The phone sidebar is a sheet over the app: it ends above the banner too (#3292).
+      if (viewport.mobile) {
+        await page.getByRole("button", { name: "Toggle Sidebar" }).click();
+        const settings = page.getByRole("dialog").getByRole("button", { name: "Settings" });
+        await settings.waitFor();
+        await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity));
+        const [control, banner] = [await settings.boundingBox(), await page.locator(".kollab-phone-banner").boundingBox()];
+        assert.ok(control.y + control.height <= banner.y, `The demo banner covers the sidebar's last row: ${JSON.stringify({ control, banner })}`);
+        await page.screenshot({ path: path.join(screenshotDir, `sidebar-${viewport.name}.png`) });
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog").waitFor({ state: "detached" });
+      }
+
+      // The store app lists plugins without their code; the demo has none to list (#3297).
+      await page.getByRole("button", { name: "Open Builder Properties" }).click();
+      await page.getByText("App Settings", { exact: true }).click();
+      await page.getByRole("button", { name: "Plugins", exact: true }).click();
+      const plugins = page.getByRole("region", { name: "Plugins" });
+      await plugins.getByText("This is not in the demo. Pair a computer to use it.").waitFor();
+      assert.equal(await plugins.getByText("Loading plugins…").count(), 0, "Settings > Plugins never finishes loading");
+      await page.evaluate(() => {
+        const { unhandledFetches } = window.__KOLLAB_DEMO_DIAGNOSTICS__;
+        unhandledFetches.splice(0, unhandledFetches.length, ...unhandledFetches.filter((request) => !["GET /plugins", "GET /sessions/demo-session/panels/config"].includes(request)));
+      });
+      await page.keyboard.press("Escape");
+
       await selectView("trajectory");
       await page.getByTestId("trajectory-view").waitFor();
       await page.getByText("3 tool calls requested", { exact: false }).waitFor();
@@ -213,10 +248,10 @@ try {
       await page.screenshot({ path: path.join(screenshotDir, `files-${viewport.name}.png`), animations: "disabled" });
 
       const blockedWrite = await page.evaluate(async () => {
-        const response = await fetch("/sessions/demo-session/inputs", {
+        const response = await fetch("/sessions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: "run a command" }),
+          body: JSON.stringify({ agent: "default" }),
         });
         return { status: response.status, body: await response.json() };
       });
