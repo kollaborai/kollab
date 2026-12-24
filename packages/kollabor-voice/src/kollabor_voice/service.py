@@ -632,6 +632,7 @@ class VoiceService:
         if self.recorder or not self.owner or self.setup["state"] != "ready":
             return
         if not self.owner.get("capture", True):
+            self.apply_capture_preferences()
             return  # a room lease: audio arrives over audio.sock, not this mic
         if self.speech and self.speech.status()["state"] != "ready":
             return

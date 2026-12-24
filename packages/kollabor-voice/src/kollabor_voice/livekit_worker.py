@@ -814,7 +814,11 @@ class Worker:
         frames = rebatch(_single(AudioFrame(1, STT_RATE, samples)))
         try:
             async for event in self.adapter.transcribe(self.binding, frames):
-                if event.kind == "transcript" and event.text:
+                if event.kind == "speaker_rejected":
+                    self.error(
+                        "speaker_rejected", "Speaker Gate left out a line of speech."
+                    )
+                elif event.kind == "transcript" and event.text:
                     pieces.append(event.text)
                     language = event.language or language
                     stt_ms += event.stt_ms or 0

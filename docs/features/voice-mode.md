@@ -221,11 +221,12 @@ reliably. See the [measurements](../../packages/kollabor-voice/bench/README.md#e
 
 Lines heard while voice speaks, and lines unlike the rest, are left out of the
 voiceprint. Nothing you say during the recording reaches the agent. Then turn on
-Speaker Gate. It filters what the computer's own microphone hears (`/voice`); a
-voice conversation in the browser is not filtered yet. Each line of a second or
-more is compared with your voiceprint; a line below Speaker Threshold (default
-0.45) is marked another speaker. It stays in the transcript as context for later
-turns and never reaches the agent. Lines under a second are not checked and pass.
+Speaker Gate. It filters the computer's microphone (`/voice`) and voice
+conversations in the browser and phone. Each line of a second or more is compared
+with your voiceprint; a line below Speaker Threshold (default 0.45) is marked
+another speaker and never reaches the agent. In `/voice` it stays in the
+transcript as context; in a voice conversation a notice says a line was left out.
+Lines under a second are not checked and pass.
 `/voice status` shows both filters.
 
 The speaker model (3D-Speaker ERes2Net, Apache-2.0, 26.5 MB) downloads once,
