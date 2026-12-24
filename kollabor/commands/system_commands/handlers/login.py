@@ -236,17 +236,24 @@ class LoginCommandHandler(BaseCommandHandler):
             storage = OAuthTokenStorage()
             lines = []
 
+            hub = self.event_bus.get_service("hub_plugin")
+            sync = getattr(getattr(hub, "_relay_agent", None), "login_sync", None)
+            shared = sync.status() if sync is not None else {}
+
             # Check OpenAI
             tokens = await storage.load_tokens("openai", auto_refresh=False)
             if tokens:
-                if tokens.is_expired:
+                if shared.get("login") == "shared":
+                    lines.append(f"  chatgpt: shared, refreshed by {shared.get('refreshed_by') or 'this device'}")
+                elif tokens.is_expired:
                     status = "expired (will auto-refresh on next use)"
                 else:
                     expires_str = _format_expiry(tokens.expires_at)
                     status = f"authenticated (expires {expires_str})"
-                lines.append(f"  openai: {status}")
+                if shared.get("login") != "shared":
+                    lines.append(f"  chatgpt: {status}")
             else:
-                lines.append("  openai: not authenticated")
+                lines.append("  chatgpt: not authenticated")
 
             if not lines:
                 lines.append("  no providers authenticated")
@@ -276,7 +283,7 @@ class LoginCommandHandler(BaseCommandHandler):
             from kollabor_ai.oauth import OAuthTokenStorage
 
             storage = OAuthTokenStorage()
-            cleared = await storage.clear_tokens("openai")
+            cleared = await storage.logout("openai")
 
             if cleared:
                 # Deactivate oauth profile if active
@@ -286,13 +293,15 @@ class LoginCommandHandler(BaseCommandHandler):
 
                 return CommandResult(
                     success=True,
-                    message="logged out from OpenAI OAuth",
+                    message=("Logged out on this computer. The other devices keep the ChatGPT login; "
+                             "to end it everywhere, log out of all devices at chatgpt.com."),
                     display_type="success",
                 )
             else:
                 return CommandResult(
                     success=True,
-                    message="no OpenAI OAuth tokens to clear",
+                    message=("Logged out on this computer. The other devices keep the ChatGPT login; "
+                             "to end it everywhere, log out of all devices at chatgpt.com."),
                     display_type="info",
                 )
 

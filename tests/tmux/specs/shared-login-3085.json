@@ -1,0 +1,17 @@
+{
+  "name": "shared-login-3085",
+  "description": "Login status and Connect screen smoke test",
+  "config": {"command": "python main.py --no-daemon", "app_init_sleep": 5, "term_width": 120, "term_height": 35},
+  "steps": [
+    {"action": "start_app"},
+    {"action": "slash_command", "command": "login", "subcommand": "status"},
+    {"action": "sleep", "seconds": 1},
+    {"action": "capture"},
+    {"action": "assert_contains", "pattern": "chatgpt:", "description": "ChatGPT status is shown"},
+    {"action": "slash_command", "command": "connect"},
+    {"action": "sleep", "seconds": 1},
+    {"action": "capture"},
+    {"action": "assert_contains", "pattern": "connect|network", "description": "Connect screen is visible"},
+    {"action": "assert_not_contains", "pattern": "traceback|connect screen unavailable", "description": "Connect opens without an error"}
+  ]
+}

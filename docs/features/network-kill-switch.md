@@ -160,3 +160,11 @@ or by killing the halt listener and deleting the file. An empty or truncated
 `halt.json` too; `resume --local` moves it aside as `halt.json.bad`), and a
 listener whose `private/` folder was deleted takes its lock and socket again
 within one tick (2 s). Containing a hostile program that runs as you needs a sandbox.
+
+## Shared ChatGPT login
+
+A person can share this computer's ChatGPT login with selected network devices
+from a join request or with `/connect share <device>`. The Connect screen shows
+whether the login is shared or local. `/login logout` opts this computer out;
+other devices keep their copies. See [the shared login contract](../specs/agent-network-simple-flow.md#the-shared-login-milestone-5)
+for the sharing, refresh, and removal rules.
