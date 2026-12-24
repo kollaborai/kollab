@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -265,6 +266,34 @@ def test_failed_update_restores_the_original_seed_file(agent_seed_layout, monkey
     assert not (
         layout.config_dir / "agents" / ".seed-backup" / "tech-dude" / "system_prompt.md"
     ).exists()
+
+
+def test_oversized_global_file_is_preserved_without_being_read(
+    agent_seed_layout, monkeypatch, caplog
+):
+    layout = agent_seed_layout
+    prompt = layout.global_agent / "system_prompt.md"
+    oversized = 64 * 1024 * 1024
+    with prompt.open("wb") as stream:
+        stream.seek(oversized - 1)
+        stream.write(b"x")
+    hashed_sizes: list[int] = []
+    file_digest = hashlib.file_digest
+
+    def record_size(stream, name):
+        hashed_sizes.append(os.fstat(stream.fileno()).st_size)
+        return file_digest(stream, name)
+
+    monkeypatch.setattr(config_utils.hashlib, "file_digest", record_size)
+
+    config_utils.initialize_system_prompt()
+
+    assert hashed_sizes and max(hashed_sizes) < oversized
+    assert prompt.stat().st_size == oversized
+    assert any(str(prompt) in record.getMessage() for record in caplog.records)
+    assert (layout.global_agent / "sections/00-header.md").read_text(
+        encoding="utf-8"
+    ) == "Header v2\n"
 
 
 def test_linked_global_seed_is_preserved(agent_seed_layout, tmp_path):
