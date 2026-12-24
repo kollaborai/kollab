@@ -35,7 +35,10 @@ def test_seed_history_includes_current_bundled_agent_files() -> None:
                 if hashlib.sha256(version).hexdigest() not in known:
                     missing.append(f"{agent.name}/{relative}")
                     break
-    assert not missing, f"Missing agent seed hashes: {sorted(missing)}"
+    assert not missing, (
+        f"Missing agent seed hashes: {sorted(missing)}. "
+        "Run: python scripts/build_seed_hashes.py agents"
+    )
 
 
 @pytest.fixture

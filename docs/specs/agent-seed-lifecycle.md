@@ -35,6 +35,8 @@ their paths when they shadow a bundled file.
 - `bundles/data/agent-seed-hashes.json` maps each seeded agent name and relative
   file path to the SHA-256 hashes of every supported bundled version, including
   the current file content and files removed from the bundle.
+- `python scripts/build_seed_hashes.py agents` adds new versions to that list. Run it
+  with every change under `bundles/agents/`; the lifecycle test fails until it is run.
 - Missing destination files are published using the existing no-overwrite
   seeding operation. Existing files are replaced or retired only when their
   content matches a recorded seed hash.
