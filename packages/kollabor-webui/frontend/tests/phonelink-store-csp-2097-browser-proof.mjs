@@ -224,6 +224,9 @@ try {
     await page.getByRole("button", { name: "Pair a Computer" }).click();
     const bundledLinkScreen = await page.locator("#app main").innerText();
     assert.match(bundledLinkScreen, /scan its QR code/i, "built mobile entry did not render its link screen");
+    await page.getByRole("button", { name: "Paste Link Instead" }).click();
+    const linkFontSize = await page.locator("#app textarea").evaluate((field) => Number.parseFloat(getComputedStyle(field).fontSize));
+    assert.ok(linkFontSize >= 16, `pasted-link field is ${linkFontSize}px; focusing it can zoom the page`);
     const entryViolations = await page.evaluate(() => window.__kollabPolicyViolations);
     assert.deepEqual(entryViolations, [], "built mobile entry triggered a securitypolicyviolation event");
 
