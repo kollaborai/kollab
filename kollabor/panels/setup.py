@@ -239,6 +239,20 @@ def unique_profile_name(profile_manager: Any, base: str) -> str:
     return f"{base}-{i}"
 
 
+class ActivationUnconfirmed(RuntimeError):
+    """The provider ``name`` is saved, but the agent did not answer in time.
+
+    It may still switch, so this is neither a success nor a failure.
+    """
+
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"Provider '{name}' is saved. The agent has not confirmed the switch "
+            "to it yet: /llm shows the model it uses."
+        )
+        self.name = name
+
+
 async def create_and_activate_profile(
     profile_manager: Any,
     provider: ProviderChoice,
@@ -254,6 +268,9 @@ async def create_and_activate_profile(
     api_key_env: str = "",
 ) -> str:
     """Create a user profile for ``provider`` and make it active; returns its name.
+
+    A provider that cannot be made active is not kept, except when the agent did
+    not answer in time (``ActivationUnconfirmed``).
 
     Never fills a provider built-in in place: an existing name gets a suffix.
     ``state_service`` (the daemon's, or the attach client's RPC bridge) activates
@@ -297,8 +314,29 @@ async def create_and_activate_profile(
     if not created:
         raise RuntimeError(f"could not create profile '{name}'")
 
-    # The first saved model pick becomes the shared Default job. Later
-    # connections leave a person's existing job choices intact.
+    try:
+        await _activate(profile_manager, name, api_key, state_service, llm_service)
+    except ActivationUnconfirmed:
+        _use_as_first_default(profile_manager, provider, name, model)
+        raise
+    except Exception:
+        # The form stays open to be corrected. Kept, the refused provider would
+        # sit beside the corrected one, and the first Default would stay on it.
+        forget = getattr(profile_manager, "delete_profile", None)
+        if callable(forget):
+            forget(name)
+        raise
+    _use_as_first_default(profile_manager, provider, name, model)
+    return name
+
+
+def _use_as_first_default(
+    profile_manager: Any, provider: ProviderChoice, name: str, model: str
+) -> None:
+    """The first saved model pick becomes the shared Default job.
+
+    Later connections leave a person's existing job choices intact.
+    """
     config = getattr(profile_manager, "config", None)
     if config is not None:
         from kollabor_ai.jobs import get_jobs, set_job
@@ -348,6 +386,15 @@ async def create_and_activate_profile(
                     )
             set_job(config, "default", use=first_profile, level="global")
 
+
+async def _activate(
+    profile_manager: Any,
+    name: str,
+    api_key: str,
+    state_service: Any,
+    llm_service: Any,
+) -> None:
+    """Make the saved profile ``name`` active, or raise with the reason."""
     activated = False
     if state_service is not None and hasattr(state_service, "set_active_profile"):
         try:
@@ -375,14 +422,17 @@ async def create_and_activate_profile(
         except Exception as exc:  # noqa: BLE001 - fall through to the fallbacks
             reason = redact_error(str(exc), api_key) or type(exc).__name__
             logger.warning("setup: state-service activation failed: %s", reason)
+            from kollabor_rpc.errors import RpcTimeoutError
+
             from ..state.remote import RemoteStateService
 
             if isinstance(state_service, RemoteStateService):
                 # The daemon runs the turns. Switching the service of this
                 # attached window instead would only look like a success.
+                if isinstance(exc, RpcTimeoutError):
+                    raise ActivationUnconfirmed(name) from None
                 raise RuntimeError(
-                    f"'{name}' is saved, but the agent did not switch to it. "
-                    f"Pick it with /llm. ({reason})"
+                    f"The agent did not take '{name}', so it is not saved: {reason}"
                 ) from None
     if not activated:
         if llm_service is None:
@@ -423,7 +473,6 @@ async def create_and_activate_profile(
                 raise RuntimeError(
                     f"Could not activate '{name}': LLM profile switch rejected it."
                 )
-    return name
 
 
 # -- the panel ----------------------------------------------------------------

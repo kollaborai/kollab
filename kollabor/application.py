@@ -3817,14 +3817,15 @@ class TerminalLLMChat:
             from kollabor_rpc.errors import RpcTimeoutError
 
             # This window has no provider of its own: the daemon runs the turns.
-            # A daemon that is still starting can be too busy for one answer.
+            # A daemon that is still starting can be too busy to answer in time.
+            # Each question waits out its own timeout, and a closed connection
+            # ends this.
             state_service = self.event_bus.get_service("state_service")
-            for _ in range(2):
+            while True:
                 try:
                     return await state_service.is_provider_available()
                 except RpcTimeoutError:
                     logger.info("No answer about the provider yet, asking again")
-            return await state_service.is_provider_available()
 
         async def setup_needed() -> bool:
             # Respect a prior run/skip so we don't re-nag on every launch.
@@ -3894,11 +3895,15 @@ class TerminalLLMChat:
                 if guide.cancelled():
                     return  # Kollab is closing
             stack = event_bus.get_service("altview_stack_manager") if event_bus else None
-            while stack is not None and stack.is_in_altview:
-                waited = True
-                await asyncio.sleep(0.1)
-            if waited:
-                # Another window may have finished setup in the meantime.
+            while True:
+                while stack is not None and stack.is_in_altview:
+                    waited = True
+                    await asyncio.sleep(0.1)
+                if not waited:
+                    break
+                # Another window may have finished setup in the meantime. A screen
+                # can open while the daemon is asked, so look again after that.
+                waited = False
                 self.config.reload()
                 if not await setup_needed():
                     return
