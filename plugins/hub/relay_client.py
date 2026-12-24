@@ -497,6 +497,8 @@ class RelayClient:
         self.state.links = []
         self.state.vouched_by = {}
         self.state.revoked = []
+        self.state.login_group = {}
+        self.state.login_told = []
         self._store.save()
 
     async def leave(self) -> None:
@@ -586,6 +588,12 @@ class RelayClient:
                 refused,
             )
             self._store.save()
+
+    def remember_login(self, group: dict, told: list[str]) -> None:
+        """Keep who shares this device's ChatGPT login and what the human was told."""
+        self._adopt_bridge_fields()
+        self.state.login_group, self.state.login_told = group, told
+        self._store.save()
 
     def add_config_recipient(self, key: str) -> None:
         """Remember a device accepted with a join code: it gets the sealed config.

@@ -311,6 +311,7 @@ CONNECT_SUBCOMMANDS = [
     ),
     SubcommandInfo("deny", "<device> [agent]", "Revoke a device's access"),
     SubcommandInfo("revoke", "<device>", "Remove a device or peer"),
+    SubcommandInfo("share", "<device>", "Share this computer's ChatGPT login"),
     SubcommandInfo("halt", '[--reason "text"] [--revoke <device>]', "Halt the network"),
     SubcommandInfo("resume", "[--confirm <hash> | --local]", "Propose or confirm a resume"),
     SubcommandInfo("leave", "[domain]", "Disconnect and stop reconnecting"),
@@ -871,6 +872,7 @@ class HubPlugin(BasePlugin):
             "plugins": {
                 "hub": {
                     "enabled": True,
+                    "login_sync_enabled": True,
                     "heartbeat_interval": 5,
                     "identity": "",
                     "roster": DEFAULT_ROSTER,
@@ -981,6 +983,15 @@ class HubPlugin(BasePlugin):
                     "label": "Enabled",
                     "config_path": "plugins.hub.enabled",
                     "help": "Enable agent hub for multi-agent collaboration",
+                },
+                {
+                    "type": "checkbox",
+                    "label": "ChatGPT Login Sharing",
+                    "config_path": "plugins.hub.login_sync_enabled",
+                    "help": (
+                        "Send and take a ChatGPT login that a person shared with "
+                        "this device. Off: this computer keeps its own login."
+                    ),
                 },
                 {
                     "type": "checkbox",
@@ -14939,7 +14950,10 @@ class HubPlugin(BasePlugin):
         return await commands.connect_snapshot()
 
     async def _decide_join_request(self, enrollment_id: str, decision: str) -> str:
-        """Accept or reject one join request; "" when decided, else the reason."""
+        """Accept, share (accept and share the login) or reject one join request.
+
+        Returns "" when decided, else the reason.
+        """
         from .relay_state import RelayError
 
         ok, reason = await self._connect_via_owner(

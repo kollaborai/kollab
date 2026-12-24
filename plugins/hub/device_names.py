@@ -202,9 +202,10 @@ def request_row(
     indent: str = "",
     gap: str = _SEP,
 ) -> list[str]:
-    """`head<gap>tail   "quote"   hint` as one line, or two when it is too wide.
+    """`head<gap>tail   "quote"   hint` as one line, or more when it is too wide.
 
-    Two lines are `head` over `indent + tail ...`. Nothing exceeds `width`
+    Two lines are `head` over `indent + tail ...`; a hint too wide to follow the
+    tail takes a third. Nothing exceeds `width`
     columns. The quote is the only part cut (with an ellipsis, and dropped when
     fewer than eight columns are left); the hint is whole or absent, never cut
     mid-token. `head`, `tail` and `hint` arrive already capped; `quote` must be
@@ -227,4 +228,8 @@ def request_row(
     line, fits = build(head + gap, False)
     if fits:
         return [line]
-    return [clip_display(head, width), clip_display(build(indent, True)[0], width)]
+    below = clip_display(build(indent, True)[0], width)
+    rows = [clip_display(head, width), below]
+    if hint and hint not in below and display_width(indent + hint) <= width:
+        rows.append(indent + hint)
+    return rows

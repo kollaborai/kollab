@@ -59,8 +59,8 @@ Connect status shows network devices and their agents. An approved invite sends
 the inviter's sealed managed settings, including API keys and loadouts, MCP servers,
 agents and skills. The joiner trusts the inviter's synced configuration, including
 MCP commands and environment; inspect the inviter and review configuration before
-accepting. Changes continue syncing while joined. ChatGPT OAuth sign-ins, project
-folders, vaults and conversations do not transfer. Leaving keeps already-synced
+accepting. Changes continue syncing while joined. A ChatGPT sign-in transfers only
+when you share it. Project folders, vaults and conversations do not transfer. Leaving keeps already-synced
 values; revoking stops future updates but does not revoke a provider API key. Rotate
 it with its provider if needed. A knock accepted for an agent grants no network
 configuration or credential sync. Use a knock when a caller should remain outside
