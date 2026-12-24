@@ -3584,10 +3584,8 @@ class ProfileManager:
 
     def _delete_profile_from_config(self, name: str) -> bool:
         """
-        Delete a profile from global config.json.
-
-        Profiles are user-wide settings, so they're deleted from global config
-        (~/.kollab/config.json).
+        Delete a profile from every config.json that saving it writes to: the
+        global one, and the project's own when that has LLM profiles.
 
         Args:
             name: Profile name to delete
@@ -3595,43 +3593,50 @@ class ProfileManager:
         Returns:
             True if deleted successfully from config
         """
+        global_path = next(
+            (path for path in get_global_config_path_candidates() if path.exists()),
+            get_global_config_path(),
+        )
+        project_path = next(
+            (path for path in get_local_config_path_candidates() if path.exists()),
+            None,
+        )
         try:
-            # Profiles are user-wide, always use global config
-            config_path = next(
-                (path for path in get_global_config_path_candidates() if path.exists()),
-                get_global_config_path(),
-            )
-            lock_path = config_path.with_name(f"{config_path.name}.lock")
-            with locked_file(lock_path, private=True):
-                if not config_path.exists():
-                    logger.warning(f"Config file not found: {config_path}")
-                    return True  # No config file, nothing to delete
-
-                # Load current config
-                config_data = json.loads(config_path.read_text(encoding="utf-8"))
-
-                # Check if profile exists in config
-                profiles = (
-                    config_data.get("kollabor", {}).get("llm", {}).get("profiles", {})
-                )
-                if name not in profiles:
-                    logger.debug(f"Profile '{name}' not in config file")
-                    return True  # Not in config, nothing to delete
-
-                # Remove profile from config
-                del config_data["kollabor"]["llm"]["profiles"][name]
-
-                # Write back
-                write_text_atomic(
-                    config_path, json.dumps(config_data, indent=2, ensure_ascii=False)
-                )
-
+            if project_path and project_path.resolve() != global_path.resolve():
+                try:
+                    self._remove_saved_profile(project_path, name)
+                except ValueError as e:  # not JSON: a save skipped it as well
+                    logger.debug(f"Skipping project config: {e}")
+            self._remove_saved_profile(global_path, name)
             logger.info(f"Deleted profile from config: {name}")
             return True
 
         except Exception as e:
             logger.error(f"Failed to delete profile from config: {e}")
             return False
+
+    @staticmethod
+    def _remove_saved_profile(config_path: Path, name: str) -> None:
+        """Take one profile out of one config.json; nothing changes when it is not there."""
+
+        def saved() -> dict:
+            if not config_path.exists():
+                return {}
+            data: dict = json.loads(config_path.read_text(encoding="utf-8"))
+            return data
+
+        def profiles(data: dict) -> dict:
+            return data.get("kollabor", {}).get("llm", {}).get("profiles") or {}
+
+        if name not in profiles(saved()):
+            return
+        lock_path = config_path.with_name(f"{config_path.name}.lock")
+        with locked_file(lock_path, private=True):
+            data = saved()
+            if profiles(data).pop(name, None) is not None:
+                write_text_atomic(
+                    config_path, json.dumps(data, indent=2, ensure_ascii=False)
+                )
 
     def is_active(self, name: str) -> bool:
         """

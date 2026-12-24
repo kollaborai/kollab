@@ -469,9 +469,12 @@ async def _activate(
         if activated:
             # Keep this process's manager aligned without writing config twice.
             try:
-                profile_manager.set_active_profile(name, persist=False)
-            except TypeError:
-                profile_manager.set_active_profile(name)
+                try:
+                    profile_manager.set_active_profile(name, persist=False)
+                except TypeError:
+                    profile_manager.set_active_profile(name)
+            except Exception as exc:  # noqa: BLE001 - the daemon runs on it by now
+                logger.warning("setup: this window did not follow to '%s': %s", name, exc)
     if not activated:
         if llm_service is None:
             # First-run setups without an LLM service can update the manager directly.
