@@ -19,6 +19,18 @@ const RELINK: &str = "http://tauri.localhost/?relink";
 #[cfg(target_os = "ios")]
 const RELINK: &str = "tauri://localhost/?relink";
 
+/// Opens a link in the phone's browser. The link handlers run on the main thread, and on Android `open_url` waits for
+/// that same thread: called there, it freezes the app (#3404).
+#[cfg(mobile)]
+fn open_outside(app: &tauri::AppHandle, url: &tauri::Url) {
+    let (app, url) = (app.clone(), url.clone());
+    std::thread::spawn(move || {
+        if let Err(error) = app.opener().open_url(url.as_str(), None::<&str>) {
+            eprintln!("kollab-phone: could not open {url} externally: {error}");
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(desktop)]
@@ -39,12 +51,7 @@ pub fn run() {
                 .on_navigation(move |url| match phone_nav::classify_navigation(url) {
                     phone_nav::NavigationDecision::Stay => true,
                     phone_nav::NavigationDecision::OpenOutside => {
-                        if let Err(error) = navigation_handle
-                            .opener()
-                            .open_url(url.as_str(), None::<&str>)
-                        {
-                            eprintln!("kollab-phone: could not open {url} externally: {error}");
-                        }
+                        open_outside(&navigation_handle, url);
                         false
                     }
                     phone_nav::NavigationDecision::Block => false,
@@ -53,12 +60,7 @@ pub fn run() {
                     if phone_nav::classify_navigation(&url)
                         == phone_nav::NavigationDecision::OpenOutside
                     {
-                        if let Err(error) = new_window_handle
-                            .opener()
-                            .open_url(url.as_str(), None::<&str>)
-                        {
-                            eprintln!("kollab-phone: could not open {url} externally: {error}");
-                        }
+                        open_outside(&new_window_handle, &url);
                     }
                     tauri::webview::NewWindowResponse::Deny
                 })
