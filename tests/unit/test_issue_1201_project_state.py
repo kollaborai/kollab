@@ -97,8 +97,28 @@ def test_a_folder_that_cannot_be_marked_still_starts(tmp_path, monkeypatch):
         raise OSError("hard links are not supported")
 
     monkeypatch.setattr(paths.os, "link", no_links)
-    assert paths._posix_project_state_dir(project, root) == old
+    state = paths._posix_project_state_dir(project, root)
+    own = root / "projects" / paths._posix_project_state_name(project)
+    assert state == own.resolve()
+    assert (old / "saved").read_text(encoding="utf-8") == "keep"
     assert paths._posix_project_state_dir(tmp_path / "new", root).is_dir()
+
+
+def test_unmarkable_colliding_legacy_projects_use_distinct_state(tmp_path, monkeypatch):
+    root = tmp_path / "config"
+    first, second = tmp_path / "a_b" / "c", tmp_path / "a" / "b_c"
+    old = _old_folder(root, first)
+
+    def no_links(*_args):
+        raise OSError("hard links are not supported")
+
+    monkeypatch.setattr(paths.os, "link", no_links)
+    first_state = paths._posix_project_state_dir(first, root)
+    second_state = paths._posix_project_state_dir(second, root)
+
+    assert first_state != second_state
+    assert first_state != old and second_state != old
+    assert (old / "saved").read_text(encoding="utf-8") == "keep"
 
 
 def test_a_symlink_is_refused_without_asking_for_a_command(tmp_path):
