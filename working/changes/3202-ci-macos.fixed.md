@@ -1,0 +1,1 @@
+- Repository-owned macOS sandbox and screenshot checks can run on a configured self-hosted runner when GitHub-hosted capacity is unavailable (#3202).
