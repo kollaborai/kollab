@@ -69,6 +69,9 @@ reminders name the two task tools instead of the `<task_checkpoint>` tags.
 Incoming requests carry an owned thread; their final answer is returned automatically.
 Replies and broadcasts do not get automatic replies. Steering is used only
 when negotiated; otherwise follow-ups wait for a new turn.
+Once a harness accepts steering, Kollab reports it as accepted even if recording
+the input in conversation history fails. A history failure is logged; the input
+may be missing from the conversation history.
 
 You can upload images to a harness that advertises image input. If it does not,
 Kollab refuses an image-bearing message with a short notice. ACP currently
