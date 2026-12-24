@@ -37,24 +37,80 @@ def test_read_only_lookup_finds_unclaimed_legacy_state_without_writing(tmp_path)
     assert (legacy / "private.txt").read_text(encoding="utf-8") == "preserve"
 
 
-def test_explicit_selection_claims_only_the_chosen_project(tmp_path, monkeypatch):
-    root = tmp_path / "config"
-    first = tmp_path / "a_b" / "c"
-    other = tmp_path / "a" / "b_c"
-    old = root / "projects" / paths._legacy_encode_project_path(first)
-    old.mkdir(parents=True, mode=0o700)
-    (old / "saved").write_text("private", encoding="utf-8")
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(first))
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_DIR", str(old))
-    assert paths._posix_project_state_dir(first, root) == old.resolve()
-    assert paths._read_project_owner(old) == paths._project_owner(first, None)
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(other))
-    with pytest.raises(paths.ProjectStateLocationError, match="belongs to another project"):
-        paths._posix_project_state_dir(other, root)
-    monkeypatch.delenv("KOLLAB_PROJECT_DATA_DIR")
-    monkeypatch.delenv("KOLLAB_PROJECT_DATA_PROJECT")
-    assert paths._posix_project_state_dir(other, root) != old
-    assert (old / "saved").read_text(encoding="utf-8") == "private"
+def _old_folder(root, project, mode=0o755):
+    folder = root / "projects" / paths._legacy_encode_project_path(project)
+    folder.mkdir(parents=True)
+    folder.chmod(mode)
+    (folder / "saved").write_text("keep", encoding="utf-8")
+    return folder.resolve()
+
+
+def test_a_folder_an_older_version_makes_later_does_not_stop_the_project(tmp_path):
+    root, project = tmp_path / "config", tmp_path / "work"
+    own = paths._posix_project_state_dir(project, root)
+    old = _old_folder(root, project)
+    assert paths._posix_project_state_dir(project, root) == own
+    assert paths._read_project_owner(old) is None
+
+
+def test_a_start_that_ended_before_the_owner_mark_does_not_stop_the_next_one(tmp_path):
+    root, project = tmp_path / "config", tmp_path / "work"
+    own = root / "projects" / paths._posix_project_state_name(project)
+    own.mkdir(parents=True)
+    assert paths._posix_project_state_dir(project, root) == own.resolve()
+    assert paths._posix_project_state_dir(project, root, create_new=False) == own.resolve()
+
+
+def test_colliding_projects_that_start_together_share_nothing(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    a, b = tmp_path / "a_b" / "c", tmp_path / "a" / "b_c"
+    for turn in range(20):
+        root, barrier = tmp_path / f"config{turn}", Barrier(6)
+        old = _old_folder(root, a)
+
+        def start(project, root=root, barrier=barrier):
+            barrier.wait(timeout=5)
+            return paths._posix_project_state_dir(project, root)
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            got = list(pool.map(start, [a, b] * 3))
+        assert len(set(got[::2])) == len(set(got[1::2])) == 1
+        assert got[0] != got[1] and old in got[:2]
+        assert (old / "saved").read_text(encoding="utf-8") == "keep"
+
+
+def test_a_marked_folder_is_never_used_by_another_project(tmp_path):
+    root, first, other = tmp_path / "config", tmp_path / "a_b" / "c", tmp_path / "a" / "b_c"
+    old = _old_folder(root, first)
+    assert paths._posix_project_state_dir(first, root) == old
+    for create in (False, True, False):
+        assert paths._posix_project_state_dir(other, root, create_new=create) != old
+
+
+def test_a_folder_that_cannot_be_marked_still_starts(tmp_path, monkeypatch):
+    root, project = tmp_path / "config", tmp_path / "work"
+    old = _old_folder(root, project)
+
+    def no_links(*_args):
+        raise OSError("hard links are not supported")
+
+    monkeypatch.setattr(paths.os, "link", no_links)
+    assert paths._posix_project_state_dir(project, root) == old
+    assert paths._posix_project_state_dir(tmp_path / "new", root).is_dir()
+
+
+def test_a_symlink_is_refused_without_asking_for_a_command(tmp_path):
+    root, project, target = tmp_path / "config", tmp_path / "work", tmp_path / "target"
+    target.mkdir()
+    link = root / "projects" / paths._legacy_encode_project_path(project)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(target, target_is_directory=True)
+    with pytest.raises(paths.ProjectStateLocationError, match="not a regular directory") as caught:
+        paths._posix_project_state_dir(project, root)
+    assert "KOLLAB_" not in str(caught.value)
+    assert list(target.iterdir()) == []
 
 
 def test_read_only_probe_does_not_create_state(tmp_path):
@@ -74,40 +130,6 @@ def test_config_lookup_does_not_create_project_state(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "get_config_directory_candidates", lambda: [root])
     assert _project_config_dirs() == [root / "projects" / paths._posix_project_state_name(project)]
     assert not root.exists()
-
-
-def test_config_explicit_selection_claims_only_current_project(tmp_path, monkeypatch):
-    from kollabor_config.loader import _project_config_dirs
-
-    root = tmp_path / "config"
-    project = tmp_path / "project"
-    project.mkdir()
-    legacy = root / "projects" / paths._legacy_encode_project_path(project)
-    legacy.mkdir(parents=True, mode=0o700)
-    monkeypatch.setattr(paths, "get_config_directory_candidates", lambda: [root])
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(project))
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_DIR", str(legacy))
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(paths.ProjectStateLocationError, match="no ownership claim"):
-        _project_config_dirs(project)
-    assert paths._read_project_owner(legacy) is None
-    monkeypatch.chdir(project)
-    assert _project_config_dirs() == [legacy.resolve()]
-    assert paths._read_project_owner(legacy) == paths._project_owner(project, None)
-    monkeypatch.delenv("KOLLAB_PROJECT_DATA_PROJECT")
-    monkeypatch.delenv("KOLLAB_PROJECT_DATA_DIR")
-    assert _project_config_dirs() == [legacy.resolve()]
-
-
-def test_unmarked_and_claimed_locations_both_stop_without_selection(tmp_path):
-    root = tmp_path / "config"
-    project = tmp_path / "work"
-    new = paths._posix_project_state_dir(project, root)
-    old = root / "projects" / paths._legacy_encode_project_path(project)
-    old.mkdir(parents=True)
-    with pytest.raises(paths.ProjectStateLocationError, match="Multiple project state"):
-        paths._posix_project_state_dir(project, root)
-    assert new.exists() and old.exists()
 
 
 def test_shared_hub_socket_keys_do_not_use_lossy_slug(tmp_path):
@@ -136,20 +158,6 @@ def test_cleanup_keeps_identity_addressed_state(tmp_path):
     assert state.exists()
 
 
-def test_selection_rejects_nonprivate_and_read_only_unclaimed(tmp_path, monkeypatch):
-    project = tmp_path / "work"
-    selected = tmp_path / "old"
-    selected.mkdir(mode=0o700)
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(project))
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_DIR", str(selected))
-    with pytest.raises(paths.ProjectStateLocationError, match="no ownership claim"):
-        paths._posix_project_state_dir(project, tmp_path / "root", create_new=False)
-    assert list(selected.iterdir()) == []
-    selected.chmod(0o755)
-    with pytest.raises(paths.ProjectStateLocationError, match="not a private directory"):
-        paths._posix_project_state_dir(project, tmp_path / "root")
-
-
 def test_concurrent_starts_share_one_verified_owner(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -168,20 +176,7 @@ def test_concurrent_starts_share_one_verified_owner(tmp_path):
     assert paths._read_project_owner(results[0]) == paths._project_owner(project, None)
 
 
-def test_selected_symlink_is_not_followed(tmp_path, monkeypatch):
-    project = tmp_path / "work"
-    target = tmp_path / "target"
-    target.mkdir(mode=0o700)
-    link = tmp_path / "link"
-    link.symlink_to(target, target_is_directory=True)
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(project))
-    monkeypatch.setenv("KOLLAB_PROJECT_DATA_DIR", str(link))
-    with pytest.raises(paths.ProjectStateLocationError, match="not a private directory"):
-        paths._posix_project_state_dir(project, tmp_path / "root")
-    assert list(target.iterdir()) == []
-
-
-def test_normal_project_recovers_existing_sessions_after_selection(tmp_path, monkeypatch):
+def test_an_existing_project_finds_its_saved_sessions(tmp_path):
     root = tmp_path / "config"
     project = tmp_path / "normal" / "project"
     old = root / "projects" / paths._legacy_encode_project_path(project)
