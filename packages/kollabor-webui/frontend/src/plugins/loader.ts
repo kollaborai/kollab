@@ -893,16 +893,23 @@ export function refreshPlugins(): Promise<void> {
  * `plugins-changed` and engine notices. Returns the stop. PhoneLink's phone app lists the plugins but loads none
  * of their code: it cannot `import()` from the computer.
  */
-export function startPluginRuntime(api: EngineApi, where: Pick<Location, "pathname" | "search"> = window.location): () => void {
+export function startPluginRuntime(
+  api: EngineApi,
+  where: Pick<Location, "pathname" | "search"> = window.location,
+  storeBuild = __KOLLAB_STORE_BUILD__,
+): () => void {
   if (pluginsOff(where.search)) {
     pluginRegistry.setOff();
     return () => {};
   }
-  const loadCode = !inPhoneApp(where.pathname);
+  // A store app runs only the code the store reviewed (#2147), so it lists plugins and loads none.
+  const loadCode = !storeBuild && !inPhoneApp(where.pathname);
   const loader = createPluginLoader(pluginRegistry, {
     list: () => api.json<PluginInventoryResponse>("/plugins", { cache: "no-store" }),
     loadCode,
-    importModule: (url) => import(/* @vite-ignore */ url),
+    importModule: (url) => __KOLLAB_STORE_BUILD__
+      ? Promise.reject(new Error("The store app loads no plugin code."))
+      : import(/* @vite-ignore */ url),
     async fetchText(url, options) {
       const response = await fetch(url, { signal: options?.signal });
       if (!response.ok) throw new Error(`Could not read ${url.split("?")[0]} (HTTP ${response.status}).`);

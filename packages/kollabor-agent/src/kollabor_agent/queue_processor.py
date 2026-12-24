@@ -35,7 +35,7 @@ from kollabor_ai.providers.errors import (
 from kollabor_ai.providers.errors import (
     is_context_overflow as is_context_overflow_info,
 )
-from kollabor_events.chat_stream import outcome_for_stop_reason
+from kollabor_events.chat_stream import ROOM_INPUT, outcome_for_stop_reason
 from kollabor_events.data_models import ConversationMessage
 from kollabor_events.models import EventType
 from kollabor_tui.display_tap import publish_semantic
@@ -3056,6 +3056,17 @@ class QueueProcessor:
                 type(exc).__name__,
             )
 
+    def _native_tools_for_turn(self) -> list[dict[str, Any]] | None:
+        """Overlay the room schema on this invitation, never on the cached role."""
+        tools = self._native_tools_handler.tools
+        ids = self.active_request_ids
+        if tools is None or len(ids) != 1 or not ROOM_INPUT.fullmatch(ids[0]):
+            return tools or None
+        if any(tool["name"] == "room_reply" for tool in tools):
+            return tools
+        schema = self._native_tools_handler.mcp_integration.room_reply_schema()
+        return [*tools, schema] if schema else tools or None
+
     async def _execute_llm_turn_inner(
         self,
         user_message_provided: bool,
@@ -3253,15 +3264,15 @@ class QueueProcessor:
             # response is stitchable. The initial call gets a fresh id;
             # each continuation references it as parent.
             root_turn_id = str(uuid.uuid4())
+            # Discovery may replace the list while a request is waiting.
+            tool_provider = None if tools_withheld else self._native_tools_for_turn
 
             response = await self._call_llm_retry_once_on_timeout(
                 conversation_history=self.conversation_history,
-                native_tools=None if tools_withheld else self._native_tools_handler.tools,
+                native_tools=tool_provider() if tool_provider else None,
                 mcp_discovery_complete=self._native_tools_handler.discovery_complete,
                 is_cancelled_fn=lambda: self.cancel_processing,
-                native_tools_provider=(
-                    None if tools_withheld else lambda: self._native_tools_handler.tools
-                ),
+                native_tools_provider=tool_provider,
                 turn_id=root_turn_id,
             )
             # Auto-continue if response was truncated (stop_reason=length)
@@ -3352,12 +3363,10 @@ class QueueProcessor:
                 )
                 response = await self._call_llm_retry_once_on_timeout(
                     conversation_history=self.conversation_history,
-                    native_tools=None if tools_withheld else self._native_tools_handler.tools,
+                    native_tools=tool_provider() if tool_provider else None,
                     mcp_discovery_complete=self._native_tools_handler.discovery_complete,
                     is_cancelled_fn=lambda: self.cancel_processing,
-                    native_tools_provider=(
-                        None if tools_withheld else lambda: self._native_tools_handler.tools
-                    ),
+                    native_tools_provider=tool_provider,
                     parent_turn_id=root_turn_id,
                 )
             # If we continued, merge response and clean up history fragments

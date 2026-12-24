@@ -60,10 +60,7 @@ describe("PhoneLink store demo (#2148)", () => {
     const pairAction = vi.fn();
     const transport = new DemoTransport("https://store.example.test", pairAction);
 
-    const response = await transport.fetch("/sessions/demo-session/inputs", {
-      method: "POST",
-      body: JSON.stringify({ text: "run this" }),
-    });
+    const response = await transport.fetch("/sessions", { method: "POST", body: JSON.stringify({ agent: "default" }) });
 
     expect(response.status).toBe(403);
     expect(pairAction).toHaveBeenCalledOnce();
@@ -75,7 +72,7 @@ describe("PhoneLink store demo (#2148)", () => {
     expect(() => socket.send(JSON.stringify({ type: "input", data: "echo unsafe" }))).not.toThrow();
     expect(pairAction).toHaveBeenCalledTimes(4);
     expect(transport.writes).toEqual([
-      "POST /sessions/demo-session/inputs",
+      "POST /sessions",
       "WebSocket input",
       "WebSocket input",
       "WebSocket input",
