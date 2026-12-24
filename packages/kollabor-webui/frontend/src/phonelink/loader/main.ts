@@ -649,7 +649,7 @@ async function demoMain() {
   document.documentElement.classList.add("kollab-phone-demo");
   const layout = document.createElement("style");
   layout.textContent = `
-    .kollab-phone-demo #root > div { height: calc(100dvh - var(--kollab-demo-banner, 72px)); }
+    .kollab-phone-demo #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-demo-banner, 72px)); }
     .kollab-phone-demo [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-demo-banner, 72px) + 0.5rem); }
     .kollab-phone-demo .kollab-phone-banner { padding-left: 16px; padding-right: 16px; }
     .kollab-phone-demo .kollab-phone-banner-message { max-width: 100%; text-align: center; }

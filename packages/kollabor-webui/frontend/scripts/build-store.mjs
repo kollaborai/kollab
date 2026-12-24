@@ -42,6 +42,7 @@ try {
   writeFileSync(path.join(appDir, "phone-app.js"), app.js);
   writeFileSync(path.join(appDir, "phone-app.css"), app.css);
   for (const asset of app.assets) cpSync(path.join(scratch, asset), path.join(appDir, asset), { recursive: true });
+  copyFileSync(path.join(root, "src/voice/phone-audio-worklet.js"), path.join(appDir, "phone-audio-worklet.js"));
 
   const shell = await bundle("phone-loader");
   for (const marker of [

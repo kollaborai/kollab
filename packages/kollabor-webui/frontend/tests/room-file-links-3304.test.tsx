@@ -24,7 +24,8 @@ vi.mock("@/chat-store", () => {
     },
   };
 });
-vi.mock("@/components/shell/agent-rooms", () => ({
+vi.mock("@/components/shell/agent-rooms", async (original) => ({
+  ...await original<typeof import("@/components/shell/agent-rooms")>(),
   roomLines: () => [
     { key: "a", input: "i", at: "1", author: 0, text: "Mine is `plan.md`." },
     { key: "b", input: "i", at: "2", author: 1, text: "Mine is [the plan](plan.md#L3).\n\n```\nplan.md\n```" },
@@ -68,7 +69,7 @@ test("each agent's file opens in that agent's session", async () => {
   const shown: string[] = [];
   const props = {
     api: { getSession: async (id: string) => sessions.find((session) => session.session_id === id) },
-    room, sessions, agents: [], profiles: [], refreshSignal: 0, SessionButton: () => null,
+    room, sessions, agents: [], liveAgents: [], network: {}, onActivity: () => {}, profiles: [], refreshSignal: 0, SessionButton: () => null,
     renderViews: (target: { session_id: string }, view: string) => { shown.push(`${target.session_id}:${view}`); return null; },
   };
   await act(async () => root.render(<RoomChat {...(props as unknown as Parameters<typeof RoomChat>[0])} />));

@@ -1,7 +1,7 @@
 ---
 title: "Built-in Tools"
 created: 2026-02-24
-modified: 2026-11-28
+modified: 2026-12-23
 status: active
 ---
 ## Built-in Tools
@@ -16,6 +16,16 @@ native call of that name, and is skipped when the same reply holds native calls.
 A tool tag quoted inside another tool's text (a saved note, a hub message, file
 content) or inside a code span is text and does not run, as long as the outer tag
 has its closing tag.
+
+### Room replies
+
+An agent can use `room_reply(invitation, message)` to share an answer in a
+[two-agent room](../agents.md). On a room turn, Kollab offers this tool to
+native models even when the agent's usual tools omit it. The addition lasts
+for that invitation only. Requests that withhold tools still do so.
+Explicit CLI and plugin tool limits apply to both native and XML replies,
+even if the model sends the call without seeing the tool. The session checks
+the invitation before accepting a post.
 
 ### Web Search
 

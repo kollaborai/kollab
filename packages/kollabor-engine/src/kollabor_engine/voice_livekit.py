@@ -585,6 +585,14 @@ class LiveKitRuntime:
         return isolated_env(env)
 
     async def start_session(self, binding: VoiceSessionBinding) -> WorkerHandle:
+        if self._worker_argv:
+            return await self._start_worker(binding)
+        from kollabor_voice.client import waiting_for_setup
+
+        async with waiting_for_setup():  # the worker is ready only once the models are (#2975)
+            return await self._start_worker(binding)
+
+    async def _start_worker(self, binding: VoiceSessionBinding) -> WorkerHandle:
         cmd, cmd_env = self._worker_command()  # fail before starting any server
         await self._ensure_server()
         room = room_name_for(binding)

@@ -1695,21 +1695,25 @@ class ACPOrchestrator:
         # sender sent none. The steering- fallback is for callers with neither (#1371).
         return_joined = bool(request_id or record_request_id)
         record_request_id = record_request_id or request_id or f"steering-{uuid.uuid4().hex}"
-        self._record_user(
-            record_request_id,
-            text,
-            "steering",
-            thread_id,
-            hub_note=(origin or {}).get("hub_note"),
-            **(
-                {
-                    "joined_request_id": active.request_id,
-                    "joined_turn_id": active.turn_id,
-                }
-                if owner_correlatable
-                else {}
-            ),
-        )
+        try:
+            self._record_user(
+                record_request_id,
+                text,
+                "steering",
+                thread_id,
+                hub_note=(origin or {}).get("hub_note"),
+                **(
+                    {
+                        "joined_request_id": active.request_id,
+                        "joined_turn_id": active.turn_id,
+                    }
+                    if owner_correlatable
+                    else {}
+                ),
+            )
+        except Exception as exc:
+            # Delivery already succeeded; reporting rejection would invite a duplicate.
+            logger.error("ACP steering history write failed (%s)", type(exc).__name__)
         self._parents.pop(record_request_id, None)
         if owner_correlatable and return_joined:
             return {

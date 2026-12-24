@@ -68,6 +68,8 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { CliBadge } from "@/components/shell/CliBadge";
 import { TodoCard } from "@/components/shell/TodoCard";
 import { SessionContextMeter } from "@/components/shell/SessionContextMeter";
+import { SessionKnocks } from "@/components/shell/SessionKnocks";
+import { KNOCKS_OPEN_EVENT, knocksOpenPending } from "@/knocks-card";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { cliHarness } from "@/utils/cli-harness";
@@ -266,6 +268,7 @@ export function SessionPanel({
   onViewChange,
   sheetOpen,
   onSheetOpenChange,
+  knocks = null,
 }: {
   api: EngineApi;
   session: Session;
@@ -291,6 +294,8 @@ export function SessionPanel({
   /** The phone sheet, opened from the chat header. */
   sheetOpen: boolean;
   onSheetOpenChange: (open: boolean) => void;
+  /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
+  knocks?: { ringing: number; missed: number } | null;
 }) {
   const isMobile = useIsMobile(SIDEBAR_BREAKPOINT);
   const hasFolder = Boolean(session.workspace);
@@ -307,6 +312,7 @@ export function SessionPanel({
   );
   const [approvalOptionsOpen, setApprovalOptionsOpen] = useState(false);
   const [contextCardHost, setContextCardHost] = useState<HTMLDivElement | null>(null);
+  const [knocksCardHost, setKnocksCardHost] = useState<HTMLDivElement | null>(null);
   const [mcp, setMcp] = useState<SessionMcp | null>(null);
   const [mcpDefinitions, setMcpDefinitions] = useState<
     Record<string, McpServerConfig>
@@ -533,6 +539,17 @@ export function SessionPanel({
     setOpen(next);
     storeOpen(next);
   };
+  // The knock notice's View opens this chat's Knocks card (#3075): the panel or the phone's sheet comes out first.
+  useEffect(() => {
+    const show = () => (isMobile ? onSheetOpenChange(true) : toggle(true));
+    if (knocksOpenPending(session.session_id)) show();
+    const onOpen = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === session.session_id) show();
+    };
+    window.addEventListener(KNOCKS_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(KNOCKS_OPEN_EVENT, onOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- toggle and the sheet setter are stable in effect
+  }, [session.session_id, isMobile]);
   // A dialog opens over the chat; on a phone the sheet steps aside for it.
   const openDialog = (show: () => void) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -696,9 +713,10 @@ export function SessionPanel({
             <MessageAddFilled className="size-3.5" /><span>New Chat</span>
           </Button>
         </MenuHoverCard>}
-        <MenuHoverCard card={MENU_CARDS.context}>
-          <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
-        </MenuHoverCard>
+        <SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} />
+        {knocks ? (
+          <SessionKnocks api={api} sessionId={session.session_id} counts={knocks} cardHost={cardSurface === "panel" ? knocksCardHost : null} cardSurface={cardSurface} />
+        ) : null}
       </div>
     </div>
   );
@@ -731,6 +749,7 @@ export function SessionPanel({
             )}
           </aside>
           <div ref={setContextCardHost} />
+          <div ref={setKnocksCardHost} />
           {todo ? <TodoCard block={todo} /> : null}
         </div>
       ) : (

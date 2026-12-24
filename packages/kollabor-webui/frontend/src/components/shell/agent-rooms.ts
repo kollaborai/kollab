@@ -1,13 +1,41 @@
 import { useState } from "react";
-import type { EngineApi } from "@/api";
+import type { EngineApi, LiveAgent, NetworkAgent, Session } from "@/api";
 import type { ChatSnapshot, LiveStore } from "@/chat-store";
 import { isRoomInput, newInputId, type ChatRow } from "@/chat-stream";
+import { presenceActivity, threadActivityOf } from "@/components/gems/activity";
+import type { Activity } from "@/components/gems/gem-face";
+import { liveAgentOf } from "./live-agent";
 
 export type RoomMember = {
   id: string; name: string; gem: string; location: string; instance?: string; device?: string; network?: string;
 };
 export type Room = { id: string; name: string; members: [RoomMember, RoomMember] };
+export type RoomActivity = ReadonlyMap<string, Activity | null>;
 const roomKey = "kollab.sidebar.rooms";
+
+/** Each member has its own stream. The roster supplies activity between stream updates.
+ * A missing session means useMember could not verify a live attachment. */
+export function roomMemberMotion(
+  { session, snapshot }: { session: Session | undefined; snapshot: ChatSnapshot },
+  liveAgents: readonly LiveAgent[],
+  remoteAgents: readonly NetworkAgent[],
+  networkLive = true,
+) {
+  const offline = { live: false, state: "offline", activity: null };
+  if (!session || (session.device && !networkLive)) return offline;
+  const presence = session.device
+    ? remoteAgents.find((agent) => agent.handle === session.session_id && agent.device === session.device &&
+        (!session.network || !agent.network || agent.network === session.network))
+    : liveAgentOf(session, liveAgents);
+  // A roster can report the loss before the open stream sees a disconnect.
+  if (presence?.state === "offline") return offline;
+  const activity = threadActivityOf(snapshot.rows, snapshot.inputs, snapshot.running, false);
+  return {
+    live: true,
+    state: presence?.state || "idle",
+    activity: activity ?? presenceActivity(presence?.current_tool),
+  };
+}
 
 export function readRooms(raw: string | null): Room[] {
   try {
@@ -47,6 +75,7 @@ export function useRooms(api: EngineApi) {
     try { return readRooms(localStorage.getItem(roomKey)); } catch { return []; }
   });
   const [id, setId] = useState<string>();
+  const [activity, setActivity] = useState<RoomActivity>();
   const save = (next: Room[]) => {
     setRooms(next);
     try { localStorage.setItem(roomKey, JSON.stringify(next)); } catch { /* Window only. */ }
@@ -56,7 +85,7 @@ export function useRooms(api: EngineApi) {
     setId(room.id);
   };
   return {
-    rooms, active: rooms.find((room) => room.id === id), select, setId,
+    rooms, active: rooms.find((room) => room.id === id), select, setId, activity, setActivity,
     update: (room: Room) => {
       save(rooms.map((item) => item.id === room.id ? room : item));
       if (room.id !== id) void syncMembership(api, room).catch(() => { /* Reconciled on open. */ });

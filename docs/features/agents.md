@@ -149,7 +149,9 @@ changing its display name does not rename the bundle.
 `tools` controls the agent's tool registry view. `"*"` grants every registered
 tool; a list grants only the named tools. This is independent of the runtime
 permission mode: an allowed tool can still require approval, and a tool absent
-from the bundle cannot be called by that agent.
+from the bundle cannot be called by that agent. The exceptions are the tags
+Kollab itself asks an agent to answer with, such as `goal_report` and
+`task_reject`.
 
 ## Identity, Bundle, and Provider Profile
 

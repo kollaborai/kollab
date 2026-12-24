@@ -1,7 +1,8 @@
 import { cloneElement, memo, type ComponentType, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Markdown from "react-markdown";
 import { CloseCircleFilled, EditFilled, MoreFilled } from "@aliimam/icons";
-import type { AgentPoolEntry, EngineApi, Profile, Session } from "@/api";
+import type { AgentNetwork, AgentPoolEntry, EngineApi, LiveAgent, Profile, Session } from "@/api";
+import { networkOf } from "./agent-network";
 import { LiveChatStore } from "@/chat-store";
 import { newInputId, type InputRequest } from "@/chat-stream";
 import { Avatar } from "@/components/agents/Avatar";
@@ -18,7 +19,7 @@ import { MobileDrawerHandles } from "./MobileDrawerHandles";
 import { RoomComposer } from "./RoomComposer";
 import type { DockAgent } from "./AgentDock";
 import { ItemActionsMenu, SidebarItemMenu } from "./SidebarItemMenu";
-import { beginExchange, continueRoom, roomInput, roomLines, syncMembership, waitForRoomAnswers, type Room, type RoomMember } from "./agent-rooms";
+import { beginExchange, continueRoom, roomInput, roomLines, roomMemberMotion, syncMembership, waitForRoomAnswers, type Room, type RoomActivity, type RoomMember } from "./agent-rooms";
 
 type Entries = Map<string, DockAgent>;
 type RoomActions = { onUpdate: (room: Room) => void; onForget: (id: string) => void };
@@ -194,10 +195,12 @@ function useMember(api: EngineApi, member: RoomMember, sessions: Session[]) {
 }
 
 export function RoomChat({
-  api, room, sessions, agents, onUpdate, onClose, onForget, onSelect,
+  api, room, sessions, agents, liveAgents, network, onActivity, onUpdate, onClose, onForget, onSelect,
   profiles, refreshSignal, onSessionUpdated, onOpenSettings, renderViews, SessionButton,
 }: RoomActions & {
   api: EngineApi; room: Room; sessions: Session[]; agents: AgentPoolEntry[];
+  liveAgents: LiveAgent[]; network: AgentNetwork;
+  onActivity: (activity: RoomActivity | undefined) => void;
   onClose: () => void; onSelect: (id: string) => void;
   profiles: Profile[]; refreshSignal: number;
   onSessionUpdated: (session: Session) => void; onOpenSettings: (session: Session) => void;
@@ -207,6 +210,17 @@ export function RoomChat({
   const first = useMember(api, room.members[0], sessions);
   const second = useMember(api, room.members[1], sessions);
   const peers = [first, second];
+  const motion = peers.map((peer) => {
+    const route = peer.session?.device ? networkOf(network, peer.session.session_id) : null;
+    return roomMemberMotion(peer, liveAgents, route?.agents ?? [], network.live !== false && route?.live !== false);
+  });
+  // Presence can lag behind a room turn. Only share changes of action, never private rows or tokens.
+  const firstAction = first.snapshot.running ? motion[0].activity : null;
+  const secondAction = second.snapshot.running ? motion[1].activity : null;
+  useEffect(() => {
+    onActivity(new Map([[room.members[0].id, firstAction], [room.members[1].id, secondAction]]));
+    return () => onActivity(undefined);
+  }, [room, firstAction, secondAction, onActivity]);
   const [selected, setSelected] = useState(0);
   const [view, setView] = useState<SessionView>("chat");
   const [sheet, setSheet] = useState(false);
@@ -335,11 +349,14 @@ export function RoomChat({
     : !connected ? "Both agents must be connected to send a message."
     : joined !== room ? "Connecting agents…"
     : notice || (waiting.length ? "Waiting for " + waiting.join(" and ") + "…" : "");
-  const portrait = (member: RoomMember, size: number, composer = false) => {
+  const portrait = (index: number, size: number, spot: "member" | "composer" | "history" = "member") => {
+    const member = room.members[index];
+    const composer = spot === "composer";
     const look = agents.find((agent) => agent.name === member.gem);
     return <Avatar gem={member.gem} where={member.device || member.location}
       folder={member.device ? undefined : member.location} avatar={look?.avatar} displayName={member.name}
-      caste={look?.caste} color={look?.color} size={size} season="auto" live
+      caste={look?.caste} color={look?.color} size={size} season="auto"
+      {...(spot === "history" ? { live: true } : motion[index])} follow={composer}
       animationPriority={composer ? "active" : "still"} />;
   };
   const memberPicker = <div role="group" aria-label="Session for controls" className="grid min-w-0 gap-1">
@@ -347,11 +364,11 @@ export function RoomChat({
       className="hover:bg-muted aria-pressed:bg-accent flex min-w-0 items-center gap-2 rounded-lg p-1 text-left disabled:opacity-50"
       aria-label={"Controls for " + member.name} aria-pressed={i === selected} disabled={!peers[i].session}
       title={member.location} onClick={() => { setSelected(i); setStatus(""); }}>
-      {portrait(member, 38)}
+      {portrait(i, 38)}
       <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{member.name}</strong>
         <span className={cn("block truncate text-xs first-letter:uppercase",
           i === selected ? "text-accent-foreground/80" : "text-muted-foreground")}>
-          {connections[i] || (peers[i].snapshot.running ? "Working" : "Connected")}
+          {connections[i] || (!motion[i].live ? "Offline" : peers[i].snapshot.running ? "Working" : "Connected")}
         </span>
       </span>
     </button>)}
@@ -391,22 +408,24 @@ export function RoomChat({
             {peers.some(({ snapshot }) => snapshot.olderStatus === "failed") ? "Retry Earlier Messages" : "Earlier Messages"}
           </Button>}
         {!messages.length && <div className="mt-[12vh] grid justify-items-center gap-3 text-center">
-          <div className="mb-5 flex -space-x-3">{portrait(room.members[0], 118)}{portrait(room.members[1], 118)}</div>
+          <div className="mb-5 flex -space-x-3">{portrait(0, 118)}{portrait(1, 118)}</div>
           <h3 className="max-w-full text-xl font-semibold break-words">{room.name}</h3>
           <p className="text-muted-foreground max-w-xs text-sm">Both agents see your message. Each decides when to join in.</p>
         </div>}
         {messages.map((line) => {
-          const member = line.author === null ? null : room.members[line.author];
-          return <article key={line.key} className={cn("min-w-0", !member && "bg-muted max-w-[90%] self-end rounded-2xl px-4 py-2.5")}>
-            {member && <header className="mb-1 flex items-center gap-2 text-sm font-medium">{portrait(member, 38)}{member.name}
-              {line.author !== null && line.input.includes("-reply-") &&
-                <span className="text-muted-foreground text-xs font-normal">to {room.members[1 - line.author].name}</span>}
+          const { author } = line;
+          const human = author === null;
+          return <article key={line.key} className={cn("min-w-0", human && "bg-muted max-w-[90%] self-end rounded-2xl px-4 py-2.5")}>
+            {!human && <header className="mb-1 flex items-center gap-2 text-sm font-medium">
+              {portrait(author, 38, "history")}{room.members[author].name}
+              {line.input.includes("-reply-") &&
+                <span className="text-muted-foreground text-xs font-normal">to {room.members[1 - author].name}</span>}
             </header>}
             {line.images?.map(({ sessionId, url }, i) =>
               <RecoveredChatPart key={i} part={{ type: "image", url }} sessionId={sessionId} />)}
-            {member ? <FileLinksContext.Provider value={fileLinks[line.author!]}><RoomAnswerText text={line.text} /></FileLinksContext.Provider>
+            {!human ? <FileLinksContext.Provider value={fileLinks[author]}><RoomAnswerText text={line.text} /></FileLinksContext.Provider>
               : <div className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{line.text}</div>}
-            {!member && <span className="text-muted-foreground mt-1 block text-xs">
+            {human && <span className="text-muted-foreground mt-1 block text-xs">
               {room.members.map((m, i) => {
                 const state = peers[i].snapshot.inputs[line.input];
                 const status = state?.outcome || state?.state || (failed?.id === line.input && failed.targets.includes(i) ? "unconfirmed" : "pending");
@@ -434,10 +453,11 @@ export function RoomChat({
         onStop={active ? () => exchange.current?.abort() : undefined}
         onSend={(message, attachments) => void send(roomInput(room), message, [0, 1], attachments)}
         leading={messages.length > 0 && <div className="flex shrink-0 items-end -space-x-4 @max-sm:hidden">
-          {room.members.map((member) => <button type="button" key={member.id} data-slot="kollab_composer-gem"
+          {room.members.map((member, i) => <button type="button" key={member.id} data-slot="kollab_composer-gem"
+            data-activity={motion[i].activity ?? undefined}
             aria-label={"Open " + member.name + " chat"} onClick={() => onSelect(member.id)}
             className="relative flex size-14 items-end justify-center hover:z-10 @lg:size-20 @xl:size-24">
-            <span className="origin-bottom scale-[0.58] @lg:scale-[0.83] @xl:scale-100">{portrait(member, 96, true)}</span>
+            <span className="origin-bottom scale-[0.58] @lg:scale-[0.83] @xl:scale-100">{portrait(i, 96, "composer")}</span>
           </button>)}
         </div>} />
     </div>

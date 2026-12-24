@@ -638,9 +638,9 @@ export type NetworkAgent = {
 };
 
 /** An accepted knock contact (#158): a peer device this one linked across rooms.
- * Nothing is permitted with one until `/connect allow` — the section is
- * display-only in the web UI. */
-export type ContactPeer = { key: string; label: string; device?: string; trust?: string };
+ * Nothing is permitted with one until an agent is allowed on the Knocks card,
+ * which its sidebar row opens in `folder` (#3075). */
+export type ContactPeer = { key: string; label: string; device?: string; trust?: string; folder?: string };
 
 /** One workspace's agents on one device, one network (#158). */
 export type NetworkWorkspaceGroup = { label: string; agents: NetworkAgent[] };
