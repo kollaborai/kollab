@@ -45,11 +45,19 @@ try {
     ext.restoreContext();
     await ready;
     const after = await sample();
+    // Reduced motion paints on demand. When two actions arrive together the last
+    // one must be visible without a pointer move or a later presence update.
+    const [avatar] = gemEngine.avatars;
+    gemEngine.update(avatar.canvas, { ...avatar.props, activity: "reading" });
+    gemEngine.update(avatar.canvas, { ...avatar.props, activity: "speaking" });
+    await sample();
+    const finalActivity = avatar.activity;
     canvases.forEach((c) => gemEngine.unmount(c));
-    return { before, after, clipped: gl.isEnabled(gl.SCISSOR_TEST) };
+    return { before, after, finalActivity, clipped: gl.isEnabled(gl.SCISSOR_TEST) };
   });
   console.log("Atlas coverage", coverage);
   assert.ok(coverage.clipped);
+  assert.equal(coverage.finalActivity, "speaking");
   coverage.before.forEach((n, i) => assert.ok(n > 1500 && Math.abs(coverage.after[i] / n - 1) < 0.25));
   await probe.close();
 
