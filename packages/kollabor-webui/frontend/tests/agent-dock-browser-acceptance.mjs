@@ -160,6 +160,25 @@ try {
     window.roomPosts = [];
     window.roomStops = [];
     window.memberships = [];
+    // Send an in-progress snapshot on each real store before finishRoom replaces it.
+    window.startRoomTools = (id) => {
+      for (const entry of members) {
+        const tool = entry.session.name === "Jade" ? "terminal" : "file_read";
+        const turn_id = "turn-" + id;
+        const event = structuredClone(entry.event);
+        const data = event.data;
+        data.inputs.push({ id, turn_id, state: "started" });
+        data.turns.push({ turn_id, state: "running", input_ids: [id] });
+        const created_at = new Date(1700000000000 + event.seq).toISOString();
+        data.rows.push({ id, turn_id, seq: ++event.seq, created_at, kind: "input", role: "user",
+          status: "completed", parts: [{ type: "text", text: "Check both sides" }] });
+        data.rows.push({ id: "tool-" + id, turn_id, seq: ++event.seq, created_at, kind: "tool", role: "assistant",
+          status: "running", parts: [{ type: "tool-call", tool_call_id: "call", tool_name: tool, args: {} }] });
+        data.next_seq = event.seq + 1;
+        entry.event.seq = event.seq;
+        entry.publish(event);
+      }
+    };
     window.finishRoom = (id, target, outcome = "completed", contribution = target + " answered") => {
       const entry = members.find(({ session }) => session.session_id === target);
       const turn_id = "turn-" + id;
@@ -204,7 +223,7 @@ try {
       if (path.endsWith("/stream")) {
         return new Response(new ReadableStream({
           start(controller) {
-            entry.publish = () => controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(entry.event) + "\n\n"));
+            entry.publish = (event = entry.event) => controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(event) + "\n\n"));
             entry.publish();
           },
         }), { headers: { "Content-Type": "text/event-stream" } });
@@ -304,12 +323,25 @@ try {
     page.evaluate((args) => window.finishRoom(...args), [id, target, outcome, contribution]);
   const log = page.getByRole("log");
   const question = posts[0].body.id;
+  // Check the renderer's actual inputs, not just the two buttons or a shared busy flag.
+  const roomActivities = () => page.evaluate(async () => {
+    const { gemEngine } = await import("/src/components/gems/gem-engine.ts");
+    const portraits = [...gemEngine.avatars].filter(({ canvas }) =>
+      canvas.closest('[data-slot="kollab_composer-gem"]'));
+    return Object.fromEntries(portraits.map(({ props }) => [props.gem, props.activity ?? null]));
+  });
+  await page.evaluate((id) => window.startRoomTools(id), question);
+  await member("Jade").getByText("Working").waitFor();
+  await member("Opal").getByText("Working").waitFor();
+  assert.deepEqual(await roomActivities(), { jade: "typing", opal: "reading" });
   await finish(question, "test-Jade");
   await log.getByText("test-Jade answered").waitFor();
+  assert.deepEqual(await roomActivities(), { jade: null, opal: "reading" });
   await log.getByAltText("Recovered chat image").waitFor();
   assert.equal(await page.evaluate(() => window.roomPosts.length), 3);
   await finish(question, "test-Opal", "completed", "**Opal answered** ![remote](/should-not-load.png)");
   await log.locator("strong").filter({ hasText: "Opal answered" }).waitFor();
+  assert.deepEqual(await roomActivities(), { jade: null, opal: null });
   assert.equal(await log.locator("img[src*=should-not-load]").count(), 0);
   for (let i = 1; i <= 5; i++) {
     await page.waitForFunction((n) => window.roomPosts.length >= n, 3 + i);
