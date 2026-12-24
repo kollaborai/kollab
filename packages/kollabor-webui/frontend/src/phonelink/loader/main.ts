@@ -648,8 +648,9 @@ async function demoMain() {
   shell.replaceChildren();
   document.documentElement.classList.add("kollab-phone-demo");
   const layout = document.createElement("style");
+  // With the keyboard open iOS scrolls the page up, and the bar at its bottom ends right above the keyboard (#3414).
   layout.textContent = `
-    .kollab-phone-demo #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-demo-banner, 72px)); }
+    .kollab-phone-demo #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-demo-banner, 72px) - var(--visual-viewport-offset-top, 0px)); }
     .kollab-phone-demo [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-demo-banner, 72px) + 0.5rem); }
     .kollab-phone-demo .kollab-phone-banner { padding-left: 16px; padding-right: 16px; }
     .kollab-phone-demo .kollab-phone-banner-message { max-width: 100%; text-align: center; }
