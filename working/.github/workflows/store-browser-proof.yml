@@ -1,0 +1,89 @@
+name: Store browser proof
+
+on:
+  pull_request:
+    branches: [main, "release/**", "integration/**"]
+    paths:
+      - "packages/kollabor-webui/frontend/src/phonelink/**"
+      - "packages/kollabor-webui/frontend/tests/phonelink-store-*-browser-proof.mjs"
+      - "packages/kollabor-webui/frontend/scripts/build-store.mjs"
+      - "packages/kollabor-webui/frontend/scripts/run-store-proofs.mjs"
+      - "packages/kollabor-webui/frontend/package.json"
+      - "packages/kollabor-webui/frontend/package-lock.json"
+      - "desktop/mobile/**"
+      - "desktop/src-tauri/**"
+      - "tests/live/phonelink_store_harness_2559.py"
+      - ".github/workflows/store-browser-proof.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-browser-proof-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  store_browser_proof:
+    name: store-browser-proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: store-browser-proof
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: packages/kollabor-webui/frontend/package-lock.json
+
+      - name: Install workspace for the scratch PhoneLink host
+        run: uv sync --all-packages --extra dev
+
+      - name: Install frontend dependencies
+        working-directory: packages/kollabor-webui/frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Cache pinned Playwright Chromium
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('packages/kollabor-webui/frontend/package-lock.json') }}
+
+      - name: Install the lockfile-pinned Playwright Chromium
+        working-directory: packages/kollabor-webui/frontend
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --kill-after=10s 3m npx playwright-core install --with-deps chromium; then
+              exit 0
+            fi
+            echo "Chromium download/install attempt $attempt failed or timed out"
+          done
+          echo "::error::Chromium download/install failed after three attempts"
+          exit 1
+
+      - name: Build store app and run every store browser proof
+        working-directory: packages/kollabor-webui/frontend
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
+          KOLLAB_STORE_PROOF_SHOTS: ${{ runner.temp }}/store-proof-shots
+        run: npm run test:store-proof
+
+      - name: Upload store proof screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: store-browser-proof-screenshots
+          path: ${{ runner.temp }}/store-proof-shots
+          if-no-files-found: ignore
