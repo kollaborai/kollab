@@ -2,7 +2,7 @@
 // answered in that same chat, whether the provider was added or the chat's own one was fixed.
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { EngineApi, Profile, Session } from "../src/api";
+import { ApiError, type EngineApi, type Profile, type Session } from "../src/api";
 import { LiveChatStore, type ChatTransport } from "../src/chat-store";
 import type { ChatRow } from "../src/chat-stream";
 import { takeReadyProvider } from "../src/components/shell/model-choice";
@@ -100,7 +100,7 @@ const DEFAULT_JOB = { name: "echo", profile: "My Server", provider: "custom", mo
 function engine(session: Partial<Session>, listed: { profiles: Profile[]; active?: string; default_loadout?: typeof DEFAULT_JOB | null }, refuses: string[] = []) {
   const record = { session_id: "s1", workspace: "/work", ...session } as Session;
   const setSessionProfile = vi.fn(async (_id: string, name: string, model?: string, effort?: string) => {
-    if (refuses.includes(name)) throw new Error("provider initialization returned false");
+    if (refuses.includes(name)) throw new ApiError("provider activation failed; previous profile was restored", 400, null);
     return { ...record, profile: name, model, effort } as Session;
   });
   const listProfiles = vi.fn(async () => listed);
@@ -135,6 +135,17 @@ describe("takeReadyProvider", () => {
     await takeReadyProvider(api, "s1");
     expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work"]);
   });
+
+  it.each([new ApiError("daemon unreachable: timed out", 502, null), new TypeError("Failed to fetch")])(
+    "stays on its own fixed provider when the answer to the switch is lost (%s)",
+    async (lost) => {
+      const fixed: Profile = { name: "work", provider: "openai", ready: true };
+      const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, { profiles: [fixed, SERVER], default_loadout: DEFAULT_JOB });
+      setSessionProfile.mockRejectedValueOnce(lost); // it may have applied
+      await takeReadyProvider(api, "s1");
+      expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work"]);
+    },
+  );
 
   it("takes the Default when the chat's own provider still refuses", async () => {
     const own: Profile = { name: "work", provider: "openai", ready: true };
