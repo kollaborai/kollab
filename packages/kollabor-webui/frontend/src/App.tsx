@@ -2164,7 +2164,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {rooms.active ? (
             <Suspense fallback={<ViewLoading />}>
               <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
-                liveAgents={liveAgents} remoteAgents={network.remote} onActivity={rooms.setActivity}
+                liveAgents={liveAgents} network={network} onActivity={rooms.setActivity}
                 onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
                 profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
                 onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}

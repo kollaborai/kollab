@@ -19,12 +19,16 @@ export function roomMemberMotion(
   { session, snapshot }: { session: Session | undefined; snapshot: ChatSnapshot },
   liveAgents: readonly LiveAgent[],
   remoteAgents: readonly NetworkAgent[],
+  networkLive = true,
 ) {
-  if (!session) return { live: false, state: "offline", activity: null };
+  const offline = { live: false, state: "offline", activity: null };
+  if (!session || (session.device && !networkLive)) return offline;
   const presence = session.device
     ? remoteAgents.find((agent) => agent.handle === session.session_id && agent.device === session.device &&
-        (!session.network || !agent.network || agent.network === session.network) && agent.state !== "offline")
+        (!session.network || !agent.network || agent.network === session.network))
     : liveAgentOf(session, liveAgents);
+  // A roster can report the loss before the open stream sees a disconnect.
+  if (presence?.state === "offline") return offline;
   const activity = threadActivityOf(snapshot.rows, snapshot.inputs, snapshot.running, false);
   return {
     live: true,

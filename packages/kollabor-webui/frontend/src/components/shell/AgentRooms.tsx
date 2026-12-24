@@ -1,7 +1,8 @@
 import { cloneElement, memo, type ComponentType, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Markdown from "react-markdown";
 import { CloseCircleFilled, EditFilled, MoreFilled } from "@aliimam/icons";
-import type { AgentPoolEntry, EngineApi, LiveAgent, NetworkAgent, Profile, Session } from "@/api";
+import type { AgentNetwork, AgentPoolEntry, EngineApi, LiveAgent, Profile, Session } from "@/api";
+import { networkOf } from "./agent-network";
 import { LiveChatStore } from "@/chat-store";
 import { newInputId, type InputRequest } from "@/chat-stream";
 import { Avatar } from "@/components/agents/Avatar";
@@ -191,11 +192,11 @@ function useMember(api: EngineApi, member: RoomMember, sessions: Session[]) {
 }
 
 export function RoomChat({
-  api, room, sessions, agents, liveAgents, remoteAgents, onActivity, onUpdate, onClose, onForget, onSelect,
+  api, room, sessions, agents, liveAgents, network, onActivity, onUpdate, onClose, onForget, onSelect,
   profiles, refreshSignal, onSessionUpdated, onOpenSettings, renderViews, SessionButton,
 }: RoomActions & {
   api: EngineApi; room: Room; sessions: Session[]; agents: AgentPoolEntry[];
-  liveAgents: LiveAgent[]; remoteAgents: NetworkAgent[];
+  liveAgents: LiveAgent[]; network: AgentNetwork;
   onActivity: (activity: RoomActivity | undefined) => void;
   onClose: () => void; onSelect: (id: string) => void;
   profiles: Profile[]; refreshSignal: number;
@@ -206,7 +207,10 @@ export function RoomChat({
   const first = useMember(api, room.members[0], sessions);
   const second = useMember(api, room.members[1], sessions);
   const peers = [first, second];
-  const motion = peers.map((peer) => roomMemberMotion(peer, liveAgents, remoteAgents));
+  const motion = peers.map((peer) => {
+    const route = peer.session?.device ? networkOf(network, peer.session.session_id) : null;
+    return roomMemberMotion(peer, liveAgents, route?.agents ?? [], network.live !== false && route?.live !== false);
+  });
   // Presence can lag behind a room turn. Only share changes of action, never private rows or tokens.
   const firstAction = first.snapshot.running ? motion[0].activity : null;
   const secondAction = second.snapshot.running ? motion[1].activity : null;
@@ -353,7 +357,7 @@ export function RoomChat({
       <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{member.name}</strong>
         <span className={cn("block truncate text-xs first-letter:uppercase",
           i === selected ? "text-accent-foreground/80" : "text-muted-foreground")}>
-          {connections[i] || (peers[i].snapshot.running ? "Working" : "Connected")}
+          {connections[i] || (!motion[i].live ? "Offline" : peers[i].snapshot.running ? "Working" : "Connected")}
         </span>
       </span>
     </button>)}
