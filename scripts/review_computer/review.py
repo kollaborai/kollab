@@ -126,6 +126,9 @@ def start_computer() -> tuple[subprocess.Popen, str]:
 
     STATE.mkdir(parents=True, exist_ok=True)
     (STATE / "config.json").write_text(json.dumps(CONFIG), encoding="utf-8")
+    # The example MCP server that Kollab writes here needs npm, which this closed network cannot reach.
+    (STATE / "mcp").mkdir(exist_ok=True)
+    (STATE / "mcp" / "mcp_settings.json").write_text(json.dumps({"servers": {}}), encoding="utf-8")
     PROJECT.mkdir(parents=True, exist_ok=True)
     os.chdir(PROJECT)
     Path("README.md").write_text(README, encoding="utf-8")
