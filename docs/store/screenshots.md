@@ -1,76 +1,64 @@
-# Store screenshot plan
+# Store pictures
 
-Use the `kollab-product-shots` demo stack and a sanitized review/demo computer.
-Never show a private project, account, credential, host name, relay code, or
-personal notification. Capture the final store build after the #2148 demo flow
-is available.
+Six pictures sell the app on both stores, and Google Play adds a banner. Each one shows a real phone screen with a
+team of agents at work, a short headline and the agents' characters. One command makes all of them:
 
-## Device support recommendation
+```bash
+python scripts/store_shots/run.py
+```
 
-Ship **iPhone-only for v1**. The phone UI is the intended controller surface;
-an iPad listing would require a separate layout and review pass. This lane sets
-`TARGETED_DEVICE_FAMILY` to `1` in the XcodeGen project and generated Xcode
-project. Revisit iPad support only after the app has an intentional tablet
-layout and tablet screenshots. Therefore no iPad 13-inch screenshot is needed
-for this release. If iPad is enabled later, prepare 13-inch portrait images at
-2064 × 2752 or 2048 × 2732.
+Run it again after a visible change to the phone app, look at every picture, and upload the new ones. It takes about
+three minutes and saves over [`screenshots/`](screenshots/).
 
-## Apple App Store screenshots
+It needs a Mac (for the iPhone's font), Google Chrome, and the web UI's packages (`npm ci` in
+`packages/kollabor-webui/frontend`).
 
-Use portrait unless a screen reads much better in landscape. Apple currently
-accepts these large iPhone display sizes:
+## The pictures
 
-| Device display class | Portrait size to capture | Notes |
-|---|---:|---|
-| iPhone 6.9-inch | 1320 × 2868 px | Current largest iPhone class; use for the primary set. |
-| iPhone 6.5-inch | 1284 × 2778 px | Alternate accepted 6.5-inch size: 1242 × 2688 px. |
-| iPad 13-inch, if enabled | 2064 × 2752 px or 2048 × 2732 px | Not needed for the recommended iPhone-only v1. |
+In upload order:
 
-Apple submission can use one qualifying iPhone size; prepare a matching set for
-both 6.9-inch and 6.5-inch classes for broad compatibility. See Apple's
-[screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications).
-
-## Google Play assets
-
-- **Phone screenshots:** 2–8 images, PNG or JPEG, each side 320–3840 px, up to
-  8 MB per image. Use portrait 9:16 images for a consistent set.
-- **Feature graphic:** 1024 × 500 px, JPEG or 24-bit PNG with no alpha channel.
-- **Capture set:** use the same safe phone screens as the Apple listing. See
-  [Google Play preview asset requirements](https://support.google.com/googleplay/android-developer/answer/9866151?hl=en).
-
-## Screens to capture
-
-1. **Try the Demo start/connected state:** show a clear route into the demo and
-   its connected status without exposing a reusable pairing secret.
-2. **Agent conversation:** a short, polished coding/planning exchange with
-   synthetic project details and no personal or provider data.
-3. **Terminal:** a safe sample command and output in a fictional workspace.
-4. **Project files:** a sanitized tree or file preview that demonstrates
-   computer-side project access.
-5. **Voice or session control:** include only if the final demo can show it
-   reliably and the UI is legible in the screenshot.
-
-Do not include the real App Review pairing code in store screenshots.
-
-## Captured set
-
-The images in [`screenshots/`](screenshots/) come from the store build's demo
-mode, so they hold only the sample workspace. Each size has the same four
-screens, in upload order: chat, terminal, files, start.
+| File | Headline | Screen |
+|---|---|---|
+| `1-chat` | Your AI agents in your pocket | A photo of a sketch goes in and the team builds the page |
+| `2-team` | See who is working on what | The agent list with agents at work |
+| `3-live` | Say yes and it goes live | The end of the same chat |
+| `4-git` | Check every change | The change that the team made |
+| `5-terminal` | Your terminal on your phone | The checks and the publish command |
+| `6-look` | Give every agent a face | An agent's Appearance page |
 
 | Store slot | Files | Pixels |
 |---|---|---:|
-| App Store iPhone 6.9-inch | `iphone-6.9-*.png` | 1320 × 2868 |
-| App Store iPhone 6.5-inch | `iphone-6.5-*.png` | 1284 × 2778 |
-| Google Play phone | `play-phone-*.png` | 1080 × 1920 |
+| App Store, iPhone with Dynamic Island (medium display) | `app-store-*.png` | 1206 × 2622 |
+| Google Play, phone | `google-play-1-*.png` to `google-play-6-*.png` | 1080 × 1920 |
+| Google Play, feature graphic | `google-play-banner.png` | 1024 × 500 |
 
-Re-shoot them after a visible change to the phone app:
+Apple requires that one iPhone size and scales it for the others. The app is iPhone-only, so there are no iPad
+pictures. The banner shows the first picture's headline, phone screen and characters.
 
-```bash
-cd packages/kollabor-webui/frontend
-KOLLAB_STORE_BUILD=1 npm run build:store
-node scripts/store-screenshots.mjs ../../../docs/store/screenshots
-```
+## How it works
 
-The script pins the page clock to a date with no seasonal gem hat, so the
-images do not date. The Play feature graphic (1024 × 500) is not made yet.
+1. `scripts/store_shots/run.py` starts a throwaway Kollab: its own home folder, free ports, and six agents that work on
+   the website of a bakery (`scripts/store_shots/bakery/`). A script answers as their model, so the story is the same
+   every time. The agents, their messages, the file changes and the terminal are real.
+2. `packages/kollabor-webui/frontend/scripts/store-screenshots.mjs` opens the web UI in Chrome at an iPhone's size, with
+   the iPhone's room for the clock and the home bar. The phone app shows the same screens. It plays the story and
+   photographs each screen.
+3. `scripts/store-art/` in the same folder lays each photo out: headline, color, phone frame, clock row and characters.
+   Change the headlines, the colors and the cast in `pictures.mjs`. The agents' looks are in
+   `scripts/store_shots/team.json`.
+4. It stops everything it started and removes the throwaway home folder.
+
+To work on the pictures, start it with `--keep`. It leaves the team running and prints the command that takes all the
+pictures again. Press Control-C to stop.
+
+## Rules
+
+- No picture shows the demo, a sign-in page or a start screen. Apple asks for the app in use
+  ([guideline 2.3.3](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)).
+- No real project, account, computer name or person, and no other company's name or logo. The tool stops when a screen
+  holds the word "demo", a private folder, or the name of your computer or user.
+- Every headline is true of the app that is in the store.
+- Never show a pairing code or the App Review link.
+
+Sizes come from Apple's [screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications)
+and Google Play's [preview asset requirements](https://support.google.com/googleplay/android-developer/answer/9866151?hl=en).
