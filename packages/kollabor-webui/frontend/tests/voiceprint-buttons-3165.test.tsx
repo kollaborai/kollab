@@ -32,6 +32,7 @@ const idle = form({ value: "None yet", actions: [{ id: "record_voiceprint", labe
 const recording = (seconds: number) => form({
   value: `Recording: ${seconds} of 30 seconds`,
   progress: seconds / 30,
+  help: "Read this aloud.",
   body: "On quiet mornings I make coffee.",
   actions: [{ id: "cancel_voiceprint", label: "Cancel" }],
 }, { poll });
@@ -91,7 +92,7 @@ it("records from the row, counts by itself and keeps unsaved edits", async () =>
   await act(async () => document.querySelector<HTMLElement>('[role="switch"]')!.click());
   await click("Record Voiceprint");
   expect(api.panelAction).toHaveBeenLastCalledWith("chat", "voice", "record_voiceprint", {});
-  expect(document.body.textContent).toContain("On quiet mornings I make coffee.");
+  expect(document.body.textContent).toContain("Read this aloud.On quiet mornings I make coffee.");
   expect(bar()?.getAttribute("aria-valuenow")).toBe("0");
   await second();
   expect(bar()?.getAttribute("aria-valuenow")).toBe("40");
