@@ -1989,6 +1989,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             sessionId={activeSession.session_id}
             open={appsOpen}
             onOpenChange={setAppsOpen}
+            onManagePlugins={() => {
+              setAppsOpen(false);
+              openSettings({ tab: "plugins" });
+            }}
             onChanged={() => {
               void loadSessions();
               void loadProfiles();
