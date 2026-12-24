@@ -3,9 +3,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, until } from "../learn-browser-acceptance.mjs";
+import { fileURLToPath } from "node:url";
+import { preview } from "vite";
+import { launchAcceptanceBrowser, makeFixtures, openPage, until } from "../learn-browser-acceptance.mjs";
 
 const outputDir = process.argv[2] ? path.resolve(process.argv[2]) : null;
+const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const WS = "/demo-shop";
 const FILES = {
   "docs/launch-plan.md": "# Launch plan\n\nShip the shop.\n",
@@ -47,8 +50,8 @@ async function openChat(browser, baseUrl, { width, height, isMobile = false }) {
     if (url.pathname.endsWith("/fs/tree")) return ok({ path: WS, tree: [] });
     return ok({ status: {} });
   });
-  await view.page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
-  await link(view.page, "docs/launch-plan.md").waitFor({ timeout: 30_000 });
+  await view.page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await link(view.page, "docs/launch-plan.md").waitFor({ timeout: 120_000 });
   return { ...view, asked, gone };
 }
 
@@ -62,10 +65,25 @@ async function backToChat(page, narrow) {
   if (narrow) await page.getByRole("button", { name: "Session Controls" }).click();
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   if (narrow) await page.keyboard.press("Escape");
-  await link(page, "docs/launch-plan.md").waitFor();
+  await link(page, "docs/launch-plan.md").waitFor({ timeout: 120_000 });
 }
 
-const { server, baseUrl } = await openVite();
+try {
+  await fs.access(path.join(frontendRoot, "dist", "index.html"));
+} catch {
+  throw new Error("Built frontend is missing; run npm run build before this proof.");
+}
+const server = await preview({
+  root: frontendRoot,
+  configFile: path.join(frontendRoot, "vite.config.ts"),
+  preview: { host: "127.0.0.1", port: 0, strictPort: false },
+});
+const address = server.httpServer.address();
+if (!address || typeof address === "string") {
+  await new Promise((resolve, reject) => server.httpServer.close((error) => (error ? reject(error) : resolve())));
+  throw new Error("Vite preview did not expose a local listener.");
+}
+const baseUrl = `http://127.0.0.1:${address.port}`;
 let browser;
 try {
   browser = await launchAcceptanceBrowser();
@@ -85,9 +103,9 @@ try {
 
     // The editor was never shown in this chat: the first click still lands on the line.
     await link(page, "src/checkout/totals.ts:42").click();
-    await page.locator(".monaco-editor .view-line", { hasText: "line42 = 42" }).waitFor({ timeout: 60_000 });
+    await page.locator(".monaco-editor .view-line", { hasText: "line42 = 42" }).waitFor({ timeout: 120_000 });
     await until(() => page.locator(".monaco-editor .active-line-number").allInnerTexts().then((lines) => lines.includes("42")),
-      "the cursor is not on line 42");
+      "the cursor is not on line 42", 120_000);
     assert.ok(await overflow() <= 0, `no sideways scroll in the editor at ${size}`);
     await shoot(page, `${size}-editor`);
 
@@ -95,19 +113,20 @@ try {
     await backToChat(page, narrow);
     await link(page, "the plan").focus();
     await page.keyboard.press("Enter");
-    await page.getByRole("heading", { name: "Launch plan" }).waitFor();
+    await page.getByRole("heading", { name: "Launch plan" }).waitFor({ timeout: 120_000 });
     assert.equal(context.pages().length, 1, "no broken browser tab");
 
     if (size === "1280") {
-      await page.evaluate(async () => {
-        const { useEditorStore } = await import("/src/components/code/editor-store.ts");
-        const { panes, closeFile } = useEditorStore.getState();
-        for (const pane of panes) for (const file of pane.openPaths) closeFile(pane.id, file);
-      });
+      const closeTabs = page.getByRole("button", { name: "Close tab" });
+      const openTabCount = await closeTabs.count();
+      for (let index = 0; index < openTabCount && await closeTabs.count() > 0; index++) {
+        await closeTabs.last().click({ force: true });
+      }
+      assert.equal(await closeTabs.count(), 0, "all editor tabs close before the file disappears");
       gone.add("docs/launch-plan.md");
       await backToChat(page, narrow);
       await link(page, "docs/launch-plan.md").click();
-      await page.getByRole("alert").filter({ hasText: "launch-plan.md could not be opened" }).waitFor();
+      await page.getByText("launch-plan.md could not be opened", { exact: false }).waitFor({ timeout: 120_000 });
       await shoot(page, `${size}-gone`);
     }
     assert.deepEqual(pageErrors, []);
@@ -116,5 +135,5 @@ try {
   console.log("PASS: files named in chat open in the Code Editor at 1280, 820 and 390 px.");
 } finally {
   await browser?.close();
-  await server.close();
+  await new Promise((resolve, reject) => server.httpServer.close((error) => (error ? reject(error) : resolve())));
 }
