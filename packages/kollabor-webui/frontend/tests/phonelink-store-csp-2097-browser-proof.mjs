@@ -41,6 +41,11 @@ export async function hostFingerprint() { return "AB12 CD34"; }
 export class PhoneTransport {
   constructor(_identity, onState) { this.onState = onState; }
   async connect() {
+    if (window.__kollabPhoneProofHoldConnecting === true) {
+      window.__kollabPhoneProofConnectionState = "connecting";
+      this.onState("connecting");
+      return new Promise(() => {});
+    }
     window.__kollabPhoneProofConnectionState = "connected";
     this.onState("connected");
   }
@@ -144,6 +149,16 @@ window.__kollabSodiumProofComplete = true;`;
         pathname = decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname);
       } catch {
         response.writeHead(400).end();
+        return;
+      }
+
+      if (pathname === "/loader.js") {
+        const source = 'import("/src/phonelink/loader/main.ts");';
+        response.writeHead(200, {
+          "Cache-Control": "no-store",
+          "Content-Length": String(Buffer.byteLength(source)),
+          "Content-Type": "text/javascript; charset=utf-8",
+        }).end(source);
         return;
       }
 
@@ -257,41 +272,68 @@ try {
     const entryViolations = await page.evaluate(() => window.__kollabPolicyViolations);
     assert.deepEqual(entryViolations, [], "built mobile entry triggered a securitypolicyviolation event");
 
-    // A pairing link starts the real loader and its encryption library, which is WebAssembly (#3309).
-    // The proof has no relay, so a loader that started stays on its connecting screen.
+    // Stage the loader from source so this proof does not need a generated store loader asset.
     const host = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
     const invite = new URLSearchParams({
       v: "1", id: "b".repeat(32), room: "c".repeat(64), host, expires: String(Math.floor(Date.now() / 1000) + 300),
     });
     const pairingLink = `https://pairing.example/relay/v1/phone/#${invite}`;
-    // The paste handler skips its optional reachability request while offline; the real loader and crypto still start.
-    await page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: false }));
-    await page.locator("#app textarea").fill(pairingLink);
-    await page.getByRole("button", { name: "Link This Phone" }).click();
-    const pairing = page.locator("#kollab-phone-shell main");
-    await pairing.waitFor({ state: "visible", timeout: 15_000 }).catch(async (error) => {
-      const body = await page.locator("body").innerText().catch(() => "");
-      const shell = await page.evaluate(() => {
-        const element = document.getElementById("kollab-phone-shell");
-        const main = element?.querySelector("main");
-        return {
-          html: element?.innerHTML,
-          shell: element && getComputedStyle(element).display,
-          main: main && getComputedStyle(main).display,
-          bounds: main?.getBoundingClientRect().toJSON(),
-        };
+    const capturePairing = async (label) => {
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+        window.__kollabPhoneProofHoldConnecting = true;
       });
-      throw new Error(`${error.message}; URL: ${page.url()}; screen: ${body.slice(0, 500)}; shell: ${JSON.stringify(shell)}; browser errors: ${pageErrors.join("; ")}`);
-    });
-    const pairingScreen = await pairing.innerText();
-    assert.match(pairingScreen, /Connecting to your Kollab computer/, "a pasted pairing link did not start connecting");
+      await page.locator("#app textarea").fill(pairingLink);
+      await page.getByRole("button", { name: "Link This Phone" }).click();
+      const pairing = page.locator("#kollab-phone-shell main");
+      await pairing.waitFor({ state: "visible", timeout: 15_000 }).catch(async (error) => {
+        const body = await page.locator("body").innerText().catch(() => "");
+        const shell = await page.evaluate(() => {
+          const element = document.getElementById("kollab-phone-shell");
+          const main = element?.querySelector("main");
+          return {
+            html: element?.innerHTML,
+            shell: element && getComputedStyle(element).display,
+            main: main && getComputedStyle(main).display,
+            bounds: main?.getBoundingClientRect().toJSON(),
+          };
+        });
+        throw new Error(`${error.message}; URL: ${page.url()}; screen: ${body.slice(0, 500)}; shell: ${JSON.stringify(shell)}; browser errors: ${pageErrors.join("; ")}`);
+      });
+      const pairingScreen = await pairing.innerText();
+      assert.match(pairingScreen, /Connecting to your Kollab computer/, "a pasted pairing link did not start connecting");
+      const screenshot = label === "390"
+        ? "phonelink-store-csp-2097-connecting-390.png"
+        : `phonelink-store-csp-2097-connecting-${label}.png`;
+      await page.screenshot({
+        path: path.join(screenshotDir, screenshot),
+        animations: "disabled",
+        fullPage: true,
+      });
+      const pairingViolations = await page.evaluate(() => window.__kollabPolicyViolations);
+      assert.deepEqual(pairingViolations, [], `the policy blocked pairing: ${pairingScreen.slice(0, 200)}`);
+    };
+
+    await page.locator("#app textarea").focus();
     await page.screenshot({
-      path: path.join(screenshotDir, "phonelink-store-csp-2097-connecting-390.png"),
+      path: path.join(screenshotDir, "phonelink-store-csp-2097-focus-390-dark.png"),
       animations: "disabled",
       fullPage: true,
     });
-    const pairingViolations = await page.evaluate(() => window.__kollabPolicyViolations);
-    assert.deepEqual(pairingViolations, [], `the policy blocked pairing: ${pairingScreen.slice(0, 200)}`);
+    await capturePairing("390");
+
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(`${origin}/index.html?relink=1`, { waitUntil: "load" });
+    assert.match(await page.locator("#app main").innerText(), /scan its QR code/i, "mobile link screen did not render at 820px");
+    await page.getByRole("button", { name: "Paste Link Instead" }).click();
+    await page.locator("#app textarea").focus();
+    await page.screenshot({
+      path: path.join(screenshotDir, "phonelink-store-csp-2097-focus-820-light.png"),
+      animations: "disabled",
+      fullPage: true,
+    });
+    await capturePairing("820-light");
 
     await page.goto(`${origin}/proof.html`, { waitUntil: "load" });
     await page.waitForFunction(
