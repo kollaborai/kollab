@@ -11,7 +11,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
 import { refuse } from "./store-art/check-text.mjs";
-import { PICTURES } from "./store-art/pictures.mjs";
+import { BANNER, PICTURES } from "./store-art/pictures.mjs";
 
 const [address, outDir] = process.argv.slice(2);
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -154,21 +154,25 @@ async function layOut(photos) {
     server: { host: "127.0.0.1", port: 0, fs: { strict: false } },
   });
   await server.listen();
+  const draw = async (store, scale, pictures) => {
+    const page = await browser.newPage({ viewport: store, deviceScaleFactor: scale, reducedMotion: "reduce" });
+    watch(page);
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.waitForFunction(() => window.show);
+    for (const [file, picture] of pictures) {
+      const screen = `data:image/png;base64,${photos[picture.photo].toString("base64")}`;
+      await page.evaluate(([one, image, name]) => window.show(one, image, name), [picture, screen, store.name]);
+      await page.waitForTimeout(2000); // the agents take their poses
+      refuse(await page.locator("body").innerText());
+      await page.screenshot({ path: path.join(outDir, `${file}.png`) });
+    }
+    await page.close();
+  };
   try {
     for (const store of STORES) {
-      const page = await browser.newPage({ viewport: store, deviceScaleFactor: 3, reducedMotion: "reduce" });
-      watch(page);
-      await page.goto(server.resolvedUrls.local[0]);
-      await page.waitForFunction(() => window.show);
-      for (const [index, picture] of PICTURES.entries()) {
-        const screen = `data:image/png;base64,${photos[picture.photo].toString("base64")}`;
-        await page.evaluate(([one, image, name]) => window.show(one, image, name), [picture, screen, store.name]);
-        await page.waitForTimeout(2000); // the agents take their poses
-        refuse(await page.locator("body").innerText());
-        await page.screenshot({ path: path.join(outDir, `${store.name}-${index + 1}-${picture.photo}.png`) });
-      }
-      await page.close();
+      await draw(store, 3, PICTURES.map((picture, index) => [`${store.name}-${index + 1}-${picture.photo}`, picture]));
     }
+    await draw({ name: "banner", width: 1024, height: 500 }, 1, [["google-play-banner", BANNER]]);
   } finally {
     await server.close();
   }
@@ -179,7 +183,7 @@ try {
   await mkdir(outDir, { recursive: true });
   for (const file of await readdir(outDir)) if (/^(app-store|google-play)-\d/.test(file)) await rm(path.join(outDir, file));
   await layOut(photos);
-  console.log(`Saved ${STORES.length * PICTURES.length} pictures in ${outDir}`);
+  console.log(`Saved ${STORES.length * PICTURES.length} pictures and the banner in ${outDir}`);
 } finally {
   await browser.close();
   await rm(work, { recursive: true, force: true });

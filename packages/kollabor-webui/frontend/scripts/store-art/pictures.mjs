@@ -72,3 +72,16 @@ export const PICTURES = [
     ],
   },
 ];
+
+// Google Play's banner, which it calls the feature graphic. It is 1024 x 500, laid out at that size.
+export const BANNER = {
+  photo: "chat",
+  headline: ["Your AI agents", "in your pocket"],
+  color: "#78be21",
+  phone: 196,
+  cast: [
+    { who: "lapis", size: 128, x: 624, sit: 10, activity: "dance" },
+    { who: "citrine", size: 128, x: 750, sit: 2 },
+    { who: "coral", size: 128, x: 878, sit: 15, activity: "dance" },
+  ],
+};

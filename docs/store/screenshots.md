@@ -1,7 +1,7 @@
 # Store pictures
 
-Six pictures sell the app on both stores. Each one shows a real phone screen with a team of agents at work, a short
-headline and the agents' characters. One command makes all of them:
+Six pictures sell the app on both stores, and Google Play adds a banner. Each one shows a real phone screen with a
+team of agents at work, a short headline and the agents' characters. One command makes all of them:
 
 ```bash
 python scripts/store_shots/run.py
@@ -29,10 +29,11 @@ In upload order:
 | Store slot | Files | Pixels |
 |---|---|---:|
 | App Store, iPhone with Dynamic Island (medium display) | `app-store-*.png` | 1206 × 2622 |
-| Google Play, phone | `google-play-*.png` | 1080 × 1920 |
+| Google Play, phone | `google-play-1-*.png` to `google-play-6-*.png` | 1080 × 1920 |
+| Google Play, feature graphic | `google-play-banner.png` | 1024 × 500 |
 
 Apple requires that one iPhone size and scales it for the others. The app is iPhone-only, so there are no iPad
-pictures. Google Play also asks for a feature graphic (1024 × 500), which is not made yet.
+pictures. The banner shows the first picture's headline, phone screen and characters.
 
 ## How it works
 
