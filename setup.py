@@ -11,21 +11,28 @@ from setuptools import setup
 from setuptools.command.build_py import build_py
 from setuptools.command.sdist import sdist
 
-from scripts.bundled_plugin_assets import stage_bundled_plugin_assets
-
 ROOT = Path(__file__).resolve().parent
 _BUILD_INFO = Path("kollabor") / "_build_info.py"
 
+
 # Build isolation does not put the project itself on sys.path yet. Load the
-# standalone helper by path so the hook can embed metadata before installation.
-_build_spec = importlib.util.spec_from_file_location(
+# standalone helpers by path so the hooks can run before installation.
+def _load_helper(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path.relative_to(ROOT)} for packaging")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_build_module = _load_helper(
     "_kollabor_build_info", ROOT / "kollabor" / "build_info.py"
 )
-if _build_spec is None or _build_spec.loader is None:
-    raise RuntimeError("cannot load kollabor/build_info.py for packaging")
-_build_module = importlib.util.module_from_spec(_build_spec)
-sys.modules[_build_spec.name] = _build_module
-_build_spec.loader.exec_module(_build_module)
+stage_bundled_plugin_assets = _load_helper(
+    "_kollabor_bundled_plugin_assets", ROOT / "scripts" / "bundled_plugin_assets.py"
+).stage_bundled_plugin_assets
 
 read_embedded_provenance = _build_module.read_embedded_provenance
 resolve_build_provenance = _build_module.resolve_build_provenance
