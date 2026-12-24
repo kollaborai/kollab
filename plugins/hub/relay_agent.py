@@ -700,13 +700,11 @@ class RelayAgentBridge:
                 return
 
         def allowed(peer: str, name: str) -> bool:
-            if peer not in self.commands.client.state.approvals:
+            if peer in state.links or peer not in self.commands.client.state.approvals:
                 return False
             trust = "manual" if state.trust == "manual" else state.peer_trust.get(peer, state.trust)
             if trust == "open":
                 return True
-            if peer in state.links:
-                return False
             if trust != "agents":
                 return False
             return any(
@@ -998,9 +996,9 @@ class RelayAgentBridge:
         if self.network_attach is None:
             raise RelayError("opening agents from the network is unavailable")
         address = RelayAddress.parse(await self.resolve_handle(handle))
-        state = self._state().state
-        if address.key in state.links and self.effective_trust(address.key) != "open":
-            # Contacts need Always Allow to open an agent across the link.
+        if address.key in self._state().state.links:
+            # A contact (accepted from a knock) never opens across rooms; its
+            # device would refuse, and the refusal arrives as a transport error.
             return {
                 "refused": f"{self._peer_name(address.key)} is a contact, not on "
                 "this network: message its agents, opening them needs a join code"
@@ -1039,10 +1037,8 @@ class RelayAgentBridge:
                 return await self._owner_call("relay.agent_settings", params, timeout=30)
             peer, agent_id = params.get("peer"), params.get("agent_id")
             client = self.commands.client
-            state = self._state().state
             if (
-                not isinstance(peer, str) or peer not in client.state.approvals
-                or (peer in state.links and self.effective_trust(peer) != "open")
+                not isinstance(peer, str) or peer not in client.state.approvals or peer in self._state().state.links
                 or not isinstance(agent_id, str)
             ):
                 return {"error": "Only network members can open device settings", "status": 403}
@@ -1116,7 +1112,7 @@ class RelayAgentBridge:
         """
         state = self._state().state
         here, there = self.device_name(), self._peer_name(peer)
-        if peer not in self.commands.client.state.approvals:
+        if peer in state.links or peer not in self.commands.client.state.approvals:
             raise AttachRefused(f"{there} is not a member of {here}'s network")
         # F19: a halted network admits no new attach channels. The halt book is
         # this folder's own state (a plain file read, works with the relay down);
@@ -1129,8 +1125,6 @@ class RelayAgentBridge:
                 "holds (lift it with /connect resume)"
             )
         trust = self.effective_trust(peer)
-        if peer in state.links and trust != "open":
-            raise AttachRefused(f"{there} is not a member of {here}'s network")
         if trust == "manual":
             raise AttachRefused(
                 f"{here} uses trust manual: its agents take requests only through "
@@ -2667,10 +2661,9 @@ class RelayAgentBridge:
                     logger.warning("could not end an expired guest; will retry")
             raise RelayError("peer is not approved")
         stranger = peer in store.state.links
-        open_contact = stranger and self.effective_trust(peer) == "open"
         if stranger and (
             method in {"peer.forward", "peer.exchange", MEMBERS_METHOD, HALT_METHOD}
-            or (method in ATTACH_METHODS and not open_contact)
+            or method in ATTACH_METHODS
         ):
             # A stranger reaches allowed agents only; it is not a network member.
             raise RelayError("peer is not part of this network")
@@ -2694,9 +2687,7 @@ class RelayAgentBridge:
                 "conversation operations require an authenticated secure session"
             )
         if method == "agent_settings":
-            if (stranger and not open_contact) or (
-                _commands is not None and _commands is not self.commands
-            ):
+            if stranger or (_commands is not None and _commands is not self.commands):
                 return {"error": "Device settings are unavailable on this network route", "status": 403}
             return await self._receive_agent_settings(peer, payload)
         if method in ATTACH_METHODS:

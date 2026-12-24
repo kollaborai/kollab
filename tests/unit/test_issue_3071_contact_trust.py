@@ -275,14 +275,15 @@ async def test_an_open_contact_is_admitted_without_a_grant_and_sees_every_agent(
     assert (await send(owner, SENDER, 4))["state"] == "queued"
     listing = await owner._receive(SENDER, "directory", {}, _secure=True)
     assert {row["name"] for row in listing["agents"]} == {AGENT, SCRIBE}
-    assert await owner.attach_target(SENDER, AGENT_ID, AGENT)
+    with pytest.raises(Exception, match="is not a member"):
+        await owner.attach_target(SENDER, AGENT_ID, AGENT)
     refused = await owner._receive(
         SENDER,
         "agent_settings",
         {"name": AGENT, "agent_id": AGENT_ID, "operation": "x", "data": {}},
         _secure=True,
     )
-    assert refused["status"] == 400
+    assert refused["status"] == 403
 
 
 @pytest.mark.asyncio
