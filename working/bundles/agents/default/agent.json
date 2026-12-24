@@ -1,0 +1,13 @@
+{
+  "display_name": "Agent",
+  "division": "Core",
+  "description": "General-purpose agent - investigates first, then acts",
+  "tools": ["*"],
+  "skills": [
+    "dead-code",
+    "explore-agent-system",
+    "kollabor-harness",
+    "mascot-creation"
+  ],
+  "vault_enabled": true
+}
