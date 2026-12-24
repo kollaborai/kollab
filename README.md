@@ -507,11 +507,11 @@ Your settings, conversations and API keys stay. To delete those too, add `--purg
 
 ## Quick Start
 
-New here? Launch Kollab and run **`/setup`** — a guided wizard walks you through
-picking a provider, entering your API key, choosing a model, optionally testing
-the connection, and saving it as your active profile. No env vars or JSON
-required. (ChatGPT sign-in delegates to `/login`; Azure/advanced is configured
-in `config.json` — see [docs/providers.md](https://github.com/kollaborai/kollab/blob/main/docs/providers.md).)
+New here? Launch Kollab. While no provider is set up, the first launch opens
+**Add Provider** by itself: pick a provider, enter its API key, choose a model,
+and it becomes your active profile. No env vars or JSON required. Run
+**`/setup`** to open it again any time. (ChatGPT sign-in delegates to `/login`;
+Azure/advanced is configured in `config.json` — see [docs/providers.md](https://github.com/kollaborai/kollab/blob/main/docs/providers.md).)
 
 Prefer environment variables? Kollab also auto-detects common provider vars:
 

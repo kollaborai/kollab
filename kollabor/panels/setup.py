@@ -373,10 +373,17 @@ async def create_and_activate_profile(
                 message = f"Could not activate '{name}': the previous profile could not be restored."
             raise RuntimeError(message) from None
         except Exception as exc:  # noqa: BLE001 - fall through to the fallbacks
-            logger.warning(
-                "setup: state-service activation failed: %s",
-                redact_error(str(exc), api_key),
-            )
+            reason = redact_error(str(exc), api_key) or type(exc).__name__
+            logger.warning("setup: state-service activation failed: %s", reason)
+            from ..state.remote import RemoteStateService
+
+            if isinstance(state_service, RemoteStateService):
+                # The daemon runs the turns. Switching the service of this
+                # attached window instead would only look like a success.
+                raise RuntimeError(
+                    f"'{name}' is saved, but the agent did not switch to it. "
+                    f"Pick it with /llm. ({reason})"
+                ) from None
     if not activated:
         if llm_service is None:
             # First-run setups without an LLM service can update the manager directly.

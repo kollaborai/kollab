@@ -128,6 +128,7 @@ class TerminalLLMChat:
         plugin_registry=None,
         attach_to: str | None = None,
         attach_socket: str | None = None,
+        default_launch: bool = False,
         context_name: str | None = None,
     ) -> None:
         """Initialize the chat application.
@@ -146,6 +147,8 @@ class TerminalLLMChat:
             make_default_profile: If True with --llm, set it as startup default
             skill_names: Optional list of skill names to load for the agent
             plugin_registry: Pre-initialized plugin registry (for startup optimization)
+            default_launch: True in the window a plain ``kollab`` attaches to its
+                own daemon, False for ``--attach`` to an agent
         """
         # Store CLI args for plugins to access
         self.args = args
@@ -198,6 +201,7 @@ class TerminalLLMChat:
 
         # Attach mode: proxy to a remote agent instead of local LLM
         self._attach_to = attach_to
+        self._default_launch = default_launch
         self._attach_socket: str | None = None
         self._attach_permission_bridge = AttachPermissionBridge()
         if attach_to:
@@ -3805,44 +3809,45 @@ class TerminalLLMChat:
         its daemon and shows the wizard (#3351). A window attached to another
         agent (``--attach``) never does.
         """
-        try:
-            from kollabor.daemon import LAUNCH_ARGS_ENV
+        attached = bool(getattr(self, "_attach_to", None))
 
-            attached = bool(getattr(self, "_attach_to", None))
-            # Only a default launch sets this, for the window of its own daemon.
-            if attached and LAUNCH_ARGS_ENV not in os.environ:
-                logger.info("Attached to another agent, skipping setup wizard")
-                return
+        async def provider_available() -> bool:
+            if not attached:
+                return self.llm_service.api_service.is_provider_available()
+            from kollabor_rpc.errors import RpcTimeoutError
 
+            # This window has no provider of its own: the daemon runs the turns.
+            # A daemon that is still starting can be too busy for one answer.
+            state_service = self.event_bus.get_service("state_service")
+            for _ in range(2):
+                try:
+                    return await state_service.is_provider_available()
+                except RpcTimeoutError:
+                    logger.info("No answer about the provider yet, asking again")
+            return await state_service.is_provider_available()
+
+        async def setup_needed() -> bool:
             # Respect a prior run/skip so we don't re-nag on every launch.
-            setup_completed = self.config.get("application.setup_completed", False)
-            if setup_completed:
+            if self.config.get("application.setup_completed", False):
                 logger.info("Setup already completed, skipping wizard")
-                return
+                return False
 
             # The real trigger: is any provider usable? This subsumes both
             # "first install" and "config reset with no provider", and stays
             # quiet for env-var users (their key auto-activates a profile).
             try:
-                if attached:
-                    # This window has no provider of its own: the daemon runs the turns.
-                    state_service = self.event_bus.get_service("state_service")
-                    provider_available = await state_service.is_provider_available()
-                else:
-                    provider_available = (
-                        self.llm_service.api_service.is_provider_available()
-                    )
+                available = await provider_available()
             except Exception as probe_err:
                 # If we can't tell, don't hijack the screen with a modal;
                 # the runtime provider error already points to /setup.
                 logger.warning(f"Provider probe failed, skipping wizard: {probe_err}")
-                return
-            if provider_available:
+                return False
+            if available:
                 logger.info(
                     "Provider available (first_install=%s), skipping wizard",
                     self._is_first_install,
                 )
-                return
+                return False
 
             # A key kept in the OS keyring cannot be read with the keyring off
             # (KOLLAB_NO_KEYRING, the tmux harness): a provider is set up, we
@@ -3861,6 +3866,14 @@ class TerminalLLMChat:
                 logger.info(
                     "Provider key is in the keyring, which is off; skipping wizard"
                 )
+                return False
+            return True
+
+        try:
+            if attached and not getattr(self, "_default_launch", False):
+                logger.info("Attached to another agent, skipping setup wizard")
+                return
+            if not await setup_needed():
                 return
 
             # The wizard is the /setup command's AltView; run its handler so a
@@ -3870,12 +3883,25 @@ class TerminalLLMChat:
                 logger.warning("Setup command not registered, skipping wizard")
                 return
 
-            # The Connect notice may be up already. Opening over it would hide a
-            # question the person is reading, so setup waits for its answer.
+            # The Connect notice opens on the same first launch. Setup waits for
+            # its whole flow, also while no screen of it is up, and for any other
+            # screen the person has open.
             event_bus = getattr(self, "event_bus", None)
+            guide = event_bus.get_service("connect_guide_task") if event_bus else None
+            waited = guide is not None and not guide.done()
+            if waited:
+                await asyncio.wait({guide})
+                if guide.cancelled():
+                    return  # Kollab is closing
             stack = event_bus.get_service("altview_stack_manager") if event_bus else None
             while stack is not None and stack.is_in_altview:
+                waited = True
                 await asyncio.sleep(0.1)
+            if waited:
+                # Another window may have finished setup in the meantime.
+                self.config.reload()
+                if not await setup_needed():
+                    return
 
             logger.info("First run detected - launching setup wizard")
             from kollabor_events.models import SlashCommand
@@ -3884,8 +3910,23 @@ class TerminalLLMChat:
                 SlashCommand(name="setup", raw_input="/setup")
             )
             logger.info("Setup wizard finished: %s", result.message or result.success)
+            if event_bus and result.message:
+                # Shown the way the result of a typed /setup is.
+                await event_bus.emit_with_hooks(
+                    EventType.COMMAND_OUTPUT_DISPLAY,
+                    {
+                        "message": result.message,
+                        "display_type": result.display_type or "info",
+                        "success": result.success,
+                        "data": result.data,
+                    },
+                    "command_output",
+                )
 
-            # Mark setup as completed to avoid showing wizard on next startup
+            # Mark setup as completed to avoid showing wizard on next startup.
+            # Setup and the daemon wrote the config file too: read it again, or
+            # this save is refused as a write over a newer file.
+            self.config.reload()
             self.config.save_key("application.setup_completed", True)
 
         except AltViewUnavailable:
