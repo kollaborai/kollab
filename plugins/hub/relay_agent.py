@@ -86,7 +86,7 @@ ARRIVAL_POLL_SECONDS = 3.0
 LINK_REFRESH_SECONDS = 6 * 60 * 60
 KNOCK_ACTIONS = frozenset(
     {
-        "list", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
+        "list", "summary", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
         "stop", "mode", "block_route", "unblock", "expect", "unexpect",
     }
 )
@@ -389,6 +389,32 @@ class RelayAgentBridge:
             client.revoke(recipient_key)  # also drops the trust and the link
             self.store.revoke(client.state.room, recipient_key)
             raise
+
+    def _knock_allow(self) -> list[dict]:
+        """Accepted knocks (`agents` trust) and which local agents each may message.
+
+        Open-trust members reach every agent already, and manual trust asks each
+        time, so only `agents` peers are listed. A granted agent that is offline
+        stays listed so its grant can still be removed (#3041).
+        """
+        self._state()  # opens the conversation store on first use
+        client = self.commands.client
+        online = {agent.name for agent in self.directory.agents(self.workspace)}
+        granted: dict[str, set[str]] = {}
+        for row in self.store.grants(client.state.room):
+            granted.setdefault(row["peer"], set()).add(row["agent"])
+        return [
+            {
+                "key": key,
+                "device": self._peer_name(key),
+                "agents": [
+                    {"name": name, "allowed": name in granted.get(key, set()), "online": name in online}
+                    for name in sorted(online | granted.get(key, set()))
+                ],
+            }
+            for key in client.state.approvals
+            if self.effective_trust(key) == "agents"
+        ]
 
     def is_stranger(self, address: str) -> bool:
         """Whether an agent lives on an accepted stranger's device, not on this network."""
@@ -1576,8 +1602,9 @@ class RelayAgentBridge:
     ) -> dict:
         """One knock action from a human, in the process that owns the relay.
 
-        `list` answers {"snapshot": ...} (plugins/hub/knocks.py), every other
-        action {"text": the line to show}. Keys never cross this call.
+        `list` answers {"snapshot": ...} (plugins/hub/knocks.py), `summary`
+        {"summary": ...} (the web UI's notice, #3037), every other action
+        {"text": the line to show}. Keys never cross this call.
         """
         self._require_human_network_context("remote model turns cannot use knocks")
         await self._ensure_owner()
@@ -1592,9 +1619,10 @@ class RelayAgentBridge:
         )
         # The daemon may run a newer kollab than this window: only what this
         # version reads is kept.
-        if not isinstance(result, dict) or not ("text" in result or "snapshot" in result):
-            raise RelayError("knocks are unavailable")
-        return {"snapshot": result["snapshot"]} if "snapshot" in result else {"text": result["text"]}
+        for name in ("snapshot", "summary", "text"):
+            if isinstance(result, dict) and name in result:
+                return {name: result[name]}
+        raise RelayError("knocks are unavailable")
 
     async def _rpc_knocks(self, params):
         self._require_human_network_context("remote model turns cannot use knocks")
@@ -1610,7 +1638,9 @@ class RelayAgentBridge:
         agent = self._local_agent(params["agent_id"])
         service = self.commands.knocks
         if params["action"] == "list":
-            return {"snapshot": service.snapshot()}
+            return {"snapshot": {**service.snapshot(), "allow": self._knock_allow()}}
+        if params["action"] == "summary":
+            return {"summary": service.summary()}
         try:
             text = await service.act(params["action"], params["args"], agent=agent.name)
         except (ValueError, KeyError, TypeError):

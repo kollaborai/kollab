@@ -228,7 +228,7 @@ export function PickerList({
                               size="xs"
                               variant={isArmed ? "destructive" : "ghost"}
                               disabled={busy}
-                              className={cn(!isArmed && "h-6 bg-foreground/[0.06] px-2 text-foreground/90 hover:bg-foreground/[0.12]")}
+                              className={cn("pointer-coarse:min-h-11 pointer-coarse:px-3", !isArmed && "h-6 bg-foreground/[0.06] px-2 text-foreground/90 hover:bg-foreground/[0.12]")}
                               aria-label={`${isArmed ? "Confirm" : label} ${row.label}`}
                               onClick={() => fire(action, row)}
                             >

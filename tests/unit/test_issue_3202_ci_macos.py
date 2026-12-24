@@ -22,7 +22,7 @@ def test_sandbox_job_routes_forks_to_hosted_and_isolates_the_host():
     assert "github.event_name != 'pull_request'" in route
     assert "github.event.pull_request.head.repo.full_name == github.repository" in route
     assert '["self-hosted","macOS","ARM64","kollab-ci-macos-arm64"]' in route
-    assert "|| 'macos-15'" in route
+    assert "|| 'macos-15-intel'" in route
     assert job["name"] == "ci/agent-shell-sandbox-macos"
     steps = job["steps"]
     checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))

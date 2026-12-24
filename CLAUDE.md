@@ -214,6 +214,17 @@ async def render_frame(self, delta_time: float) -> bool:
     width, height = self.renderer.get_terminal_size()
 ```
 
+## Web UI rule: no terminal
+
+Two kinds of people use Kollab: developers, and people who never open a terminal. The web UI, the desktop app and the
+phone app are for both, so everything there works without a terminal.
+
+- No text on those screens tells the person to run a command, install a program or edit a file to make something work.
+  This covers error, setup, empty and help text, and messages the engine sends to those screens.
+- When something is missing, Kollab installs or sets it up by itself and shows progress, or a button on that screen does it.
+  Showing the command is not a fix, and neither is disabling the button.
+- A reviewer fails a PR that breaks this, also when the issue allows it. The terminal app and developer docs may show commands.
+
 ## Development Commands
 
 ```bash
