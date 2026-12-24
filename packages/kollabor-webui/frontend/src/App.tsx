@@ -650,8 +650,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   });
   // A model picked by hand. Until then New Session follows the default loadout of the folder it starts in (#957).
   const pickedByHandRef = useRef(false);
-  // The folder (the Workspace field's value, "" for the engine's own) the form's starting model was read for;
-  // null until startup has read it.
+  // The folder (the Workspace field's value, "" for the engine's own) the providers and the form's starting model were
+  // read for; null until startup has read them.
   const [startedFor, setStartedFor] = useState<string | null>(null);
   const [selectedIdentity, setSelectedIdentity] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
@@ -851,8 +851,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
         setSelectedProfile(start.profile);
         setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-        setStartedFor(folder);
       }
+      setStartedFor(folder);
     } catch {
       // Keep last known profiles if unavailable.
     }
@@ -1428,19 +1428,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     };
   }, [firstRun, loadSessions, refreshAgentPool]);
 
-  // A default loadout belongs to the folder a session starts in: that folder's own project and local config can
-  // set one. Ask again when the Workspace field changes, unless a model was picked by hand (#957).
+  // The providers and the default loadout belong to the folder a session starts in: that folder's own project and
+  // local config can set them. Ask again when the Workspace field changes; a model picked by hand stays (#957, #3353).
   useEffect(() => {
     const folder = workspacePath.trim();
-    if (startedFor === null || folder === startedFor || pickedByHandRef.current) return;
+    if (startedFor === null || folder === startedFor) return;
     let stale = false;
     api
       .listProfiles(folder)
       .then((result) => {
-        if (stale || pickedByHandRef.current) return;
-        const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
-        setSelectedProfile(start.profile);
-        setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
+        if (stale) return;
+        setProfiles((current) => reuseIfEqual(current, result.profiles || []));
+        if (!pickedByHandRef.current) {
+          const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
+          setSelectedProfile(start.profile);
+          setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
+        }
         setStartedFor(folder);
       })
       .catch(() => {});

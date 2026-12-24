@@ -33,6 +33,7 @@ from kollabor_ai.providers import (
     ProviderError,
     ProviderType,
     RateLimitError,
+    create_config_from_profile,
 )
 
 from ..workspace_folder import folder_or_400
@@ -424,6 +425,20 @@ def _remember_sign_in(name: str, profile: LLMProfile, result: Dict[str, Any]) ->
         _HARNESS_SIGN_IN.pop(name, None)
 
 
+def _can_start(fields: Dict[str, Any]) -> bool:
+    """Whether a session can start on this provider, by the rule that starts it (#3353).
+
+    The model is left out: a Profile can name one for a provider that has none.
+    """
+    if fields.get("sign_in_status") == "not_signed_in":
+        return False
+    try:
+        create_config_from_profile({**fields, "model": fields.get("model") or "any"})
+    except Exception:  # noqa: BLE001 - a start fails on the same error
+        return False
+    return True
+
+
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     """Return profile metadata safe for list/get/create/update API responses."""
     result = profile.to_dict()
@@ -441,6 +456,9 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
             result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
+    # A harness signs in and picks its model itself; it says so when it is asked to start.
+    is_harness = str(getattr(profile, "provider", "")).lower() == "acp"
+    result["ready"] = is_harness or _can_start(result)
     for key in (
         "api_key",
         "api_token",
