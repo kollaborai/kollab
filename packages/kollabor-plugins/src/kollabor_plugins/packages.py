@@ -747,6 +747,10 @@ def install_stage(stage: Path, staged: dict, commit: str, digest: str, *, expect
     plugin_id = staged.get("manifest", {}).get("id")
     if not isinstance(plugin_id, str) or not _ID.fullmatch(plugin_id):
         raise ValueError("Invalid plugin id")
+    from .registry import _bundled_plugin_packages
+
+    if any(manifest.get("id") == plugin_id for _, manifest in _bundled_plugin_packages()):
+        raise ValueError(f"Plugin ID '{plugin_id}' is reserved by a bundled built-in")
     home = Path.home() / ".kollab"
     plugins_dir = home / "plugins"
     plugins_dir.mkdir(parents=True, exist_ok=True)

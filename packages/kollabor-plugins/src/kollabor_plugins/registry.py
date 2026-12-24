@@ -1354,6 +1354,14 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
     except ValueError as exc:
         logger.warning("Cannot list installed plugins: %s", redact_sensitive_text(str(exc)))
         return [normalized for entry in entries if (normalized := _normalize_plugin_entry(entry)) is not None]
+    bundled_package_ids = {
+        entry["id"]
+        for entry in entries
+        if entry.get("kind") == "built-in" and entry.get("source") == "bundled"
+    }
+    for entry in entries:
+        if entry.get("kind") == "built-in" and entry.get("source") == "bundled":
+            entry["shadowed"] = entry["id"] in data["dev"]
     enable_order = data.get("enable_order", {})
     if not isinstance(enable_order, dict):
         enable_order = {}
@@ -1408,7 +1416,7 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
                 "commit": record.get("commit"),
                 "enabled": record.get("enabled", False),
                 "enable_order": order_for(plugin_id),
-                "shadowed": plugin_id in data["dev"],
+                "shadowed": plugin_id in data["dev"] or plugin_id in bundled_package_ids,
                 "state": state,
                 "error": error,
                 "settings": _settings_fields(plugin_id, settings),
