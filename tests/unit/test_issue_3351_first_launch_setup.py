@@ -407,7 +407,8 @@ def test_a_refused_provider_can_be_corrected_and_saved_again(tmp_path, monkeypat
 
 def _saved_addresses(tmp_path):
     saved = json.loads((tmp_path / ".kollab" / "config.json").read_text())
-    return {name: entry.get("base_url") for name, entry in saved["kollabor"]["llm"]["profiles"].items() if name.startswith("local")}
+    profiles = saved["kollabor"]["llm"]["profiles"]
+    return {name: entry.get("base_url") for name, entry in profiles.items() if name.startswith("local")}
 
 
 def test_two_windows_that_add_the_same_provider_keep_both(tmp_path, monkeypatch):
