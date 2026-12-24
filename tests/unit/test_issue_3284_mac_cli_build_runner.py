@@ -1,6 +1,5 @@
 """Apple Silicon release builds run on the project's own Mac runner (#3284)."""
 
-import json
 import re
 from pathlib import Path
 
@@ -20,10 +19,14 @@ KNOWN_MACHINES = {
     *("windows-latest", "windows-2025", "macos-15-intel"),
     *("self-hosted", "macOS", "ARM64", "kollab-ci-macos-arm64"),
 }
-# ${{ condition && 'label' || 'label' }}, where the first may be fromJSON('[...]').
-EITHER_OR = re.compile(
-    r"&& (?:fromJSON\('(\[[^']*\])'\)|'([^']+)') \|\| '([^']+)' \}\}$"
-)
+# The one computed choice that is known to be safe: our own Mac, or an Intel one
+# for pull requests from forks. Any other computed choice has to be added here.
+KNOWN_CHOICES = {
+    "${{ (github.event_name != 'pull_request' || "
+    "github.event.pull_request.head.repo.full_name == github.repository) && "
+    """fromJSON('["self-hosted","macOS","ARM64","kollab-ci-macos-arm64"]') || """
+    "'macos-15-intel' }}",
+}
 # GitHub often has no Apple Silicon Mac free, so a job that waits for one can
 # stall for good. Only jobs that cannot hold up a release may be listed here.
 MAY_WAIT_FOR_A_HOSTED_MAC = {
@@ -84,9 +87,6 @@ def _labels(job: dict) -> list:
         values = matrix.get(key[1], [])
         rows = [row[key[1]] for row in matrix.get("include", []) if key[1] in row]
         return [*(values if isinstance(values, list) else [None]), *rows] or [None]
-    if choice := EITHER_OR.search(asked):
-        first = json.loads(choice[1]) if choice[1] else [choice[2]]
-        return [*first, choice[3]]
     return [asked]
 
 
@@ -94,7 +94,7 @@ def _may_wait_for_a_hosted_mac(job: dict) -> bool:
     if "uses" in job:
         # A workflow in this repo is checked in its own file.
         return not job["uses"].startswith("./")
-    return not set(_labels(job)) <= KNOWN_MACHINES
+    return not set(_labels(job)) <= KNOWN_MACHINES | KNOWN_CHOICES
 
 
 def test_no_other_job_waits_for_a_hosted_apple_silicon_mac():
@@ -144,7 +144,6 @@ def test_the_guard_flags_every_label_it_cannot_vouch_for(job):
         {"runs-on": "ubuntu-latest"},
         {"runs-on": "kollab-ci-macos-arm64"},
         {"runs-on": ["self-hosted", "macOS", "ARM64", "kollab-ci-macos-arm64"]},
-        {"runs-on": "${{ inputs.fast && 'ubuntu-latest' || 'macos-15-intel' }}"},
         {"uses": "./.github/workflows/binaries.yml"},
     ],
 )
