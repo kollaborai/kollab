@@ -13,7 +13,6 @@ import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, List, Optional
-from urllib.parse import urlparse
 
 from kollabor_ai.model_registry import openai_default_model
 
@@ -146,18 +145,14 @@ def load_model_suggestions(provider_value: str) -> List[str]:
 
 
 def valid_base_url(url: str) -> bool:
-    """https anywhere, plain http only for a loopback host."""
+    """Use the provider URL policy for setup too."""
+    from kollabor_ai.base_url import https_or_local_base_url
+
     try:
-        parsed = urlparse(url)
+        https_or_local_base_url(url, "Server address", "")
     except ValueError:
         return False
-    if parsed.scheme == "https":
-        return bool(parsed.hostname)
-    return parsed.scheme == "http" and parsed.hostname in (
-        "localhost",
-        "127.0.0.1",
-        "::1",
-    )
+    return True
 
 
 def redact_error(text: str, *secrets: str) -> str:
@@ -472,10 +467,13 @@ def _values(payload: dict) -> tuple[ProviderChoice, str, str, str]:
             errors.setdefault("api_key", "An API key is required.")
         if choice.base_url_required and not base_url:
             errors.setdefault("base_url", "A server address is required.")
-        elif base_url and not valid_base_url(base_url):
-            errors.setdefault(
-                "base_url", "Use an https:// URL (http only for localhost)."
-            )
+        elif base_url:
+            from kollabor_ai.base_url import https_or_local_base_url
+
+            try:
+                https_or_local_base_url(base_url, "Server address", "HTTP is only allowed for localhost.")
+            except ValueError as exc:
+                errors.setdefault("base_url", str(exc))
         if not model:
             errors.setdefault("model", "Enter a model name.")
     if errors:

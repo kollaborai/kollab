@@ -1,0 +1,47 @@
+"""The one rule for a provider's base URL: https, or plain http on this computer.
+
+What counts is the host the value names, never its text: "not a URL localhost" and
+http://example.com/localhost only mention localhost.
+"""
+
+from typing import Optional
+from unicodedata import category
+from urllib.parse import urlsplit
+
+
+def base_url_host(value: str) -> Optional[str]:
+    """Return the lowercase host of an http or https URL, if structurally valid."""
+    value = value.strip()
+    if any(c.isspace() or category(c) == "Cc" for c in value):
+        return None
+    try:
+        parts = urlsplit(value)
+        parts.port  # reading it raises for a port that is not one
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.netloc or "\\" in parts.netloc:
+        return None
+    return (host or "").rstrip(".") or None
+
+
+def is_local_base_url(value: str) -> bool:
+    """Whether the value is an http or https URL on this computer."""
+    host = base_url_host(value) or ""
+    return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+
+
+def https_or_local_base_url(
+    value: Optional[str], name: str, hint: str
+) -> Optional[str]:
+    """Return the value without spaces around it; raise ValueError when the rule refuses it."""
+    if value is None:
+        return None
+    value = value.strip()
+    if not value.startswith(("http://", "https://")):
+        raise ValueError(f"{name} must start with http:// or https://.")
+    if base_url_host(value) is None:
+        raise ValueError(f"{name} must be a valid http or https URL.")
+    if not value.startswith("https://") and not is_local_base_url(value):
+        raise ValueError(f"{name} must use HTTPS. {hint}")
+    return value
