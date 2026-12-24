@@ -163,6 +163,9 @@ def test_profile_base_url_prompt_still_accepts_local_and_remote(value):
         "https://example.com\\evil/v1",
         "http://localhost@example.com/v1",
         "http://localhost.example.com/v1",
+        "http://foo..localhost/v1",
+        "http://localhost../v1",
+        "https://.example.com/v1",
     ],
 )
 def test_all_url_consumers_refuse_invalid_addresses(value):

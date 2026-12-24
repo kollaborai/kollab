@@ -21,12 +21,13 @@ def _args(line):
         (r"/open \\?\UNC\server\share\file.txt", [r"\\?\UNC\server\share\file.txt"]),
         (r"/open --path=\\?\C:\folder\file.txt", [r"--path=\\?\C:\folder\file.txt"]),
         (r"/open \\?\C:\folder\ --mode=read", ["\\\\?\\C:\\folder\\", "--mode=read"]),
-        # Nothing in such a path is an escape or a quote.
+        # Backslashes and apostrophes are part of such a path. Double quotes hold its spaces together, as in a shell.
         (r"/open \\?\C:\_cache\file.txt", [r"\\?\C:\_cache\file.txt"]),
         (r"/open --path=\\?\C:\.config\file", [r"--path=\\?\C:\.config\file"]),
         (r"/open \\?\C:\#notes\file", [r"\\?\C:\#notes\file"]),
         (r"/open \\?\C:\O'Brien's\file next", [r"\\?\C:\O'Brien's\file", "next"]),
-        (r'/open \\?\C:\a"b"c\file next', [r'\\?\C:\a"b"c\file', "next"]),
+        (r'/open \\?\C:\folder" spaced name"\file next', [r"\\?\C:\folder spaced name\file", "next"]),
+        (r'/open \\?\C:\folder\"spaced name" next', [r"\\?\C:\folder\spaced name", "next"]),
     ],
 )
 def test_extended_length_path_is_one_intact_argument(line, expected_args):
