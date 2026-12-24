@@ -23,12 +23,14 @@ const folders = {
 };
 let failedAtStart = 0; // how often the engine failed to list the providers of its own folder
 // The engine's answer for these folders comes when the test sends it.
-const later = Object.fromEntries(["/work/slow", "/work/slow-too", "/work/slow-unreadable"].map((path) => {
+const held = () => {
   let send;
   const sent = new Promise((resolve) => { send = resolve; });
-  return [path, { sent, send }];
-}));
+  return { sent, send };
+};
+const later = Object.fromEntries(["/work/slow", "/work/slow-too", "/work/slow-unreadable"].map((path) => [path, held()]));
 let refuseStart = false;
+let chatGone = false; // the open chat was closed elsewhere: the engine lists it no longer
 
 const fixtures = makeFixtures({ recentFolders: Object.keys(folders).filter(Boolean) });
 const fixture = {
@@ -46,6 +48,9 @@ const fixture = {
       }
       if (!folder) return route.fulfill({ status: 400, json: { detail: "This folder cannot be read." } });
       return route.fulfill({ json: { active: "default", providers: [], default_loadout: null, ...folder } });
+    }
+    if (endpoint === "/sessions" && route.request().method() === "GET" && chatGone) {
+      return route.fulfill({ json: { sessions: [], hidden: [] } });
     }
     if (endpoint === "/sessions" && route.request().method() === "POST" && refuseStart) {
       return route.fulfill({ status: 500, json: { detail: "The session could not start." } });
@@ -93,6 +98,15 @@ try {
   assert.equal(failedAtStart, 2);
   await page.reload({ waitUntil: "domcontentloaded" });
   await offersProvider("no key in the engine's own folder");
+  // A chat opened while the page still connects throws the page's first answer away: home asks again when it is back.
+  later[""] = held();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByText("Remote Coder").first().click();
+  await page.getByRole("textbox").last().waitFor();
+  later[""].send();
+  chatGone = true;
+  await offersProvider("back from that chat");
+
   await chooseFolder("/work/with-key");
   await isReady(); // the same provider name, with a key here
   await chooseFolder("/work/own-provider");
