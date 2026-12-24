@@ -23,6 +23,10 @@ When Kollab lists saved conversations, it skips malformed JSON lines and valid
 JSON values that are not objects, preserving metadata from the other readable
 records in the file.
 
+If a session is reset while an interrupted voice reply is being trimmed, the
+cut finishes in the original conversation. Later messages in that conversation
+remain threaded past any reply that was removed.
+
 ## Storage Structure
 
 ```
