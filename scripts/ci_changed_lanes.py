@@ -41,8 +41,8 @@ def ui_stack_needed(paths: list[str]) -> bool:
 
 
 # The Mac sandbox check runs the agent shell on the project's one Mac, which also builds releases, so
-# only the code its tests exercise, their setup and the workspace install ask for it. The Linux jobs run on
-# every change. tests/unit/test_issue_3294_mac_sandbox_lane.py fails when a file is missing here.
+# only a change to something the check depends on asks for it. The Linux sandbox job runs on every change.
+# tests/unit/test_issue_3294_mac_sandbox_lane.py fails when an install or test setup file is missing here.
 MAC_SANDBOX_PREFIXES = (
     "packages/kollabor-agent/",
     "packages/kollabor-config/",
