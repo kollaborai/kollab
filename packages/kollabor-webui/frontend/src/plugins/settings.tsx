@@ -529,7 +529,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
       {snapshot.off ? <p className="text-muted-foreground mb-4 text-sm">Plugins are off for this page. Remove <code>?plugins=off</code> and reload.</p> : null}
       {remote ? <p className="text-muted-foreground mb-4 text-sm">Manage plugins on this computer</p> : null}
       {inventory.error ? <p role="alert" className="text-destructive mb-4 break-words text-sm">{inventory.error}</p> : null}
-      {!snapshot.listed && !snapshot.off ? <p className="text-muted-foreground mb-4 text-sm">Loading plugins…</p> : null}
+      {!snapshot.listed && !snapshot.off && !inventory.error ? <p className="text-muted-foreground mb-4 text-sm">Loading plugins…</p> : null}
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] md:gap-8">
         <nav ref={listRef} tabIndex={-1} aria-label="Plugin list" className="min-w-0">
           {groups.filter((group) => group.entries.length || group.title === "Installed").map((group) => (
