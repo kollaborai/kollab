@@ -9,6 +9,20 @@ status: active
 note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
   directory entries. execution happens in packages/kollabor-agent/.
 
+A model can also write a call under the tool's function name, such as
+`<file_read><file>notes.md</file></file_read>` for `<read>`. It runs like the
+native call of that name, and is skipped when the same reply holds native calls.
+
+A tool tag quoted inside another tool's text (a saved note, a hub message, file
+content) or inside a code span is text and does not run, as long as the outer tag
+has its closing tag.
+
+### Web Search
+
+`web-search` reports an error when the search site returns a non-200 HTTP
+status. If the site blocks the request, use `web-fetch` to read a known URL.
+A successful search with no matches still reports that no results were found.
+
 ### Web Fetch
 
 `web-fetch` reads JSON-LD scripts whose media type is
@@ -36,6 +50,8 @@ XML tag syntax:
 ```
 <terminal>ls -la</terminal>
 ```
+
+`<terminal><command>ls -la</command></terminal>` is read as the same command.
 
 Background execution:
 ```
@@ -107,6 +123,10 @@ to agent launches started from a tool shell.
 `<hub_spawn>` reports success only after the child appears in Hub presence. It
 waits up to five seconds for startup; if the child does not join, the tool
 returns an error with the identity, agent type, and captured startup output.
+The agent may still be starting after a timeout, so check its status before
+retrying. A spawned agent joins its parent's Hub and works in the parent's
+current workspace, even when that workspace has changed. Repeating a spawn for
+a running agent reports its starting folder.
 
 When this setting is enabled, the terminal tool's shell-text guard scans
 commands before quote context is lost. Quoted command and process-substitution
@@ -174,7 +194,8 @@ Git writes. An empty repository has no history for `log` or `show`.
 
 The path must exist and be a directory. Relative paths resolve from the current
 workspace; after a successful switch, file operations and terminal commands
-without an explicit `cwd` use the new directory. The change is session-scoped
+without an explicit `cwd` use the new directory. File path access checks and
+automatic backup locations also use the new workspace. The change is session-scoped
 and requires the normal medium-risk tool approval.
 
 ### File Operations

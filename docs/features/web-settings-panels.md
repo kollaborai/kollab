@@ -5,11 +5,14 @@ The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app
 Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-unified-config.md).
 
 Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
+Successful panel actions and the Session connected indicator use the theme highlight; failed actions show an error color.
 
 ## App Settings areas
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
+| Sidebar Settings | Preview agent names, activity, provider icons, models and dock motion. | **Save** applies the display preferences in this browser. |
+| Agent Types | Shared role names, prompt sections, tools and skills. | **Save Agent Type** writes a new version on the selected engine. |
 | Configuration | Core configuration fields, in collapsed sections with a count per section. Plugin settings have their own Plugins area. Checkboxes, sliders, dropdowns and text fields; managed settings are read-only. | The footer saves to **Project** (`.kollab/config.json` in the workspace) or **Globally** (`~/.kollab/config.json`). The two real paths are printed on the buttons. Only values that differ from the defaults are written. |
 | Providers | Provider connections and model catalogs, plus Profiles assigned to Default, Voice and Utility jobs. Add Provider opens the connection flow; existing providers can be inspected, refreshed and edited. Set a model as default in its Models list before switching off the previous default; Edit Provider also lets you enter the default model. | The engine's provider profile and job APIs. |
 | Network | Overview shows the network and this device. Access contains trust, device name, join requests, and New Join Code. Knocks contains incoming and outgoing knocks, missed knocks, blocked routes, contacts, and who may knock. | The network state the terminal `/connect` and `/connect knocks` use. |
@@ -20,14 +23,36 @@ Settings rows, selected choices, and list boxes use theme-aware foreground shade
 
 A change that is not saved yet is marked "changed" on its field; closing the dialog with unsaved changes asks first.
 
+On phones, Gem Studio opens as a full-screen sheet with a compact preview and a scrolling column of controls.
+
+## Sidebar Settings
+
+Open **App Settings → Sidebar Settings**. The shortcut in an agent's
+actions menu opens the same page. Preview **Agent Names**, **Last Activity**,
+**Provider Icons**, **Model Names** and **Dock Motion**. Select **Save** to
+keep them in this browser, even when viewing an agent on another device.
+**Reset Display** previews the defaults. Select **Save** to apply them.
+Pins, folders and rooms stay in place.
+The blue dot marks new activity observed while another chat was open.
+Amber indicates an approval is waiting. Provider icons identify recognized
+connections. A custom endpoint can have no matching logo.
+
 ## Agent Settings
 
 The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
+
+On narrow screens, the gem preview stays visible as you scroll through appearance options in Agent Settings or Gem Studio.
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
 | Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+
+The built-in gem hats include outlines on pale details so their shapes remain visible against light backgrounds.
+
+A gem finishing a longer task completes its celebration before showing resumed work. Errors and offline status appear immediately.
+
+Within Gem Studio, the Hat tab lists holiday groups in the same order as the Season choices.
 
 ## Version and build identity
 
@@ -80,6 +105,17 @@ One process per workspace runs the network. When that is another chat in the sam
 ## Config reloads
 
 The daemon polls the config files once a second and reloads when another process saved, so a terminal `/config` Global save reaches a running daemon (and its web UI) within a second or two.
+
+## Keyboard focus
+
+The web UI shows keyboard focus mainly as a change in surface shade rather
+than a ring (#2947). A global `:focus-visible` rule in
+`packages/kollabor-webui/frontend/src/styles.css` replaces the outline and Tailwind
+rings on most controls (a few components still set their own ring) and paints an inset shadow in the control's own text color at
+`--focus-shade-strength` (10% in light, 16% in dark). It skips `html`, `body`
+and dialogs. Under forced colors the control uses the system `Highlight` and
+`HighlightText` colors instead. Selection and hover styles are separate from the focus rule. A ring that
+marks a validation error can be hidden while the control has focus.
 
 ## Testing
 

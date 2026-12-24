@@ -388,7 +388,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # Determine effective system prompt:
     # agent system_prompt wins over caller-supplied (already rendered, safe to use as-is)
     if agent_data:
-        effective_system_prompt = agent_data["system_prompt"] or body.system_prompt
+        effective_system_prompt = agent_data["system_prompt"] or _sanitize_system_prompt(body.system_prompt)
     else:
         # Sanitize user-provided system prompt to block command injection
         effective_system_prompt = _sanitize_system_prompt(body.system_prompt)
@@ -582,11 +582,12 @@ async def create_session(body: CreateSessionRequest, request: Request):
     if body.agent and agent_data and agent_data.get("_agent_object"):
         from kollabor_ai.prompt_renderer import canonical_provider_id
 
-        agent_data["system_prompt"] = agent_data["_agent_object"].get_full_system_prompt(
+        agent_data["system_prompt"] = await asyncio.to_thread(
+            agent_data["_agent_object"].get_full_system_prompt,
             agent_manager=agent_data["_agent_manager"],
             provider_id=canonical_provider_id(getattr(profile, "provider", None)),
         )
-        safe_system_prompt = agent_data["system_prompt"] or body.system_prompt
+        safe_system_prompt = agent_data["system_prompt"] or _sanitize_system_prompt(body.system_prompt)
 
     # Match the normal CLI's memorable session IDs. Reserve both caller-supplied
     # and generated IDs before constructing or spawning a daemon so concurrent
@@ -864,6 +865,38 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
             logger.warning("reaping dead session %s: %s", session_id, e)
 
 
+# A knock summary (plugins/hub/knocks.py KnockService.summary) as the sidebar
+# shows it: a few device names, the missed count, the latest outcome lines.
+_KNOCK_ROWS = 5
+_KNOCK_NAME_CHARS = 64
+_KNOCK_LINE_CHARS = 300
+
+
+def _knock_summary(value: Any) -> Optional[Dict[str, Any]]:
+    """An agent's knock summary, trimmed to what the sidebar shows; None when absent."""
+    if not isinstance(value, dict):
+        return None
+    ringing = [
+        name[:_KNOCK_NAME_CHARS]
+        for name in value.get("ringing") or []
+        if isinstance(name, str) and name
+    ][:_KNOCK_ROWS]
+    missed = value.get("missed")
+    notices = [
+        {"at": row["at"], "text": row["text"][:_KNOCK_LINE_CHARS]}
+        for row in value.get("notices") or []
+        if isinstance(row, dict)
+        and type(row.get("at")) is int
+        and isinstance(row.get("text"), str)
+        and row["text"]
+    ][-_KNOCK_ROWS:]
+    return {
+        "ringing": ringing,
+        "missed": missed if type(missed) is int and missed > 0 else 0,
+        "notices": notices,
+    }
+
+
 async def _network_snapshot(
     registry: Dict[str, EngineSession],
     sessions: Optional[List[Dict[str, Any]]] = None,
@@ -903,20 +936,33 @@ async def _network_snapshot(
                 # kollabor.ai"); the memberships on disk know it as "home-net".
                 name = str(status.get("network") or "").split("  via ", 1)[0]
                 device = status.get("device") or fallback
-                if any(
-                    (answer["network"] or answer["device"]) == (name or device)
-                    for answer in answers
-                ):
-                    continue  # another agent here answered for this network
-                answers.append(
-                    {
-                        "network": name,
-                        "device": device,
-                        "trust": status.get("trust") or "",
-                        "remote": status.get("agents") or [],
-                        "folder": row.get("workspace") or here,
-                    }
+                key = name or device
+                answer = next(
+                    (
+                        answer
+                        for answer in answers
+                        if (answer["network"] or answer["device"]) == key
+                    ),
+                    None,
                 )
+                knocks = _knock_summary(status.get("knocks"))
+                if answer is not None:
+                    # The first local agent may not own this network's relay.
+                    # Still inspect every same-network response so its owner can
+                    # provide the live knock summary.
+                    if knocks is not None:
+                        answer["knocks"] = knocks
+                    continue  # another agent here answered for this network
+                answer = {
+                    "network": name,
+                    "device": device,
+                    "trust": status.get("trust") or "",
+                    "remote": status.get("agents") or [],
+                    "folder": row.get("workspace") or here,
+                }
+                if knocks is not None:
+                    answer["knocks"] = knocks  # who is knocking on this device (#3037)
+                answers.append(answer)
     except Exception as exc:
         logger.debug("Local daemon network read failed: %s", exc)
     if not answers:
@@ -1083,6 +1129,8 @@ def _network_view(live: Dict[str, Any], now: Optional[float] = None) -> Dict[str
             "remote": list(current.values()) + by_last_seen(kept.values()),
             "live": True,
         }
+        if answer.get("knocks") is not None:
+            networks[key]["knocks"] = answer["knocks"]  # live only: never saved
     for key, entry in saved.items():
         if (
             key in networks
@@ -1108,7 +1156,7 @@ def _network_view(live: Dict[str, Any], now: Optional[float] = None) -> Dict[str
             key: {
                 field: value
                 for field, value in entry.items()
-                if field not in ("remote", "live")
+                if field not in ("remote", "live", "knocks")
             }
             for key, entry in networks.items()
         }
@@ -2049,7 +2097,7 @@ async def rebuild_system_prompt(session_id: str):
         from kollabor_ai.prompt_renderer import render_system_prompt
 
         # Wrap render in try/except for all possible exceptions
-        rendered = render_system_prompt(raw_prompt, timeout=5)
+        rendered = await asyncio.to_thread(render_system_prompt, raw_prompt, timeout=5)
 
     except ImportError:
         # Fallback: simple regex replacement for <trender> tags

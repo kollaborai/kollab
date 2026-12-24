@@ -689,8 +689,13 @@ async function main() {
     // Learn lives in the footer's Help menu; contextual help stays in its related controls.
     await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
-    assert.equal(await shell.page.getByRole("button", { name: "Help", exact: true }).getAttribute("aria-current"), "page");
+    // Learn is a lazily loaded modal dialog: once it mounts, Radix sets aria-hidden on the app root, so a plain
+    // role query for the footer Help button matches nothing. Wait for the dialog, then read the hidden button (#3006).
     await waitForLesson(shell.page, "Connect");
+    assert.equal(
+      await shell.page.getByRole("button", { name: "Help", exact: true, includeHidden: true }).getAttribute("aria-current"),
+      "page",
+    );
     await shell.page.keyboard.press("Escape");
     await shell.page.waitForFunction(() => location.pathname === "/" && document.activeElement?.id === "app-main-pane");
 
@@ -757,7 +762,9 @@ async function main() {
     });
 
     // A live mocked peer demonstrates the existing Hub-to-remote-session selection path.
-    const remoteAgentButton = shell.page.getByRole("button", { name: "Remote Coder Idle", exact: true });
+    const remoteAgentButton = shell.page.locator('[data-sidebar="sidebar"]')
+      .getByRole("button", { name: "Remote Coder", exact: true });
+    await remoteAgentButton.getByText("Idle", { exact: true }).waitFor({ state: "visible" });
     try {
       await waitForSessionReady(shell.page, {
         sidebarTitleIncludes: "Open Remote Coder on remote-build",
@@ -770,8 +777,8 @@ async function main() {
       });
     } catch (reason) {
       const diagnostic = {
-        remoteButtonActive: await remoteAgentButton.getAttribute("data-active"),
-        remoteButtonText: await remoteAgentButton.innerText(),
+        remoteButtonActive: await remoteAgentButton.getAttribute("data-active", { timeout: 1_000 }).catch(() => null),
+        remoteButtonText: await remoteAgentButton.innerText({ timeout: 1_000 }).catch(() => null),
         sessionControlsText: await sessionControls.innerText().catch(() => null),
         remoteRequests: fixtures.requests.filter((request) => request.endpoint.includes("remote-session-1")),
         recentSessionRequests: fixtures.requests.filter((request) => request.endpoint.startsWith("/sessions")).slice(-10),

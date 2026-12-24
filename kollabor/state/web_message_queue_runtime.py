@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from kollabor_rpc import RpcCallerContext, current_rpc_caller_context
 
+from .agent_rooms import valid_room_payload
 from .web_message_attachments import (
     AttachmentAuthorizationError,
     AttachmentScopeBinding,
@@ -525,6 +526,11 @@ class WebMessageQueueRuntime:
         caller = current_rpc_caller_context()
         assert isinstance(caller, RpcCallerContext)
         envelope = {"text": text}
+        room_prompt = params.get("room_prompt")
+        if not valid_room_payload(input_id, room_prompt):
+            return {"accepted": False, "reason": "invalid_room"}
+        if room_prompt is not None:
+            envelope["room_prompt"] = room_prompt
         if goal_reply_id is not None:
             envelope["goal_reply_id"] = goal_reply_id
         payload = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode(

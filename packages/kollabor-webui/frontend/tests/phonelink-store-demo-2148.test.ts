@@ -31,6 +31,7 @@ describe("PhoneLink store demo (#2148)", () => {
     expect(await responseJson(await transport.fetch("/api/config"))).toMatchObject(demoFixture.config);
     expect(await responseJson(await transport.fetch("/sessions"))).toMatchObject(demoFixture.sessions);
     expect(await responseJson(await transport.fetch("/agents?scope=computer"))).toMatchObject(demoFixture.agentPool);
+    expect(await responseJson(await transport.fetch("/agent-types"))).toEqual({ types: [], count: 0 });
     expect(await responseJson(await transport.fetch("/profiles/choices"))).toMatchObject(demoFixture.boot.profileChoices);
     expect(await responseJson(await transport.fetch("/agents/appearance"))).toMatchObject(demoFixture.boot.agentAppearance);
     expect(await responseJson(await transport.fetch("/rosters?workspace=%2Fdemo%2Fworkspace"))).toMatchObject(demoFixture.boot.rosters);

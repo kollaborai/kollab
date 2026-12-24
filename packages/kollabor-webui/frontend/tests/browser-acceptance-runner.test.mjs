@@ -307,10 +307,11 @@ test("runs independent workers concurrently", async () => {
   assert.ok(results.every((result) => result.ok));
 });
 
-test("the browser suite list is pinned and every suite script exists", () => {
+test("the browser suite list is pinned and every suite script exists", async () => {
   // A suite dropped or renamed in browserSuites would silently remove its
   // coverage from CI while everything stays green; this pins the list (#1022).
   const expected = [
+    { name: "issue-944-update-check", script: "tests/issue-944-update-check-browser-acceptance.mjs" },
     { name: "learn", script: "tests/learn-browser-acceptance.mjs" },
     { name: "learn-topics", script: "tests/learn-topics-browser-acceptance.mjs" },
     { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
@@ -326,7 +327,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "gallery", script: "tests/gallery-browser-acceptance.mjs" },
     { name: "scrollbar-chrome", script: "tests/scrollbar-chrome-browser-acceptance.mjs" },
     { name: "terminal-request-transport", script: "tests/terminal-request-transport-1896-browser-proof.mjs" },
-    { name: "agent-sidebar", script: "tests/agent-sidebar-glyph-browser-acceptance.mjs" },
+    { name: "agent-sidebar", script: "tests/agent-sidebar-types-browser-acceptance.mjs" },
     { name: "agent-settings-mcp", script: "tests/agent-settings-mcp-2129-browser-acceptance.mjs" },
     { name: "sidebar-footer", script: "tests/sidebar-footer-touch-target-browser-acceptance.mjs" },
     { name: "team-launch", script: "tests/team-launch-browser-acceptance.mjs" },
@@ -344,6 +345,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
     { name: "mascot-host", script: "tests/acceptance/mascot-host-2630.browser.mjs" },
     { name: "gem-crown", script: "tests/acceptance/gem-crown-2632.browser.mjs" },
+    { name: "issue-2410-hats", script: "tests/issue-2410-hats.browser.mjs" },
   ];
   assert.deepEqual(
     browserSuites.map(({ name, script }) => ({ name, script })),
@@ -354,6 +356,8 @@ test("the browser suite list is pinned and every suite script exists", () => {
   for (const suite of browserSuites) {
     assert.ok(existsSync(path.join(frontendRoot, suite.script)), `${suite.name} script is missing: ${suite.script}`);
   }
+  const packageJson = JSON.parse(await readFile(path.join(frontendRoot, "package.json"), "utf8"));
+  assert.equal(packageJson.scripts["test:e2e:issue-2410-hats"], "node tests/issue-2410-hats.browser.mjs");
   assert.deepEqual(
     browserSuites.filter((suite) => suite.requiresXvfb).map((suite) => suite.name),
     ["scrollbar-chrome"],

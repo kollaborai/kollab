@@ -53,8 +53,9 @@ def _http_error(exc: Exception, *, invalid_status: int = 500) -> HTTPException:
     return HTTPException(status_code=500, detail="Agent type storage failure")
 
 
-def _effective_type_counts(workspace: Path | None) -> dict[str, int]:
+def _effective_type_counts(workspace: Path | None, live_sessions: list[dict[str, Any]]) -> dict[str, int]:
     from kollabor_agent.agent_manager import AgentManager
+    from plugins.hub.rosters import load_library
 
     manager = AgentManager(project_path=workspace)
     names: set[str] = set()
@@ -70,6 +71,7 @@ def _effective_type_counts(workspace: Path | None) -> dict[str, int]:
         except OSError as exc:
             raise HTTPException(status_code=500, detail="Could not read visible agents") from exc
     counts: dict[str, int] = {}
+    assignments: dict[str, str] = {}
     for name in names:
         resolved = manager.find_agent_dir(name)
         if resolved is None:
@@ -86,7 +88,19 @@ def _effective_type_counts(workspace: Path | None) -> dict[str, int]:
         if assigned is not None:
             if not isinstance(assigned, str):
                 raise HTTPException(status_code=500, detail="Visible agent type must be a string or null")
-            counts[assigned] = counts.get(assigned, 0) + 1
+        assigned = assigned or name
+        assignments[name] = assigned
+        counts[assigned] = counts.get(assigned, 0) + 1
+    library = load_library(workspace)
+    roles = [
+        member.agent or member.persona.agent or "default"
+        for team in library.teams.values()
+        for member in team.members
+    ]
+    roles.extend(row.get("agent") or "default" for row in live_sessions)
+    for role in roles:
+        assigned = assignments.get(role, role)
+        counts[assigned] = counts.get(assigned, 0) + 1
     return counts
 
 
@@ -102,7 +116,10 @@ async def list_agent_types(workspace: str | None = Query(None)) -> dict[str, Any
     store = await asyncio.to_thread(_store)
     try:
         types = await asyncio.to_thread(store.list)
-        counts = await asyncio.to_thread(_effective_type_counts, selected_workspace)
+        from .sessions import list_sessions
+
+        live = await list_sessions()
+        counts = await asyncio.to_thread(_effective_type_counts, selected_workspace, live["sessions"])
     except HTTPException:
         raise
     except Exception as exc:

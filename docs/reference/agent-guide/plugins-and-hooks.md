@@ -118,6 +118,16 @@ Supported widget types: `checkbox`, `slider`, `dropdown`, `text_input`, `spinbox
 
 **Important:** every `config_path` in a widget must have a matching entry in `get_default_config()`. If the default is missing, the widget will display an empty or incorrect value regardless of what the user sets. This is the single most common bug in config widgets — always verify the `config_path` key appears in both `get_config_widgets()` and `get_default_config()`.
 
+## Plugin description and surface
+
+Every plugin says what it does and where it works. A bundled plugin class sets `plugin_description` (one plain
+sentence, 110 characters at most) and `plugin_surface` (`both`, `terminal` or `web`); a package declares
+`description` and `surface` in `kollab-plugin.json`. `surface` is `both` when the plugin acts in an agent session
+whichever screen is attached (hooks, chat slash commands, services), and `terminal` only when nothing it does
+reaches a web session (input box styling, status-bar widgets, fullscreen views). A plugin that is `both` but has
+terminal-only commands or widgets stays `both`. `tests/unit/test_issue_3061_plugin_description_surface.py` fails
+a bundled plugin that has neither.
+
 ## Web Plugins (package `web/`)
 
 A package plugin's `web/dist/index.js` default-exports `definePlugin((k) => ...)` from `@kollab/plugin`

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const browserSuites = Object.freeze([
+  { name: "issue-944-update-check", script: "tests/issue-944-update-check-browser-acceptance.mjs" },
   { name: "learn", script: "tests/learn-browser-acceptance.mjs" },
   { name: "learn-topics", script: "tests/learn-topics-browser-acceptance.mjs" },
   { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
@@ -20,7 +21,7 @@ export const browserSuites = Object.freeze([
   { name: "gallery", script: "tests/gallery-browser-acceptance.mjs" },
   { name: "scrollbar-chrome", script: "tests/scrollbar-chrome-browser-acceptance.mjs", requiresXvfb: true },
   { name: "terminal-request-transport", script: "tests/terminal-request-transport-1896-browser-proof.mjs" },
-  { name: "agent-sidebar", script: "tests/agent-sidebar-glyph-browser-acceptance.mjs" },
+  { name: "agent-sidebar", script: "tests/agent-sidebar-types-browser-acceptance.mjs" },
   { name: "agent-settings-mcp", script: "tests/agent-settings-mcp-2129-browser-acceptance.mjs" },
   { name: "sidebar-footer", script: "tests/sidebar-footer-touch-target-browser-acceptance.mjs" },
   { name: "team-launch", script: "tests/team-launch-browser-acceptance.mjs" },
@@ -38,6 +39,7 @@ export const browserSuites = Object.freeze([
   { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
   { name: "mascot-host", script: "tests/acceptance/mascot-host-2630.browser.mjs" },
   { name: "gem-crown", script: "tests/acceptance/gem-crown-2632.browser.mjs" },
+  { name: "issue-2410-hats", script: "tests/issue-2410-hats.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
