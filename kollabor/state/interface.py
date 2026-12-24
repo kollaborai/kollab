@@ -235,6 +235,10 @@ class StateService(Protocol):
         """Return the current LLM processing / queue / task state."""
         ...
 
+    async def is_provider_available(self) -> bool:
+        """Whether this daemon has a provider that can run a turn."""
+        ...
+
     # === System ===
 
     async def get_system_info(self) -> SystemInfoSnapshot:
