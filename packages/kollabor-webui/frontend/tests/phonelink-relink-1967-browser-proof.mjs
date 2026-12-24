@@ -72,7 +72,7 @@ function phoneState(appBytes) {
   const copy = {
     host: "computer.test",
     manifest: { bundle: "b1", serial: 1, files: [] },
-    files: { "phone-app.js.gz": new Uint8Array(appBytes) },
+    files: { "phone-app.js.gz": new Uint8Array(appBytes), "phone-app.css": new Uint8Array() },
   };
   const store = { get: () => request(copy), put: () => request(undefined) };
   Object.defineProperty(window, "indexedDB", {
@@ -110,6 +110,7 @@ const server = await createServer({
   configFile: false,
   root: frontendRoot,
   logLevel: "error",
+  define: { __KOLLAB_STORE_BUILD__: "false" },
   plugins: [proofPlugin],
   optimizeDeps: { noDiscovery: true, include: [] },
   server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
