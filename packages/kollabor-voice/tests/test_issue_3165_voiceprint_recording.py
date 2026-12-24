@@ -75,6 +75,15 @@ async def test_a_busy_computer_does_not_lose_the_reading(service, root):  # noqa
 
 
 @pytest.mark.asyncio
+async def test_status_names_the_agent_that_holds_voice(service, root):  # noqa: F811
+    client = VoiceClient(root)
+    assert (await client.call("status"))["owner_names"] == []
+    _, auth = await claim(client)
+    await client.call("hint", **auth, names=["Kollab", "lapis"])
+    assert (await client.call("status"))["owner_names"] == ["Kollab", "lapis"]
+
+
+@pytest.mark.asyncio
 async def test_the_count_moves_during_a_long_sentence(service, root):  # noqa: F811
     client = VoiceClient(root)
     _, auth = await claim(client)

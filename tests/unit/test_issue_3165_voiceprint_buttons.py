@@ -18,7 +18,7 @@ class Service:
     """The device voice service as VoiceClient sees it: one microphone, one voiceprint."""
 
     def __init__(self, root):
-        self.root, self.calls, self.owner = root, [], None
+        self.root, self.calls, self.owner, self.names = root, [], None, []
         self.speaker = {
             "enabled": False,
             "threshold": 0.45,
@@ -35,6 +35,7 @@ class Service:
             "state": "listening" if self.owner else "off",
             "detail": "Transcription and speech ready",
             "owner": self.owner,
+            "owner_names": self.names,
             "speech_active": True,
             "speaker": dict(self.speaker),
         }
@@ -197,7 +198,10 @@ async def test_closing_settings_ends_the_recording(plugin, service, monkeypatch)
 async def test_a_conversation_that_uses_voice_is_left_alone(plugin, service):
     service.owner = "a voice call"
     result = await press(plugin, "record_voiceprint")
-    assert not result["ok"] and "in use" in result["message"]
+    assert not result["ok"] and "on in another chat" in result["message"]
+    service.names = ["Kollab", "lapis"]  # a chat with an agent, not a call: say which one
+    result = await press(plugin, "record_voiceprint")
+    assert "the chat with Lapis" in result["message"] and "microphone" in result["message"]
     assert service.owner == "a voice call" and "claim" not in service.calls
 
 
