@@ -170,3 +170,22 @@ def test_text_before_a_reply_of_only_tools_is_settled_at_the_end(chat):
     rows = _rows(stream, "reply", "tool")
     assert [row["kind"] for row in rows] == ["reply", "tool", "tool"]
     assert rows[0]["status"] == "completed"
+
+
+@pytest.mark.parametrize("part", [{"type": "text"}, {"type": "text", "text": None}])
+def test_a_saved_text_part_without_text_does_not_stop_the_chat_from_loading(chat, part):
+    state, stream = chat
+    call = {
+        "id": "a",
+        "type": "function",
+        "function": {"name": "read", "arguments": "{}"},
+    }
+    state._llm_service.conversation_history.append(
+        ConversationMessage(
+            role="assistant",
+            content=[part],
+            metadata={"turn_id": "t", "tool_calls": [call]},
+        )
+    )
+
+    assert [row["kind"] for row in _rows(stream, "reply", "tool")] == ["tool"]
