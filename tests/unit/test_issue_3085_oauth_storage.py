@@ -1,7 +1,6 @@
 """Shared login storage and request behavior without real credentials or network."""
 import asyncio
 import base64
-import hashlib
 import json
 import logging
 import os
@@ -79,7 +78,8 @@ async def test_replace_rollback_ignore_and_logout(storage):
     assert await storage.login_rejected("openai", "wrong") is None
     assert (await storage.login_rejected("openai", new.access_token)).access_token == old.access_token
     ignored = storage._oauth_dir / "openai.ignored"
-    assert json.loads(ignored.read_text()) == [hashlib.sha256(new.access_token.encode()).hexdigest()]
+    assert len(json.loads(ignored.read_text())) == 1 and new.access_token not in ignored.read_text()
+    assert storage.is_ignored("openai", new.access_token) and not storage.is_ignored("openai", old.access_token)
     assert ignored.stat().st_mode & 0o777 == 0o600
     assert not prev.exists()
     assert await storage.replace_login("openai", new, keep_previous=False, accept=lambda current: True) == "ignored"

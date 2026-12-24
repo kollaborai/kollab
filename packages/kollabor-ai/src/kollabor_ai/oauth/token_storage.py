@@ -12,6 +12,7 @@ and readers never see a partially written file.
 """
 
 import asyncio
+import functools
 import hashlib
 import json
 import logging
@@ -64,6 +65,13 @@ def login_mark(tokens: dict) -> str:
         return ""
     marker = hashlib.pbkdf2_hmac("sha256", secret.encode(), _LOGIN_MARK_KEY, 100_000)
     return "token:" + marker.hex()[:16]
+
+
+@functools.lru_cache(maxsize=8)
+def _rejected_mark(access_token: str) -> str:
+    """What the list of rejected logins keeps instead of the token. The salt is
+    fixed because every program on this computer reads the list."""
+    return hashlib.pbkdf2_hmac("sha256", access_token.encode(), b"kollab rejected login", 100_000).hex()
 
 
 def stored_login_mark(provider: str, profile_name: str | None = None) -> str | None:
@@ -286,7 +294,8 @@ class OAuthTokenStorage:
 
     def is_ignored(self, provider: str, access_token: str) -> bool:
         """Whether OpenAI rejected this access token here."""
-        return hashlib.sha256(access_token.encode()).hexdigest() in self._ignored(provider)
+        ignored = self._ignored(provider)
+        return bool(ignored) and _rejected_mark(access_token) in ignored
 
     async def login_served(self, provider: str, access_token: str) -> None:
         """OpenAI answered a request with this token: stop keeping the one before it."""
@@ -308,8 +317,8 @@ class OAuthTokenStorage:
             current = await self.read_login(provider)
             if not current or current.access_token != access_token or not current.shared_by:
                 return None
-            digest = hashlib.sha256(access_token.encode()).hexdigest()
-            ignored = [item for item in self._ignored(provider) if item != digest] + [digest]
+            mark = _rejected_mark(access_token)
+            ignored = [item for item in self._ignored(provider) if item != mark] + [mark]
             self._atomic_write(self._oauth_dir / f"{provider}.ignored", json.dumps(ignored[-64:]))
             previous = self._read_tokens_file(prev, provider) if prev.exists() else None
             if previous is None:

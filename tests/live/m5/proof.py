@@ -301,8 +301,6 @@ def scenario() -> None:
 
 def leaks() -> None:
     secrets = openai("tokens") + CODES
-    patterns = WORK / "secrets.txt"
-    patterns.write_text("\n".join(secrets))
     evidence = WORK / "evidence"
     evidence.mkdir()
     for name in (*MACHINES, "relay"):
@@ -315,11 +313,10 @@ def leaks() -> None:
             agents = re.findall(r"^\s+([\w.-]+) \*", on(name, "kollab", "--hub", "status", check=False), re.M)
             panes = [on(name, "kollab", "--hub", "capture", agent, "2000", check=False) for agent in agents]
             (evidence / f"{name}-pane.txt").write_text("".join(panes) + connect(name, "status"))
-    found = run("grep", "-rlaF", "-f", str(patterns), str(evidence), check=False).strip()
+    found = run("grep", "-rlaF", "-f", "-", str(evidence), check=False, text="\n".join(secrets)).strip()
     size = sum(path.stat().st_size for path in evidence.iterdir())
     searched = f"{len(secrets)} secrets, {size} bytes searched"
     row("no token or code anywhere", not found and size > 100_000, found or searched)
-    patterns.unlink()
 
 
 def down() -> None:
