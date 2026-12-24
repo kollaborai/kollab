@@ -118,6 +118,10 @@ def test_no_other_job_waits_for_a_hosted_apple_silicon_mac():
         {"runs-on": "a-label-nobody-has-checked"},
         {"runs-on": "${{ vars.MAC_RUNNER }}"},
         {"runs-on": "${{ inputs.fast && 'ubuntu-latest' || 'xcode-27' }}"},
+        {
+            "runs-on": "${{ inputs.mac && 'macos-15' || inputs.fast "
+            "&& 'ubuntu-latest' || 'windows-latest' }}"
+        },
         {"runs-on": {"group": "macs"}},
         {
             "runs-on": "${{ matrix.os }}",
