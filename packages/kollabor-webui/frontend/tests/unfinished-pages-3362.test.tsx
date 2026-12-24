@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineApi } from "../src/api";
+import { GitPanel } from "../src/components/code/git/GitPanel";
 import { GalleryView } from "../src/components/media/gallery-view";
 import { AgentPlugins } from "../src/components/panels/AgentMcpServers";
 import { AgentSkills } from "../src/components/panels/AgentSkills";
@@ -71,6 +72,19 @@ describe("pages that read as unfinished (#3362)", () => {
     socket.onmessage = ({ data }) => received.push(JSON.parse(data as string).type);
     socket.onopen = () => socket.send(JSON.stringify({ type: "open", cols: 80, rows: 24 }));
     await vi.waitFor(() => expect(received).toEqual(["ready", "output"]));
+  });
+
+  it("the demo's Git page lists the sample change and opens it", async () => {
+    const openDiff = vi.fn();
+    await act(async () => root.render(
+      <GitPanel sessionId={sessionId} workspace={workspace!} daemonNotice={{} as never} onOpenFile={vi.fn()} onOpenDiff={openDiff} />,
+    ));
+    await vi.waitFor(() => expect(host.textContent).toContain("reload.py"));
+    await act(async () => host.querySelector<HTMLElement>('[title="src/reload.py"]')!.click());
+    await vi.waitFor(() => expect(openDiff).toHaveBeenCalledWith(`${workspace}/src/reload.py`, demoFixture.git.show.content));
+    for (const tab of ["Stashes", "Log"]) await act(async () => host.querySelector<HTMLElement>(`[title="${tab}"]`)!.click());
+    expect(host.textContent).not.toContain("read-only");
+    expect(demo.writes).toEqual([]);
   });
 
   it("the demo's Gallery is empty, not broken", async () => {
