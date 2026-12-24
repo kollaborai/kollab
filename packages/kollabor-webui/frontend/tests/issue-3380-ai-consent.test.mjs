@@ -53,6 +53,22 @@ describe("the store app asks before messages can reach an AI provider (#3380)", 
     expect(buttons()).toEqual(ASK);
   });
 
+  it("leads back to the first screen after the person agreed", async () => {
+    await open();
+    tap("Pair a Computer");
+    tap("Agree and Continue");
+    tap("Back");
+    expect(buttons()).toEqual(START);
+  });
+
+  it("leads back to the app on a phone that has a link", async () => {
+    localStorage.setItem("kollab.phone.ai-consent", "1");
+    localStorage.setItem("kollab.phonelink.identity.v1", "{}");
+    await open("?relink=1");
+    tap("Back");
+    expect(location.replace).toHaveBeenCalledWith("./index.html");
+  });
+
   it("asks a person who comes from the demo too", async () => {
     await open("?relink=1");
     expect(buttons()).toEqual(ASK);
