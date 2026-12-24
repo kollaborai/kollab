@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { PanelAction, PanelField } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -151,6 +151,9 @@ function LabelRow({ field, disabled, onAction }: {
   const actions = onAction ? field.actions ?? [] : [];
   const question = actions.find((action) => action.id === armed)?.confirm;
   const percent = Math.round((field.progress ?? 0) * 100);
+  const row = useRef<HTMLDivElement>(null);
+  const reading = Boolean(field.body);
+  useEffect(() => { if (reading) row.current?.scrollIntoView?.({ block: "nearest" }); }, [reading]);
   const fire = (action: PanelAction) => {
     if (confirmStep(armed, action.id, action.confirm) === "arm") {
       setArmed(action.id);
@@ -161,11 +164,11 @@ function LabelRow({ field, disabled, onAction }: {
     onAction?.(action);
   };
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 py-2.5" data-field={field.path}>
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+    <div ref={row} className="flex min-w-0 flex-col gap-0.5 py-2.5" data-field={field.path}>
+      <div className={cn("flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1", actions.length && "pointer-coarse:mb-1.5")}>
         <p className="text-sm font-medium break-words">{field.label}</p>
         {actions.length ? (
-          <div className="flex flex-wrap gap-1 pointer-coarse:mb-1.5">
+          <div className="flex flex-wrap gap-1">
             {/* Keyed by place, so the focus stays when Record turns into Cancel. */}
             {actions.map((action, at) => (
               <Button

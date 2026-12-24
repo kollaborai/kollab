@@ -77,6 +77,7 @@ class VoiceService:
         self.transcribing = False
         self.last_transcript = None
         self.segments = asyncio.Queue(maxsize=8)
+        self.unjudged = 0  # samples in that queue and in the segment being transcribed
         self.tasks = []
         self.setup_task = None
         self.server = None
@@ -282,7 +283,7 @@ class VoiceService:
             "transcription": (
                 self.stt.status() if self.stt else {"state": "off", "engine": None}
             ),
-            "speaker": self.gate.status(),
+            "speaker": self.gate.status(self.unjudged_seconds()),
             "echo_cancellation": {
                 "enabled": self.echo_cancellation,
                 "active": self.echo is not None,
@@ -712,12 +713,17 @@ class VoiceService:
         self.stuck = True
         self.shutdown.set()
 
+    def unjudged_seconds(self) -> float:
+        speaking = sum(map(len, self.segmenter.active)) if self.segmenter else 0
+        return (self.unjudged + speaking) / 16000
+
     def submit(self, segment, final=True):
         if not self.owner:
             return
         segment.final = segment.final and final
         try:
             self.segments.put_nowait((segment, self.owner["epoch"]))
+            self.unjudged += len(segment.audio)
         except asyncio.QueueFull:
             self.gap(
                 "Transcription queue overflow", segment.started_at, segment.ended_at
@@ -920,6 +926,7 @@ class VoiceService:
                         await self.stop_capture()
             finally:
                 self.transcribing = False
+                self.unjudged -= len(segment.audio)
                 self.segments.task_done()
 
     async def close(self):

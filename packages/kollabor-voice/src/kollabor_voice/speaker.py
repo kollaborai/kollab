@@ -263,8 +263,10 @@ class SpeakerGate:
             return {}
         return verdict(self.model, self.voiceprint, audio, self.threshold)
 
-    def status(self) -> dict:
+    def status(self, unjudged: float = 0.0) -> dict:
+        """`unjudged`: seconds of speech heard but not judged yet. They count, so the number moves while somebody reads."""
         enrollment = self.enrollment
+        seconds = (enrollment.seconds if enrollment else 0.0) + (unjudged if self.model else 0.0)
         return {
             "enabled": self.enabled,
             "threshold": self.threshold,
@@ -277,13 +279,11 @@ class SpeakerGate:
             ),
             "enrollment": (
                 {
-                    "seconds": round(enrollment.seconds, 1),
-                    "target": enrollment.target,
-                    "dropped": enrollment.dropped,
+                    "seconds": round(min(seconds, ENROLL_SECONDS), 1),
+                    "target": ENROLL_SECONDS,
+                    "dropped": enrollment.dropped if enrollment else 0,
                 }
-                if enrollment is not None
-                else {"seconds": 0.0, "target": ENROLL_SECONDS, "dropped": 0}
-                if self.enroll_requested
+                if self.recording
                 else None
             ),
             "saved_at": self.saved_at,
