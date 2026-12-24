@@ -240,15 +240,20 @@ def unique_profile_name(profile_manager: Any, base: str) -> str:
 
 
 class ActivationUnconfirmed(RuntimeError):
-    """The provider ``name`` is saved, but the agent did not answer in time.
+    """The provider ``name`` is saved, but something after that is not certain.
 
-    It may still switch, so this is neither a success nor a failure.
+    Neither a success nor a mistake to correct in the form: saving again would
+    add a second provider.
     """
 
-    def __init__(self, name: str) -> None:
+    def __init__(
+        self,
+        name: str,
+        what: str = "The agent has not confirmed the switch to it yet",
+    ) -> None:
         super().__init__(
-            f"Provider '{name}' is saved. The agent has not confirmed the switch "
-            "to it yet: /llm shows the model it uses."
+            f"Provider '{name}' is saved. {what.rstrip('.')}: "
+            "/llm shows the model in use."
         )
         self.name = name
 
@@ -269,8 +274,8 @@ async def create_and_activate_profile(
 ) -> str:
     """Create a user profile for ``provider`` and make it active; returns its name.
 
-    A provider that cannot be made active is not kept, except when the agent did
-    not answer in time (``ActivationUnconfirmed``).
+    A provider that is refused is not kept. When it is saved and the rest is not
+    certain, ``ActivationUnconfirmed`` says what is open.
 
     Never fills a provider built-in in place: an existing name gets a suffix.
     ``state_service`` (the daemon's, or the attach client's RPC bridge) activates
@@ -282,6 +287,10 @@ async def create_and_activate_profile(
     """
     if not profile_manager:
         raise RuntimeError("profile manager unavailable")
+    # Another window may have added a provider since this one read the config.
+    reload_profiles = getattr(profile_manager, "reload", None)
+    if callable(reload_profiles):
+        reload_profiles()
     name = (name or provider.key).strip()
     if not name or not name.isprintable():
         raise ValueError("Provider name must be printable and non-empty")
@@ -314,19 +323,29 @@ async def create_and_activate_profile(
     if not created:
         raise RuntimeError(f"could not create profile '{name}'")
 
+    unconfirmed: ActivationUnconfirmed | None = None
     try:
         await _activate(profile_manager, name, api_key, state_service, llm_service)
-    except ActivationUnconfirmed:
-        _use_as_first_default(profile_manager, provider, name, model)
-        raise
-    except Exception:
+    except ActivationUnconfirmed as exc:
+        unconfirmed = exc
+    except Exception as exc:
         # The form stays open to be corrected. Kept, the refused provider would
         # sit beside the corrected one, and the first Default would stay on it.
         forget = getattr(profile_manager, "delete_profile", None)
-        if callable(forget):
-            forget(name)
-        raise
-    _use_as_first_default(profile_manager, provider, name, model)
+        if not callable(forget) or forget(name):
+            raise
+        unconfirmed = ActivationUnconfirmed(name, str(exc))
+    try:
+        # Also when the switch is not confirmed: without a Default the next
+        # session would start on no provider at all.
+        _use_as_first_default(profile_manager, provider, name, model)
+    except Exception as exc:  # noqa: BLE001 - saved and maybe in use by now
+        logger.warning("setup: no default after adding '%s': %s", name, exc)
+        unconfirmed = unconfirmed or ActivationUnconfirmed(
+            name, f"It is not the default for new sessions ({exc})"
+        )
+    if unconfirmed:
+        raise unconfirmed
     return name
 
 
@@ -412,28 +431,30 @@ async def _activate(
                 "setup: provider activation failed (previous profile restored=%s)",
                 exc.previous_profile_restored,
             )
-            if exc.previous_profile_restored:
-                message = (
-                    f"Could not activate '{name}': the previous profile remains active."
-                )
-            else:
-                message = f"Could not activate '{name}': the previous profile could not be restored."
-            raise RuntimeError(message) from None
+            if not exc.previous_profile_restored:
+                raise ActivationUnconfirmed(
+                    name,
+                    "The switch to it failed and the previous provider could not be restored",
+                ) from None
+            raise RuntimeError(
+                f"Could not activate '{name}': the previous profile remains active."
+            ) from None
         except Exception as exc:  # noqa: BLE001 - fall through to the fallbacks
             reason = redact_error(str(exc), api_key) or type(exc).__name__
             logger.warning("setup: state-service activation failed: %s", reason)
-            from kollabor_rpc.errors import RpcTimeoutError
+            from kollabor_rpc.errors import RpcHandlerError, RpcMethodNotFound
 
             from ..state.remote import RemoteStateService
 
             if isinstance(state_service, RemoteStateService):
                 # The daemon runs the turns. Switching the service of this
                 # attached window instead would only look like a success.
-                if isinstance(exc, RpcTimeoutError):
-                    raise ActivationUnconfirmed(name) from None
-                raise RuntimeError(
-                    f"The agent did not take '{name}', so it is not saved: {reason}"
-                ) from None
+                if isinstance(exc, (ValueError, RpcHandlerError, RpcMethodNotFound)):
+                    raise RuntimeError(
+                        f"The agent did not take '{name}', so it is not saved: {reason}"
+                    ) from None
+                # No answer at all: the daemon may still switch, or already has.
+                raise ActivationUnconfirmed(name) from None
     if not activated:
         if llm_service is None:
             # First-run setups without an LLM service can update the manager directly.
@@ -896,6 +917,8 @@ class SetupPanel:
                 state_service=ctx,
                 llm_service=getattr(ctx, "_llm_service", None),
             )
+        except ActivationUnconfirmed as exc:
+            return ok_result(str(exc), panel=await self.describe(ctx, {}))
         except Exception as exc:  # noqa: BLE001 - shown to the person, redacted
             logger.error("setup: save failed: %s", redact_error(str(exc), api_key))
             return error_result(redact_error(str(exc), api_key))
