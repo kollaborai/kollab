@@ -337,7 +337,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             <Button type="button" className="pointer-coarse:min-h-11" disabled={remote || readOnly} onClick={openAddProvider}>Add Provider</Button>
           </section>
         </div>
-        <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={reloadAndNotify} />
+        <AddProviderDialog api={api} profiles={profiles} hasProfile={loadouts.length > 0} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={reloadAndNotify} />
       </>
     );
   }
@@ -483,7 +483,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             </div>
         </DialogContent>
       </Dialog> : null}
-      <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} initialStep={providerInitialStep} onOpenChange={(open) => { setProviderDialogOpen(open); if (!open) setProviderInitialStep("provider"); }} onSaved={reloadAndNotify} />
+      <AddProviderDialog api={api} profiles={profiles} hasProfile={loadouts.length > 0} open={providerDialogOpen} profile={editingProvider} initialStep={providerInitialStep} onOpenChange={(open) => { setProviderDialogOpen(open); if (!open) setProviderInitialStep("provider"); }} onSaved={reloadAndNotify} />
       <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open) setConfirmation(null); }}>
         <AlertDialogContent className="w-full max-w-2xl">
           <AlertDialogHeader><AlertDialogTitle>{confirmation ? `Remove ${confirmation.name}?` : "Confirm removal"}</AlertDialogTitle><AlertDialogDescription>{confirmation?.kind === "provider" ? <>{loadouts.filter((loadout) => loadout.provider_profile === confirmation.name).length ? <>These Profiles use this provider: {loadouts.filter((loadout) => loadout.provider_profile === confirmation.name).map((loadout) => loadout.name).join(", ")}. Remove them too? </> : null}This cannot be undone.</> : "This cannot be undone."}</AlertDialogDescription></AlertDialogHeader>
