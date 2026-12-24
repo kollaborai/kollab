@@ -1,5 +1,6 @@
 """Pull requests ask for the project's one Mac only when they touch the agent shell (#3294)."""
 
+import ast
 import importlib.util
 import os
 import re
@@ -71,6 +72,46 @@ def test_every_test_file_the_mac_job_runs_asks_for_the_mac():
 
     assert files
     assert [f for f in files if not lanes.mac_sandbox_needed([f])] == []
+
+
+def test_every_file_the_mac_job_installs_from_asks_for_the_mac():
+    """`uv sync --all-packages` reads all of these, and a dependency can differ on a Mac."""
+    names = ("pyproject.toml", "uv.lock", "setup.py", "MANIFEST.in")
+    files = [name for name in names if (ROOT / name).exists()]
+    for name in ("pyproject.toml", "setup.py", "hatch_build.py"):
+        found = (ROOT / "packages").glob(f"*/{name}")
+        files += [path.relative_to(ROOT).as_posix() for path in found]
+
+    assert "packages/kollabor-ai/pyproject.toml" in files
+    assert [f for f in files if not lanes.mac_sandbox_needed([f])] == []
+
+
+def _repo_modules_imported_by(path: Path) -> set[str]:
+    """Files of this repo a module imports by name, without package __init__ files."""
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names |= {node.module, *(f"{node.module}.{a.name}" for a in node.names)}
+    files = set()
+    for name in names:
+        try:
+            spec = importlib.util.find_spec(name)
+        except ImportError:  # a name inside a module, not a module
+            continue
+        origin = Path(spec.origin) if spec and spec.origin else None
+        if origin and origin.is_relative_to(ROOT) and origin.name != "__init__.py":
+            files.add(origin.relative_to(ROOT).as_posix())
+    return {f for f in files if "site-packages" not in f}
+
+
+def test_every_module_the_test_setup_loads_asks_for_the_mac():
+    setup = [ROOT / "tests/conftest.py", ROOT / "tests/unit/conftest.py"]
+    files = set().union(*map(_repo_modules_imported_by, setup))
+
+    assert {"tests/process_scan_guard.py", "plugins/hub/presence.py"} <= files
+    assert sorted(f for f in files if not lanes.mac_sandbox_needed([f])) == []
 
 
 def test_only_an_explicit_no_from_the_picker_skips_the_mac_job():
