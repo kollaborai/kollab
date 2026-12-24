@@ -300,6 +300,22 @@ async def test_a_login_made_on_a_device_that_took_one_reaches_the_list_once_prov
 
 
 @pytest.mark.asyncio
+async def test_a_login_used_right_before_it_was_replaced_still_proves_the_list(net):
+    mac, server = net.add("mac"), net.add("server")
+    await mac.login()
+    await mac.sync.share(server.key)
+    await server.served()
+    net.now += 10
+    await mac.login()
+    await mac.sync.tick()  # the next one lands before the server looks at its file again
+    assert await server.token() == await mac.token()
+    net.now += 10
+    token = await server.login()
+    await net.settle()
+    assert await mac.token() == token
+
+
+@pytest.mark.asyncio
 async def test_a_device_shared_with_while_joining_gets_it_when_it_lands(net):
     mac, server = net.add("mac"), net.add("server", member=False)
     token = await mac.login()
