@@ -813,6 +813,25 @@
       "limitation": "The host is checked on a fixture page; picking a character in Appearance is not part of this suite."
     },
     {
+      "name": "Gem Lab light hat gallery",
+      "controls": [
+        "Gem Lab hat gallery",
+        "pale hat outlines"
+      ],
+      "states": [
+        "light page",
+        "Bunny Ears, Glitter Tiara, Liberty Crown, Sailor, Chef, Propeller and Santa rendered",
+        "all seven hats have labels and nonblank canvases"
+      ],
+      "status": "automated",
+      "suites": [
+        "issue-2410-hats"
+      ],
+      "coverage": [
+        "tests/issue-2410-hats.browser.mjs renders the light Gem Lab gallery and saves hats-light.png."
+      ]
+    },
+    {
       "name": "Voice and PhoneLink",
       "controls": [
         "voice room",
@@ -2508,20 +2527,12 @@
       "src/components/panels/SchedulesPanel.tsx:p:2",
       "src/components/panels/SchedulesPanel.tsx:textarea:1",
       "src/components/panels/SessionSettings.tsx:Button:1",
-      "src/components/panels/SessionSettings.tsx:Button:2",
-      "src/components/panels/SessionSettings.tsx:Button:3",
-      "src/components/panels/SessionSettings.tsx:Button:4",
-      "src/components/panels/SessionSettings.tsx:Button:5",
-      "src/components/panels/SessionSettings.tsx:Input:1",
-      "src/components/panels/SessionSettings.tsx:Input:2",
-      "src/components/panels/SessionSettings.tsx:Input:3",
+      "src/components/panels/SessionSettings.tsx:ModelPicker:1",
       "src/components/panels/SessionSettings.tsx:PathText:1",
       "src/components/panels/SessionSettings.tsx:RefreshFilled:1",
       "src/components/panels/SessionSettings.tsx:Switch:1",
       "src/components/panels/SessionSettings.tsx:TickCircleFilled:1",
       "src/components/panels/SessionSettings.tsx:VersionsSection:1",
-      "src/components/panels/SessionSettings.tsx:div:1",
-      "src/components/panels/SessionSettings.tsx:div:2",
       "src/components/panels/SessionSettings.tsx:p:1",
       "src/components/panels/WizardSteps.tsx:Button:1",
       "src/components/panels/WizardSteps.tsx:Button:2",

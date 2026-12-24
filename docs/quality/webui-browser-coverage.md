@@ -15,6 +15,10 @@ diff as that audit.
 
 ## Running the current browser suites
 
+CI and the store browser proof retry Chromium installation up to three times,
+with a three-minute limit per attempt, and report a download/install error if
+all attempts fail. The limit includes the system dependencies installed by Playwright.
+
 From `packages/kollabor-webui/frontend`:
 
 ```sh

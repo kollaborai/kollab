@@ -58,6 +58,26 @@ consumers or the maintainer, rather than inventing them.
 5. For DNS, `/connect`, relay, A2A, or deployment work, read
    [relay-change-guide.md](references/relay-change-guide.md) before editing.
 
+## Filing and unblocking issues
+
+- Follow the fields in `.github/ISSUE_TEMPLATE/bug_report.yml` or
+  `feature_request.yml`. Include `docs/specs/FIX_BRIEF.md` for bug fixes or a
+  concrete spec link and acceptance criteria for a feature. Record a priority.
+- Check `bundles/skills/oss-maintainers/references/labels.json` and the current
+  GitHub label list before setting a status. Label creation or edits require a
+  human-approved taxonomy batch; do not create or assign a status label before
+  it exists. Until the required label is available, state the issue's readiness
+  in its body, keep it out of PR Chain's ready handoff, and record unresolved
+  prerequisites there and as native GitHub blocked-by dependencies.
+- Once available, set `status/ready-for-agent` only when the issue is buildable.
+  For dependent work, set `status/blocked` while prerequisites remain unresolved,
+  then replace it with `status/ready-for-agent` when they clear. A stale
+  `status/blocked` label excludes an issue even if it is otherwise eligible.
+  Use `status/ready-for-human` only for an actual outstanding human gate.
+- Verify the issue's final GitHub labels and dependency links after creation or
+  transition. Check existing PR/worktree ownership before handing a ready
+  issue to another builder so a manual lane and PR Chain do not duplicate work.
+
 ## Writer worktrees and releases
 
 Follow `SOFTWARE_DEVELOPMENT_LIFECYCLE.md` for the canonical Kollab workflow.
