@@ -1,4 +1,4 @@
-"""The Recent list of contact messages (#3074): what contacts sent, and what became of it."""
+"""Recent contact messages (#3074): what contacts sent, and what became of it."""
 
 from __future__ import annotations
 

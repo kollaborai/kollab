@@ -58,6 +58,24 @@ CONVERSATION_REJECTION_DETAILS = {
     "recipient_unavailable": "conversation recipient is unavailable",
 }
 CONVERSATION_REJECTION_REASONS = frozenset(CONVERSATION_REJECTION_DETAILS)
+# The Recent list of contact messages: a day, a short refusal text, bounded rows.
+RECENT_SECONDS = 86400
+RECENT_CHARS = 280
+REFUSAL_CHARS = 4000
+REFUSALS_PER_PEER = 20
+REFUSALS_KEPT = 200
+RECENT_OUTCOMES = {
+    "queued": "waiting",
+    "delivered": "delivered",
+    "running": "delivered",
+    "waiting_answer": "delivered",
+    "reply_pending": "delivered",
+    "completed": "delivered",
+    "rejected": "declined",
+    "failed": "ended",
+    "cancelled": "ended",
+    "interrupted": "ended",
+}
 
 
 class ConversationRejection(RelayError):
@@ -332,6 +350,10 @@ class ConversationStore:
                 CREATE TABLE IF NOT EXISTS numbers (
                     room TEXT NOT NULL, n INTEGER NOT NULL, kind TEXT NOT NULL,
                     ref TEXT NOT NULL, PRIMARY KEY(room, n), UNIQUE(room, ref));
+                CREATE TABLE IF NOT EXISTS contact_refusals (
+                    id TEXT PRIMARY KEY, room TEXT NOT NULL, peer TEXT NOT NULL,
+                    agent_name TEXT NOT NULL, text TEXT NOT NULL,
+                    created INTEGER NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
             # Preserve private receipts from earlier development builds; those
@@ -1736,6 +1758,111 @@ class ConversationStore:
                     (payload["reply_to"],),
                 )
             return {"id": payload["id"], "state": "queued", "duplicate": False}
+
+    def note_refused(
+        self, room: str, peer: str, payload: dict, agent_name: str
+    ) -> None:
+        """Keep a contact's refused message for the Recent list, in bounded space."""
+        self._scope(room, peer)
+        now = int(time.time())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT OR IGNORE INTO contact_refusals "
+                "(id, room, peer, agent_name, text, created) VALUES (?,?,?,?,?,?)",
+                (
+                    payload["id"],
+                    room,
+                    peer,
+                    agent_name,
+                    payload["content"][:REFUSAL_CHARS],
+                    now,
+                ),
+            )
+            db.execute(
+                "DELETE FROM contact_refusals WHERE created<?",
+                (now - RECENT_SECONDS,),
+            )
+            db.execute(
+                "DELETE FROM contact_refusals WHERE room=? AND peer=? AND rowid NOT IN "
+                "(SELECT rowid FROM contact_refusals WHERE room=? AND peer=? "
+                "ORDER BY created DESC, rowid DESC LIMIT ?)",
+                (room, peer, room, peer, REFUSALS_PER_PEER),
+            )
+            db.execute(
+                "DELETE FROM contact_refusals WHERE rowid NOT IN "
+                "(SELECT rowid FROM contact_refusals "
+                "ORDER BY created DESC, rowid DESC LIMIT ?)",
+                (REFUSALS_KEPT,),
+            )
+
+    def recent_from_contacts(
+        self, room: str, peers: list[str], limit: int = 20
+    ) -> list[dict]:
+        """The newest messages from these contacts, each with what became of it.
+
+        Kind "message" rows from tasks and refusals, all from the last day; a
+        message in both shows once, as its task. Text is cut to RECENT_CHARS.
+        """
+        if not peers:
+            return []
+        marks = ",".join("?" * len(peers))
+        since = int(time.time()) - RECENT_SECONDS
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, peer, agent_name AS agent, "
+                f"substr(json_extract(payload, '$.content'), 1, {RECENT_CHARS}) "
+                "AS text, "
+                "created AS at, state, 'task' AS source, rowid AS seq FROM tasks "
+                f"WHERE room=? AND peer IN ({marks}) AND created>=? "
+                "AND json_extract(payload, '$.kind')='message' "
+                "UNION ALL "
+                "SELECT id, peer, agent_name, "
+                f"substr(text, 1, {RECENT_CHARS}), created, '', 'refusal', rowid "
+                f"FROM contact_refusals WHERE room=? AND peer IN ({marks}) "
+                "AND created>=? AND id NOT IN (SELECT id FROM tasks) "
+                "ORDER BY at DESC, seq DESC LIMIT ?",
+                (room, *peers, since, room, *peers, since, limit),
+            ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "peer": row["peer"],
+                "agent": row["agent"],
+                "text": row["text"],
+                "at": row["at"],
+                "outcome": (
+                    "refused"
+                    if row["source"] == "refusal"
+                    else RECENT_OUTCOMES.get(row["state"], f"unknown:{row['state']}")
+                ),
+            }
+            for row in rows
+        ]
+
+    def contact_message(
+        self, room: str, peers: list[str], message_id: str
+    ) -> str | None:
+        """The full text of a contact's message while the Recent list shows it."""
+        if not peers:
+            return None
+        marks = ",".join("?" * len(peers))
+        since = int(time.time()) - RECENT_SECONDS
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT json_extract(payload, '$.content') AS text FROM tasks "
+                f"WHERE id=? AND room=? AND peer IN ({marks}) AND created>=? "
+                "AND json_extract(payload, '$.kind')='message'",
+                (message_id, room, *peers, since),
+            ).fetchone()
+            if row is None:
+                row = db.execute(
+                    "SELECT text FROM contact_refusals "
+                    f"WHERE id=? AND room=? AND peer IN ({marks}) AND created>=? "
+                    "AND id NOT IN (SELECT id FROM tasks)",
+                    (message_id, room, *peers, since),
+                ).fetchone()
+        return None if row is None else row["text"]
 
     def task(
         self, task_id: str, *, room: str | None = None, peer: str | None = None

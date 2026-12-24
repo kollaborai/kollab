@@ -87,7 +87,7 @@ LINK_REFRESH_SECONDS = 6 * 60 * 60
 KNOCK_ACTIONS = frozenset(
     {
         "list", "summary", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
-        "stop", "mode", "block_route", "unblock", "expect", "unexpect",
+        "stop", "mode", "block_route", "unblock", "expect", "unexpect", "message",
     }
 )
 LINK_RETRY_SECONDS = 60
@@ -1603,8 +1603,9 @@ class RelayAgentBridge:
         """One knock action from a human, in the process that owns the relay.
 
         `list` answers {"snapshot": ...} (plugins/hub/knocks.py), `summary`
-        {"summary": ...} (the web UI's notice, #3037), every other action
-        {"text": the line to show}. Keys never cross this call.
+        {"summary": ...} (the web UI's notice, #3037), `message` {"message": ...}
+        (one Recent row's full text, #3074), every other action {"text": the
+        line to show}. Keys never cross this call.
         """
         self._require_human_network_context("remote model turns cannot use knocks")
         await self._ensure_owner()
@@ -1619,7 +1620,7 @@ class RelayAgentBridge:
         )
         # The daemon may run a newer kollab than this window: only what this
         # version reads is kept.
-        for name in ("snapshot", "summary", "text"):
+        for name in ("snapshot", "summary", "text", "message"):
             if isinstance(result, dict) and name in result:
                 return {name: result[name]}
         raise RelayError("knocks are unavailable")
@@ -1638,9 +1639,21 @@ class RelayAgentBridge:
         agent = self._local_agent(params["agent_id"])
         service = self.commands.knocks
         if params["action"] == "list":
-            return {"snapshot": {**service.snapshot(), "allow": self._knock_allow()}}
+            snapshot = {**service.snapshot(), "allow": self._knock_allow()}
+            return {"snapshot": {**snapshot, **self._recent_contact_messages()}}
         if params["action"] == "summary":
             return {"summary": service.summary()}
+        if params["action"] == "message":
+            message_id = params["args"].get("id")
+            if not isinstance(message_id, str):
+                raise RelayError("invalid local knock request")
+            peers = list(self._state().state.links)
+            text = self.store.contact_message(
+                self.commands.client.state.room, peers, message_id
+            )
+            if text is None:
+                return {"message": None}
+            return {"message": {"id": message_id, "text": text}}
         try:
             text = await service.act(params["action"], params["args"], agent=agent.name)
         except (ValueError, KeyError, TypeError):
@@ -1650,6 +1663,31 @@ class RelayAgentBridge:
                 else "connect: that is not a valid knock action"
             )
         return {"text": text}
+
+    def _recent_contact_messages(self) -> dict:
+        """The Knocks card's Recent rows. A failed read keeps the rest of the card."""
+        peers = list(self._state().state.links)
+        try:
+            rows = self.store.recent_from_contacts(
+                self.commands.client.state.room, peers
+            )
+        except Exception as exc:  # any read failure: the list is empty, not the card
+            logger.warning(
+                "recent contact messages unavailable: %s", type(exc).__name__
+            )
+            return {"recent": [], "recent_error": True}
+        recent = [
+            {
+                "id": row["id"],
+                "device": self._peer_name(row["peer"]),
+                "agent": row["agent"],
+                "text": row["text"],
+                "at": row["at"],
+                "outcome": row["outcome"],
+            }
+            for row in rows
+        ]
+        return {"recent": recent, "recent_error": False}
 
     def _ensure_enrollment_issuer(self):
         if self._enrollment_issuer is None:
@@ -2424,16 +2462,33 @@ class RelayAgentBridge:
                     or target.is_coordinator is not message["to_coordinator"]
                 ):
                     raise ConversationRejection("recipient_unavailable")
-                receipt = self.store.admit(
-                    client.state.room,
-                    peer,
-                    message,
-                    agent_name=target.name,
-                    # Open trust admits any approved peer to any local agent;
-                    # agents/manual trust still require a receiving grant. This
-                    # peer's own trust can differ from the network default.
-                    require_grant=self.effective_trust(peer) != "open",
-                )
+                try:
+                    receipt = self.store.admit(
+                        client.state.room,
+                        peer,
+                        message,
+                        agent_name=target.name,
+                        # Open trust admits any approved peer to any local agent;
+                        # agents/manual trust still require a receiving grant. This
+                        # peer's own trust can differ from the network default.
+                        require_grant=self.effective_trust(peer) != "open",
+                    )
+                except ConversationRejection as rejection:
+                    if (
+                        rejection.reason == "not_authorized"
+                        and peer in store.state.links
+                    ):
+                        # Keeping the refusal for the Recent list must never hide it.
+                        try:
+                            self.store.note_refused(
+                                client.state.room, peer, message, target.name
+                            )
+                        except Exception:
+                            logger.warning(
+                                "could not keep a refused contact message",
+                                exc_info=True,
+                            )
+                    raise
                 try:
                     if receipt["state"] == "queued":
                         if target.agent_id == self.identity.agent_id:

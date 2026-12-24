@@ -437,6 +437,18 @@ def _card_data(snap: dict, overview: Optional[dict]) -> dict:
             }
             for peer in snap.get("allow") or []
         ],
+        "recent": [
+            {
+                "id": row["id"],
+                "device": row["device"],
+                "agent": row["agent"],
+                "text": row["text"],
+                "at": row["at"],
+                "outcome": row["outcome"],
+            }
+            for row in snap.get("recent") or []
+        ],
+        "recent_error": bool(snap.get("recent_error")),
     }
 
 _KNOCK_ROW_ACTIONS = {
@@ -580,6 +592,16 @@ class ConnectKnocksPanel:
         return ok_result(f"{peer['device']} {verb} message {name}.", panel=fresh)
 
     async def act(self, ctx: Any, action: str, payload: dict) -> dict:
+        if action == "message":
+            # One Recent row's full text; the card itself shows only the cut preview.
+            result = await ctx.hub_knocks(
+                "message", {"id": str(payload.get("id") or "")}
+            )
+            found = result.get("message") if isinstance(result, dict) else None
+            text = found.get("text") if isinstance(found, dict) else None
+            if not isinstance(text, str):
+                return error_result("This message is no longer kept.")
+            return ok_result(text)
         if action in ("allow", "disallow"):
             return await self._allow(ctx, action, payload)
         if action == "knock":
