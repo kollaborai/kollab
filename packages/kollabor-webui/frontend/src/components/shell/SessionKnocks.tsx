@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 /**
  * Knocks in an agent's session panel (#3075): a row under Context and a card below the panel, the way Context
  * opens. The card reads and acts through the connect-knocks panel, so it does exactly what Settings > Network >
- * Knocks and /connect do. Per-contact trust, Agent Decides, Let In Once and a Recent list have no backend yet
+ * Knocks and /connect do. Per-contact trust, Agent Decides and a Recent list have no backend yet
  * (#3071-#3074), so the card does not offer them.
  */
 
@@ -181,6 +181,7 @@ export function KnocksCardBody({
         </>
       );
     } else if (view.step === 1 && entry) {
+      const letInOnce = `${entry.device} can message ${data.agent} for one hour. It is not added to your Knock List.`;
       body = (
         <>
           {head(`${clock(entry.left)} left`)}
@@ -198,6 +199,18 @@ export function KnocksCardBody({
                 Accept
               </Button>
             </MenuHoverCard>
+            <MenuHoverCard card={card("Let In Once", letInOnce)}>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="pointer-coarse:min-h-11 pointer-coarse:px-3"
+                disabled={Boolean(busy)}
+                onClick={() => onAct("accept_once", { id: `ringing:${entry.id}`, agent: data.agent })}
+              >
+                Let In Once
+              </Button>
+            </MenuHoverCard>
             <MenuHoverCard card={KNOCK_CARDS.decline}>
               <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("reject", { id: `ringing:${entry.id}` })}>
                 Decline
@@ -208,6 +221,9 @@ export function KnocksCardBody({
                 Block
               </Button>
             </MenuHoverCard>
+          </div>
+          <div className="hidden pointer-coarse:block">
+            <Note>{letInOnce}</Note>
           </div>
           <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
           {status}
@@ -384,6 +400,30 @@ export function KnocksCardBody({
         ) : (
           <Note>Accept a knock and its device shows up here.</Note>
         )}
+        {data.guests?.length ? (
+          <>
+            <Label>In For An Hour</Label>
+            <div className="flex flex-col gap-2">
+              {data.guests.map((guest) => (
+                <div key={guest.route} className="flex items-center gap-2 text-xs">
+                  <span className="min-w-0 flex-1 truncate">
+                    {guest.device} · {guest.agent} · {Math.ceil(guest.left / 60)} min left
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="pointer-coarse:min-h-11"
+                    disabled={Boolean(busy)}
+                    onClick={() => onAct("end_guest", { id: `guest:${guest.route}` })}
+                  >
+                    End Now
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : null}
         {data.missed.length ? (
           <>
             <Label>Missed</Label>
@@ -607,7 +647,9 @@ export function SessionKnocks({
           setView({ name: "ring", id: view.id, step: 2, device: ringDevice });
           return;
         }
-        if ((action === "reject" || action === "block") && view.name === "ring") setView({ name: "list" });
+        // Let In Once (#3073) has its one agent already, so step 2 has nothing to choose.
+        if ((action === "reject" || action === "block" || action === "accept_once") && view.name === "ring")
+          setView({ name: "list" });
         if (action === "block_route" && view.name === "contact") setView({ name: "list" });
         // The row already named who; the address never belongs on screen.
         const line = action === "stop" ? "Stopped knocking." : action === "block_route" ? "Knocks blocked." : result.message ?? "";

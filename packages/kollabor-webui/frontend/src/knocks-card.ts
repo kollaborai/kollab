@@ -18,6 +18,10 @@ export type KnocksCardData = {
   blocked: { route: string; device: string }[];
   /** Accepted devices, and which local agents each may message. */
   contacts: { key: string; device: string; route: string; agents: { name: string; allowed: boolean; online: boolean }[] }[];
+  /** The agent this card speaks for: the one Let In Once lets a knock message. Missing before #3073. */
+  agent?: string;
+  /** Devices let in for one hour, one agent each. Missing before #3073. */
+  guests?: { route: string; device: string; agent: string; left: number }[];
 };
 
 /**
