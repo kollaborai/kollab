@@ -182,3 +182,29 @@ def test_room_reply_xml_uses_named_attributes_and_body(queue):
     assert len(room_calls) == 1
     assert room_calls[0]["invitation"] == "web-room-1"
     assert room_calls[0]["message"] == "hi"
+
+@pytest.mark.asyncio
+async def test_invited_room_reply_bypasses_role_scope_only(monkeypatch):
+    monkeypatch.delenv("KOLLAB_PLUGIN_RUN_TOOLS", raising=False)
+    bus = MagicMock()
+    bus.emit_with_hooks = AsyncMock(return_value={})
+    executor = ToolExecutor(mcp_integration=None, event_bus=bus)
+    executor.set_bundle_scope(["file-read"])
+    handler = AsyncMock(
+        return_value=ToolExecutionResult(
+            tool_id="post", tool_type="room_reply", success=True, output="posted"
+        )
+    )
+    # Match the production room handler registration: run restrictions remain
+    # enforced by ToolExecutor even though the invitation bypasses role scope.
+    executor.register_plugin_handler("room_reply", handler)
+    post = {"type": "room_reply", "id": "post", "invitation": FIRST, "message": "hello"}
+
+    result = await executor.execute_tool(dict(post))
+    assert result.success
+    handler.assert_awaited_once()
+
+    executor.set_run_tool_scope(["file-read"])
+    denied = await executor.execute_tool(dict(post))
+    assert not denied.success
+    handler.assert_awaited_once()
