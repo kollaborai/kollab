@@ -19636,7 +19636,7 @@ class HubPlugin(BasePlugin):
             return {}
         summary = result.get("summary") if isinstance(result, dict) else None
         if not isinstance(summary, dict) or not any(
-            summary.get(name) for name in ("ringing", "missed", "notices")
+            summary.get(name) for name in ("ringing", "missed", "notices", "waiting")
         ):
             return {}
         return summary

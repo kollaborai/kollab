@@ -24,13 +24,14 @@ from plugins.hub.device_names import clip_display, display_name, request_row
 _POLL_SECONDS = 2.0
 _LABEL_WIDTH = 15
 _TAGLINE = "who can reach your agents from outside"
-_LABELS = frozenset({"knocks", "ringing", "knocking", "missed", "blocked", "contacts", "who may knock"})
+_LABELS = frozenset({"knocks", "ringing", "knocking", "missed", "blocked", "contacts", "who may knock", "waiting"})
 _MAX_TEXT_BYTES = 2048
 MODES = ("everyone", "contacts", "nobody")
 
 # What each kind of row answers to: (key, action, hint).
 ROW_KEYS = {
     "ringing": (("a", "accept", "[a]ccept"), ("r", "reject", "[r]eject"), ("b", "block", "[b]lock")),
+    "held": (("a", "accept_message", "[a]ccept"), ("d", "decline_message", "[d]ecline")),
     "call": (("s", "stop", "[s]top"),),
     "missed": (
         ("k", "knock_back", "[k]nock back"),
@@ -78,12 +79,22 @@ def _until(epoch: int) -> str:
     return f"{hours}h{minutes:02d}m" if hours else f"{minutes}m"
 
 
+def _held(snapshot: dict) -> list[dict]:
+    """Messages from contacts set to ask first, waiting for an answer (#3071)."""
+    return [
+        row | {"device": peer["device"]}
+        for peer in snapshot.get("allow", [])
+        for row in peer.get("held", [])
+    ]
+
+
 def selectable_rows(snapshot: dict | None) -> list[tuple[str, dict]]:
     """Every row a key can act on, top to bottom: (kind, row)."""
     if not snapshot:
         return []
     return (
         [("ringing", row) for row in snapshot.get("ringing", [])]
+        + [("held", row) for row in _held(snapshot)]
         + [("call", row) for row in snapshot.get("calls", [])]
         + [("missed", row) for row in snapshot.get("missed", [])]
         + [("blocked", row) for row in snapshot.get("blocked", [])]
@@ -157,6 +168,13 @@ def knock_screen_lines(
             row["text"],
         )
     lines += _block("ringing", ringing or ["none"], width)
+    held = []
+    for kind, row in rows:
+        if kind == "held":
+            left = _clock(max(0, row["expires"] - int(time.time())))
+            held += entry(kind, row, display_name(row["device"]), f"for {row['agent']}   {left}", row["text"])
+    if held:
+        lines += _block("waiting", held, width)
     if snapshot["calls"]:
         calls = []
         for row in snapshot["calls"]:
@@ -221,6 +239,10 @@ def _block(label: str, values: list[str], width: int) -> list[str]:
 def _valid_snapshot(value: Any) -> bool:
     """Every field the screen reads, with the type it reads it as."""
 
+    if not isinstance(value, dict):
+        return False
+    value = value | {"held": _held(value)}
+
     def rows(name: str, fields: dict[str, type]) -> bool:
         items = value.get(name)
         return isinstance(items, list) and len(items) <= 256 and all(
@@ -231,8 +253,7 @@ def _valid_snapshot(value: Any) -> bool:
 
     knock = {"id": str, "device": str, "fingerprint": str, "route": str, "text": str}
     return (
-        isinstance(value, dict)
-        and type(value.get("online")) is bool
+        type(value.get("online")) is bool
         and value.get("mode") in MODES
         and type(value.get("mode_until")) is int
         and type(value.get("missed_limit")) is int
@@ -241,6 +262,7 @@ def _valid_snapshot(value: Any) -> bool:
         and rows("calls", {"route": str, "target": str, "state": str, "left": int})
         and rows("blocked", {"route": str, "device": str})
         and rows("contacts", {"route": str, "expected": bool})
+        and rows("held", {"id": str, "device": str, "agent": str, "text": str, "expires": int})
     )
 
 
@@ -367,7 +389,7 @@ class KnockScreenAltView(AltView):
                 continue
             if action == "knock_back":
                 self._prompt = (row, "")
-            elif kind in ("ringing", "missed"):
+            elif kind in ("ringing", "missed", "held"):
                 await self._act(action, {"id": row["id"]})
             else:
                 await self._act(action, {"route": row["route"]})

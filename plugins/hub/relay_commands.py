@@ -1006,6 +1006,24 @@ class RelayCommands:
             applied = setter(name)
             return f"this device is now {applied or name}"
         if head == "trust":
+            fields = rest.split()
+            if len(fields) == 2:  # /connect trust <device> open|agents|ask (#3071)
+                setter = getattr(self.agent_bridge, "set_peer_trust", None)
+                if setter is None:
+                    return "connect: contact trust is not available on this build"
+                try:
+                    key = await self._resolve_peer_key(fields[0])
+                    applied = setter(key, fields[1])
+                except (RelayError, ValueError) as exc:
+                    return f"connect: {exc}"
+                device = fields[0]
+                if applied == "open":
+                    return (
+                        f"{device} can now message any of your agents without asking."
+                    )
+                if applied == "ask":
+                    return f"Every message from {device} waits for you first."
+                return f"{device} may message only the agents you allow."
             try:
                 level = validate_trust(rest.strip())
             except ValueError as exc:
