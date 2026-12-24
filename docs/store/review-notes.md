@@ -21,7 +21,7 @@ answers are scripted.
 TRY IT WITH A REAL COMPUTER
 We keep a review computer running for you.
 1. Tap Pair a Computer. The button is on the first screen, and at the bottom of the demo. The app says where messages
-go and asks you to agree, once.
+go and asks you to agree.
 2. Tap Scan QR Code and scan the first code in the attached image. Or tap Paste Link Instead, paste this link and tap
 Link This Phone:
 [LINK 1]
