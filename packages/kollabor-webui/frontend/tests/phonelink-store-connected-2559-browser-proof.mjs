@@ -169,6 +169,7 @@ try {
       window.WebSocket = class extends Native {
         constructor(url, protocols) {
           super(String(url).replace("wss://relay.example", `ws://127.0.0.1:${port}`), protocols);
+          window.__phoneSocket = this;
         }
       };
     }, relayPort);
@@ -186,6 +187,17 @@ try {
     const pairingScreen = await page.locator("main").innerText();
     assert.ok(pairingScreen.includes(offer.fingerprint), "the store loader showed the paired computer fingerprint");
     assert.match(pairingScreen, /[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}/, "the store loader showed a pairing code");
+
+    // The connection drops while the phone waits for approval. The phone reconnects without a tap (#3330).
+    for (const size of [{ width: 820, height: 1180 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size);
+      await page.evaluate(() => window.__phoneSocket.close());
+      await page.getByText("Your computer is offline.").waitFor({ timeout: 30_000 });
+      await page.screenshot({ path: path.join(screenshotDir, `phonelink-pairing-dropped-3330-${size.width}.png`) });
+      await page.getByText("Your Computer's Fingerprint").waitFor({ timeout: 60_000 });
+      assert.ok((await page.locator("main").innerText()).includes(offer.fingerprint), "the same computer came back");
+      await page.screenshot({ path: path.join(screenshotDir, `phonelink-pairing-back-3330-${size.width}.png`) });
+    }
 
     await control("POST", "/approve");
     await page.locator("#root > *").first().waitFor({ timeout: 60_000 }).catch(async (error) => {

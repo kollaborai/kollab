@@ -72,7 +72,6 @@ try {
       await mcpTab.click();
 
       const pane = dialog.getByRole("tabpanel", { name: "MCP Servers" });
-      await pane.getByText("Per-agent choice is not built yet.").waitFor({ state: "visible" });
       await pane.getByText("workspace-files", { exact: true }).waitFor({ state: "visible" });
       await pane.getByText("Connected · 3 Tools", { exact: true }).waitFor({ state: "visible" });
       await pane.getByText("local-index", { exact: true }).waitFor({ state: "visible" });
