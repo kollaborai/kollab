@@ -4303,7 +4303,8 @@ class ChatStreamService:
                 explicit_reply_id = metadata.get("reply_id")
                 segment_index = None
                 if display_calls and not any(
-                    part["type"] != "text" or part["text"].strip() for part in parts
+                    part["type"] != "text" or str(part.get("text") or "").strip()
+                    for part in parts
                 ):
                     parts = []  # blank text around tool calls is no reply (#3326)
                 skip_empty_tool_reply = (
