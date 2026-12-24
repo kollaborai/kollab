@@ -213,14 +213,14 @@ Server, over SSH, in kollab:
 Mac, five seconds later, same screen refreshes:
 
 ```
- requests     home-server wants to join   device ID abcd…ef01   [a]ccept [r]eject
+ requests     home-server wants to join   device ID abcd…ef01   [a]ccept [s]hare login [r]eject
 ```
 
 Marco presses `a`.
 
 ```
  accepted home-server. it is now a trusted device on laptop-kollab-net.
- sealed config queued: settings, agents, skills, mcp, api keys; not oauth logins
+ sealed config queued: settings, agents, skills, mcp, api keys
  online       koordinator (this device)
               koordinator@home-server
 ```
@@ -298,8 +298,9 @@ notice, once per machine, before anyone has typed `/connect`.
 - "Join with a code" opens the private code form. The code is typed there and
   nowhere else: never in a command, argv or a log.
 - After a successful join the form adds one line under the joined line:
-  `Settings arrive sealed from <primary name>. Run /login on this computer: a
-  ChatGPT login does not travel.` The primary's name is known once its
+  `Settings arrive sealed from <primary name>. A ChatGPT login comes along only
+  when a person there shares it; otherwise sign in here (/login, or Settings >
+  Providers).` The primary's name is known once its
   first sealed bundle has landed; before that the line says "the device that
   issued the code".
 - Esc at the notice, or Enter, is an answer and is never asked again. Quitting
@@ -616,9 +617,9 @@ Loadout and Model rows that lead LLM Settings, read-only and marked
 ```
 
 The API key travelled sealed to home-server's key; the relay never saw it,
-and `/config` shows it only as `set`. His ChatGPT OAuth login did not travel:
-the server keeps its own `/login`, because two devices sharing one refresh
-token sign each other out.
+and `/config` shows it only as `set`. His ChatGPT login did not come along,
+because he pressed `a` and not `s`: the server signs in on its own, or he
+shares the login later (section 9, "The shared login").
 
 ### Story 9: a device is lost
 
@@ -701,7 +702,7 @@ Shown in the palette and in `/connect help`:
 | `/connect expect <route>`, `block <route>`, `unblock <route>` | Put a route on the contact list (its first knock is accepted); refuse or allow a route's knocks | new |
 | `/connect allow <device> <agent>`, `deny <device> [agent]` | Under `agents` trust or for accepted strangers; under `open` they say they have no effect | kept; argument was a 64-hex key |
 | `/connect revoke <device>` | Remove a device or peer | kept; argument was a 64-hex key |
-| `/connect share <device>` | Share this computer's ChatGPT login with a device on the network (milestone 5, section 9) | new |
+| `/connect share <device>` | Share this computer's ChatGPT login with a device on the network (section 9) | new |
 | `/connect leave [domain]` | Disconnect, forget the network and stop reconnecting; the device can then join another by code | renamed from `disconnect` |
 | `/connect help [all]` | This list; `all` adds the manual-trust and reset commands | kept |
 
@@ -887,10 +888,8 @@ How it stays secure with 40 bits:
   sealed to the receiving device's key, and travels over the network's secure
   conversation path: the directory carries ciphertext and never reads it.
 - Not synced:
-  - OAuth logins. They are never part of a bundle. Until milestone 5 each
-    device runs `/login` and no access, refresh or id token leaves a device;
-    from milestone 5 the ChatGPT login travels by its own rule, "The shared
-    login" below.
+  - OAuth logins. They are never part of a bundle. A ChatGPT login travels only
+    when a person shares it, by its own rule, "The shared login" below.
   - Project `.kollab/`, vaults, conversations, scratchpads.
   - Machine-local settings, which a secondary also refuses from its primary:
     `kollabor.updates`, `kollabor.permissions` (approval mode), `plugins.hub`,
@@ -932,7 +931,7 @@ How it stays secure with 40 bits:
   primary. `/llm` on a secondary still switches locally until the primary next
   changes something or the device reconnects.
 - Accepting a device prints `sealed config queued: settings, agents, skills,
-  mcp, api keys; not oauth logins`. The joined device's Connect screen gets a
+  mcp, api keys`. The joined device's Connect screen gets a
   `config` row, `received from <primary>   managed by <primary> in /config`,
   once the first bundle has landed (Story 1).
 - When: on accept, on every change on the primary while the device is online
@@ -974,9 +973,11 @@ How it stays secure with 40 bits:
 ### The shared login (milestone 5)
 
 Decided by Marco on 2026-10-06 and hardened by an adversarial review the same
-day; not built yet. Until it ships each device runs `/login`. This subsection
-is the explicit sharing policy that `agent-device-pairing.md` requires before
-a login leaves a device.
+day. Built in issue #3085, which replaced "every device holding a login for the
+same account takes part" with a list that a person starts: under the first rule
+a member could claim the account id and be sent the login. This subsection is
+the explicit sharing policy that `agent-device-pairing.md` requires before a
+login leaves a device.
 
 Why it needs its own rule. The ChatGPT access token is a bearer token, about
 240 hours, not tied to a machine; OpenAI's own Codex docs copy `auth.json` to a
@@ -998,12 +999,25 @@ Who gets it:
 - Identity is the access token's `chatgpt_account_user_id` claim: one person
   in one ChatGPT account (a Team workspace's members share
   `chatgpt_account_id`, not this). Never a label or a fallback; a token
-  without the claim is refused.
-- Holders: the devices holding a login for one identity, whether shared or
-  logged in on their own. A device learns who holds what from the answers to
-  the version question below. A record goes only to holders of its identity
-  and to a device being shared with. A device with sharing off, or logged out,
-  answers `none` and is not a holder.
+  without the claim is refused. The claim is read, not proven: a member can
+  make up a token with any account id, so holding an id never earns a login.
+- The list: a person's `s` or `/connect share` puts a device on it, and every
+  record carries it, sealed, from device to device. Only a sealed record adds a
+  device; an answer never does. A list has at most 32 devices; one that left
+  the network counts until a person revokes it. Two devices that each ran
+  `/login` for the same account do not share until a person shares.
+- Where a login may go. One that came from the list may go to the whole list.
+  One a person made on this device (`/login`) goes to the devices picked on this
+  device; it goes to the rest of the list only when OpenAI has served or
+  refreshed a login that came from it, which proves the list holds the account.
+  Without this rule a member could put a made-up login on a device and wait
+  there for the real one.
+- Holders: the listed devices that answered with a version. A listed device with
+  sharing off, or logged out, answers `off` and is not a holder.
+- Only the network a computer connects to first shares its login. A second
+  network on the same computer neither sends, takes nor drops it.
+- Only a person shares: the command and the join decision refuse a caller that
+  is an agent's tool shell, as `/connect revoke` does.
 
 What travels, and where it lives:
 
@@ -1013,9 +1027,12 @@ What travels, and where it lives:
   when this section names it.
 - The file is per machine, so one process per machine shares it: the network
   connection owner of the first workspace that shares it writes `shared_by:
-  <device key>` into the file. A workspace whose file is shared by another
-  device takes no records, answers `none`, and says once `The ChatGPT login on
-  this computer is shared by another network.` Every writer keeps `shared_by`.
+  <device key>` into the file when a person shares or a record lands, and never
+  before. A workspace whose file is shared by another
+  device takes no records, answers `off`, and says once `The ChatGPT login on
+  this computer is shared by another network.` Every writer keeps `shared_by`; it
+  is dropped when no listed device is left on the network, and on leave or
+  rotate.
 - A process that reads a login marked shared never refreshes it, on demand or
   after a 401; it re-reads the file. The sharer re-reads the file every 10
   seconds and shares a newer login another process wrote (a `/login` in
@@ -1030,13 +1047,14 @@ What travels, and where it lives:
   receiving device's key, over the network's secure conversation path (a new
   method on it); the directory carries ciphertext. Three messages: the version
   question (saying whether the asker is about to refresh), its answer
-  (identity and version, or `none`), and the record (identity, version,
-  tokens, maker). A record is under 8 KiB. No pane, log, event, tool result,
+  (identity, version and the list's digest, or `off`), and the record (tokens,
+  maker, list). A record is under 8 KiB. No pane, log, event, tool result,
   model request, history, attach or daemon reply, or `/config` row shows a
   token; screens say `chatgpt login` and a device name.
-- When: on a share; after every refresh or `/login`, to every holder the
-  device can reach; and on every reconnect, when holders compare versions and
-  the older side takes the newer record. A failed send retries like the sealed
+- When: on a share, or as soon as a device shared with while joining is on the
+  network; after every refresh or `/login`, to every listed device it can
+  reach; and on every reconnect, when they compare versions and the older side
+  takes the newer record. A failed send retries like the sealed
   config: 10 seconds, doubling to 5 minutes. A login that lands takes the path
   of a bundle that changed profiles: the ChatGPT profile registers and the
   synced loadout is applied again. Every process re-reads the file when its
@@ -1052,14 +1070,23 @@ Which record wins:
   the identity claim, has an `iat` more than 10 minutes ahead, an `exp` not
   after its `iat`, or more than 30 days between them. An older or replayed
   record is ignored.
+- A device with no login takes a record from any device of its network that it
+  trusts at the `open` level, and says which one: `The ChatGPT login arrived from
+  <device>.` The person who shares picks the receiver; the receiver is not asked,
+  because on `open` a member can already open its agents and approve their tools.
+  On `agents` or `manual` it takes a first login only from its own primary. A
+  device that already shares a login takes a newer record only from a device on
+  its list.
 - A device keeps the login a record replaced until the new access token has
   served one request. If OpenAI rejects the new one, the device goes back and
-  ignores that version.
+  ignores that version. A `/login` made on the device is never undone.
+- A device whose own `/login` for the same identity is newer than the shared one
+  keeps it; the person who shared is told so.
 - A device takes a record for another identity only from its own primary, and
   only when its current login came from the network; that record wins
   whatever its version. So `/login` with another account on a primary moves
-  its secondaries, and no other member can point a device at an account of
-  its own.
+  the secondaries it shared with, and no other member can point a device at an
+  account of its own.
 - A device whose own `/login` is for another identity keeps it, shares nothing,
   and says once: `This computer is logged in to a different ChatGPT account. It
   keeps its own login and does not share the network's.`
@@ -1094,10 +1121,10 @@ Who refreshes:
   no answer: it retries with the same refresh token after 60 seconds, then
   every 10 minutes while the access token works.
 - A device whose own access token OpenAI rejects, with no newer record from
-  any holder, shows `ChatGPT login was signed out. Run /login on any device;
-  the others pick it up.` A device whose access token expired with no holder
+  any holder, shows `ChatGPT login was signed out. Sign in on any device
+  (/login, or Settings > Providers); the others pick it up.` A device whose access token expired with no holder
   answering shows `ChatGPT login expired and no device on <network> answered.
-  Run /login here, or bring another device online.` Its agents wait for a
+  Sign in here (/login, or Settings > Providers), or bring another device online.` Its agents wait for a
   record or a `/login`.
 
 Off, logout, leave, revoke:
@@ -1110,41 +1137,47 @@ Off, logout, leave, revoke:
   `~/.kollab/oauth/openai.off`, so no record refills it; `/login` here removes
   only that marker. It says: `Logged out on this computer. The other devices
   keep the ChatGPT login; to end it everywhere, log out of all devices at
-  chatgpt.com.`
-- `/connect leave` by a holder drops its copy unless it is the only holder:
-  `Left <network>. The ChatGPT login stays with the network; run /login here
-  for one of your own.`
+  chatgpt.com.` The second sentence shows only for a shared login.
+- `/connect leave` by a holder first asks the holders it can reach whether they
+  still have the login, then drops its copy unless it is the only holder (a
+  device that was sent the login and never answered counts as one):
+  `Left <network>. The ChatGPT login stays with the network; sign in here for
+  one of your own (/login, or Settings > Providers).`
 - `/connect revoke <device>` of a holder, and `/connect rotate`, stop sending
-  the login and end with: `<device> still holds the ChatGPT login. Run /login
-  here to move <network> to a new one. If <device> was lost or stolen, first
+  the login and end with: `<device> still holds the ChatGPT login. Sign in here
+  again (/login, or Settings > Providers) to move <network> to a new one. If <device> was lost or stolen, first
   log out of all devices at chatgpt.com.` The new login starts a new token
   chain that every holder takes; the old holder can only spend its own copy.
-  Revoking never revokes the login at OpenAI.
+  Revoking never revokes the login at OpenAI. A device that was sent the login
+  and never answered is named too: `<device> may still hold the ChatGPT login.`
 
-Screens, changed when this ships:
+Screens. Notices name both ways to sign in, because the web, desktop and phone
+screens show them too:
 
-- The join request line gains `[s]hare login`. After `a`, the accept line
-  (Story 1 and the accept bullet above) is `sealed config queued: settings,
-  agents, skills, mcp, api keys`; after `s` it adds `chatgpt login shared with
-  <device>`.
-- Story 1's line under the joined line: `Settings arrive sealed from <primary
-  name>.`, then `The ChatGPT login arrived from <primary name>.` or `Run /login
-  here, or /connect share <this device> on <primary name>.` (or the
-  different-account line).
+- The join request line has `[s]hare login`; the web's Access tab has `Accept and
+  Share ChatGPT Login`. After `a`, the accept line (Story 1 and the accept
+  bullet above) is `sealed config queued: settings, agents, skills, mcp, api
+  keys`; after `s` it adds `chatgpt login queued for <device>`. With no login to
+  share, `s` accepts nobody and says why. A device that turns the login down
+  after it joined (sharing off, logged out, or another account) is named in a
+  notice with the reason.
+- The web's Access tab shares with a device that already joined: `Share ChatGPT
+  Login`, a device, `Apply`.
+- Story 1's line under the joined line says a login comes along only when a
+  person shares it. `The ChatGPT login arrived from <device>.` follows when it
+  lands.
 - The Connect screen's `login` row, in the terminal and in web Settings >
-  Connect (`kollabor/panels/connect.py`): `chatgpt (shared)`, `chatgpt, this
-  computer only`, or `none`.
+  Network (`kollabor/panels/connect.py`): `chatgpt (shared)`, `chatgpt, this
+  computer only`, `chatgpt, shared by another network`, or `none`. A window that
+  only reads the network shows no row.
 - `/login status`: `chatgpt: shared, refreshed by <device>` in place of
   "expired (will auto-refresh on next use)".
-- Story 8's last sentence, Story 9's revocation line, and the comments in
-  `enrollment_client.py` (`_profile_credential_category`) and `relay_agent.py`
-  (synced loadout activation) that say OAuth never travels.
 
 Known limits, so nobody claims more:
 
 - Two holders that cannot reach each other but both reach OpenAI can both
   refresh. One is then signed out, and every holder is if OpenAI ends the
-  whole login on reuse, which milestone 5 measures. Recovery is one `/login`
+  whole login on reuse, which has not been measured. Recovery is one `/login`
   on any holder.
 - A refresh OpenAI processed but whose answer was lost (lid closed, Wi-Fi
   gone) spends the token with nobody holding the new pair: the holders are
@@ -1267,33 +1300,34 @@ prints both. Operator detail is in
    static server: two devices join a network on that domain and exchange a
    message, a restart of the command keeps the published key and both devices
    come back, and nothing touches kollabor.ai (`tests/live/m4`).
-5. **Shared login.** Section 9, "The shared login". Proven on the Mac and
-   server from installed packages (`tests/live/m5`), with the m3 relay-less
-   device on the server as a third holder and the test-only
-   `KOLLAB_LOGIN_LIFETIME_SECONDS` (a token counts as expiring at its `iat`
-   plus this; W is a tenth of it):
+5. **Shared login.** Section 9, "The shared login". Proven on three machines
+   from installed packages (`tests/live/m5`: containers, called Mac, server
+   and third below, with a stand-in for OpenAI whose refresh tokens work once)
+   and the test-only `KOLLAB_LOGIN_LIFETIME_SECONDS` (a token counts as
+   expiring at its `iat` plus this; W is a tenth of it):
    - `s` at accept and `/connect share`: the server, with no login of its own,
      runs a ChatGPT turn within 60 seconds, holding the same login digest at
      mode 0600; `a` alone shares nothing.
-   - Exactly one refresh request per window across all three logs, and every
-     holder on the new version within 60 seconds.
+   - Exactly one refresh request per window, and every holder on the new
+     version within 60 seconds.
    - Mac stopped: the fallback refreshes once, and the returning Mac takes its
      record without refreshing.
-   - Directory stopped through W/2: no refresh while it is down, exactly one
-     after it returns.
+   - Directory stopped through the window: no refresh while it is down,
+     exactly one after it returns.
    - The Mac comes back with an expired login while the others are
      unreachable: no refresh, and the one line.
    - Revoke an offline holder, then `/login` on the Mac: no sign-out over the
      next two windows.
-   - Logout survives the next record, leave drops the copy, a device logged in
-     as another identity keeps its login and shares nothing, and a record
-     whose claim names another identity is refused.
+   - Logout survives the next record, leave drops the copy, and a device
+     logged in as another identity keeps its login and shares nothing.
    - Two processes forced to refresh at once on one machine make one refresh
      request.
-   - No pane, log, event, tool result, model request, history, or attach or
-     daemon reply on any host shows a token.
-   - Once, on a separate `/login` chain, reuse a spent refresh token and record
-     whether the newer pair still refreshes. The answer goes into Known limits.
+   - No pane, log, conversation or other file on any machine or the relay holds
+     a token, apart from the login files.
+
+   Not proven yet: a holder reached only through the mesh, and OpenAI itself.
+   Once, on a separate `/login` chain, reuse a spent refresh token and record
+   whether the newer pair still refreshes. The answer goes into Known limits.
 
 6. **Knocks as calls.** Story 5. Proven on the Mac and server from installed
    packages (`tests/live/m6`): a knock rings and is accepted; an offline device

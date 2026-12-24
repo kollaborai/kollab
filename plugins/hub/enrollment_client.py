@@ -736,8 +736,9 @@ def _decode_recovery_value(value: Any, *, maximum: int) -> bytes:
 def _profile_credential_category(profile) -> str | None:
     provider = profile.get_provider()
     auth_type = getattr(profile, "auth_type", "") or "api_key"
-    # An OAuth login never travels: two devices sharing one refresh token sign
-    # each other out, so each runs its own /login (constitution, sections 3, 9).
+    # An OAuth login is never provisioned: two devices refreshing one login sign
+    # each other out. A person shares a ChatGPT login on its own path, where one
+    # device refreshes it (login_sync_service.py; constitution, sections 3, 9).
     if auth_type != "api_key" or provider not in {
         "openai",
         "anthropic",
@@ -3080,6 +3081,7 @@ class EnrollmentIssuer:
         return {
             "status": "accepted" if decision == "accept" else "rejected",
             "receipt_id": record.enrollment_id,
+            "device_key": live.destination_key,
         }
 
     async def create_offer(self, domain: str) -> dict[str, str]:
