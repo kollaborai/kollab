@@ -239,7 +239,7 @@ export AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `azure_endpoint` | Yes | Your Azure OpenAI resource URL |
+| `azure_endpoint` | Yes, or `base_url` | Your Azure OpenAI resource URL. It counts before `base_url` |
 | `api_version` | No | API version (default: 2024-02-15-preview) |
 | `deployment_id` | No | Deployment name (overrides model) |
 

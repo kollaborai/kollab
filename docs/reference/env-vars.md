@@ -177,7 +177,7 @@ uppercased. Examples:
 | `STREAMING` | bool | Enable streaming (`true`/`false`) |
 | `SUPPORTS_TOOLS` | bool | Enable tool calling (`true`/`false`) |
 | `DESCRIPTION` | string | Human-readable description |
-| `AZURE_ENDPOINT` | string | Azure OpenAI resource URL. Required for `azure_openai` |
+| `AZURE_ENDPOINT` | string | Azure OpenAI resource URL. Unset = `BASE_URL`; `azure_openai` needs one of the two |
 | `API_VERSION` | string | API version for `azure_openai` or `anthropic`. Unset = the provider's default |
 | `DEPLOYMENT_ID` | string | Azure OpenAI deployment name. Unset = the model name |
 
