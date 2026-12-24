@@ -9,7 +9,10 @@ const { build } = await import("vite");
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.resolve(root, "../../..");
 const mobile = path.join(repoRoot, "desktop/mobile");
-const storeRoot = path.resolve(process.env.KOLLAB_STORE_OUT ?? mobile);
+const outFlag = process.argv.indexOf("--outDir");
+const storeRoot = outFlag > 0
+  ? path.resolve(root, process.argv[outFlag + 1])
+  : path.resolve(process.env.KOLLAB_STORE_OUT ?? mobile);
 const scratch = mkdtempSync(path.join(os.tmpdir(), "kollab-store-build-"));
 process.chdir(root);
 
