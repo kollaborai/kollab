@@ -120,7 +120,7 @@ jobs:
       matrix:
         include:
           - platform: macos-aarch64
-            runner: macos-15
+            runner: kollab-ci-macos-arm64
           - platform: macos-x86_64
             runner: macos-15-intel
           - platform: linux-x86_64
@@ -133,6 +133,25 @@ jobs:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
 
+      # The build starts the binary, so on our own Mac it gets a throwaway HOME.
+      - name: Isolate the self-hosted job
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/kollab-home"
+          echo "HOME=$RUNNER_TEMP/kollab-home" >> "$GITHUB_ENV"
+
+      # setup-python requires the hosted macOS tool cache, which the self-hosted
+      # runner cannot create. uv provides Python there, as in the desktop job.
+      - name: Set up Python 3.14 and uv on the self-hosted Mac
+        if: runner.environment == 'self-hosted'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          python-version: "3.14"
+          activate-environment: true
+          no-project: true
+          venv-path: ${{ runner.temp }}/kollab-build-python
+
       - name: Stamp a nightly package version when requested
         if: contains(inputs.version, '.dev')
         env:
@@ -140,10 +159,12 @@ jobs:
         run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.environment != 'self-hosted'
         with:
           python-version: "3.14"
 
       - name: Install uv
+        if: runner.environment != 'self-hosted'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
@@ -229,7 +250,7 @@ jobs:
           - platform: macos-aarch64
             binary_platform: macos-aarch64
             target: aarch64-apple-darwin
-            runner: synthyo-macos-arm64
+            runner: kollab-ci-macos-arm64
           - platform: macos-x86_64
             binary_platform: macos-x86_64
             target: x86_64-apple-darwin
