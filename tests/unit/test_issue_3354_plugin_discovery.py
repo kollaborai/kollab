@@ -104,6 +104,14 @@ def test_a_persons_own_class_with_a_reserved_name_still_loads(tmp_path, name):
     assert list(discovery.loaded_classes) == [name]
 
 
+def test_a_persons_copy_of_the_example_loads(tmp_path):
+    example = (REPO_ROOT / "plugins" / "_example_context_plugin.py").read_text("utf-8")
+    discovery = _discovery(tmp_path, example_context_plugin=example)
+
+    assert discovery.load_module("example_context_plugin") is True
+    assert list(discovery.loaded_classes) == ["ExampleContextPlugin"]
+
+
 def test_a_start_logs_no_error_for_the_base_class(tmp_path, caplog):
     _discovery(
         tmp_path,
