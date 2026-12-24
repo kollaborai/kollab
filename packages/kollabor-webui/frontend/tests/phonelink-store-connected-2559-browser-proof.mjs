@@ -204,6 +204,11 @@ try {
       throw error;
     });
     assert.equal(await page.getByRole("dialog").count(), 0, "a dialog covers the chat");
+    assert.equal(
+      await page.getByText("Welcome to Kollab", { exact: true }).count(),
+      0,
+      "the first-run setup guide opened on the new phone",
+    );
     await page.getByText("synthetic-history-219", { exact: false }).waitFor({ state: "visible", timeout: 30_000 });
     const composer = page.getByRole("textbox", { name: "Message input" });
     await composer.waitFor({ state: "visible", timeout: 30_000 });
