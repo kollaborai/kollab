@@ -476,9 +476,6 @@ class PluginDiscovery:
                 # Skip the base class itself (imported into every plugin module)
                 if name == "BasePlugin" or obj is BasePlugin:
                     continue
-                # Skip example/demo plugins
-                if name == "ExampleContextPlugin":
-                    continue
                 if name.endswith("Plugin") and has_method(obj, "get_default_config"):
                     # Store the plugin class
                     self.loaded_classes[name] = obj
