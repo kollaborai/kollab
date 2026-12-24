@@ -1355,7 +1355,9 @@ class LLMService:
         # Wire up cancellation callback so tool executor can check for user cancellation
         self.tool_executor.set_cancel_callback(lambda: self.cancel_processing)
         self.tool_executor.set_operation_observer(self._observe_tool_operation)
-        self.tool_executor.register_plugin_handler("room_reply", self._room_reply)
+        self.tool_executor.register_plugin_handler(
+            "room_reply", self._room_reply, bypass_scope=True
+        )
         # Issue #202: tool loads change the dynamic scope inside the
         # executor; refresh the native API schemas so loaded tools are
         # callable in native mode immediately.
@@ -2197,15 +2199,40 @@ class LLMService:
 
                     extract_fn = _make_body_extract(tool)
                 else:
-                    # attributes or mixed — extract all groups as positional
+                    # Group 1 is the attribute string, not a parameter value.
                     def _make_attr_extract(tl):
                         def _extract(m):
                             params = {}
-                            for i, param in enumerate(tl.parameters):
-                                if i + 1 <= m.lastindex:
-                                    val = m.group(i + 1)
-                                    if val is not None:
-                                        params[param.name] = val.strip()
+                            attrs = m.group(1) or ""
+                            values = {
+                                match.group(1).lower(): match.group(3).strip()
+                                for match in re.finditer(
+                                    r"([\w-]+)\s*=\s*([\"'])(.*?)\2",
+                                    attrs, re.DOTALL,
+                                )
+                            }
+                            attribute_params = set()
+                            for name in tl.xml_attributes:
+                                key = name
+                                if name == "id":
+                                    if tl.name == "curate":
+                                        key = "ctx_id"
+                                    elif tl.parameters and tl.parameters[0].name != "id":
+                                        key = tl.parameters[0].name
+                                attribute_params.add(key)
+                                if name.lower() in values:
+                                    params[key] = values[name.lower()]
+                            if tl.xml_form == "mixed":
+                                body_param = tl.xml_body_param
+                                if not body_param:
+                                    body_param = next(
+                                        (p.name for p in tl.parameters
+                                         if p.name not in tl.xml_attributes
+                                         and p.name not in attribute_params),
+                                        None,
+                                    )
+                                if body_param:
+                                    params[body_param] = m.group(2).strip()
                             return params
 
                         return _extract

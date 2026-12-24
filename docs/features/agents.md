@@ -208,8 +208,9 @@ to view their trajectory, workspace, gallery or settings. On a phone, tap
 Changing the selected member never changes the recipients. **Open Direct Chat**
 leaves the room and opens the selected agent’s existing conversation.
 
-Keep the room open for the discussion. Agents with the `room_reply` tool
-can share up to 8,000 characters per post. Ordinary answers stay in each
+Keep the room open for the discussion. Invited agents can use `room_reply`
+even when their role limits their other tools, and can share up to 8,000
+characters per post. Ordinary answers stay in each
 agent’s own chat. A private answer cancels a room post prepared in the
 same turn. Room traffic stays off the Hub. Existing Hub settings
 for ordinary direct-chat inputs still apply.
