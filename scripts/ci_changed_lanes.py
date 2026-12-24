@@ -40,6 +40,48 @@ def ui_stack_needed(paths: list[str]) -> bool:
     return any(p in UI_STACK_FILES or p.startswith(UI_STACK_PREFIXES) for p in paths)
 
 
+# The Mac sandbox check runs the agent shell on the project's one Mac, which also builds releases, so
+# only a change to something the check depends on asks for it. The Linux sandbox job runs on every change.
+# tests/unit/test_issue_3294_mac_sandbox_lane.py fails when an install or test setup file is missing here.
+MAC_SANDBOX_PREFIXES = (
+    "packages/kollabor-agent/",
+    "packages/kollabor-config/",
+    *SHARED_PREFIXES,
+)
+MAC_SANDBOX_FILES = SHARED_FILES | {
+    "MANIFEST.in",
+    "setup.py",
+    "scripts/ci_changed_lanes.py",
+    # The test setup and the modules it loads.
+    "tests/conftest.py",
+    "tests/process_scan_guard.py",
+    "tests/unit/conftest.py",
+    "tests/unit/test_relay_agent_bridge.py",
+    "packages/kollabor-ai/src/kollabor_ai/acp_options.py",
+    "plugins/hub/halt_runtime.py",
+    "plugins/hub/presence.py",
+    "plugins/hub/relay_client.py",
+    # The tests the job runs.
+    "tests/unit/test_issue_1037_agent_shell_os_sandbox.py",
+    "tests/unit/test_issue_1915_agent_shell_zsh_macos.py",
+    "tests/unit/test_issue_1920_platform_sandbox_gates.py",
+}
+# Each workspace package's own install files.
+MAC_SANDBOX_NAMES = ("/pyproject.toml", "/hatch_build.py")
+
+
+def mac_sandbox_needed(paths: list[str]) -> bool:
+    """Return whether the macOS agent shell sandbox must be checked for these changed paths (#3294)."""
+    if not paths:
+        return True
+    return any(
+        p in MAC_SANDBOX_FILES
+        or p.startswith(MAC_SANDBOX_PREFIXES)
+        or p.endswith(MAC_SANDBOX_NAMES)
+        for p in paths
+    )
+
+
 def lanes_for(paths: list[str]) -> dict[str, bool]:
     """Return which lanes must run for these changed paths."""
     if not paths:
@@ -61,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("webui", "voice"):
         print(f"{name}={str(lanes[name]).lower()}")
     print(f"ui_stack={str(ui_stack_needed(paths)).lower()}")
+    print(f"mac_sandbox={str(mac_sandbox_needed(paths)).lower()}")
     return 0
 
 
