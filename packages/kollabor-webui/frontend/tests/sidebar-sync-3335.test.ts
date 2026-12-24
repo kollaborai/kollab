@@ -57,6 +57,36 @@ describe("Shared pins and room references", () => {
     expect(phone.view().rooms[0].members).toBe(active.members);
   });
 
+  it("retries a failed import instead of silently accepting an empty sidebar", async () => {
+    const { connect, client } = fixture();
+    const desktop = connect(true);
+    const write = client.write;
+    client.write = async () => { throw new Error("offline"); };
+    await desktop.sync(0);
+    expect(desktop.view().error).toBeTruthy();
+    client.write = write;
+    await desktop.sync(0);
+    expect(await client.read()).toMatchObject(seed);
+    await desktop.sync(null);
+    expect(desktop.view().error).toBeTruthy();
+    await desktop.sync(1);
+    expect(desktop.view().error).toBe("");
+  });
+
+  it("preserves a room rename and a pin edit made before the other client refreshes", async () => {
+    const { connect, revision } = fixture();
+    const desktop = connect(true);
+    const phone = connect();
+    await desktop.sync(0);
+    await phone.sync(revision());
+    await desktop.edit({ pins: ["a", "b"], rows: [2] });
+    const renamed = { ...room, name: "Launch" };
+    expect(await phone.edit(() => [renamed])).toBe(true);
+    expect(phone.view()).toMatchObject({ pins: ["a", "b"], rows: [2], rooms: [renamed] });
+    expect(await desktop.edit({ pins: ["a"], rows: null })).toBe(true);
+    expect(desktop.view()).toMatchObject({ pins: ["a"], rows: null, rooms: [renamed] });
+  });
+
   it("serializes rapid pins and refuses to restore a deleted room from a stale client", async () => {
     const { connect, revision } = fixture();
     const desktop = connect(true);
