@@ -187,6 +187,25 @@
       "limitation": "Real keyring, provider and provisioned-profile failure cases are not exercised."
     },
     {
+      "name": "First provider and its Profile",
+      "controls": [
+        "Add Provider steps for a custom endpoint",
+        "Check Connection"
+      ],
+      "states": [
+        "only the built-in provider listed and no Profile",
+        "first Profile created and set as Default"
+      ],
+      "status": "partial",
+      "suites": [
+        "first-profile-3352"
+      ],
+      "coverage": [
+        "tests/first-profile-seeded-provider-3352.browser.mjs"
+      ],
+      "limitation": "The engine is mocked: a real server, sign-in and harness providers are not exercised."
+    },
+    {
       "name": "Plugin controls",
       "controls": [
         "installed and built-in plugin rows",
