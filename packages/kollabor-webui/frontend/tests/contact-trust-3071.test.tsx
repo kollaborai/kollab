@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentNetwork, EngineApi } from "@/api";
 import { PickerList } from "@/components/panels/PickerList";
-import { KnocksCardBody, SessionKnocks, type KnocksView } from "@/components/shell/SessionKnocks";
+import networksTopic from "@/learn/topics/networks.json";
+import { KNOCK_CARDS, KnocksCardBody, SessionKnocks, type KnocksView } from "@/components/shell/SessionKnocks";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { knockNotice } from "@/knock-notice";
 import { type KnocksCardData, knockCounts, recentOutcome } from "@/knocks-card";
@@ -337,5 +338,18 @@ describe("Settings > Network > Knocks (#3071)", () => {
     const line = [...host.querySelectorAll("span")].find((item) => item.textContent === detail)!;
     expect(line.className).toContain("break-words");
     expect(line.className).not.toContain("whitespace-nowrap");
+  });
+});
+
+describe("what the screens say about a contact (#3071)", () => {
+  it("never says that accepting a knock joins a network", () => {
+    expect(KNOCK_CARDS.accept.description).not.toMatch(/onto your network/i);
+    expect(KNOCK_CARDS.accept.description).toMatch(/does not join your network/i);
+  });
+
+  it("teaches the trust choices and Let In Once in Learn, with no terminal step", () => {
+    const steps = networksTopic.workflows.find((item) => item.id === "answer-a-knock")!.steps.map((step) => step.action).join(" ");
+    for (const label of ["Always Allow", "Allow Some Agents", "Ask Me", "Let In Once"]) expect(steps).toContain(label);
+    expect(steps).not.toMatch(/\/connect|terminal/i);
   });
 });

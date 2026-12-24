@@ -41,7 +41,7 @@ export const KNOCK_CARDS = {
   copy: card("Copy Knock Address", "Copies this device's knock address. Send it to someone so they can knock. The address belongs to this folder's device, so every agent here shares it."),
   knock: card("Knock", "Paste someone's knock address and knock. Their screen rings for 5 minutes, and it redials for up to an hour if nobody answers."),
   expect: card("Expect A Knock", "Waiting on someone new? Paste their address. Their first knock is accepted without ringing you."),
-  accept: card("Accept", "Lets this device onto your network and adds it to your Knock List. Next you choose which of your agents it may message; nothing is allowed until you do."),
+  accept: card("Accept", "Adds this device to your Knock List. It does not join your network. Next you choose which of your agents it may message; nothing is allowed until you do."),
   decline: card("Decline", "Turns the knock away. Knocks from this device stay muted for an hour."),
   block: card("Block", "Refuses this device's knocks from now on. Unblock it under Blocked on this card."),
   knockBack: card("Knock Back", "Knocks on this device. Its screen rings for 5 minutes."),

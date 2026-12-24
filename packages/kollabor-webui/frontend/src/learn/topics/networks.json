@@ -93,15 +93,16 @@
           "action": "On the receiving computer, copy the Knocks Address from Overview and share it with the person you want to hear from."
         },
         {
-          "action": "On the caller’s computer, send /connect knock <route> \"<reason>\" using that address.",
+          "action": "On the caller’s computer, open an agent, choose Knocks in its session panel, paste the address and choose Knock.",
           "expect": "The caller stays on their own network."
         },
         {
-          "action": "On your computer, open Network → Knocks. Review the caller and reason, then choose Accept, Reject or Block."
+          "action": "On your computer, choose View on the ringing knock and read who is calling and why. Choose Accept to keep the caller as a contact, Let In Once to let them message one agent for an hour, Decline or Block.",
+          "expect": "Accepting the knock alone does not grant an agent."
         },
         {
-          "action": "On the receiving computer, use /connect allow <device> <agent> in the terminal: name the caller’s device and one of your local agents.",
-          "expect": "Accepting the knock alone does not grant an agent."
+          "action": "After Accept, open the contact under Knock List and choose who sees their messages first: Always Allow, Allow Some Agents or Ask Me.",
+          "expect": "Always Allow reaches any of your agents, Allow Some Agents only the ones you turn on, and Ask Me holds each message until you accept it."
         }
       ],
       "commands": [
@@ -116,9 +117,15 @@
           "example": "/connect allow guest-laptop reviewer",
           "description": "Let the caller on guest-laptop reach your local reviewer agent after accepting the knock.",
           "expect": "Only your reviewer agent is reachable by that caller."
+        },
+        {
+          "syntax": "/connect trust <device> open|agents|ask",
+          "example": "/connect trust guest-laptop ask",
+          "description": "Set who sees a contact’s messages first: open is Always Allow, agents is Allow Some Agents and ask is Ask Me.",
+          "expect": "New messages from guest-laptop wait for you."
         }
       ],
-      "success": "The caller stays on their own network and can reach only the local agent you allowed.",
+      "success": "The caller stays on their own network and can reach only the local agents you chose.",
       "recovery": [
         {
           "symptom": "No knock arrives",
