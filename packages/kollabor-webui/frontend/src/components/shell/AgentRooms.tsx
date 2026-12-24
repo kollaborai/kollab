@@ -17,7 +17,7 @@ import { MobileDrawerHandles } from "./MobileDrawerHandles";
 import { RoomComposer } from "./RoomComposer";
 import type { DockAgent } from "./AgentDock";
 import { ItemActionsMenu, SidebarItemMenu } from "./SidebarItemMenu";
-import { beginExchange, continueRoom, roomInput, roomLines, roomMemberMotion, syncMembership, waitForRoomAnswers, type Room, type RoomMember } from "./agent-rooms";
+import { beginExchange, continueRoom, roomInput, roomLines, roomMemberMotion, syncMembership, waitForRoomAnswers, type Room, type RoomActivity, type RoomMember } from "./agent-rooms";
 
 type Entries = Map<string, DockAgent>;
 type RoomActions = { onUpdate: (room: Room) => void; onForget: (id: string) => void };
@@ -191,11 +191,12 @@ function useMember(api: EngineApi, member: RoomMember, sessions: Session[]) {
 }
 
 export function RoomChat({
-  api, room, sessions, agents, liveAgents, remoteAgents, onUpdate, onClose, onForget, onSelect,
+  api, room, sessions, agents, liveAgents, remoteAgents, onActivity, onUpdate, onClose, onForget, onSelect,
   profiles, refreshSignal, onSessionUpdated, onOpenSettings, renderViews, SessionButton,
 }: RoomActions & {
   api: EngineApi; room: Room; sessions: Session[]; agents: AgentPoolEntry[];
   liveAgents: LiveAgent[]; remoteAgents: NetworkAgent[];
+  onActivity: (activity: RoomActivity | undefined) => void;
   onClose: () => void; onSelect: (id: string) => void;
   profiles: Profile[]; refreshSignal: number;
   onSessionUpdated: (session: Session) => void; onOpenSettings: (session: Session) => void;
@@ -205,6 +206,14 @@ export function RoomChat({
   const first = useMember(api, room.members[0], sessions);
   const second = useMember(api, room.members[1], sessions);
   const peers = [first, second];
+  const motion = peers.map((peer) => roomMemberMotion(peer, liveAgents, remoteAgents));
+  // Presence can lag behind a room turn. Only share changes of action, never private rows or tokens.
+  const firstAction = first.snapshot.running ? motion[0].activity : null;
+  const secondAction = second.snapshot.running ? motion[1].activity : null;
+  useEffect(() => {
+    onActivity(new Map([[room.members[0].id, firstAction], [room.members[1].id, secondAction]]));
+    return () => onActivity(undefined);
+  }, [room, firstAction, secondAction, onActivity]);
   const [selected, setSelected] = useState(0);
   const [view, setView] = useState<SessionView>("chat");
   const [sheet, setSheet] = useState(false);
@@ -325,7 +334,6 @@ export function RoomChat({
     : !connected ? "Both agents must be connected to send a message."
     : joined !== room ? "Connecting agents…"
     : notice || (waiting.length ? "Waiting for " + waiting.join(" and ") + "…" : "");
-  const motion = peers.map((peer) => roomMemberMotion(peer, liveAgents, remoteAgents));
   const portrait = (index: number, size: number, spot: "member" | "composer" | "history" = "member") => {
     const member = room.members[index];
     const composer = spot === "composer";

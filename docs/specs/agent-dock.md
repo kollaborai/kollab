@@ -114,7 +114,9 @@ the room header. A separate close icon returns to chat without removing the room
 Require confirmation for removal and preserve both agents and their chats.
 Share the chat input, image picker and up arrow. Show the two existing
 mascots beside the input when space allows. Each follows its own agent's
-activity, even while the other agent is idle. Use the regular session panel
+activity, even while the other agent is idle. The sidebar uses the same
+live actions while the room is open. In reduced motion, paint the newest
+action without waiting for another frame. Use the regular session panel
 or phone sheet to select the member whose tools and settings are shown.
 Switching tools preserves the room and its draft. Opening a direct chat
 leaves the room without clearing the member's conversation.

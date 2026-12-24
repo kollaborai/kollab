@@ -16,7 +16,7 @@ import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { agentMatches, dockRow, DockFolder, SidebarSettings, FoldedAgents, usePinShelf, type DockAgent } from "./AgentDock";
 import { currentTask, placePin, providerKey, useDockActivity, useDockSettings, useDockTypes } from "./agent-dock";
-import type { Room } from "./agent-rooms";
+import type { Room, RoomActivity } from "./agent-rooms";
 import "./agent-dock.css";
 import { useMascotHop } from "./mascot-hop";
 import { pinRows, resizeRows } from "./pin-rows";
@@ -153,6 +153,7 @@ export function AppSidebar({
   editingTypes = false,
   rooms = [],
   roomId,
+  roomActivity,
   onRoom,
   onUpdateRoom,
   onForgetRoom,
@@ -208,6 +209,7 @@ export function AppSidebar({
   editingTypes?: boolean;
   rooms?: Room[];
   roomId?: string;
+  roomActivity?: RoomActivity;
   onRoom?: (room: Room) => void;
   onUpdateRoom?: (room: Room) => void;
   onForgetRoom?: (id: string) => void;
@@ -427,7 +429,8 @@ export function AppSidebar({
       const location = session.workspace || workspacePath;
       const note = opening?.id === id ? opening : null;
       const recent = activity.get(instanceOf(session));
-      const task = currentTask(agent) || recent?.last;
+      const action = roomId ? roomActivity?.get(id) : null;
+      const task = currentTask(agent) || (action ? "Working" : recent?.last);
       const status = !live ? "Offline" : task || cliHarness(session)?.label || agentStatus(agent?.state || "idle");
       const details = metadata(resolveSidebarAgentType(look, session.agent), location);
       entries.set(key, {
@@ -445,7 +448,7 @@ export function AppSidebar({
           gem={gem} avatar={look?.avatar} displayName={look?.display_name} folder={session.workspace}
           where={session.workspace} caste={look?.caste} color={look?.color} state={agent ? agent.state : live ? "idle" : "offline"}
           live={live} animationPriority={live && id === soloId ? "active" : "still"}
-          activity={id === soloId ? activeActivity : presenceActivity(agent?.current_tool)} season="auto" follow />,
+          activity={id === soloId ? activeActivity : action ?? presenceActivity(agent?.current_tool)} season="auto" follow />,
       });
     } else if (away) {
       const look = offlineLook(away);
@@ -469,6 +472,7 @@ export function AppSidebar({
       const note = id && opening?.id === id ? opening : null;
       const connected = remoteSessions.get(id);
       const session = connected?.device === agent.device ? connected : undefined;
+      const action = roomId ? roomActivity?.get(id) : null;
       const up = net.live !== false && network.live !== false && agent.state !== "offline";
       const seen = agent.last_seen ? `Seen ${since(agent.last_seen)}` : "";
       const name = remoteName(agent.name, agent.display_name);
@@ -480,7 +484,7 @@ export function AppSidebar({
         type: agent.agent_type, role: agent.display_name, provider: providerKey(session ?? { harness: agent.harness }, []),
         model: session?.model, unread: session && activity.get(instanceOf(session))?.unread,
         activity: agent.state === "offline" ? ["Offline", seen].filter(Boolean).join(" · ")
-          : !up ? seen || "Not Connected" : agent.current_tool?.name || agentStatus(agent.state),
+          : !up ? seen || "Not Connected" : agent.current_tool?.name || (action ? "Working" : agentStatus(agent.state)),
         active: Boolean(id) && id === soloId, disabled: !id, waiting: up && agent.acp_waiting,
         opening: Boolean(note && !note.error), error: note?.error,
         member: id && up ? { id, name, gem: agent.name, location, device: agent.device, network: net.id } : undefined,
@@ -493,7 +497,7 @@ export function AppSidebar({
           gem={agent.name} avatar={look?.avatar} displayName={look?.display_name} where={agent.device}
           caste={look?.caste} color={look?.color} state={up ? agent.state || "idle" : "offline"} live={up}
           animationPriority={up && Boolean(id) && id === soloId ? "active" : "still"}
-          activity={id && id === soloId ? activeActivity : up ? presenceActivity(agent.current_tool) : null} season="auto" follow />,
+          activity={id && id === soloId ? activeActivity : up ? action ?? presenceActivity(agent.current_tool) : null} season="auto" follow />,
       });
     }
   }

@@ -1860,6 +1860,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           editingTypes={settingsOpen}
           rooms={rooms.rooms}
           roomId={rooms.active?.id}
+          roomActivity={rooms.activity}
           onRoom={(room) => { returnToChat(); rooms.select(room); }}
           onUpdateRoom={rooms.update}
           onForgetRoom={rooms.forget}
@@ -2163,7 +2164,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {rooms.active ? (
             <Suspense fallback={<ViewLoading />}>
               <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
-                liveAgents={liveAgents} remoteAgents={network.remote}
+                liveAgents={liveAgents} remoteAgents={network.remote} onActivity={rooms.setActivity}
                 onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
                 profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
                 onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}

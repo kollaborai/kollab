@@ -3,12 +3,14 @@ import type { EngineApi, LiveAgent, NetworkAgent, Session } from "@/api";
 import type { ChatSnapshot, LiveStore } from "@/chat-store";
 import { isRoomInput, newInputId, type ChatRow } from "@/chat-stream";
 import { presenceActivity, threadActivityOf } from "@/components/gems/activity";
+import type { Activity } from "@/components/gems/gem-face";
 import { liveAgentOf } from "./live-agent";
 
 export type RoomMember = {
   id: string; name: string; gem: string; location: string; instance?: string; device?: string; network?: string;
 };
 export type Room = { id: string; name: string; members: [RoomMember, RoomMember] };
+export type RoomActivity = ReadonlyMap<string, Activity | null>;
 const roomKey = "kollab.sidebar.rooms";
 
 /** Each member has its own stream. The roster supplies activity between stream updates.
@@ -69,6 +71,7 @@ export function useRooms(api: EngineApi) {
     try { return readRooms(localStorage.getItem(roomKey)); } catch { return []; }
   });
   const [id, setId] = useState<string>();
+  const [activity, setActivity] = useState<RoomActivity>();
   const save = (next: Room[]) => {
     setRooms(next);
     try { localStorage.setItem(roomKey, JSON.stringify(next)); } catch { /* Window only. */ }
@@ -78,7 +81,7 @@ export function useRooms(api: EngineApi) {
     setId(room.id);
   };
   return {
-    rooms, active: rooms.find((room) => room.id === id), select, setId,
+    rooms, active: rooms.find((room) => room.id === id), select, setId, activity, setActivity,
     update: (room: Room) => {
       save(rooms.map((item) => item.id === room.id ? room : item));
       if (room.id !== id) void syncMembership(api, room).catch(() => { /* Reconciled on open. */ });
