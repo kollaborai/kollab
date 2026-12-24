@@ -326,7 +326,7 @@ export function KnocksCardBody({
             </div>
           </div>
           <Label>Step 1 of 2 · Add this device?</Label>
-          <div className="flex gap-2">
+          <div className={data.agent ? "grid grid-cols-2 gap-2" : "flex gap-2"}>
             <MenuHoverCard card={KNOCK_CARDS.accept}>
               <Button type="button" size="xs" className="flex-1 pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("accept", { id: `ringing:${entry.id}` })}>
                 Accept
@@ -359,7 +359,7 @@ export function KnocksCardBody({
           </div>
           {data.agent ? (
             <div className="hidden pointer-coarse:block">
-              <Note>{letInOnce}</Note>
+              <Note>Let In Once: {letInOnce}</Note>
             </div>
           ) : null}
           <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>

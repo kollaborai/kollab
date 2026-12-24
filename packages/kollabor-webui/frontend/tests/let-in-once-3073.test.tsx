@@ -98,7 +98,7 @@ describe("Let In Once on the ringing walkthrough (#3073)", () => {
 
   it("shows the help under the buttons where there is no hover", () => {
     show(RING, data());
-    const line = [...host.querySelectorAll("p")].find((item) => item.textContent === HELP);
+    const line = [...host.querySelectorAll("p")].find((item) => item.textContent === `Let In Once: ${HELP}`);
     expect(line).toBeTruthy();
     // Hidden on a mouse, where the hover card carries the same line; shown on a touch screen under the row.
     expect(line!.parentElement!.className).toContain("pointer-coarse:block");

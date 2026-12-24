@@ -67,10 +67,12 @@ try {
   });
   await mkdir(output, { recursive: true });
 
+  // The window is tall instead of a full-page shot: that shot resizes the window to 1px for a moment, which swaps the
+  // desktop panel for the phone sheet and closes the card.
   for (const theme of ["light", "dark"]) {
     for (const width of [390, 820, 1280]) {
       state = { guest: false, answered: false, trust: "ask" };
-      const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 }, hasTouch: width === 390, isMobile: width === 390 });
+      const context = await browser.newContext({ viewport: { width, height: 1600 }, hasTouch: width === 390, isMobile: width === 390 });
       const page = await context.newPage();
       page.setDefaultTimeout(120_000);
       const actions = [];
@@ -98,16 +100,23 @@ try {
         if (pathname === "/" || /^\/(@|src\/|tests\/|node_modules\/|assets\/)/.test(pathname)) return route.continue();
         return route.fulfill({ status: 200, json: {} });
       });
-      const shot = (name) => page.screenshot({ path: path.join(output, `knock-list-${name}-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
-      const fits = async (where) =>
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${where}: horizontal overflow at ${width}px in ${theme} theme`);
+      const shot = (name) => page.screenshot({ path: path.join(output, `knock-list-${name}-${theme}-${width}.png`), animations: "disabled" });
+      // The sheet and the panel cut off what runs past their edge, so the page never scrolls sideways: look at each control.
+      const fits = async (where) => {
+        const cut = await page.evaluate(() => {
+          const card = document.getElementById("session-knocks-card");
+          const edge = card.getBoundingClientRect().right;
+          return [...card.querySelectorAll("button, input, label")].filter((item) => item.getBoundingClientRect().right > edge + 1).map((item) => item.textContent || item.getAttribute("aria-label"));
+        });
+        assert.deepEqual(cut, [], `${where}: cut off at ${width}px in ${theme} theme`);
+      };
 
       await page.goto(`${origin}/tests/knocks-3075.fixture.html`, { waitUntil: "domcontentloaded" });
       await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
       await page.locator('[data-slot="knock-notice"]').getByRole("button", { name: "View", exact: true }).click();
       const once = page.getByRole("button", { name: "Let In Once", exact: true });
       await once.waitFor();
-      if (width === 390) await page.getByText("friend-laptop can message lapis for one hour. It is not added to your Knock List.").first().waitFor();
+      if (width === 390) await page.getByText("Let In Once: friend-laptop can message lapis for one hour. It is not added to your Knock List.").waitFor();
       await shot("let-in-once");
       await fits("ringing knock");
 
