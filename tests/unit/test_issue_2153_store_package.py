@@ -25,11 +25,16 @@ def test_ios_privacy_manifest_declares_required_api_and_no_collection() -> None:
     ]
 
 
-def test_ios_info_plist_declares_nonexempt_encryption() -> None:
+def test_ios_info_plist_declares_encryption_exempt_from_documents() -> None:
+    """App Store Connect refuses a build whose flag asks for documents Kollab does not need."""
     source_info = _read_plist("desktop/src-tauri/Info.ios.plist")
     generated_info = _read_plist(
         "desktop/src-tauri/gen/apple/kollab-desktop_iOS/Info.plist"
     )
+    project = (ROOT / "desktop/src-tauri/gen/apple/project.yml").read_text()
 
-    assert source_info["ITSAppUsesNonExemptEncryption"] is True
-    assert generated_info["ITSAppUsesNonExemptEncryption"] is True
+    assert source_info["ITSAppUsesNonExemptEncryption"] is False
+    assert generated_info["ITSAppUsesNonExemptEncryption"] is False
+    assert "ITSAppUsesNonExemptEncryption: false" in project
+    for info in (source_info, generated_info):
+        assert "ITSEncryptionExportComplianceCode" not in info

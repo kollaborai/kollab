@@ -35,6 +35,13 @@ def test_openrouter_caps_respect_model_and_provider_limits():
         "z-ai/glm-5.4": 943718,
     }
 
+    # The 2026-12-23 catalog lists :tee variants capped at 65,536 tokens, and a
+    # registry entry keeps the lowest cap of the variants sharing its key.
+    snapshot = expected | {
+        "deepseek/deepseek-v4.1-flash-1017": 65536,
+        "deepseek/deepseek-v4.1-flash-1214": 65536,
+    }
+
     registry = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
         "models"
     ]
@@ -47,7 +54,7 @@ def test_openrouter_caps_respect_model_and_provider_limits():
             }
         )
         assert mapped["max_output"] == limit
-        assert registry[model_id]["max_output"] == limit
+        assert registry[model_id]["max_output"] == snapshot[model_id]
 
 
 def test_openrouter_aliases_inherit_documented_model_limits():
@@ -65,6 +72,8 @@ def test_openrouter_aliases_inherit_documented_model_limits():
     registry = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
         "models"
     ]
+    # The alias also has a :tee variant capped at 65,536 tokens.
+    snapshot = {"~deepseek/deepseek-flash-latest": 65536}
     for alias, (target, limit) in aliases.items():
         mapped = upd.map_openrouter_model(
             {
@@ -75,7 +84,8 @@ def test_openrouter_aliases_inherit_documented_model_limits():
             }
         )
         assert mapped["max_output"] == limit
-        assert registry[alias.split(":", 1)[0]]["max_output"] == limit
+        key = alias.split(":", 1)[0]
+        assert registry[key]["max_output"] == snapshot.get(key, limit)
 
 
 def test_provider_output_cap_below_the_canonical_override_is_preserved():
