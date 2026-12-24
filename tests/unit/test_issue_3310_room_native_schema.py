@@ -1,5 +1,7 @@
 """Check the schemas offered to a native model for a room invitation (#3310)."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -46,6 +48,24 @@ def names(tools):
     return [tool["name"] for tool in tools or ()]
 
 
+def test_bundled_roles_gain_only_the_room_schema_for_a_peer_invitation(queue):
+    role, handler, _, case = queue
+    processor = case.processor
+    roles = Path(__file__).resolve().parents[2] / "bundles" / "agents"
+    configs = sorted(roles.glob("*/agent.json"))
+    assert configs
+    for path in configs:
+        role.tools = json.loads(path.read_text(encoding="utf-8")).get("tools")
+        case.loop.run_until_complete(handler.load_tools())
+        before = names(handler.tools)
+        processor.active_request_ids = (FIRST + "-reply-2",)
+        invited = names(processor._native_tools_for_turn())
+        assert invited.count("room_reply") == 1, path
+        assert set(invited) == set(before) | {"room_reply"}, path
+        processor.active_request_ids = ()
+        assert names(processor._native_tools_for_turn()) == before
+
+
 @pytest.mark.parametrize("invitation", [FIRST, FIRST + "-reply-1"])
 def test_offer_room_reply_only_to_the_invited_turn(queue, invitation):
     _, handler, request, _ = queue
@@ -83,6 +103,10 @@ def test_room_does_not_override_tool_controls(queue, monkeypatch):
     handler.tool_calling_enabled = False
     assert request(FIRST)["native_tools_provider"]() is None
     handler.tool_calling_enabled = True
+    profile = handler.profile_manager.get_active_profile()
+    profile.get_supports_tools = lambda: False
+    assert request(FIRST)["native_tools_provider"]() is None
+    profile.get_supports_tools = lambda: True
     case.event_bus.emit_with_hooks.return_value = {"main": {"final_data": {"withhold_tools": True}}}
     withheld = request(FIRST)
     assert withheld["native_tools"] is None
