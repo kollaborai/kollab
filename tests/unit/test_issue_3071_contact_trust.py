@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -16,8 +18,11 @@ from plugins.hub.relay_conversations import (
     ConversationStore,
     RelayAddress,
 )
+from plugins.hub.relay_owner import RPC_RESPONSE_LIMIT
 from plugins.hub.relay_state import RelayError, RelayStateStore
+from tests.unit.test_hub_network_cli_requests import _make_plugin
 from tests.unit.test_knock_accept import _bridge
+from tests.unit.test_knocks_altview import _press, _screen, _snapshot
 from tests.unit.test_relay_conversations import (
     LOCAL_AGENT,
     OTHER_PEER,
@@ -450,3 +455,68 @@ async def test_a_held_message_tells_the_owner_the_device_and_agent_not_its_text(
     assert owner._peer_name(SENDER) in lines[0]
     assert AGENT in lines[0]
     assert "launch codes" not in lines[0]
+
+
+# --- held messages on every surface ----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_summary_counts_held_messages_and_names_each_device_once(owner):
+    contact(owner, SENDER, "ask", grant=AGENT)
+    quiet = (await act(owner, "summary"))["summary"]
+    assert "asks" not in quiet and "waiting" not in quiet
+
+    await send(owner, SENDER, 17)
+    await send(owner, SENDER, 18)
+
+    summary = (await act(owner, "summary"))["summary"]
+    assert summary["waiting"] == 2
+    assert summary["asks"] == [owner._peer_name(SENDER)]
+
+
+@pytest.mark.asyncio
+async def test_network_status_reports_a_held_message_when_nobody_knocks():
+    summary = {"ringing": [], "missed": 0, "notices": [], "asks": ["ana-laptop"], "waiting": 1}
+    plugin = _make_plugin(relay_agent=SimpleNamespace())
+    plugin._knocks = AsyncMock(return_value={"summary": summary})
+
+    assert await plugin._knock_summary() == summary
+
+
+@pytest.mark.asyncio
+async def test_many_held_messages_never_outgrow_the_local_reply(owner):
+    # One reply over RPC_RESPONSE_LIMIT and the owner could not open the list at all.
+    peers = [SigningKey.generate().verify_key.encode().hex() for _ in range(9)]
+    room = owner.commands.client.state.room
+    for index, peer in enumerate(peers):
+        contact(owner, peer, "ask", grant=AGENT)
+        for number in range(module.MAX_HELD):
+            value = wire(owner, peer, 1000 + index * 100 + number, content="\U0001f600" * 280)
+            owner.store.admit(room, peer, value, agent_name=AGENT, hold=True)
+
+    listed = await act(owner, "list")
+
+    assert len(json.dumps(listed)) < RPC_RESPONSE_LIMIT
+    rows = {row["key"]: row for row in listed["snapshot"]["allow"]}
+    for index, peer in enumerate(peers):
+        newest = tid(1000 + index * 100 + module.MAX_HELD - 1)
+        assert rows[peer]["held"][0]["id"] == newest  # one sender never hides another
+        assert rows[peer]["waiting"] == module.MAX_HELD
+
+
+def _held_snapshot():
+    row = {"id": tid(21), "agent": AGENT, "text": "Ship it?", "at": 1, "expires": int(time.time()) + 540}
+    peer = {"key": SENDER, "device": "ana-laptop", "trust": "ask", "held": [row], "agents": []}
+    return _snapshot(ringing=[], allow=[peer])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key, action", [("a", "accept_message"), ("d", "decline_message")])
+async def test_the_terminal_knock_screen_answers_a_held_message(key, action):
+    view, renderer, acted, _state = await _screen(_held_snapshot())
+
+    assert "ana-laptop" in renderer.text() and '"Ship it?"' in renderer.text()
+    assert f"for {AGENT}" in renderer.text()
+    await _press(view, key)
+
+    assert acted == [(action, {"id": tid(21)})]
