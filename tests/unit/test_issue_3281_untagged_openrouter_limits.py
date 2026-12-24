@@ -1,0 +1,84 @@
+"""Untagged OpenRouter ids keep their own limits; a lower :tee cap gets its own entry (#3281)."""
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+from kollabor_ai import model_registry
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "update_model_directory.py"
+
+_spec = importlib.util.spec_from_file_location(
+    "kollab_update_model_directory_3281", SCRIPT
+)
+assert _spec and _spec.loader
+upd = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = upd
+_spec.loader.exec_module(upd)
+
+DEEPSEEK = "deepseek/deepseek-v4.1-flash-1017"
+DEEPSEEK_TEE = DEEPSEEK + ":tee"
+INKLING = "thinkingmachines/inkling-2-small"
+INKLING_TEE = INKLING + ":tee"
+
+# (context_window, max_output) the shipped registry must hold: the documented
+# caps on untagged ids, and the lower :tee caps from the 2026-12-23 catalog.
+SHIPPED_LIMITS = {
+    "deepseek/deepseek-v4.1-flash-1017": (1048576, 393216),
+    "deepseek/deepseek-v4.1-flash-1017:tee": (1048576, 65536),
+    "deepseek/deepseek-v4.1-flash-1214": (1048576, 384000),
+    "deepseek/deepseek-v4.1-flash-1214:tee": (1048576, 65536),
+    "~deepseek/deepseek-flash-latest": (1048576, 384000),
+    "~deepseek/deepseek-flash-latest:tee": (1048576, 65536),
+    "thinkingmachines/inkling-2-small": (1048576, 943718),
+    "thinkingmachines/inkling-2-small:tee": (524288, 471859),
+}
+
+
+def _row(model_id, context, output):
+    return {
+        "id": model_id,
+        "context_length": context,
+        "top_provider": {"max_completion_tokens": output},
+    }
+
+
+def test_untagged_id_keeps_its_own_output_cap_beside_a_lower_tee_cap():
+    rows = [_row(DEEPSEEK, 1048576, 393216), _row(DEEPSEEK_TEE, 1048576, 65536)]
+
+    for ordered in (rows, list(reversed(rows))):
+        additions, _ = upd.merge_sources({"models": {}}, {}, {"data": ordered})
+
+        assert additions[DEEPSEEK]["max_output"] == 393216
+        assert additions[DEEPSEEK_TEE]["max_output"] == 65536
+
+
+def test_tagged_id_with_a_lower_window_gets_its_own_window():
+    rows = [_row(INKLING, 1048576, 943718), _row(INKLING_TEE, 524288, 471859)]
+
+    for ordered in (rows, list(reversed(rows))):
+        additions, _ = upd.merge_sources({"models": {}}, {}, {"data": ordered})
+
+        assert additions[INKLING]["context_window"] == 1048576
+        assert additions[INKLING]["max_output"] == 943718
+        assert additions[INKLING_TEE]["context_window"] == 524288
+        assert additions[INKLING_TEE]["max_output"] == 471859
+
+
+def test_shipped_registry_has_the_documented_and_tagged_limits():
+    models = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
+        "models"
+    ]
+
+    for model_id, (window, output) in SHIPPED_LIMITS.items():
+        assert models[model_id]["context_window"] == window, model_id
+        assert models[model_id]["max_output"] == output, model_id
+
+
+def test_lookup_reports_the_tagged_window_and_the_untagged_window(monkeypatch):
+    monkeypatch.setattr(model_registry, "_REGISTRY", None)
+
+    assert model_registry.resolve_context_window(INKLING, "openrouter") == 1048576
+    assert model_registry.resolve_context_window(INKLING_TEE, "openrouter") == 524288
