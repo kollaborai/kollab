@@ -222,8 +222,9 @@ def capture(out: Path, port: int) -> None:
             "button", name="claude", exact=True
         ).first.click(timeout=20000)
         page.wait_for_timeout(700)
-        cards = page.get_by_text(re.compile(r"^\d+ tool calls?$")).last
-        if cards.count():
+        # The entries sit in a group that starts closed. Its label has changed before, so find it by its slot.
+        cards = page.locator('[data-slot="tool-group-trigger"]').last
+        if cards.count() and cards.get_attribute("aria-expanded") != "true":
             cards.click()
             page.wait_for_timeout(500)
         first_tool = page.get_by_role("button", name=re.compile(r"cart\.py", re.I))
