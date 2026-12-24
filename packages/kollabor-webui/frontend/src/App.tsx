@@ -591,7 +591,7 @@ const desktopUpdateStageText: Record<Exclude<DesktopUpdateProgress["stage"], "fa
 
 export default function App({ contained = false }: { contained?: boolean } = {}) {
   useEffect(() => {
-    if (contained || !window.visualViewport) return;
+    if (!window.visualViewport) return;
     const viewport = window.visualViewport;
     const syncHeight = () => {
       document.documentElement.style.setProperty("--visual-viewport-height", `${viewport.height}px`);
@@ -606,7 +606,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       document.documentElement.style.removeProperty("--visual-viewport-height");
       document.documentElement.style.removeProperty("--visual-viewport-offset-top");
     };
-  }, [contained]);
+  }, []);
   const [pageRoute, setPageRoute] = useState(() => readMainPageRoute(window.location));
   const learnRoute = pageRoute.kind === "learn" ? pageRoute.learn : null;
   const whatsNewActive = pageRoute.kind === "whats-new";

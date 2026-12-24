@@ -31,7 +31,9 @@ pub fn run() {
         .setup(|app| {
             let navigation_handle = app.handle().clone();
             let new_window_handle = app.handle().clone();
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+            let window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+                // The page's own #101215. Without it iOS shows the system white until the page draws.
+                .background_color(tauri::window::Color(16, 18, 21, 255))
                 .on_navigation(move |url| match phone_nav::classify_navigation(url) {
                     phone_nav::NavigationDecision::Stay => true,
                     phone_nav::NavigationDecision::OpenOutside => {
@@ -60,8 +62,11 @@ pub fn run() {
                 })
                 .initialization_script(format!(
                     "window.__KOLLAB_APP__ = {{ relink() {{ location.replace({RELINK:?}); }} }};"
-                ))
-                .build()?;
+                ));
+            // The arrows and Done bar covers the terminal's last line. A tap outside the field closes the keyboard.
+            #[cfg(target_os = "ios")]
+            let window = window.with_input_accessory_view_builder(|_webview| None);
+            window.build()?;
             Ok(())
         })
         .run(tauri::generate_context!())
