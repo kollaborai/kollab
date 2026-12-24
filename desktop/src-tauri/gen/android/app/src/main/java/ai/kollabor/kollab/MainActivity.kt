@@ -3,9 +3,13 @@ package ai.kollabor.kollab
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -14,6 +18,23 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     // The app switcher shows no chat, terminal or file content, as the iOS cover does (#2152).
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
+    fitOldWebView()
+  }
+
+  // Web views before 139 leave the page under the keyboard, and the oldest also under the status bar. From 139 on they
+  // make the room themselves (#3411).
+  private fun fitOldWebView() {
+    val version = WebViewCompat.getCurrentWebViewPackage(this)?.versionName?.substringBefore('.')?.toIntOrNull()
+    if (version == null || version >= 139) return
+    val page = findViewById<View>(android.R.id.content)
+    page.setBackgroundColor(Color.BLACK)
+    ViewCompat.setOnApplyWindowInsetsListener(page) { view, insets ->
+      val taken = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+      )
+      view.setPadding(taken.left, taken.top, taken.right, taken.bottom)
+      WindowInsetsCompat.CONSUMED
+    }
   }
 
   // Before Android 13 the switcher snapshot is taken as the app pauses: FLAG_SECURE blanks it,
