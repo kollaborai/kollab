@@ -1,130 +1,63 @@
-# Encryption export compliance — owner review required
+# Encryption export compliance
 
-Assessment prepared 2026-12-11 from the current phone-app source and the
-Apple/BIS guidance linked below. This is a submission draft, not a legal
-classification. Marco should confirm the classification with export counsel
-before distributing the app internationally.
+The answers for App Store Connect's encryption questions, the rules they rest on, and what would change them.
 
-## Encryption present in the submitted app
+Checked on 2026-12-24 against the phone-app source, Apple's help pages and the US Export Administration Regulations
+(EAR, text current to 2026-12-22). No lawyer has reviewed this page, and the account holder is responsible for the
+answers.
 
-The phone app adds application-level end-to-end encryption on top of TLS. The
-current implementation uses X25519 and ML-KEM-768 for hybrid key agreement and
-libsodium `crypto_secretbox` for authenticated encryption. The latter is
-XSalsa20-Poly1305. The issue text says XChaCha20, but the current source does
-not: `phone-mux.ts` calls `crypto_secretbox_easy` / `crypto_secretbox_open_easy`
-in `packages/kollabor-webui/frontend/src/phonelink/phone-mux.ts:384-404`, and
-the request path does the same in
-`packages/kollabor-webui/frontend/src/phonelink/phone-transport.ts:1950-1979`.
-Hybrid key derivation is in `phone-mux.ts:164-235`.
+## Answers
 
-This is encryption implemented by Kollab, not solely Apple's operating-system
-TLS or another Apple-provided encryption API. Apple requires an export
-determination for apps that use or implement encryption. Apple's Info.plist
-guidance says: “Set the value to YES to indicate that your app uses
-non-exempt encryption.” **NO** is for no encryption or encryption exempt from
-documentation. See [Complying with Encryption Export Regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations),
-[the `ITSAppUsesNonExemptEncryption` key](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption),
-and [App Store export-compliance documentation](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/).
+| Question | Answer |
+|---|---|
+| What type of encryption algorithms does your app implement? | Standard encryption algorithms instead of, or in addition to, using or accessing the encryption within Apple's operating system |
+| Will the app be available in France? | No. France stays off the list under **Pricing and Availability**. |
+| Documents to upload | None |
+| `ITSAppUsesNonExemptEncryption` in the build | `false`: the app's encryption is exempt from export documents |
+| `ITSEncryptionExportComplianceCode` in the build | Not set. Apple issues that code only for uploaded documents. |
 
-**Plist value set for this build:** `ITSAppUsesNonExemptEncryption = true`.
-This is the conservative answer for Kollab's additional app-level encryption.
-Complete App Store Connect's export questionnaire and upload any requested
-documentation before release. Do not add an
-`ITSEncryptionExportComplianceCode` until Apple has issued one.
+## Encryption in the phone app
 
-## Provisional EAR category and mass-market analysis
+The phone app encrypts its traffic to the paired computer end to end, on top of TLS.
 
-Kollab is encryption software in **Category 5, Part 2**. Software with this
-functionality would otherwise be considered under ECCN 5D002. A publicly
-available, fixed-functionality app installed without substantial vendor
-support may meet the Category 5, Part 2 Note 3 mass-market criteria and be
-classified under 5D992.c after the applicable EAR process. Note 3 also asks
-whether customers can install the software without substantial supplier
-support, whether the cryptographic functionality is fixed, and whether
-sufficient technical details can be provided to the relevant authority. Apple
-and Google public app stores support the public-retail factor; BIS also weighs
-function, price, quantity, technical skill, sales channels, and typical
-customers. See [BIS mass-market guidance](https://www.bis.gov/learn-support/encryption-controls/mass-market)
-and the [current Cat. 5, Part 2 Note 3 PDF](https://media.bis.gov/media/documents/resources-note-3-c5p2.pdf).
+| Purpose | Algorithm | Published in |
+|---|---|---|
+| Signatures | Ed25519 | RFC 8032 |
+| Key agreement | X25519 | RFC 7748 |
+| Key agreement against quantum computers | ML-KEM-768 | FIPS 203 |
+| Key derivation and file hashes | HKDF and SHA-256 | RFC 5869, FIPS 180-4 |
+| Message encryption | XSalsa20-Poly1305, through libsodium's `crypto_box` and `crypto_secretbox` | D. J. Bernstein, [Extending the Salsa20 nonce](https://cr.yp.to/snuffle/xsalsa-20110204.pdf) and [Cryptography in NaCl](https://cr.yp.to/highspeed/naclcrypto-20090310.pdf) |
 
-The source-level review is not enough to conclude that Kollab belongs in
-`740.17(b)(1)`. That paragraph applies only when the item is not described in
-`740.17(a)`, `(b)(2)`, or `(b)(3)`. BIS identifies products that provide or
-perform “non-standard cryptography” in `740.17(b)(3)(ii)` and cryptographic
-libraries/modules in `(b)(3)(i)`. The app bundles cryptographic implementations
-and uses a custom PhoneLink protocol; counsel must decide whether the published
-algorithms/protocol and bundled libraries put this *product* in either
-paragraph. BIS says items under `(b)(3)` require a classification request,
-including mass-market products in the eligible `(b)(3)` subparagraphs. See
-[BIS §740.17(b)(1)](https://www.bis.gov/learn-support/encryption-controls/license-exception-enc-740.17-b-1)
-and [BIS §740.17(b)(3)](https://www.bis.gov/learn-support/encryption-controls/license-exception-enc-740.17-b-3).
+The code is in `packages/kollabor-webui/frontend/src/phonelink/` (`phone-mux.ts`, `phone-transport.ts` and
+`app-verify.ts`). It uses the open-source packages `libsodium-wrappers` and `@noble/post-quantum`. The protocol is
+described in [PhoneLink push transport](../specs/phonelink-pq-mux-transport.md) and
+[Phone access](../features/phone-access.md).
 
-The best-supported *candidate* is mass-market encryption software (`5D992.c`),
-but the final path is:
+## Why no document is needed
 
-1. Have export counsel confirm the EAR jurisdiction, the cryptographic
-   functionality, mass-market criteria, and whether §740.17(b)(3) applies.
-2. If counsel confirms §740.17(b)(1), self-classification may be used; no
-   classification filing to BIS is required to be eligible under that
-   paragraph. If Marco self-classifies and exports/reexports the item, submit
-   the annual Supplement No. 8 self-classification report for the applicable
-   calendar year by February 1 of the next year. No report is required for a
-   calendar year with no applicable exports/reexports, or for an item with an
-   issued CCATS.
-3. If counsel finds §740.17(b)(3) applies, submit the required BIS
-   classification request; do not use the b(1) self-classification row below
-   as authority to export. Once BIS issues a CCATS for that item, it is not
-   included in the annual self-classification report.
+1. **The source is public.** The store app is built from this repository, which is public under the Apache 2.0 license.
+   [15 CFR 742.15(b)](https://www.ecfr.gov/current/title-15/section-742.15) says publicly available encryption source
+   code "is not subject to the EAR", and [15 CFR 734.3(b)(3)](https://www.ecfr.gov/current/title-15/section-734.3) says
+   the same of the app built from it. So the app needs no US classification (CCATS) and no yearly self-classification
+   report.
+2. **Nothing in it is non-standard cryptography.** [15 CFR 772.1](https://www.ecfr.gov/current/title-15/section-772.1)
+   uses that term for proprietary or unpublished cryptography. An algorithm or protocol counts only when no standards
+   body has adopted it and it has not been published either. XSalsa20-Poly1305 has no standards-body document, but it is
+   published. Apple's [overview of export compliance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/)
+   quotes the same definition for its "proprietary or non-standard" group.
+3. **France is the only other case.** For a standard algorithm that is not part of Apple's operating system, Apple's
+   [document table](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)
+   asks for one thing: the French encryption declaration, and only when the app is offered in France.
 
-BIS's current self-classification page gives the due date, 12-column CSV
-format, allowed item types, and report recipients:
-[Annual self-classification](https://www.bis.gov/learn-support/encryption-controls/annual-self-classification)
-and [Supplement No. 8 to Part 742](https://www.bis.gov/regulations/ear/742).
+Apple says to set [`ITSAppUsesNonExemptEncryption`](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption)
+to `false` when the app "only uses forms of encryption that are exempt from export compliance documentation
+requirements" ([Complying with Encryption Export Regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)).
 
-Apple's current export guide separately says: “If you use non-exempt encryption
-and provide documentation to Apple, the self-classification report isn’t
-necessary.” See [Complying with Encryption Export Regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
-Because Kollab's §740.17 path is not yet confirmed, Marco should have counsel
-reconcile Apple's App Store documentation path with the BIS route before
-deciding whether to submit the b(1) report below. The CSV is ready for that
-possible b(1) self-classification path and must not be sent if counsel selects
-a different route.
+## What changes the answers
 
-## Draft Supplement No. 8 CSV — do not send until completed and confirmed
-
-The row below is for the **§740.17(b)(1), mass-market self-classification
-path only**. It is not a finding that this path applies. Replace every bracketed
-field, verify the product/ECCN/authorization against counsel's conclusion, and
-confirm the exporter/manufacturer, non-U.S. component sources, and manufacturing
-locations. The email in the draft is the repository's configured developer
-contact; Marco should confirm it is the correct BIS contact. Never send a row
-with placeholders.
-
-```csv
-PRODUCT NAME,MODEL NUMBER,MANUFACTURER,ECCN,AUTHORIZATION TYPE,ITEM TYPE,SUBMITTER NAME,TELEPHONE NUMBER,E-MAIL ADDRESS,MAILING ADDRESS,NON-U.S. COMPONENTS,NON-U.S. MANUFACTURING LOCATIONS
-Kollab iOS,N/A,SELF,5D992,MMKT,Mobility and mobile applications n.e.s.,Marco Almazan,[ENTER PHONE],almazan@gmail.com,[ENTER MAILING ADDRESS],[VERIFY YES OR NO],[ENTER LOCATIONS OR NONE]
-```
-
-For the completed report, BIS specifies emailing the CSV to
-`crypt-supp8@bis.doc.gov` and `enc@nsa.gov`. **No report has been sent.**
-
-## France distribution
-
-Apple's export-compliance documentation says apps that use standard encryption
-implemented outside Apple's operating-system encryption need an App Store
-Connect export-compliance determination. Its France table requires a French
-encryption declaration for industry-standard algorithms not provided by the
-OS, and lists both a U.S. CCATS and French declaration for proprietary
-algorithms not accepted by international standards bodies. Kollab implements
-its own PhoneLink encryption, so France availability requires the declaration
-path to be confirmed and completed in App Store Connect. If that is not
-complete, do not make the first release available in France. Ask export
-counsel whether Kollab's hybrid protocol or algorithm set changes the French
-declaration requirements.
-
-## Research references
-
-- Apple, [Complying with Encryption Export Regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
-- Apple, [`ITSAppUsesNonExemptEncryption`](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption).
-- Apple, [Export-compliance documentation for encryption](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/).
-- BIS, [License Exception ENC §740.17(b)(1)](https://www.bis.gov/learn-support/encryption-controls/license-exception-enc-740.17-b-1), [§740.17(b)(3)](https://www.bis.gov/learn-support/encryption-controls/license-exception-enc-740.17-b-3), [mass-market criteria](https://www.bis.gov/learn-support/encryption-controls/mass-market), and [Supplement No. 8](https://www.bis.gov/regulations/ear/742).
+- **Offering the app in France.** File the French encryption declaration first, upload it to App Store Connect, set
+  `ITSAppUsesNonExemptEncryption` to `true` and add the code Apple issues.
+- **Shipping encryption code that is not in this public repository**, or a protocol that is not published. Then the
+  public-source rule no longer covers the app: review the classification before the build is uploaded.
+- **New wording from Apple or in the regulations.** Read the questions again at each submission instead of repeating the
+  old answers.

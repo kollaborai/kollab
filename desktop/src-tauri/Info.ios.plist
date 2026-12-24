@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
-	<true/>
+	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Kollab uses the camera to scan the QR code from your computer.</string>
 	<key>NSMicrophoneUsageDescription</key>

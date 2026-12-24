@@ -78,7 +78,7 @@ function serviceStatus(service: PluginService, now: number): string {
   }
 }
 
-function pluginStatus(entry: PluginEntry, record: PluginRecord | undefined): string {
+export function pluginStatus(entry: PluginEntry, record: PluginRecord | undefined): string {
   const failure = failureOf(entry, record);
   if (failure !== null)
     return record?.status === "failed" || entry.state === "error" ? "Failed to Load" : "Error";
@@ -272,7 +272,7 @@ export function pluginRowControls(entry: Pick<PluginEntry, "kind" | "shadowed" |
   };
 }
 
-const SURFACE_LABELS = { both: "Terminal and web UI", terminal: "Terminal only", web: "Web UI only" } as const;
+export const SURFACE_LABELS = { both: "Terminal and web UI", terminal: "Terminal only", web: "Web UI only" } as const;
 
 function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange, onDirtyChange, onRemoved, operationBusy, detailRef }: {
   entry: PluginEntry; record: PluginRecord | undefined; api: EngineApi; remote: boolean; now: number; onUpdate: (id: string, opener: HTMLElement) => void;
