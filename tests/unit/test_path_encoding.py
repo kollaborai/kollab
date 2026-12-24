@@ -204,25 +204,29 @@ class TestGetProjectDataDir(unittest.TestCase):
         """Test with an explicit project_path argument."""
         project_path = Path("/test/project/path")
         result = get_project_data_dir(project_path)
-        home = Path.home()
-        expected = home / APP_CONFIG_DIR_NAME / "projects" / "test_project_path"
-        self.assertEqual(result, expected)
+        name = (
+            encode_project_path(project_path)
+            if IS_WINDOWS
+            else "project-8ea6682b963fa02eb7b8bce30f78dd29a70b530b543bd63b627fa767eadfaceb"
+        )
+        self.assertEqual(result, Path.home() / APP_CONFIG_DIR_NAME / "projects" / name)
 
     def test_without_argument_uses_cwd(self):
         """Test that without argument it uses current working directory."""
         result = get_project_data_dir()
-        cwd_encoded = encode_project_path(Path.cwd())
-        home = Path.home()
-        expected = home / APP_CONFIG_DIR_NAME / "projects" / cwd_encoded
+        expected = get_project_data_dir(Path.cwd())
         self.assertEqual(result, expected)
 
     def test_with_nested_project_path(self):
         """Test with a nested project path."""
         project_path = Path("/deep/nested/project/path")
         result = get_project_data_dir(project_path)
-        home = Path.home()
-        expected = home / APP_CONFIG_DIR_NAME / "projects" / "deep_nested_project_path"
-        self.assertEqual(result, expected)
+        name = (
+            encode_project_path(project_path)
+            if IS_WINDOWS
+            else "project-e2d0b0984c753d2c3b16de89c1b8242f0d7d4022de021893de875c6abd0b9438"
+        )
+        self.assertEqual(result, Path.home() / APP_CONFIG_DIR_NAME / "projects" / name)
 
 
 class TestGetConversationsDir(unittest.TestCase):
@@ -244,8 +248,7 @@ class TestGetConversationsDir(unittest.TestCase):
         """Test with an explicit project_path argument."""
         project_path = Path("/my/project")
         result = get_conversations_dir(project_path)
-        home = Path.home()
-        expected = home / APP_CONFIG_DIR_NAME / "projects" / "my_project" / "conversations"
+        expected = get_project_data_dir(project_path) / "conversations"
         self.assertEqual(result, expected)
 
 
@@ -268,8 +271,7 @@ class TestGetLogsDir(unittest.TestCase):
         """Test with an explicit project_path argument."""
         project_path = Path("/another/project")
         result = get_logs_dir(project_path)
-        home = Path.home()
-        expected = home / APP_CONFIG_DIR_NAME / "projects" / "another_project" / "logs"
+        expected = get_project_data_dir(project_path) / "logs"
         self.assertEqual(result, expected)
 
 

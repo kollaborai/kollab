@@ -133,7 +133,7 @@ def _current_project_presence_dir(project_root: Path) -> Optional[Path]:
 
 def _legacy_current_project_presence_dir(project_root: Path) -> Optional[Path]:
     """Return current HOME's pre-shared-root records, when still present."""
-    for project_dir in get_project_data_dir_candidates(project_root):
+    for project_dir in get_project_data_dir_candidates(project_root, create_new=False):
         directory = project_dir / "hub" / "presence"
         if directory.is_dir():
             return directory

@@ -46,6 +46,7 @@ interface BranchSelectorProps {
 interface DeleteTarget {
   branchName: string;
   force: boolean;
+  expectedTip?: string;
 }
 
 /** `error.message` of an engine error envelope, when the body has one. */
@@ -98,7 +99,13 @@ export function BranchSelector({ sessionId, workspace, active = true, onBranchSw
       }, { sessionId, root: workspace });
       const body: unknown = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(errorText(body) ?? `HTTP ${res.status}: git error`);
+        const err = new Error(errorText(body) ?? `HTTP ${res.status}: git error`) as Error & { code?: string; tip?: string };
+        if (typeof body === "object" && body !== null && "error" in body &&
+            typeof body.error === "object" && body.error !== null) {
+          if ("code" in body.error && typeof body.error.code === "string") err.code = body.error.code;
+          if ("tip" in body.error && typeof body.error.tip === "string") err.tip = body.error.tip;
+        }
+        throw err;
       }
       return unwrapCodeData<T>(body);
     },
@@ -196,28 +203,29 @@ export function BranchSelector({ sessionId, workspace, active = true, onBranchSw
   };
 
   /** Delete a branch; a branch with unmerged commits asks again for a force delete. */
-  const handleDeleteBranch = async (branchName: string, force = false) => {
+  const handleDeleteBranch = async (branchName: string, force = false, expectedTip?: string) => {
     try {
       setActionLoading(branchName);
       const result = await gitPost<GitBranchDeleteResult>("delete_branch", {
         branchName,
         force,
+        expectedTip,
       });
       if (result.ok) {
         setError(null);
         setShowDeleteConfirm(null);
         await refreshBranches();
       } else {
-        const isNotMerged = result.error?.toLowerCase().includes("not fully merged") ?? false;
-        if (!force && isNotMerged) {
-          setShowDeleteConfirm({ branchName, force: true });
-          setError("Branch has unmerged changes. Use force delete to remove it.");
-        } else {
-          setError(result.error || "Failed to delete branch");
-        }
+        setError(result.error || "Failed to delete branch");
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to delete branch");
+      const failure = e as Error & { code?: string; tip?: string };
+      if (!force && failure?.code === "not_fully_merged" && failure.tip) {
+        setShowDeleteConfirm({ branchName, force: true, expectedTip: failure.tip });
+        setError(null);
+      } else {
+        setError(e instanceof Error ? e.message : "Failed to delete branch");
+      }
     } finally {
       setActionLoading(null);
     }
@@ -376,8 +384,14 @@ export function BranchSelector({ sessionId, workspace, active = true, onBranchSw
                 ? `This will force delete "${showDeleteConfirm.branchName}" even if it has unmerged changes.`
                 : `This will delete the branch "${showDeleteConfirm?.branchName ?? ""}".`}
             </AlertDialogDescription>
+            {showDeleteConfirm?.force && showDeleteConfirm.expectedTip && (
+              <div className="break-all text-sm text-muted-foreground">
+                <p>Commit: {showDeleteConfirm.expectedTip}</p>
+                <p>Restore: <code>git branch {"'"}{showDeleteConfirm.branchName.replace(/'/g, "'\\''")}{"'"} {showDeleteConfirm.expectedTip}</code></p>
+              </div>
+            )}
             {error && showDeleteConfirm && (
-              <p className="text-sm text-destructive">{error}</p>
+              <p className="break-all text-sm text-destructive">{error}</p>
             )}
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -389,7 +403,7 @@ export function BranchSelector({ sessionId, workspace, active = true, onBranchSw
                 // Keep the dialog open while the request runs; it closes when the delete succeeds.
                 event.preventDefault();
                 if (showDeleteConfirm) {
-                  void handleDeleteBranch(showDeleteConfirm.branchName, showDeleteConfirm.force);
+                  void handleDeleteBranch(showDeleteConfirm.branchName, showDeleteConfirm.force, showDeleteConfirm.expectedTip);
                 }
               }}
             >

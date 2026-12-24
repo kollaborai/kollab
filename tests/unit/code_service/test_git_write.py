@@ -59,7 +59,7 @@ def _error_code(response):
     """The failure envelope's code, after checking the envelope's shape."""
     payload = response.json()
     assert payload["success"] is False
-    assert set(payload["error"]) == {"code", "message"}
+    assert {"code", "message"} <= set(payload["error"])
     return payload["error"]["code"]
 
 
@@ -281,7 +281,9 @@ async def test_delete_refuses_an_unmerged_branch_until_it_is_forced(client, mach
     await _act(client, machine, "switch_branch", branchName="main")
 
     safe = await _act(client, machine, "delete_branch", branchName="wip")
-    forced = (await _act(client, machine, "delete_branch", branchName="wip", force=True)).json()["data"]
+    forced = (await _act(
+        client, machine, "delete_branch", branchName="wip", force=True, expectedTip=safe.json()["error"]["tip"]
+    )).json()["data"]
 
     assert safe.status_code == 409
     assert _error_code(safe) == "not_fully_merged"
