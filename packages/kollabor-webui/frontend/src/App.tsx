@@ -596,7 +596,7 @@ const desktopUpdateStageText: Record<Exclude<DesktopUpdateProgress["stage"], "fa
 
 export default function App({ contained = false }: { contained?: boolean } = {}) {
   useEffect(() => {
-    if (contained || !window.visualViewport) return;
+    if (!window.visualViewport) return;
     const viewport = window.visualViewport;
     const syncHeight = () => {
       document.documentElement.style.setProperty("--visual-viewport-height", `${viewport.height}px`);
@@ -611,7 +611,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       document.documentElement.style.removeProperty("--visual-viewport-height");
       document.documentElement.style.removeProperty("--visual-viewport-offset-top");
     };
-  }, [contained]);
+  }, []);
   const [pageRoute, setPageRoute] = useState(() => readMainPageRoute(window.location));
   const learnRoute = pageRoute.kind === "learn" ? pageRoute.learn : null;
   const whatsNewActive = pageRoute.kind === "whats-new";
@@ -1848,7 +1848,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   pluginHostActions.current = { returnToChat, selectSession };
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
-  useEffect(() => __KOLLAB_STORE_BUILD__ ? undefined : startPluginRuntime(api), []);
+  useEffect(() => startPluginRuntime(api), []);
   useEffect(
     () =>
       setPluginHost({

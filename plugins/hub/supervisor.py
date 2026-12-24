@@ -194,6 +194,21 @@ def task_report_calls(card_id: str, acp: bool) -> Tuple[str, str]:
     )
 
 
+def nothing_to_decide(card_id: str) -> str:
+    """Why task_approve or task_reject changed nothing."""
+    return (
+        f"nothing to decide on task {card_id}: the id is wrong, the task is not finished,"
+        " it was already decided, or it reports to another agent"
+    )
+
+
+def send_back_call(card_id: str, worker: str, acp: bool) -> str:
+    """How a reviewer sends finished work back. An ACP harness has no reject tool, so it messages the worker."""
+    if acp:
+        return f"message {worker} with the kollab-hub hub_msg tool"
+    return f'<task_reject id="{card_id}">what to change</task_reject>'
+
+
 def _online(roster: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     return [
         a for a in (roster or []) if str(a.get("state", "")).lower() not in DEAD_STATES

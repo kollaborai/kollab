@@ -117,14 +117,16 @@ from .supervisor import (
     SupervisorState,
     ack_handoff,
     begin_handoff,
+    nothing_to_decide,
     runs_on_acp,
+    send_back_call,
     task_report_calls,
     unacked_handoffs,
 )
 from .supervisor import (
     evaluate as evaluate_supervisor,
 )
-from .task_ledger import TaskLedger
+from .task_ledger import APPROVED_ON_RECEIPT, TaskLedger
 from .vault import AgentVault, sanitize_rebirth_text
 from .wake_hooks import WakeAction, WakeEvent, WakeHookEngine, default_hook_config
 from .xml_tags import embedded_attrs, tag_attrs, tag_pattern
@@ -1847,7 +1849,7 @@ class HubPlugin(BasePlugin):
             "task_snooze", tsnz_pat, "task_snooze", _extract_task_snooze
         )
         tool_executor.register_plugin_handler(
-            "task_snooze", self._handle_task_snooze_tool
+            "task_snooze", self._handle_task_snooze_tool, bypass_scope=True
         )
 
         # --- task_complete ---
@@ -1881,7 +1883,7 @@ class HubPlugin(BasePlugin):
             "task_approve", ta_pat, "task_approve", _extract_task_approve
         )
         tool_executor.register_plugin_handler(
-            "task_approve", self._handle_task_approve_tool
+            "task_approve", self._handle_task_approve_tool, bypass_scope=True
         )
 
         # --- task_reject ---
@@ -1898,7 +1900,7 @@ class HubPlugin(BasePlugin):
             "task_reject", tr_pat, "task_reject", _extract_task_reject
         )
         tool_executor.register_plugin_handler(
-            "task_reject", self._handle_task_reject_tool
+            "task_reject", self._handle_task_reject_tool, bypass_scope=True
         )
 
         # --- Change feed tags ---
@@ -1915,7 +1917,7 @@ class HubPlugin(BasePlugin):
             "lane_claim", lc_pat, "lane_claim", _extract_lane_claim
         )
         tool_executor.register_plugin_handler(
-            "lane_claim", self._handle_lane_claim_tool
+            "lane_claim", self._handle_lane_claim_tool, bypass_scope=True
         )
 
         # lane_release
@@ -1930,7 +1932,7 @@ class HubPlugin(BasePlugin):
             "lane_release", lr_pat, "lane_release", _extract_lane_release
         )
         tool_executor.register_plugin_handler(
-            "lane_release", self._handle_lane_release_tool
+            "lane_release", self._handle_lane_release_tool, bypass_scope=True
         )
 
         # file_changed
@@ -1960,7 +1962,7 @@ class HubPlugin(BasePlugin):
             "file_watch", fw_pat, "file_watch", _extract_file_watch
         )
         tool_executor.register_plugin_handler(
-            "file_watch", self._handle_file_watch_tool
+            "file_watch", self._handle_file_watch_tool, bypass_scope=True
         )
 
         # file_unwatch
@@ -1975,7 +1977,7 @@ class HubPlugin(BasePlugin):
             "file_unwatch", fuw_pat, "file_unwatch", _extract_file_unwatch
         )
         tool_executor.register_plugin_handler(
-            "file_unwatch", self._handle_file_unwatch_tool
+            "file_unwatch", self._handle_file_unwatch_tool, bypass_scope=True
         )
 
         # feed_recent (self-closing with limit attribute)
@@ -5141,21 +5143,21 @@ class HubPlugin(BasePlugin):
         result = tool_data.get("summary", tool_data.get("result", ""))
         card = self._task_ledger.request_qa(task_id, result)
         if card and self._presence:
+            agents = await self._presence.discover_agents_async()
+            reviewers = [a for a in agents if a.identity == card.report_to]
+            send_back = send_back_call(card.id, self._identity.identity, any(map(runs_on_acp, reviewers)))
             qa_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
                 from_identity=self._identity.identity,
                 to=card.report_to,
+                # The reviewer's hub approves it on receipt (_on_message_received), so ask only for a rejection.
                 content=(
                     f"[task {card.id} complete - QA needed]\n"
                     f"directive: {card.directive}\n"
                     f"result: {result}\n\n"
-                    "review and approve with:"
-                    f' <task_approve id="{card.id}">'
-                    "notes</task_approve>\n"
-                    "or reject:"
-                    f' <task_reject id="{card.id}">'
-                    "reason</task_reject>"
+                    "this counts as approved, so a good result needs no answer.\n"
+                    f"to send it back for rework: {send_back}"
                 ),
                 scope=MessageScope.DIRECT.value,
                 metadata={
@@ -5164,10 +5166,8 @@ class HubPlugin(BasePlugin):
                     "task_id": card.id,
                 },
             )
-            agents = await self._presence.discover_agents_async()
-            for a in agents:
-                if a.identity == card.report_to:
-                    await self._deliver_to_agent(a, qa_msg)
+            for a in reviewers:
+                await self._deliver_to_agent(a, qa_msg)
             output = (
                 f"task {task_id} marked complete, routed to {card.report_to} for QA"
             )
@@ -5235,7 +5235,7 @@ class HubPlugin(BasePlugin):
                 tool_id=tool_data.get("id", "unknown"),
                 tool_type="task_approve",
                 success=False,
-                error=f"task {task_id} not found or not in QA state",
+                error=nothing_to_decide(task_id),
             )
 
         return ToolExecutionResult(
@@ -5288,7 +5288,7 @@ class HubPlugin(BasePlugin):
                 tool_id=tool_data.get("id", "unknown"),
                 tool_type="task_reject",
                 success=False,
-                error=f"task {task_id} not found or not in QA state",
+                error=nothing_to_decide(task_id),
             )
 
         return ToolExecutionResult(
@@ -10557,8 +10557,8 @@ class HubPlugin(BasePlugin):
         # When a worker calls task_complete, the report is sent to the
         # coordinator/reviewer with metadata task_complete=True. Instead
         # of letting it sit in qa_review forever, auto-approve it so the
-        # task transitions to closed. The reviewer can still reject later
-        # if needed (qa_reject re-activates the task).
+        # task transitions to closed. The reviewer can still reject it
+        # (qa_reject re-activates the task) or approve it with a note.
         if (
             self._task_ledger
             and self._identity
@@ -10573,7 +10573,8 @@ class HubPlugin(BasePlugin):
                     self._task_ledger.qa_approve(
                         task_id,
                         self._identity.identity,
-                        notes="auto-approved on receipt",
+                        notes=APPROVED_ON_RECEIPT,
+                        receipt_review_pending=True,
                     )
                     logger.info(
                         f"Auto-approved task {task_id} from " f"{message.from_identity}"
@@ -11615,11 +11616,6 @@ class HubPlugin(BasePlugin):
                     checkpoint, complete = task_report_calls("TASK_ID", False)
                     task_lines.append(f"when done, use {complete}")
                     task_lines.append(f"to checkpoint progress, use {checkpoint}")
-                task_lines.append(
-                    "to request QA:"
-                    ' <task_qa id="TASK_ID">'
-                    "result for review</task_qa>"
-                )
                 task_lines.append(
                     "to quiet reminders without closing:"
                     ' <task_snooze id="TASK_ID" minutes="30"/>'

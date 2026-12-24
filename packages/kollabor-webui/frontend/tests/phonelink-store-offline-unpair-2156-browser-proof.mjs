@@ -127,6 +127,9 @@ try {
   ]);
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), IDENTITY), null, "unpair left the saved link");
   assert.equal(await page.locator("#root").evaluate((root) => root.childElementCount), 0, "unpair mounted the app");
+  // A phone without a link starts at the start screen (#3361).
+  await page.getByRole("button", { name: "Try the Demo" }).waitFor();
+  await page.getByRole("button", { name: "Pair a Computer" }).waitFor();
   await page.screenshot({ path: path.join(screenshotDir, "2156-offline-after-unpair-390.png"), animations: "disabled" });
   assert.deepEqual(pageErrors, [], "store app raised a page error");
   console.log("PASS offline store app unpaired from its offline screen without mounting the app.");

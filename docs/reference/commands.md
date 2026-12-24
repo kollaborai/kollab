@@ -1143,7 +1143,8 @@ grant (see below).
     - marks the task as complete in the ledger
     - automatically sends a QA review request to the agent's manager
       (the report_to field from the task card)
-    - manager receives the result and can approve or reject
+    - the task counts as approved once the manager's agent receives the result;
+      the manager can still send it back with <task_reject>
 
   example:
     <task_complete id="auth-review-001">reviewed all 3 permission files.
@@ -1156,9 +1157,9 @@ grant (see below).
     <task_approve id="task-id">reviewer notes</task_approve>
 
   how it works:
-    - marks the task as QA approved in the ledger
+    - optional: a finished task already counts as approved when its result arrives
+    - records the reviewer's notes in the ledger and makes the approval final
     - sends approval notification to the assignee
-    - typically used by managers reviewing their reports' work
 
   example:
     <task_approve id="auth-review-001">looks good, merge it</task_approve>
@@ -1169,7 +1170,8 @@ grant (see below).
     <task_reject id="task-id">reason for rejection</task_reject>
 
   how it works:
-    - marks the task as QA rejected in the ledger
+    - marks the task as QA rejected in the ledger and makes it active again
+    - works until the reviewer approves it with <task_approve>
     - sends rejection with reason back to the assignee
     - assignee should rework and resubmit via <task_complete>
 

@@ -29,6 +29,8 @@ export function VoiceRoomProvider({
       const callPacket = (window as Window & { __KOLLAB_PHONE_CALL__?: PhoneTransport["callPacket"] }).__KOLLAB_PHONE_CALL__;
       const phoneAudio = inPhoneApp(window.location.pathname)
         ? createPhoneAudio({
+            // The store app's page policy refuses blob: scripts, so scripts/build-store.mjs ships this one as a file.
+            workletUrl: __KOLLAB_STORE_BUILD__ ? "/dist/phonelink/app/phone-audio-worklet.js" : undefined,
             checkAvailable: () => { if (!callPacket) throw new Error("Phone voice needs an updated PhoneLink connection service."); },
             transport: phoneCallTransport({ callPacket: callPacket ?? (async () => { throw new Error("PhoneLink is disconnected."); }) }),
           })
@@ -197,7 +199,7 @@ export function VoiceRoomBar() {
   const latency = latencyText(room);
   return (
     <div data-slot="aui_voice-room" className="flex min-w-0 flex-col gap-1 px-1 text-xs text-muted-foreground">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2">
         {active ? (
           <>
             <VoiceMicrophoneControl
