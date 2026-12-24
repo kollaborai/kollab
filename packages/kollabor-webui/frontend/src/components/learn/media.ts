@@ -1,6 +1,6 @@
-export type PhoneLearnMediaMap = Readonly<Record<string, string>>;
+import { inPhoneApp } from "../../utils/page-route.ts";
 
-export const PHONE_LEARN_PATH_PREFIX = "/relay/v1/phone/";
+export type PhoneLearnMediaMap = Readonly<Record<string, string>>;
 
 /** Read the reduced-motion preference; false where the environment has no matchMedia. */
 export function prefersReducedMotion(): boolean {
@@ -8,12 +8,12 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/** Keep Learn's local assets inside the signed PhoneLink app bundle. */
+/** The phone app carries Learn's pictures in its own bundle. */
 export function resolveLearnMediaSource(
   source: string,
   pathname: string,
   phoneMedia: PhoneLearnMediaMap,
 ): string | null {
-  if (!pathname.startsWith(PHONE_LEARN_PATH_PREFIX)) return source;
+  if (!inPhoneApp(pathname)) return source;
   return phoneMedia[source] ?? null;
 }
