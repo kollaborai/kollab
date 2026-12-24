@@ -433,6 +433,19 @@ def _card_data(snap: dict, overview: Optional[dict]) -> dict:
                 "key": peer["key"],
                 "device": peer["device"],
                 "route": contact_route_hex(peer["key"]),
+                # An older daemon may send none of these; they read as agents.
+                "trust": peer.get("trust", "agents"),
+                "held": [
+                    {
+                        "id": row["id"],
+                        "agent": row["agent"],
+                        "text": row["text"],
+                        "at": row["at"],
+                        "left": max(0, int(row["expires"] - time.time())),
+                    }
+                    for row in peer.get("held", [])
+                ],
+                "waiting": peer.get("waiting", 0),
                 "agents": [dict(agent) for agent in peer["agents"]],
             }
             for peer in snap.get("allow") or []
@@ -607,6 +620,13 @@ class ConnectKnocksPanel:
             args = {"id": key} if kind in ("ringing", "missed") else {"route": key}
             if action == "knock_back":
                 args["text"] = KNOCK_BACK_TEXT
+        elif action == "trust":
+            args = {
+                "key": str(payload.get("key") or ""),
+                "level": str(payload.get("level") or ""),
+            }
+        elif action in ("accept_message", "decline_message"):
+            args = {"id": str(payload.get("id") or "")}
         else:
             raise unknown_action(self.name, action)
         result = await ctx.hub_knocks(action, args)
@@ -617,7 +637,9 @@ class ConnectKnocksPanel:
         if not isinstance(text, str) or text.startswith("connect:"):
             reason = (text or "").removeprefix("connect:").strip() or "Try again."
             return error_result(reason[:1].upper() + reason[1:], panel=fresh)
-        return ok_result(text[:1].upper() + text[1:] + ".", panel=fresh)
+        # The hub's line may already end in a period (trust, accept, decline).
+        line = text[:1].upper() + text[1:]
+        return ok_result(line if line.endswith(".") else line + ".", panel=fresh)
 
 
 # ----------------------------------------------------------------- halt
