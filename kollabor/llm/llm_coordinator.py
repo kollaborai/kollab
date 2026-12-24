@@ -1355,7 +1355,9 @@ class LLMService:
         # Wire up cancellation callback so tool executor can check for user cancellation
         self.tool_executor.set_cancel_callback(lambda: self.cancel_processing)
         self.tool_executor.set_operation_observer(self._observe_tool_operation)
-        self.tool_executor.register_plugin_handler("room_reply", self._room_reply)
+        self.tool_executor.register_plugin_handler(
+            "room_reply", self._room_reply, bypass_scope=True
+        )
         # Issue #202: tool loads change the dynamic scope inside the
         # executor; refresh the native API schemas so loaded tools are
         # callable in native mode immediately.
@@ -2197,15 +2199,28 @@ class LLMService:
 
                     extract_fn = _make_body_extract(tool)
                 else:
-                    # attributes or mixed — extract all groups as positional
+                    # Attributes and body text have separate meanings. Match
+                    # attribute values by the names declared on the tool.
                     def _make_attr_extract(tl):
                         def _extract(m):
                             params = {}
-                            for i, param in enumerate(tl.parameters):
-                                if i + 1 <= m.lastindex:
-                                    val = m.group(i + 1)
-                                    if val is not None:
-                                        params[param.name] = val.strip()
+                            attr_group = m.group(1) or ""
+                            attrs = {
+                                match.group(1).casefold(): match.group(3).strip()
+                                for match in re.finditer(
+                                    r"([\w:-]+)\s*=\s*([\"'])(.*?)\2",
+                                    attr_group,
+                                    re.DOTALL,
+                                )
+                            }
+                            for attr_name in tl.xml_attributes:
+                                value = attrs.get(attr_name.casefold())
+                                if value is not None:
+                                    params[attr_name] = value
+                            if tl.xml_form == "mixed" and tl.xml_body_param:
+                                body = m.group(2)
+                                if body is not None:
+                                    params[tl.xml_body_param] = body.strip()
                             return params
 
                         return _extract
