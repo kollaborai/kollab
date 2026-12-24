@@ -8,7 +8,8 @@ process.env.KOLLAB_STORE_BUILD = "1";
 const { build } = await import("vite");
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.resolve(root, "../../..");
-const mobile = path.join(repoRoot, "desktop/mobile");
+const outFlag = process.argv.indexOf("--outDir");
+const mobile = outFlag < 0 ? path.join(repoRoot, "desktop/mobile") : path.resolve(root, process.argv[outFlag + 1]);
 const scratch = mkdtempSync(path.join(os.tmpdir(), "kollab-store-build-"));
 process.chdir(root);
 
