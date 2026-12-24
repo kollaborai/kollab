@@ -14,10 +14,13 @@ export function matchesChoice(choice: ModelChoice, query: string): boolean {
 /** A pick that did not fully apply. The message says what runs, and ``session`` is that state. */
 export class PickError extends Error {
   session?: Session;
+  /** The provider was taken; only the model or effort is another than the picked one. */
+  applied: boolean;
 
-  constructor(message: string, session?: Session) {
+  constructor(message: string, session?: Session, applied = false) {
     super(message);
     this.session = session;
+    this.applied = applied;
   }
 }
 
@@ -97,6 +100,7 @@ export async function applyModelChoice(
         `${choice.profile} kept ${[next.model, next.effort].filter(Boolean).join(" · ")}. ` +
           reason,
         next, // the switch applied: the panel shows what runs
+        true,
       );
     }
     return next;
@@ -144,7 +148,11 @@ export async function takeReadyProvider(api: EngineApi, sessionId: string): Prom
   };
   for (const choice of [own, startingChoice(profiles, active, default_loadout)]) {
     if (!providerReady(profiles.find((profile) => profile.name === choice.profile), choice.model)) continue;
-    if (await applyModelChoice(api, session, choice, false).then(() => true, () => false)) return;
+    const taken = await applyModelChoice(api, session, choice, false).then(
+      () => true,
+      (reason: unknown) => reason instanceof PickError && reason.applied,
+    );
+    if (taken) return;
   }
 }
 
