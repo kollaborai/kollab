@@ -186,8 +186,12 @@ class SpeakerGate:
         self.threshold = float(preferences.get("speaker_threshold", DEFAULT_THRESHOLD))
 
     @property
+    def recording(self) -> bool:
+        return self.enroll_requested or self.enrollment is not None
+
+    @property
     def needed(self) -> bool:
-        return self.enabled or self.enroll_requested or self.enrollment is not None
+        return self.enabled or self.recording
 
     def reload(self) -> None:
         loaded = load_voiceprint(self.root, model_id())

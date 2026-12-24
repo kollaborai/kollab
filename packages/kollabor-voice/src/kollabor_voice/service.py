@@ -22,6 +22,7 @@ from .control import (
     LEASE_SECONDS,
     MAX_REQUEST,
     PROTOCOL,
+    RECORDING_LEASE_SECONDS,
     VoiceError,
     atomic_json,
     install_identity,
@@ -205,10 +206,7 @@ class VoiceService:
                 )
             self.progress(state="ready", detail="Transcription and speech ready")
             async with self.lifecycle:
-                if (
-                    self.owner
-                    and time.monotonic() - self.owner["heartbeat"] < LEASE_SECONDS
-                ):
+                if self.owner_alive():
                     await self.start_capture()
         except asyncio.CancelledError:
             raise
@@ -217,11 +215,13 @@ class VoiceService:
             self.error = str(exc)
             self.progress(state="error", detail=str(exc))
 
+    def owner_alive(self) -> bool:
+        """The chat that holds voice still answers."""
+        lease = RECORDING_LEASE_SECONDS if self.gate.recording else LEASE_SECONDS
+        return bool(self.owner) and time.monotonic() - self.owner["heartbeat"] < lease
+
     def authorize(self, token, epoch):
-        if (
-            not self.owner
-            or time.monotonic() - self.owner["heartbeat"] >= LEASE_SECONDS
-        ):
+        if not self.owner_alive():
             raise VoiceError(
                 "lease_expired", "Voice connection expired"
             )
@@ -801,10 +801,7 @@ class VoiceService:
                             raise RuntimeError(
                                 f"{task.get_name()} stopped: {task.exception()}"
                             )
-                    if (
-                        self.owner
-                        and time.monotonic() - self.owner["heartbeat"] >= LEASE_SECONDS
-                    ):
+                    if self.owner and not self.owner_alive():
                         await self.release_owner()
                     recorder = self.recorder
                     if recorder:
@@ -862,10 +859,7 @@ class VoiceService:
         try:
             await asyncio.to_thread(self.speech.configure)
             async with self.lifecycle:
-                if (
-                    self.owner
-                    and time.monotonic() - self.owner["heartbeat"] < LEASE_SECONDS
-                ):
+                if self.owner_alive():
                     await self.start_capture()
         except Exception:
             log.exception("Speech engine preparation failed")
