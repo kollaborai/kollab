@@ -112,6 +112,7 @@ const proofPlugin = {
   enforce: "pre",
   resolveId(source, importer) {
     if (source === "virtual:kollab-changelog") return changelogModule;
+    if (source === "/src/phonelink/store-csp-sodium-proof.ts") return `${virtualPrefix}sodium-proof`;
     if (importer?.endsWith("/src/phonelink/loader/main.ts")) {
       return virtualModules.get(source) ?? null;
     }
@@ -119,6 +120,13 @@ const proofPlugin = {
   },
   load(id) {
     if (id === changelogModule) return `export default ${JSON.stringify(canonicalChangelog)};`;
+    if (id === `${virtualPrefix}sodium-proof`) {
+      return `import sodium from "libsodium-wrappers";
+await sodium.ready;
+const pair = sodium.crypto_box_keypair();
+sodium.memzero(pair.privateKey);
+window.__kollabSodiumProofComplete = true;`;
+    }
     return sourceForVirtualModule.get(id) ?? null;
   },
   configureServer(server) {
@@ -141,6 +149,16 @@ const proofPlugin = {
           '<script src="./loader.js"></script>',
           '<script type="module" src="/src/phonelink/loader/main.ts"></script>',
         );
+        response.writeHead(200, {
+          "Content-Length": String(Buffer.byteLength(html)),
+          "Content-Security-Policy": csp,
+          "Content-Type": "text/html; charset=utf-8",
+        }).end(html);
+        return;
+      }
+
+      if (pathname === "/sodium-proof.html") {
+        const html = '<!doctype html><html><body><script type="module" src="/src/phonelink/store-csp-sodium-proof.ts"></script></body></html>';
         response.writeHead(200, {
           "Content-Length": String(Buffer.byteLength(html)),
           "Content-Security-Policy": csp,
@@ -217,6 +235,11 @@ try {
     });
 
     const origin = `http://127.0.0.1:${address.port}`;
+    await page.goto(`${origin}/sodium-proof.html`, { waitUntil: "load" });
+    await page.waitForFunction(() => window.__kollabSodiumProofComplete === true, null, { timeout: 10_000 });
+    assert.deepEqual(await page.evaluate(() => window.__kollabPolicyViolations), [],
+      "real libsodium WebAssembly was blocked by the shipped iOS CSP");
+
     await page.goto(`${origin}/index.html`, { waitUntil: "load" });
     // The store build opens on the pair-or-demo choice (#2148); Pair a Computer leads to the link screen.
     const bundledStartScreen = await page.locator("#app main").innerText();
