@@ -145,3 +145,32 @@ async def test_shutdown_cancels_a_pending_start_instead_of_waiting_for_it():
     assert stopped.state == "stopped"
     assert backend.starts_cancelled == 1
     assert backend.stop_calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_start_keeps_the_shared_setup_wanted_until_it_ends(tmp_path, monkeypatch):
+    """The models load after the installation. The setup ends when nobody waits, so the start says that it waits."""
+    from kollabor_engine.voice_livekit import LiveKitRuntime
+
+    monkeypatch.setenv("KOLLAB_VOICE_ROOT", str(tmp_path))
+    runtime = LiveKitRuntime(engine_url=lambda: "", engine_token=lambda: "")
+    waiting, mark = asyncio.Event(), tmp_path / "wanted"
+
+    async def server_that_never_starts():
+        waiting.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(runtime, "_worker_command", lambda: (["worker"], {}))
+    monkeypatch.setattr(runtime, "_ensure_server", server_that_never_starts)
+    start = asyncio.create_task(runtime.start_session(None))
+    await asyncio.wait_for(waiting.wait(), 5)
+    for _ in range(2):  # said again and again, not once
+        async with asyncio.timeout(10):
+            while not mark.exists():
+                await asyncio.sleep(0.05)
+        mark.unlink()
+    start.cancel()
+    await asyncio.gather(start, return_exceptions=True)
+    mark.unlink(missing_ok=True)
+    await asyncio.sleep(1.5)
+    assert not mark.exists(), "Cancel ends the wait"
