@@ -29,7 +29,7 @@ async def test_scoped_room_reply_reaches_room(tmp_path):
     stream = MagicMock()
     stream.post_to_room.return_value = {"result": "posted"}
     bus = MagicMock()
-    bus.emit_with_hooks = AsyncMock()
+    bus.emit_with_hooks = AsyncMock(return_value={})
     bus.get_service.return_value = stream
     stub = SimpleNamespace(
         config=config, agent_manager=None, conversation_manager=MagicMock(),
