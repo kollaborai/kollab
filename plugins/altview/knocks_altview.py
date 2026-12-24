@@ -24,14 +24,23 @@ from plugins.hub.device_names import clip_display, display_name, request_row
 _POLL_SECONDS = 2.0
 _LABEL_WIDTH = 15
 _TAGLINE = "who can reach your agents from outside"
-_LABELS = frozenset({"knocks", "ringing", "knocking", "missed", "blocked", "contacts", "who may knock", "waiting"})
+_LABELS = frozenset({
+    "knocks", "ringing", "knocking", "missed", "blocked", "contacts", "who may knock", "waiting",
+    "let in once",
+})
 _MAX_TEXT_BYTES = 2048
 MODES = ("everyone", "contacts", "nobody")
 
 # What each kind of row answers to: (key, action, hint).
 ROW_KEYS = {
-    "ringing": (("a", "accept", "[a]ccept"), ("r", "reject", "[r]eject"), ("b", "block", "[b]lock")),
+    "ringing": (
+        ("a", "accept", "[a]ccept"),
+        ("r", "reject", "[r]eject"),
+        ("b", "block", "[b]lock"),
+        ("o", "accept_once", "[o] let in once"),
+    ),
     "held": (("a", "accept_message", "[a]ccept"), ("d", "decline_message", "[d]ecline")),
+    "guest": (("e", "end_guest", "[e]nd now"),),
     "call": (("s", "stop", "[s]top"),),
     "missed": (
         ("k", "knock_back", "[k]nock back"),
@@ -95,6 +104,7 @@ def selectable_rows(snapshot: dict | None) -> list[tuple[str, dict]]:
     return (
         [("ringing", row) for row in snapshot.get("ringing", [])]
         + [("held", row) for row in _held(snapshot)]
+        + [("guest", row) for row in snapshot.get("guests", [])]
         + [("call", row) for row in snapshot.get("calls", [])]
         + [("missed", row) for row in snapshot.get("missed", [])]
         + [("blocked", row) for row in snapshot.get("blocked", [])]
@@ -175,6 +185,13 @@ def knock_screen_lines(
             held += entry(kind, row, display_name(row["device"]), f"for {row['agent']}   {left}", row["text"])
     if held:
         lines += _block("waiting", held, width)
+    guests = []
+    for row in snapshot.get("guests", []):
+        guests += entry(
+            "guest", row, display_name(row["device"]), f"messages {row['agent']}   {_clock(row['left'])} left"
+        )
+    if guests:
+        lines += _block("let in once", guests, width)
     if snapshot["calls"]:
         calls = []
         for row in snapshot["calls"]:
@@ -263,6 +280,7 @@ def _valid_snapshot(value: Any) -> bool:
         and rows("blocked", {"route": str, "device": str})
         and rows("contacts", {"route": str, "expected": bool})
         and rows("held", {"id": str, "device": str, "agent": str, "text": str, "expires": int})
+        and ("guests" not in value or rows("guests", {"route": str, "device": str, "agent": str, "left": int}))
     )
 
 

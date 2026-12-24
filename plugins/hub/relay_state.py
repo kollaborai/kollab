@@ -34,6 +34,10 @@ MAX_VOUCHERS = 8  # members remembered per vouched device
 MAX_REVOKED = 64  # revocations remembered
 MAX_ANNOUNCED = 128  # pending join requests and knocks the human was told about
 MAX_STAMP = 2**53 - 1  # the largest integer strict_json carries
+MAX_GUESTS = 20  # Let In Once guests at once (#3073)
+GUEST_SECONDS = 60 * 60  # Let In Once: one hour, fixed in code (#3073)
+# The shape relay_conversations.AGENT_NAME checks; that module imports this one.
+_GUEST_AGENT = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 INVITE_PREFIX = "kollab-invite-v1:"
 
 
@@ -205,6 +209,8 @@ class RelayState:
     # none) and whether the "settings sync is off here" refusal was said.
     config_told_skipped: str = ""
     config_told_refused: bool = False
+    # Let In Once guests (#3073): device key -> {"agent", "expires"}, epoch seconds.
+    guests: dict[str, dict] = field(default_factory=dict)
 
     def is_alone(self) -> bool:
         """True when no other device is on this network: none approved, no inviter, no
@@ -485,6 +491,22 @@ class RelayStateStore:
             or type(value.config_told_refused) is not bool
         ):
             raise RelayError("invalid config sync notices")
+        if (
+            not isinstance(value.guests, dict)
+            or len(value.guests) > MAX_GUESTS
+        ):
+            raise RelayError("invalid guests")
+        for key, row in value.guests.items():
+            validate_public_key(key)
+            if (
+                not isinstance(row, dict)
+                or set(row) != {"agent", "expires"}
+                or not isinstance(row["agent"], str)
+                or not _GUEST_AGENT.fullmatch(row["agent"])
+                or type(row["expires"]) is not int
+                or not 0 <= row["expires"] <= MAX_STAMP
+            ):
+                raise RelayError("invalid guests")
         try:
             if value.device_name:
                 validate_device_name(value.device_name)

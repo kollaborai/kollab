@@ -33,6 +33,10 @@ export type KnocksCardData = {
   recent?: RecentMessage[];
   /** The hub could not read the Recent list; the rest of the card still shows. */
   recent_error?: boolean;
+  /** The agent this card speaks for: the one Let In Once lets a knock message. Missing before #3073. */
+  agent?: string;
+  /** Devices let in for one hour, one agent each. Missing before #3073. */
+  guests?: { route: string; device: string; agent: string; left: number }[];
 };
 
 /** One message from a contact, as the Recent list shows it (#3074). */
