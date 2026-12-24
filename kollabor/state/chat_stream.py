@@ -1729,9 +1729,10 @@ class ChatStreamService:
                 continue
             # An agent may accidentally choose both destinations. Any
             # ordinary answer (even before the tool call) wins over the post.
+            # A turn that ends on its tool call has no reply row at all.
             rows = self._rows.get(uid, {})
             replies = self._reply_row_ids.get(key, ())
-            if not replies or any(
+            if any(
                 row_id not in rows or any(
                     part.get("type") == "text" and part["text"].strip() not in {"", ROOM_IDLE}
                     for part in rows[row_id]["parts"]
