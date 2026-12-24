@@ -41,6 +41,11 @@ Settings, then Security.
 Microphone: only for voice mode, which needs a Mac with Apple silicon as the paired computer. The review computer is
 not a Mac, so there the microphone button says so.
 
+APPS
+The Apps page lists tools for the agents on the computer: MCP servers, command-line tools and skills. They install on
+the computer, never on the phone, and nothing there is sold. The review computer cannot reach the internet, so adding
+one there does not work.
+
 HOW IT WORKS
 All of the app's code and screens are inside the app. It downloads no code. Commands run on the paired computer, never
 on the phone. It is not a remote desktop: it does not show or control that computer's screen.
