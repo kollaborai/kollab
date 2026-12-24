@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentNetwork, EngineApi } from "@/api";
+import { PickerList } from "@/components/panels/PickerList";
 import { KnocksCardBody, SessionKnocks, type KnocksView } from "@/components/shell/SessionKnocks";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { knockNotice } from "@/knock-notice";
@@ -315,5 +316,26 @@ describe("what the second source review found (#3071, #3073)", () => {
     act(() => text.focus());
     expect(onRead).toHaveBeenCalledWith("m1");
     tall.mockRestore();
+  });
+});
+
+describe("Settings > Network > Knocks (#3071)", () => {
+  it("wraps a waiting message, so nobody accepts words the row cut off", () => {
+    const detail = `for lapis · 9:10 left · "${"Can you run the smoke test on Friday? ".repeat(4)}"`;
+    const panel = {
+      panel: "connect-knocks", kind: "picker", title: "Knocks",
+      rows: [{ id: "held:t1", label: "home-mac", detail, group: "Waiting For You", current: false, badges: [], actions: ["accept_message"] }],
+      row_actions: [{ id: "accept_message", label: "Accept" }],
+    } as unknown as Parameters<typeof PickerList>[0]["panel"];
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <PickerList panel={panel} busy={false} onRowAction={() => {}} onToolbarAction={() => {}} onControlChange={() => {}} draft={{}} onDraftChange={() => {}} />
+        </TooltipProvider>,
+      ),
+    );
+    const line = [...host.querySelectorAll("span")].find((item) => item.textContent === detail)!;
+    expect(line.className).toContain("break-words");
+    expect(line.className).not.toContain("whitespace-nowrap");
   });
 });
