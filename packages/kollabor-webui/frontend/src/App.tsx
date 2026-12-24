@@ -651,8 +651,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A model picked by hand. Until then New Session follows the default loadout of the folder it starts in (#957).
   const pickedByHandRef = useRef(false);
   // The folder (the Workspace field's value, "" for the engine's own) the providers and the form's starting model were
-  // read for; null until startup has asked, undefined when it got no answer.
-  const [startedFor, setStartedFor] = useState<string | null | undefined>(null);
+  // read for; null while the page has no answer.
+  const [startedFor, setStartedFor] = useState<string | null>(null);
   // Why the chosen folder's providers could not be read. Apart from `error`, which says why a session did not start.
   const [folderError, setFolderError] = useState<string | null>(null);
   const [selectedIdentity, setSelectedIdentity] = useState("");
@@ -1389,7 +1389,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       const start = startingChoice(nextProfiles, profileResult?.active, profileResult?.default_loadout);
       setSelectedProfile(start.profile);
       setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-      setStartedFor(profileResult ? folder : undefined); // no answer: the effect below asks again and shows why
+      setStartedFor(profileResult ? folder : null);
       // Restore this engine's newest chat unless the person has opened one.
       const first = chatToRestore(result, openedRef.current, inPhoneApp(window.location.pathname));
       if (first) {
@@ -1431,10 +1431,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [firstRun, loadSessions, refreshAgentPool]);
 
   // The providers and the default loadout belong to the folder a session starts in: that folder's own project and
-  // local config can set them. Ask again when the Workspace field changes; a model picked by hand stays (#957, #3353).
+  // local config can set them. An idle page without an answer for that folder asks: the Workspace field changed, or
+  // startup got none. A model picked by hand stays (#957, #3353).
   useEffect(() => {
     const folder = workspacePath.trim();
-    if (startedFor === null || folder === startedFor) return;
+    if (busy || folder === startedFor) return;
     let stale = false;
     api
       .listProfiles(folder)
@@ -1455,7 +1456,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       stale = true;
       setFolderError(null);
     };
-  }, [workspacePath, startedFor]);
+  }, [workspacePath, startedFor, busy]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
   const startChoiceFor = (folder: string, forOfflineAgent = false): Promise<ModelChoice> =>
@@ -2296,7 +2297,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   {nextGem ? agentName(nextGem.name, nextGem.display_name) : "Start a Session"}
                 </h1>
                 <HomeStart
-                  error={[error, folderError].filter(Boolean).join(" ") || null}
+                  error={[...new Set([error, folderError])].filter(Boolean).join(" ") || null}
                   busy={busy}
                   busyMessage={busyMessage}
                   modelLabel={selectedModelLabel}
