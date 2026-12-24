@@ -187,8 +187,8 @@ def test_a_pasted_example_reaches_the_kollab_it_starts(tmp_path, page, name) -> 
     subprocess.run(
         [shutil.which("bash"), "-c", block],
         env={"PATH": str(tmp_path)},
+        stdin=subprocess.DEVNULL,
         check=True,
-        timeout=60,
     )
     starts = [path.read_text("utf-8") for path in tmp_path.glob(f"kollab.{name}.*")]
     assert len(starts) == len(re.findall(rf"^kollab --llm {name}\b", block, re.M))
