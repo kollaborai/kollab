@@ -292,7 +292,7 @@ class ConnectPanel:
             verb = "accept" if decision == "share" else decision
             return error_result(f"Could not {verb} {who}: {reason}", panel=fresh)
         if decision == "share":
-            return ok_result(f"Accepted {who} and shared the ChatGPT login.", panel=fresh)
+            return ok_result(f"Accepted {who}. The ChatGPT login is on its way there.", panel=fresh)
         verb = "Accepted" if decision == "accept" else "Rejected"
         return ok_result(f"{verb} {who}.", panel=fresh)
 

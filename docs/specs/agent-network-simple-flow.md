@@ -1070,10 +1070,13 @@ Which record wins:
   the identity claim, has an `iat` more than 10 minutes ahead, an `exp` not
   after its `iat`, or more than 30 days between them. An older or replayed
   record is ignored.
-- A device with no login takes a record from any device of its network, and says
-  which one: `The ChatGPT login arrived from <device>.` The person who shares
-  picks the receiver; the receiver is not asked. A device that already shares a
-  login takes a newer record only from a device on its list.
+- A device with no login takes a record from any device of its network that it
+  trusts at the `open` level, and says which one: `The ChatGPT login arrived from
+  <device>.` The person who shares picks the receiver; the receiver is not asked,
+  because on `open` a member can already open its agents and approve their tools.
+  On `agents` or `manual` it takes a first login only from its own primary. A
+  device that already shares a login takes a newer record only from a device on
+  its list.
 - A device keeps the login a record replaced until the new access token has
   served one request. If OpenAI rejects the new one, the device goes back and
   ignores that version. A `/login` made on the device is never undone.
@@ -1136,7 +1139,8 @@ Off, logout, leave, revoke:
   keep the ChatGPT login; to end it everywhere, log out of all devices at
   chatgpt.com.` The second sentence shows only for a shared login.
 - `/connect leave` by a holder first asks the holders it can reach whether they
-  still have the login, then drops its copy unless it is the only holder:
+  still have the login, then drops its copy unless it is the only holder (a
+  device that was sent the login and never answered counts as one):
   `Left <network>. The ChatGPT login stays with the network; sign in here for
   one of your own (/login, or Settings > Providers).`
 - `/connect revoke <device>` of a holder, and `/connect rotate`, stop sending
@@ -1153,7 +1157,7 @@ screens show them too:
 - The join request line has `[s]hare login`; the web's Access tab has `Accept and
   Share ChatGPT Login`. After `a`, the accept line (Story 1 and the accept
   bullet above) is `sealed config queued: settings, agents, skills, mcp, api
-  keys`; after `s` it adds `chatgpt login shared with <device>`. With no login to
+  keys`; after `s` it adds `chatgpt login queued for <device>`. With no login to
   share, `s` accepts nobody and says why. A device that turns the login down
   after it joined (sharing off, logged out, or another account) is named in a
   notice with the reason.

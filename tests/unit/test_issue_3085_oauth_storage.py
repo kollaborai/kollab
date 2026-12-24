@@ -212,6 +212,23 @@ async def test_a_program_that_never_asked_yet_does_not_use_a_removed_login(stora
 
 
 @pytest.mark.asyncio
+async def test_a_program_that_loaded_a_login_does_not_use_it_after_a_leave(storage):
+    await storage.store_tokens("openai", tokens(shared_by="a" * 64))
+    service = APICommunicationService.__new__(APICommunicationService)
+    service._profile = SimpleNamespace(name="openai-oauth", auth_type="oauth", api_key="", extra_headers={},
+                                       model="fixed")
+    service.enable_streaming = False
+    service._provider_generation = 0
+    service._call_provider_nonstream = AsyncMock(return_value="ok")
+    await service._refresh_oauth_token()  # as when the provider is built
+    assert await storage.drop_shared_login("openai", "a" * 64)
+    await service._refresh_oauth_token()  # and built again
+    with pytest.raises(AuthenticationError, match="removed from this computer"):
+        await service._call_provider([], None, None)
+    service._call_provider_nonstream.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_network_origin_travels_with_the_login(storage, monkeypatch):
     await storage.store_tokens("openai", tokens(shared_by="a" * 64))
     assert (await storage.read_login("openai")).network_from is None

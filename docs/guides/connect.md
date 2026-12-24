@@ -33,7 +33,8 @@ Not copied: a ChatGPT sign-in, unless you share it (next section), project `.kol
 
 Press `s` instead of `a` on a join request, and B can use your ChatGPT plan without signing in. For a device that already joined, run `/connect share <device>`, or open Settings > Network > Access in the web app, pick the device under **Share ChatGPT Login** and select **Apply**.
 
-- One device keeps the login fresh and the others take its result, so they never sign each other out. `/login status` names that device.
+- One device keeps the login fresh and the others take its result, so they do not sign each other out. `/login status` names that device. If two devices could not reach each other for a day and both refreshed, one is signed out; sign in once on any of them.
+- A device whose trust level is not `open` takes its first login only from the device that accepted it.
 - Sign in again on any device that shares it and the others follow.
 - `/login logout` on B removes the login there and keeps it out until you sign in there again. `/connect leave` on B drops its copy too.
 - `/connect revoke B` stops sending, but B still holds the login it has. Sign in again on A to move everyone else to a new one. If B was lost or stolen, first log out of all devices at chatgpt.com.

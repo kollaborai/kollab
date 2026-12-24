@@ -80,6 +80,8 @@ def share_line(status: str, device: str) -> tuple[bool, str]:
         "own_account": f"{device} is logged in to a different ChatGPT account and keeps it",
         "own_login": f"{device} has a newer ChatGPT login of its own and keeps it. Share that one from {device}",
         "not_shared": f"{device} already shares this ChatGPT login with other devices. Share it from one of them",
+        "not_primary": f"{device} is not on the open trust level, so it takes a ChatGPT login only from the device "
+        "that accepted it",
         "peer_off": f"{device} is logged out of ChatGPT or has login sharing turned off",
         "peer_other_network": f"the ChatGPT login on {device} is shared by another network",
     }
@@ -354,8 +356,9 @@ class LoginSync:
             await self._storage.release_shared_by(PROVIDER, self._key)
         return held
 
-    async def leave(self) -> bool:
-        """Drop this copy unless no other device holds it; True when dropped."""
+    async def leave(self) -> str:
+        """Drop this copy unless no other device can hold it: two devices with one
+        refresh token sign each other out. HOLDS or SENT when dropped, else ""."""
         tokens = await self._storage.read_login(PROVIDER)
         info = rules.inspect_token(tokens.access_token, now=self._clock()) if tokens else None
         shared = info is not None and self._group.get("identity") == info.identity
@@ -363,10 +366,11 @@ class LoginSync:
             # A device may have logged out since it last answered.
             online = self._online()
             await asyncio.gather(*(self._ask(peer, info) for peer in self._devices() if peer in online))
-        held_elsewhere = shared and HOLDS in self._devices().values()
-        dropped = held_elsewhere and await self._storage.drop_shared_login(PROVIDER, self._key)
+        states = set(self._devices().values()) if shared else set()
+        elsewhere = next((state for state in (HOLDS, SENT) if state in states), "")
+        dropped = elsewhere and await self._storage.drop_shared_login(PROVIDER, self._key)
         await self.clear()
-        return bool(dropped)
+        return elsewhere if dropped else ""
 
     async def status(self) -> dict[str, Any]:
         """``login`` is shared, local, none or other_network; names, never keys.
@@ -591,6 +595,14 @@ class LoginSync:
             return None
         return incoming, info, listed
 
+    def _takes_first_from(self, peer: str) -> bool:
+        """Whether a device without a login takes one from ``peer``. On the open
+        trust level a member can already open this device's agents; on the
+        others only the device that accepted this one decides what runs here."""
+        state = self._client.state
+        is_open = state.trust == "open" and state.peer_trust.get(peer, "open") == "open"
+        return is_open or peer == state.inviter or peer in self._devices()
+
     async def _take(self, peer: str, payload: dict[str, Any]) -> dict[str, Any]:
         opened = self._open(peer, payload)
         if opened is None:
@@ -602,7 +614,9 @@ class LoginSync:
             """Runs under the file lock, against the login as it is there."""
             nonlocal verdict, moved, own
             if current is None:
-                return True
+                if not self._takes_first_from(peer):
+                    verdict = "not_primary"
+                return verdict == "ok"
             if current.shared_by not in (None, self._key):
                 verdict = "other_network"
                 return False

@@ -1265,7 +1265,7 @@ class ConnectScreenAltView(AltView):
             self._notice = (
                 f"accepted {who}. it is now a trusted device on {snapshot.network}.",
                 "sealed config queued: settings, agents, skills, mcp, api keys",
-                *((f"chatgpt login shared with {who}",) if decision == "share" else ()),
+                *((f"chatgpt login queued for {who}",) if decision == "share" else ()),
             )
         else:
             self._notice = (f"rejected {who}.",)

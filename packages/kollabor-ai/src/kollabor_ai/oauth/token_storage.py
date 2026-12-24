@@ -186,6 +186,15 @@ class OAuthTokenStorage:
         path = next((p for p in self._token_path_candidates(provider) if p.exists()), None)
         return self._read_tokens_file(path, provider) if path else None
 
+    def login_mtime(self, provider: str) -> int | None:
+        """When the login file last changed; None when there is no login."""
+        for path in self._token_path_candidates(provider):
+            try:
+                return path.stat().st_mtime_ns
+            except FileNotFoundError:
+                continue
+        return None
+
     def is_off(self, provider: str) -> bool:
         """Whether a person logged out here, so no network record refills it."""
         return (self._oauth_dir / f"{provider}.off").exists()

@@ -696,6 +696,11 @@ class APICommunicationService:
                 if self._profile.name != "openai-oauth"
                 else None
             )
+            if profile_name is None:
+                # Read before the login, so a change in between is seen as one.
+                mtime = storage.login_mtime(provider_name)
+                if mtime is not None:
+                    self._oauth_login_mtime = mtime
             tokens = await storage.load_tokens(
                 provider_name,
                 auto_refresh=True,
@@ -1208,13 +1213,10 @@ class APICommunicationService:
         from kollabor_ai.oauth import OAuthTokenStorage
 
         storage = OAuthTokenStorage()
-        try:
-            mtime = storage._token_path("openai").stat().st_mtime_ns
-        except FileNotFoundError:
-            mtime = None
+        mtime = storage.login_mtime("openai")
         seen = getattr(self, "_oauth_login_mtime", None)
         if mtime is None:
-            if seen is not None:
+            if seen is not None or storage.is_off("openai"):
                 removed = (
                     "The ChatGPT login was removed from this computer. "
                     "Sign in again (/login openai, or Settings > Providers)."

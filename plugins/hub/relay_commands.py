@@ -1185,15 +1185,20 @@ class RelayCommands:
             if callable(sync_links):
                 await sync_links(force=True, keys=[])  # while still connected
             sync = getattr(self.agent_bridge, "login_sync", None)
-            dropped = await sync.leave() if sync is not None else False
+            dropped = await sync.leave() if sync is not None else ""
             network = self._network_name(origin.removeprefix("https://"))
             await self.client.leave()
             # The synced settings stay, as this device's own from now on. Rotate
             # blanks the inviter, so clear the record whoever set it.
             clear_managed_config()
             if dropped:
+                why = (
+                    "The ChatGPT login stays with the network"
+                    if dropped == "holds"
+                    else "Another device may hold the ChatGPT login, so it was removed here"
+                )
                 return (
-                    f"Left {network}. The ChatGPT login stays with the network; "
+                    f"Left {network}. {why}; "
                     "sign in here for one of your own (/login, or Settings > Providers)."
                 )
             return "left the network; this device can join another with a code"
