@@ -94,6 +94,8 @@ All 25 hats use shaded drawings. The seasonal set includes New Year,
 Valentine's Day, St. Patrick's Day, Easter, Fourth of July and Thanksgiving in
 addition to Halloween and Christmas. Each added holiday has two hats and an
 ambient effect. Gem Lab can show each routine mode, hats and seasons.
+The stuck mode's Hand Raised routine shows a larger palm with a thumb, including
+at sidebar size.
 
 ## Contract
 
