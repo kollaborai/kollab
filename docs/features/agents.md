@@ -268,6 +268,8 @@ Hub names and team charts are JSON libraries (see
   `.kollab/{rosters,teams}`; a later file of the same name replaces an earlier one.
 - A persona's `agent` selects the bundle and its `name` the hub name. Its `prompt`
   and a team seat's instructions are added to the launched agent's hub context.
+  ACP programs receive these identity details in the first prompt of each fresh
+  session; a successfully resumed session keeps its existing context.
 
 Minimal role example:
 
