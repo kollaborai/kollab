@@ -305,10 +305,15 @@ Any OpenAI-compatible endpoint: Ollama, LM Studio, vLLM, or custom APIs.
 ### Environment Variables
 
 ```bash
-# Profile-based
-KOLLAB_OLLAMA_PROVIDER=custom
-KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
-KOLLAB_OLLAMA_MODEL=llama3.3
+# Ollama, then run: kollab --llm ollama
+export KOLLAB_OLLAMA_PROVIDER=custom
+export KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
+export KOLLAB_OLLAMA_MODEL=llama3.3
+
+# LM Studio: start its local server, then run: kollab --llm lmstudio
+export KOLLAB_LMSTUDIO_PROVIDER=custom
+export KOLLAB_LMSTUDIO_BASE_URL=http://localhost:1234/v1
+export KOLLAB_LMSTUDIO_MODEL="<your-model-id>"
 ```
 
 ### Configuration
