@@ -1,5 +1,3 @@
-import { inPhoneApp } from "@/utils/page-route";
-
 export type BiometricSettings = {
   requireAppUnlock: boolean;
   requireCommandApproval: boolean;
@@ -115,10 +113,6 @@ export function saveBiometricSettings(
   }
 }
 
-export function isPhoneSecuritySettingsVisible(storeBuild: boolean, pathname: string): boolean {
-  return storeBuild && inPhoneApp(pathname);
-}
-
 export function biometricLabelFromStatus(status: BiometricStatus): "Face ID" | "Fingerprint" {
   // Android reports its authenticator type separately, including Android face
   // authentication as FaceID. The phone settings use the requested platform
@@ -146,7 +140,12 @@ export async function biometricLabel(): Promise<"Face ID" | "Fingerprint"> {
 
 /** Ask the OS to authenticate. A successful device passcode/PIN is accepted too. */
 export async function requireUnlock(reason: string): Promise<void> {
-  await activeAuthenticator().authenticate(reason, { allowDeviceCredential: true });
+  try {
+    await activeAuthenticator().authenticate(reason, { allowDeviceCredential: true });
+  } catch (error) {
+    // A phone without a passcode has nothing to check. Refusing would lock its owner out for good.
+    if ((error as { code?: unknown } | null)?.code !== "passcodeNotSet") throw error;
+  }
 }
 
 export class BiometricApprovalRequiredError extends Error {
@@ -166,9 +165,8 @@ export function isBiometricApprovalRequiredError(error: unknown): error is Biome
 export function isBiometricApprovalRequired(
   settings: BiometricSettings = readBiometricSettings(),
   storeBuild = __KOLLAB_STORE_BUILD__,
-  pathname = typeof window === "undefined" ? "" : window.location.pathname,
 ): boolean {
-  return isPhoneSecuritySettingsVisible(storeBuild, pathname) && settings.requireCommandApproval;
+  return storeBuild && settings.requireCommandApproval;
 }
 
 /** Authenticate an approval, throwing a retryable error if authentication is cancelled or fails. */

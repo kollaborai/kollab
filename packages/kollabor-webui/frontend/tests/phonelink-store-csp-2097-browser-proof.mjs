@@ -1,7 +1,7 @@
 // Serve the packaged store assets with the iOS Tauri CSP and boot the bundled app.
 // Run after `KOLLAB_STORE_BUILD=1 npm run build:store` with Playwright Chromium installed.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,12 +10,16 @@ import { createServer } from "vite";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(frontendRoot, "../../..");
+const screenshotDir = path.resolve(
+  process.argv[2] ?? path.join(frontendRoot, "dist/phonelink-store-csp-2097-proof"),
+);
 const mobileRoot = path.join(repoRoot, "desktop/mobile");
 const loaderHtmlPath = path.join(frontendRoot, "src/phonelink/loader/index.html");
 const csp = JSON.parse(
   await readFile(path.join(repoRoot, "desktop/src-tauri/tauri.ios.conf.json"), "utf8"),
 ).app.security.csp;
 assert.equal(typeof csp, "string", "iOS Tauri config must define a CSP");
+await mkdir(screenshotDir, { recursive: true });
 
 const virtualPrefix = "\0phonelink-store-csp-2097-proof:";
 const changelogModule = `${virtualPrefix}canonical-changelog`;
@@ -37,6 +41,11 @@ export async function hostFingerprint() { return "AB12 CD34"; }
 export class PhoneTransport {
   constructor(_identity, onState) { this.onState = onState; }
   async connect() {
+    if (window.__kollabPhoneProofHoldConnecting === true) {
+      window.__kollabPhoneProofConnectionState = "connecting";
+      this.onState("connecting");
+      return new Promise(() => {});
+    }
     window.__kollabPhoneProofConnectionState = "connected";
     this.onState("connected");
   }
@@ -112,6 +121,7 @@ const proofPlugin = {
   enforce: "pre",
   resolveId(source, importer) {
     if (source === "virtual:kollab-changelog") return changelogModule;
+    if (source === "/src/phonelink/store-csp-sodium-proof.ts") return `${virtualPrefix}sodium-proof`;
     if (importer?.endsWith("/src/phonelink/loader/main.ts")) {
       return virtualModules.get(source) ?? null;
     }
@@ -119,6 +129,13 @@ const proofPlugin = {
   },
   load(id) {
     if (id === changelogModule) return `export default ${JSON.stringify(canonicalChangelog)};`;
+    if (id === `${virtualPrefix}sodium-proof`) {
+      return `import sodium from "libsodium-wrappers";
+await sodium.ready;
+const pair = sodium.crypto_box_keypair();
+sodium.memzero(pair.privateKey);
+window.__kollabSodiumProofComplete = true;`;
+    }
     return sourceForVirtualModule.get(id) ?? null;
   },
   configureServer(server) {
@@ -135,12 +152,32 @@ const proofPlugin = {
         return;
       }
 
+      if (pathname === "/loader.js") {
+        const source = 'import("/src/phonelink/loader/main.ts");';
+        response.writeHead(200, {
+          "Cache-Control": "no-store",
+          "Content-Length": String(Buffer.byteLength(source)),
+          "Content-Type": "text/javascript; charset=utf-8",
+        }).end(source);
+        return;
+      }
+
       if (pathname === "/proof.html") {
         const source = await readFile(loaderHtmlPath, "utf8");
         const html = source.replace(
           '<script src="./loader.js"></script>',
           '<script type="module" src="/src/phonelink/loader/main.ts"></script>',
         );
+        response.writeHead(200, {
+          "Content-Length": String(Buffer.byteLength(html)),
+          "Content-Security-Policy": csp,
+          "Content-Type": "text/html; charset=utf-8",
+        }).end(html);
+        return;
+      }
+
+      if (pathname === "/sodium-proof.html") {
+        const html = '<!doctype html><html><body><script type="module" src="/src/phonelink/store-csp-sodium-proof.ts"></script></body></html>';
         response.writeHead(200, {
           "Content-Length": String(Buffer.byteLength(html)),
           "Content-Security-Policy": csp,
@@ -217,6 +254,11 @@ try {
     });
 
     const origin = `http://127.0.0.1:${address.port}`;
+    await page.goto(`${origin}/sodium-proof.html`, { waitUntil: "load" });
+    await page.waitForFunction(() => window.__kollabSodiumProofComplete === true, null, { timeout: 10_000 });
+    assert.deepEqual(await page.evaluate(() => window.__kollabPolicyViolations), [],
+      "real libsodium WebAssembly was blocked by the shipped iOS CSP");
+
     await page.goto(`${origin}/index.html`, { waitUntil: "load" });
     // The store build opens on the pair-or-demo choice (#2148); Pair a Computer leads to the link screen.
     const bundledStartScreen = await page.locator("#app main").innerText();
@@ -224,8 +266,74 @@ try {
     await page.getByRole("button", { name: "Pair a Computer" }).click();
     const bundledLinkScreen = await page.locator("#app main").innerText();
     assert.match(bundledLinkScreen, /scan its QR code/i, "built mobile entry did not render its link screen");
+    await page.getByRole("button", { name: "Paste Link Instead" }).click();
+    const linkFontSize = await page.locator("#app textarea").evaluate((field) => Number.parseFloat(getComputedStyle(field).fontSize));
+    assert.ok(linkFontSize >= 16, `pasted-link field is ${linkFontSize}px; focusing it can zoom the page`);
     const entryViolations = await page.evaluate(() => window.__kollabPolicyViolations);
     assert.deepEqual(entryViolations, [], "built mobile entry triggered a securitypolicyviolation event");
+
+    // Stage the loader from source so this proof does not need a generated store loader asset.
+    const host = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const invite = new URLSearchParams({
+      v: "1", id: "b".repeat(32), room: "c".repeat(64), host, expires: String(Math.floor(Date.now() / 1000) + 300),
+    });
+    const pairingLink = `https://pairing.example/relay/v1/phone/#${invite}`;
+    const capturePairing = async (label) => {
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+        window.__kollabPhoneProofHoldConnecting = true;
+      });
+      await page.locator("#app textarea").fill(pairingLink);
+      await page.getByRole("button", { name: "Link This Phone" }).click();
+      const pairing = page.locator("#kollab-phone-shell main");
+      await pairing.waitFor({ state: "visible", timeout: 15_000 }).catch(async (error) => {
+        const body = await page.locator("body").innerText().catch(() => "");
+        const shell = await page.evaluate(() => {
+          const element = document.getElementById("kollab-phone-shell");
+          const main = element?.querySelector("main");
+          return {
+            html: element?.innerHTML,
+            shell: element && getComputedStyle(element).display,
+            main: main && getComputedStyle(main).display,
+            bounds: main?.getBoundingClientRect().toJSON(),
+          };
+        });
+        throw new Error(`${error.message}; URL: ${page.url()}; screen: ${body.slice(0, 500)}; shell: ${JSON.stringify(shell)}; browser errors: ${pageErrors.join("; ")}`);
+      });
+      const pairingScreen = await pairing.innerText();
+      assert.match(pairingScreen, /Connecting to your Kollab computer/, "a pasted pairing link did not start connecting");
+      const screenshot = label === "390"
+        ? "phonelink-store-csp-2097-connecting-390.png"
+        : `phonelink-store-csp-2097-connecting-${label}.png`;
+      await page.screenshot({
+        path: path.join(screenshotDir, screenshot),
+        animations: "disabled",
+        fullPage: true,
+      });
+      const pairingViolations = await page.evaluate(() => window.__kollabPolicyViolations);
+      assert.deepEqual(pairingViolations, [], `the policy blocked pairing: ${pairingScreen.slice(0, 200)}`);
+    };
+
+    await page.locator("#app textarea").focus();
+    await page.screenshot({
+      path: path.join(screenshotDir, "phonelink-store-csp-2097-focus-390-dark.png"),
+      animations: "disabled",
+      fullPage: true,
+    });
+    await capturePairing("390");
+
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(`${origin}/index.html?relink=1`, { waitUntil: "load" });
+    assert.match(await page.locator("#app main").innerText(), /scan its QR code/i, "mobile link screen did not render at 820px");
+    await page.getByRole("button", { name: "Paste Link Instead" }).click();
+    await page.locator("#app textarea").focus();
+    await page.screenshot({
+      path: path.join(screenshotDir, "phonelink-store-csp-2097-focus-820-light.png"),
+      animations: "disabled",
+      fullPage: true,
+    });
+    await capturePairing("820-light");
 
     await page.goto(`${origin}/proof.html`, { waitUntil: "load" });
     await page.waitForFunction(
@@ -267,7 +375,7 @@ try {
     assert.deepEqual(state.policyViolations, [], "bundled phone app triggered a securitypolicyviolation event");
     assert.deepEqual(cspConsoleErrors, [], "Chromium reported a CSP console error during boot");
     assert.deepEqual(pageErrors, [], `Phone app raised a browser error: ${pageErrors.join("; ")}`);
-    console.log("PASS: built desktop/mobile phone app rendered under the iOS CSP with no policy events or CSP errors.");
+    console.log("PASS: pasted store pairing reached the real loader connecting screen under the iOS CSP; screenshot saved.");
   } finally {
     await context.close();
   }

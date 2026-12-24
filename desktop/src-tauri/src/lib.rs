@@ -27,7 +27,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_biometric::init())
-        .plugin(tauri_plugin_opener::init())
+        // Its own click handler cancels a link's tap and calls a command this app does not allow, so the link would do
+        // nothing. Without it the tap reaches on_new_window below (#3379).
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .setup(|app| {
             let navigation_handle = app.handle().clone();
             let new_window_handle = app.handle().clone();
