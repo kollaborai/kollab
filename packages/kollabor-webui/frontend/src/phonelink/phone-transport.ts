@@ -1466,6 +1466,11 @@ export class PhoneTransport {
     return url.origin;
   }
 
+  /** A paired phone, or one whose pairing link can still be approved. */
+  private canReconnect() {
+    return this.identity.approved || this.identity.expires > Date.now() / 1000;
+  }
+
   private async open() {
     const relayOrigin = this.relayOrigin();
     await sodium.ready;
@@ -1629,7 +1634,7 @@ export class PhoneTransport {
             return;
           }
           this.onState("offline", this.pairingCode);
-          if (this.identity.approved && !this.retry) {
+          if (this.canReconnect() && !this.retry) {
             this.reconnectCount += 1;
             this.reportDiagnostic("relay_reconnecting", {
               retry_count: this.reconnectCount,
@@ -1644,7 +1649,7 @@ export class PhoneTransport {
               const opening = this.opening;
               void (async () => {
                 if (opening) await opening.catch(() => undefined);
-                if (!this.closed && this.identity.approved)
+                if (!this.closed && this.canReconnect())
                   await this.connect().catch(() => undefined);
               })();
             }, delayMs);
