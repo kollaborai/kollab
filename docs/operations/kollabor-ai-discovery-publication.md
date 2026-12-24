@@ -86,6 +86,8 @@ Then every device runs `/connect agents.example.com` and joins with a code, as o
 
 **What one process gives up.** A restart ends the join codes (five minutes) and knocks (24 hours) that were waiting, exactly as it does behind the managed Valkey sidecar, which keeps no data on disk. Presence and the sockets rebuild as devices reconnect, on their own. One event loop carries all the traffic; the capacity numbers in the [goal tracker](agent-network-goal-wbs.md) were measured on two workers and are not a promise for one. The relay also limits each address to ten calls a minute on each enrollment route (sixty on the polling routes); those limits are fixed. For several workers, several hosts or a shared backend use `kollab relay run --config`, which is what kollabor.ai runs.
 
+If a device connection fails during a room roster update, the relay removes the failed connection and sends the remaining devices an updated roster. Devices can reconnect without restarting the relay.
+
 **Moving a manual setup.** Stop the relay supervisor, the publisher and the static server. Start the command with `--state-dir` set to the publisher's state directory, and `--bind`/`--port` set to an address the proxy can reach (a proxy on another host also needs `--trusted-proxy <its address>`). Repoint all five proxy routes at that one port: the key file route now forwards to `/.well-known/agent-keys.json` on it rather than to a static file server, and health comes from the same port. If your TXT record selects the alias `/.well-known/agent-keys` (no `.json`), forward that route too; the command serves both. Then run the checks below.
 
 **Check it from outside.**
