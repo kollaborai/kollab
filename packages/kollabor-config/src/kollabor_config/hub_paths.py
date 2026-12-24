@@ -23,5 +23,6 @@ def hub_project_socket_key(project_path: str | Path) -> str:
     """Return the short stable key used to scope local Hub runtime files."""
     from .config_utils import encode_project_path
 
-    project_id = encode_project_path(Path(project_path))
-    return hashlib.sha256(project_id.encode()).hexdigest()[:12]
+    project = Path(project_path).resolve()
+    project_id = encode_project_path(project) if os.name == "nt" else str(project)
+    return hashlib.sha256(os.fsencode(project_id)).hexdigest()[:12]

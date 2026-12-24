@@ -34,6 +34,8 @@ def _run_required_tests_gate(macos_result: str) -> subprocess.CompletedProcess[s
         "REPEAT_RESULT": "success",
         "SANDBOX_LINUX_RESULT": "success",
         "SANDBOX_MACOS_RESULT": macos_result,
+        "UI_STACK_RESULT": "success",
+        "RUN_UI_STACK": "true",
         "EVENT_NAME": "pull_request",
     }
     return subprocess.run(

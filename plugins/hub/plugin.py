@@ -18215,7 +18215,7 @@ class HubPlugin(BasePlugin):
             lines.append("  pending replies: unavailable")
         try:
             trace_path = self._delivery_trace().path
-            lines.append(f"  delivery trace: {trace_path}")
+            lines.append(f"  delivery trace: {trace_path.name} (hub directory)")
         except Exception:
             lines.append("  delivery trace: unavailable")
         # Offline inbox counts — coordinator awareness of pending messages

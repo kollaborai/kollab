@@ -15,7 +15,7 @@ Direct terminal WebSocket connections complete their handshake before the socket
 
 The Git and Code views stay mounted so open files and shells survive switching back to Chat, but their background Git
 requests pause while the view or browser tab is hidden. Requests run one at a time and are cancelled when the view is
-hidden or closed. Git history loads when the Log tab is opened.
+hidden or closed. Git history loads when the Log tab is opened. When a branch has unmerged commits, the force-delete confirmation shows its commit and a command to restore it. If the branch moves before confirmation, deletion is refused; refresh and try again.
 
 Large workspaces keep the same expandable file tree. Folder contents load when a folder opens, and long folders can be
 continued with **Load more**.

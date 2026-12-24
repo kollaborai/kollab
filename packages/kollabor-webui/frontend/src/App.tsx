@@ -1711,12 +1711,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSettingsOpen(true);
   }, [activeId, activeSession]);
 
-  const openProperties = (sessionId: string, tab?: "chat", target?: Session) => {
+  const openProperties = (sessionId: string, _tab?: "chat", target?: Session) => {
     const session = target ?? sessions.find((item) => item.session_id === sessionId);
     if (!session?.identity) return;
     setAgentSettingsFor(sessionId);
     setAgentSettingsTarget(session);
-    setAgentSettingsTab(tab === "chat" || !liveAgentOf(session, liveAgents) ? "session" : "appearance");
+    setAgentSettingsTab("session");
     setSettingsMode("agent");
     setSettingsOpen(true);
   };
