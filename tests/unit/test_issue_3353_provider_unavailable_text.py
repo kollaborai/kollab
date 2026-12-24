@@ -27,4 +27,4 @@ def test_provider_unavailable_text_is_the_one_the_web_ui_replaces():
 
 
 def test_a_name_with_an_apostrophe_is_double_quoted():
-    assert 'Provider for profile "Sam\'s" is unavailable. ' in str(_error("Sam's"))
+    assert 'Provider for profile "what\'s new" is unavailable. ' in str(_error("what's new"))

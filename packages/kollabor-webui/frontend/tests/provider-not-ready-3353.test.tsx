@@ -172,7 +172,7 @@ describe("chat", () => {
   }, 30_000);
 
   it("matches a profile name with an apostrophe, which the engine prints in double quotes", () => {
-    expect(beforeProviderUnavailable(ENGINE_ERROR.replace("'default'", `"Sam's"`))).toBe("");
+    expect(beforeProviderUnavailable(ENGINE_ERROR.replace("'default'", `"what's new"`))).toBe("");
     expect(beforeProviderUnavailable("Provider for profile 'x' is unavailable.")).toBeNull();
   });
 });
