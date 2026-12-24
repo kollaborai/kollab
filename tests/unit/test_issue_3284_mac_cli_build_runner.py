@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
@@ -61,15 +62,59 @@ def test_the_self_hosted_build_gets_a_throwaway_home_before_anything_runs():
     assert not [s for s in steps[:isolate] if "run" in s]
 
 
+def _may_wait_for_a_hosted_mac(job: dict) -> bool:
+    asked = str(job.get("runs-on", ""))
+    if "matrix." in asked:
+        asked += str(job["strategy"]["matrix"])
+    return bool(HOSTED_APPLE_SILICON.search(asked))
+
+
 def test_no_other_job_waits_for_a_hosted_apple_silicon_mac():
-    waiting = set()
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
-        for name, job in jobs.items():
-            asked = str(job.get("runs-on", ""))
-            if "matrix." in asked:
-                asked += str(job["strategy"]["matrix"])
-            if HOSTED_APPLE_SILICON.search(asked):
-                waiting.add((path.name, name))
+    waiting = {
+        (path.name, name)
+        for path in sorted(WORKFLOWS.glob("*.y*ml"))
+        for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))[
+            "jobs"
+        ].items()
+        if _may_wait_for_a_hosted_mac(job)
+    }
 
     assert waiting == MAY_WAIT_FOR_A_HOSTED_MAC
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        {"runs-on": "macos-latest"},
+        {"runs-on": "xcode-27"},
+        {"runs-on": "a-label-nobody-has-checked"},
+        {"runs-on": "${{ vars.MAC_RUNNER }}"},
+        {"runs-on": "${{ inputs.fast && 'ubuntu-latest' || 'xcode-27' }}"},
+        {"runs-on": {"group": "macs"}},
+        {
+            "runs-on": "${{ matrix.os }}",
+            "strategy": {"matrix": {"include": [{"os": "xcode-27"}]}},
+        },
+        {
+            "runs-on": "${{ matrix.os }}",
+            "strategy": {"matrix": {"os": "${{ fromJSON(inputs.machines) }}"}},
+        },
+        {"uses": "someone/else/.github/workflows/build.yml@main"},
+    ],
+)
+def test_the_guard_flags_every_label_it_cannot_vouch_for(job):
+    assert _may_wait_for_a_hosted_mac(job)
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        {"runs-on": "ubuntu-latest"},
+        {"runs-on": "kollab-ci-macos-arm64"},
+        {"runs-on": ["self-hosted", "macOS", "ARM64", "kollab-ci-macos-arm64"]},
+        {"runs-on": "${{ inputs.fast && 'ubuntu-latest' || 'macos-15-intel' }}"},
+        {"uses": "./.github/workflows/binaries.yml"},
+    ],
+)
+def test_the_guard_accepts_our_own_mac_and_known_machines(job):
+    assert not _may_wait_for_a_hosted_mac(job)
