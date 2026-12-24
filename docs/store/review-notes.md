@@ -1,12 +1,13 @@
 # App Review notes
 
-Paste the text below into the review notes of App Store Connect and of Google Play Console. Attach the QR code
-image. `scripts/review_computer/README.md` has the commands that print the link and the QR code.
+Paste the text below into the review notes of App Store Connect and of Google Play Console. Attach one image with
+both QR codes. `scripts/review_computer/README.md` has the commands that print the links and the QR codes, and that
+start the second computer.
 
-Replace `[LINK]` only on those pages. Anyone with the link gets into the review computer, so it never goes into this
-file, an issue or a pull request. The App Store field holds 4000 characters.
+Replace `[LINK 1]` and `[LINK 2]` only on those pages. Anyone with a link gets into its review computer, so the links
+never go into this file, an issue or a pull request. The App Store field holds 4000 characters.
 
-Before each submission, pair a phone with the link and follow the notes once.
+Before each submission, pair a phone with each link and follow the notes once.
 
 ---
 
@@ -20,16 +21,18 @@ answers are scripted.
 TRY IT WITH A REAL COMPUTER
 We keep a review computer running for you.
 1. Tap Pair a Computer. The button is on the first screen, and at the bottom of the demo.
-2. Tap Scan QR Code and scan the attached image, or tap Paste Link Instead, paste this link and tap Link This Phone:
-[LINK]
+2. Tap Scan QR Code and scan the first code in the attached image. Or tap Paste Link Instead, paste this link and tap
+Link This Phone:
+[LINK 1]
 3. The phone pairs by itself, usually in under 30 seconds. You do not need to approve anything on a computer.
 4. Send any message. The agent runs a real command there and tells you what it found. Its answers come from a script,
 so every question gets the same one.
 5. Tap Session at the top. Terminal is a real shell on that computer. Code Editor opens its files: tap Browse files,
 then checkout.py. Git shows the change.
 6. To leave, open the menu at the top left, tap Settings, then Computers, then Unpair This Phone.
-The link works again after you unpair or reinstall. It holds one phone at a time, so unpair before you use a second
-device.
+The link works again after you unpair or reinstall. It holds one phone at a time. For a second device, use the second
+code or this link:
+[LINK 2]
 
 PERMISSIONS
 Camera: to scan the pairing QR code, and for Take Photo when you attach a picture to a message.
