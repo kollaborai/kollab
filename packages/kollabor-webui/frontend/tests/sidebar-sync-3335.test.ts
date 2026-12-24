@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { createDockSync, type DockSnapshot } from "@/components/shell/dock-sync";
+import type { Room } from "@/components/shell/agent-rooms";
+
+const room: Room = {
+  id: "room-" + "a".repeat(24), name: "Weekly", members: [
+    { id: "a", instance: "a1", name: "Jade", gem: "jade", location: "/one" },
+    { id: "b", name: "Opal", gem: "opal", device: "desk", network: "work", location: "/two" },
+  ],
+};
+const seed = { pins: ["b", "a"], rows: [1, 1], rooms: [room] };
+function fixture() {
+  let state: DockSnapshot = { pins: [], rows: null, rooms: [], revision: 0 };
+  const client = {
+    read: async () => structuredClone(state),
+    write: async (data: DockSnapshot) => {
+      if (data.revision !== state.revision) throw Object.assign(new Error(), { status: 409 });
+      state = structuredClone({ ...data, revision: state.revision + 1 });
+      return structuredClone(state);
+    },
+  };
+  const connect = (existing = false) => createDockSync(client, () => existing ? seed : undefined, () => {});
+  return { connect, client, revision: () => state.revision };
+}
+
+describe("Shared pins and room references", () => {
+  it("imports desktop data once even if an empty phone opened first", async () => {
+    const { connect, revision } = fixture();
+    const desktop = connect(true);
+    const phone = connect();
+    await phone.sync(0);
+    expect(revision()).toBe(0);
+    await desktop.sync(0);
+    await phone.sync(revision());
+    expect(phone.view()).toMatchObject(seed);
+    await phone.edit({ rooms: [] });
+    await desktop.sync(revision());
+    expect(desktop.view().rooms).toEqual([]);
+    const staleBrowser = connect(true);
+    await staleBrowser.sync(revision());
+    expect(staleBrowser.view().rooms).toEqual([]);
+  });
+
+  it("keeps chat streams attached during pin edits and remote renames", async () => {
+    const { connect, revision } = fixture();
+    const desktop = connect(true);
+    const phone = connect();
+    await desktop.sync(0);
+    await phone.sync(revision());
+    const active = phone.view().rooms[0];
+    await desktop.edit({ pins: ["a"], rows: null });
+    await phone.sync(revision());
+    expect(phone.view().rooms[0]).toBe(active);
+    await desktop.edit({ rooms: [{ ...room, name: "Renamed" }] });
+    await phone.sync(revision());
+    expect(phone.view().rooms[0].name).toBe("Renamed");
+    expect(phone.view().rooms[0].members).toBe(active.members);
+  });
+
+  it("serializes rapid pins and refuses to restore a deleted room from a stale client", async () => {
+    const { connect, revision } = fixture();
+    const desktop = connect(true);
+    const phone = connect();
+    await desktop.sync(0);
+    await phone.sync(revision());
+    await desktop.edit({ rooms: [] });
+    expect(await phone.edit({ rooms: [{ ...room, name: "Lost" }] })).toBe(false);
+    expect(phone.view().rooms).toEqual([]);
+    expect(phone.view().error).toBeTruthy();
+    await Promise.all([phone.edit({pins: ["b"], rows: null}), phone.edit({pins: ["b", "c"], rows: [1, 1]})]);
+    await desktop.sync(revision());
+    expect(desktop.view()).toMatchObject({ pins: ["b", "c"], rows: [1, 1], rooms: [] });
+  });
+
+  it("ignores a slow poll and rolls back optimistic pins on a storage error", async () => {
+    const { connect, client } = fixture();
+    const desktop = connect(true);
+    await desktop.sync(0);
+    const old = await client.read();
+    let release!: () => void;
+    client.read = () => new Promise((resolve) => { release = () => resolve(old); });
+    const poll = desktop.sync(2);
+    await desktop.edit({ pins: ["a"], rows: null });
+    release();
+    await poll;
+    expect(desktop.view().pins).toEqual(["a"]);
+    client.write = async () => { throw new Error("Disk full"); };
+    const save = desktop.edit({ pins: [], rows: null });
+    expect(desktop.view().pins).toEqual([]);
+    expect(await save).toBe(false);
+    expect(desktop.view().pins).toEqual(["a"]);
+    expect(desktop.view().error).toBeTruthy();
+  });
+});
