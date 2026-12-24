@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_screenshot_scripts_select_demo_agents_in_sidebar_rows():
-    expected = {"capture.py": [("page", "Koordinator"), ("page", "Claude"),
+    expected = {"capture.py": [("page", "Koordinator"), ("page", "claude"),
                                ("page", "Koordinator"), ("mobile", "Koordinator")],
                 "run.py": [("page", "Koordinator")]}
     for filename, targets in expected.items():
@@ -23,7 +23,7 @@ def test_screenshot_scripts_select_demo_agents_in_sidebar_rows():
                 continue
             keywords = {item.arg: item.value for item in node.keywords}
             name = keywords.get("name")
-            if not isinstance(name, ast.Constant) or name.value not in {"Claude", "Koordinator"}:
+            if not isinstance(name, ast.Constant) or name.value not in {"claude", "Koordinator"}:
                 continue
             row = node.func.value
             assert isinstance(row, ast.Call) and isinstance(row.func, ast.Attribute)
