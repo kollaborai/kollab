@@ -1901,6 +1901,20 @@ class MCPIntegration:
             allowed_tools = None
         self._run_tools = list(allowed_tools) if allowed_tools is not None else None
 
+    def room_reply_schema(self) -> dict[str, Any] | None:
+        """A room invitation adds one control channel to the role, within run limits."""
+        from .tool_registry import get_registry
+
+        # An agent's role is separate from the CLI and plugin-run allowlists.
+        for limit in (self._run_tools, get_agent_tool_scope(None)):
+            if limit is not None and "room-reply" not in limit:
+                return None
+        config = getattr(self, "config", None)
+        if config and not config.get("kollabor.tool_registry.use_registry", True):
+            return None
+        tool = get_registry().get("room-reply")
+        return tool.to_json_schema() if tool and tool.expose_native else None
+
     def _get_registry_tools(self) -> Optional[List[Dict[str, Any]]]:
         """Get built-in tools from the unified tool registry.
 
