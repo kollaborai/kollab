@@ -1,6 +1,9 @@
 import hashlib
 import json
 import os
+import shutil
+import stat
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -295,6 +298,111 @@ def test_oversized_global_file_is_preserved_without_being_read(
     assert (layout.global_agent / "sections/00-header.md").read_text(
         encoding="utf-8"
     ) == "Header v2\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_global_file_swapped_for_a_fifo_does_not_block_startup(
+    agent_seed_layout, monkeypatch
+):
+    prompt = agent_seed_layout.global_agent / "system_prompt.md"
+    real_open = os.open
+
+    def swap_then_open(path, flags, *args, **kwargs):
+        if Path(path) == prompt:
+            prompt.unlink()
+            os.mkfifo(prompt)
+            assert flags & os.O_NONBLOCK, "opening the FIFO would block startup"
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(config_utils.os, "open", swap_then_open)
+
+    assert config_utils._seed_file_sha256(prompt) is None
+    assert stat.S_ISFIFO(prompt.lstat().st_mode)
+
+
+def test_newer_bundle_wins_when_two_versions_start_together(
+    agent_seed_layout, tmp_path, monkeypatch
+):
+    layout = agent_seed_layout
+    newer_root = tmp_path / "newer" / "bundles"
+    shutil.copytree(layout.bundle_root, newer_root)
+    _write(newer_root / "agents" / "tech-dude" / "system_prompt.md", "Prompt v3\n")
+    hash_file = newer_root / "data" / "agent-seed-hashes.json"
+    hashes = json.loads(hash_file.read_text(encoding="utf-8"))
+    hashes["tech-dude"]["system_prompt.md"].append(_digest("Prompt v3\n"))
+    _write(hash_file, json.dumps(hashes))
+
+    roots = {"older": layout.bundle_root, "newer": newer_root}
+    monkeypatch.setattr(
+        config_utils,
+        "_get_bundled_dir",
+        lambda name: roots[threading.current_thread().name] / name,
+    )
+    older_moved_prompt = threading.Event()
+    newer_waits_or_scanned = threading.Event()
+    older_finished = threading.Event()
+    original_copy = config_utils._copy_file_if_missing
+    original_sync = config_utils._sync_agent_seed_files
+    original_try_lock = getattr(config_utils, "try_lock", None)
+
+    def pause_older_publish(source, target, *, directory_fd=None):
+        if threading.current_thread().name == "older" and target.name == (
+            "system_prompt.md"
+        ):
+            older_moved_prompt.set()
+            assert newer_waits_or_scanned.wait(30)
+        return original_copy(source, target, directory_fd=directory_fd)
+
+    def pause_newer_after_scan(*args):
+        result = original_sync(*args)
+        if threading.current_thread().name == "newer":
+            newer_waits_or_scanned.set()
+            assert older_finished.wait(30)
+        return result
+
+    def report_busy_lock(fd):
+        held = original_try_lock(fd)
+        if not held:
+            newer_waits_or_scanned.set()
+        return held
+
+    def start_older():
+        config_utils.initialize_system_prompt()
+        older_finished.set()
+
+    monkeypatch.setattr(config_utils, "_copy_file_if_missing", pause_older_publish)
+    monkeypatch.setattr(config_utils, "_sync_agent_seed_files", pause_newer_after_scan)
+    monkeypatch.setattr(config_utils, "try_lock", report_busy_lock, raising=False)
+    older = threading.Thread(target=start_older, name="older", daemon=True)
+    newer = threading.Thread(
+        target=config_utils.initialize_system_prompt, name="newer", daemon=True
+    )
+
+    older.start()
+    assert older_moved_prompt.wait(30)
+    newer.start()
+    older.join(60)
+    newer.join(60)
+
+    assert not older.is_alive() and not newer.is_alive()
+    assert (layout.global_agent / "system_prompt.md").read_text(
+        encoding="utf-8"
+    ) == "Prompt v3\n"
+
+
+def test_startup_skips_the_sync_when_another_process_keeps_the_lock(
+    agent_seed_layout, monkeypatch, caplog
+):
+    layout = agent_seed_layout
+    monkeypatch.setattr(config_utils, "try_lock", lambda fd: False, raising=False)
+    monkeypatch.setattr(config_utils, "AGENT_SEED_LOCK_SECONDS", 0, raising=False)
+
+    config_utils.initialize_system_prompt()
+
+    assert (layout.global_agent / "system_prompt.md").read_text(
+        encoding="utf-8"
+    ) == "Prompt v1\n"
+    assert any("Skipping agent seed sync" in r.getMessage() for r in caplog.records)
 
 
 def test_linked_global_seed_is_preserved(agent_seed_layout, tmp_path):
