@@ -1937,6 +1937,15 @@ class LocalStateService(StateService):
             reload_profile=reload_profile, model=model, effort=effort,
         )
 
+    def _waits_for_a_provider(self) -> bool:
+        """No turn can run: the active provider is not usable. An ACP harness runs its own turns."""
+        api_service = getattr(self._llm_service, "api_service", None)
+        available = getattr(api_service, "is_provider_available", None)
+        if not callable(available) or available() is not False:
+            return False
+        active = self._profile_manager.get_active_profile()
+        return str(getattr(active, "provider", "")).lower() != "acp"
+
     async def _set_active_profile_owned(
         self,
         name: str,
@@ -1973,23 +1982,9 @@ class LocalStateService(StateService):
             raise ValueError("profile manager not available")
         # A client may have created or edited this profile in config while the
         # daemon's registry was already running. Reload before activation when
-        # the caller explicitly asks for a hot reload (setup/model updates), and
-        # when no turn can run: the fix saved since is what this switch is for
-        # (#3353). An ACP harness never uses this service's provider.
-        api_service = getattr(self._llm_service, "api_service", None)
-        provider_available = getattr(api_service, "is_provider_available", None)
-        cannot_answer = (
-            callable(provider_available)
-            and provider_available() is False
-            and str(
-                getattr(self._profile_manager.get_active_profile(), "provider", "")
-            ).lower()
-            != "acp"
-        )
+        # the caller explicitly asks for a hot reload (setup/model updates).
         reloaded = False
-        if (reload_profile or cannot_answer) and hasattr(
-            self._profile_manager, "reload"
-        ):
+        if reload_profile and hasattr(self._profile_manager, "reload"):
             try:
                 self._profile_manager.reload()
                 reloaded = True
@@ -2053,6 +2048,15 @@ class LocalStateService(StateService):
                 f"profile not found: {name!r}"
                 + (f" (available: {', '.join(available)})" if available else "")
             )
+        # While no turn can run, this switch may be for a fix saved since, so it
+        # takes the target as it is saved now (#3353). A reload of everything
+        # would also drop what the session runs on, and a switch that is refused
+        # or fails has to leave that alone.
+        held_profile = None
+        if not reloaded and self._waits_for_a_provider():
+            saved_profile = self._profile_manager.saved_profile(name)
+            if saved_profile is not None:
+                held_profile, target_profile = target_profile, saved_profile
         target_provider = (
             target_profile.get_provider()
             if hasattr(target_profile, "get_provider")
@@ -2120,6 +2124,8 @@ class LocalStateService(StateService):
                 active_profile = self._profile_manager.get_active_profile()
                 if getattr(active_profile, "name", None) != name:
                     return False
+                if held_profile is not None:
+                    self._profile_manager.hold_profile(held_profile)
                 restored_active = self._profile_manager.set_active_profile(
                     previous_profile_name
                 )
@@ -2158,6 +2164,8 @@ class LocalStateService(StateService):
                     type(restore_error).__name__,
                 )
                 return False
+        if held_profile is not None:
+            self._profile_manager.hold_profile(target_profile)
         if loadout is not None and str(target_provider).lower() != "acp":
             # Layer the loadout preset onto the provider profile in memory
             # only: an attach/launch switch must never rewrite the user's
