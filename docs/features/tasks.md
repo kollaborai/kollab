@@ -35,8 +35,12 @@ Tools (registered in plugins/hub/plugin.py):
 - task_checkpoint — report progress on a task
 - task_snooze — quiet reminders without changing task status
 - task_complete — mark a task done
-- task_approve — approve a task (reviewing agents)
-- task_reject — reject a task (reviewing agents)
+- task_reject — send a finished task back to its worker (reviewing agents)
+- task_approve — optional: a finished task counts as approved when its result
+  reaches the reviewer; this adds a note and makes it final
+
+Every role can use task_snooze, task_reject and task_approve, also when its
+`tools` list leaves them out: the hub asks for them itself.
 
 ## System 2: Work Queue (lightweight dispatch)
 
