@@ -20,7 +20,8 @@ LATE = review.CLEAN_AFTER + 1
 
 
 def phone(**state):
-    return {"name": "App Review", "linked": True, "connected": False, **state}
+    row = {"name": "App Review", "linked": True, "connected": False}
+    return {**row, "last_seen": NOW - 60, **state}
 
 
 def refused(times, age=1.0, cause="invitation_not_waiting"):
@@ -95,7 +96,7 @@ def running(monkeypatch, tmp_path):
     )
     fake = SimpleNamespace(
         monotonic=lambda: clock.now,
-        time=lambda: NOW,
+        time=lambda: NOW + clock.now,
         sleep=lambda seconds: setattr(clock, "now", clock.now + seconds),
     )
     monkeypatch.setattr(review, "time", fake)
@@ -115,6 +116,28 @@ def test_an_unpaired_phone_ends_the_run_at_once(running, monkeypatch, capsys):
         "clean start: the phone was unpaired"
     ]
     assert running.now == 5
+
+
+def test_an_old_computer_waits_for_its_phone(running, monkeypatch, capsys):
+    """A phone links a day after the start, connects five seconds later, and is put away after ten minutes."""
+    day, put_away = 86_400, 600
+
+    def phonelink():
+        used = running.now - day
+        seen = NOW + day + min(used, put_away) if used >= 5 else None
+        state = {"linked": used >= 0, "connected": 5 <= used < put_away}
+        return {"state": "ready", "phones": [phone(**state, last_seen=seen)]}
+
+    monkeypatch.setattr(
+        review,
+        "engine",
+        lambda path: phonelink() if path == "/phonelink" else {"events": []},
+    )
+
+    review.run()
+
+    assert capsys.readouterr().out.splitlines() == ["clean start: used and idle"]
+    assert running.now == day + put_away + review.CLEAN_AFTER + 5
 
 
 def test_a_computer_that_stays_unreachable_starts_clean(running, monkeypatch, capsys):
