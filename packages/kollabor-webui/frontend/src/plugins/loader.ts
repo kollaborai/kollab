@@ -194,7 +194,7 @@ type NormalizedPluginContributions = {
 function normalizePluginContributions(value: unknown, requireAllKinds = false): NormalizedPluginContributions {
   const raw = record(value);
   const result: Record<string, unknown[]> = {
-    menu: [], views: [], pages: [], modals: [], slash: [], renderers: [], editorPanels: [],
+    menu: [], views: [], pages: [], modals: [], slash: [], renderers: [],
   };
   if (value === undefined)
     return {
@@ -225,6 +225,9 @@ function normalizePluginContributions(value: unknown, requireAllKinds = false): 
       omissions += 1;
       continue;
     }
+    // Keep the new contribution optional for older inventory responses.
+    if (kind === "editorPanels") result.editorPanels = [];
+
     const seen = new Set<string>();
     const excess = excessItems(items, PLUGIN_INVENTORY_LIMITS.contributions);
     omissions += excess;
@@ -300,7 +303,13 @@ function keepLastGoodEmptyContributions(
     modals: current.modals.length ? current.modals : previous.modals,
     slash: current.slash.length ? current.slash : previous.slash,
     renderers: current.renderers.length ? current.renderers : previous.renderers,
-    editorPanels: current.editorPanels?.length ? current.editorPanels : (previous.editorPanels ?? []),
+    ...(current.editorPanels !== undefined || previous.editorPanels !== undefined
+      ? {
+          editorPanels: current.editorPanels?.length
+            ? current.editorPanels
+            : (previous.editorPanels ?? current.editorPanels),
+        }
+      : {}),
   };
 }
 
