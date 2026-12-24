@@ -1,0 +1,93 @@
+// The home of the real web UI says Ready only while the provider of the chosen folder can answer (#3353).
+// Run with: node tests/home-provider-3353.browser.mjs
+import assert from "node:assert/strict";
+
+import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel } from "./learn-browser-acceptance.mjs";
+
+const provider = (name, ready) => ({ name, provider: "openai", model: "gpt-test", api_key_set: ready, ready });
+// What the engine lists for each folder. A folder's own config can give a shared provider a key, or add its own.
+const folders = {
+  "": { profiles: [provider("default", false)] },
+  "/work/with-key": { profiles: [provider("default", true)] },
+  "/work/own-provider": {
+    profiles: [provider("default", true), provider("local", false)],
+    default_loadout: { name: "mine", profile: "local", provider: "openai", model: "gpt-test", effort: "" },
+  },
+};
+
+const fixtures = makeFixtures({ recentFolders: Object.keys(folders).filter(Boolean) });
+const fixture = {
+  ...fixtures,
+  respond(route) {
+    const url = new URL(route.request().url());
+    const endpoint = url.pathname.replace(/^\/api(?=\/)/, "");
+    if (endpoint === "/profiles") {
+      const folder = folders[url.searchParams.get("workspace") ?? ""];
+      return route.fulfill({ json: { active: "default", providers: [], default_loadout: null, ...folder } });
+    }
+    if (endpoint === "/profiles/choices") {
+      const choices = [{ profile: "default", provider: "openai", model: "gpt-test", effort: "" }];
+      return route.fulfill({ json: { choices, discovery: {} } });
+    }
+    return fixtures.respond(route);
+  },
+};
+
+const { server, baseUrl } = await openVite();
+let browser;
+try {
+  browser = await launchAcceptanceBrowser();
+  const { page, pageErrors } = await openPage(browser, baseUrl, fixture);
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  const home = page.locator("#app-main-pane");
+
+  const offersProvider = async (when) => {
+    await home.getByText("Kollab needs an AI provider before it can reply. Add one to start.").waitFor();
+    assert.equal(await home.getByText(/Ready on/).count(), 0, when);
+    assert.equal(await home.getByRole("button", { name: "Start Session", includeHidden: true }).count(), 0, when);
+  };
+  const isReady = async () => {
+    await home.getByText(/^Ready on /).waitFor();
+    await home.getByRole("button", { name: "Start Session", includeHidden: true }).waitFor();
+  };
+  const options = async (change) => {
+    await page.getByTestId("new-session-options").click();
+    await change();
+    await page.keyboard.press("Escape");
+    await page.locator("#new-session-workspace").waitFor({ state: "hidden" });
+  };
+  const chooseFolder = (folder) => options(async () => {
+    await page.locator("#new-session-workspace").click();
+    await page.getByTitle(folder, { exact: true }).first().click();
+    await page.getByLabel("Folder path").waitFor({ state: "hidden" });
+  });
+
+  await offersProvider("no key in the engine's own folder");
+  await chooseFolder("/work/with-key");
+  await isReady(); // the same provider name, with a key here
+  await chooseFolder("/work/own-provider");
+  await offersProvider("the folder's default runs on a provider that only this folder has");
+
+  // A model picked by hand stays picked, and its provider is still the one of the chosen folder.
+  await chooseFolder("/work/with-key");
+  await isReady();
+  await options(async () => {
+    await page.locator("#new-session-model").click();
+    await pickModel(page, "default", /gpt-test/);
+    await page.getByRole("option", { name: /gpt-test/ }).first().waitFor({ state: "hidden" });
+  });
+  await isReady();
+  await chooseFolder("/learn-demo");
+  await offersProvider("picked by hand, then a folder without the key");
+  await chooseFolder("/work/with-key");
+  await isReady();
+
+  await chooseFolder("/learn-demo");
+  await home.getByRole("button", { name: "Add Provider" }).click();
+  await page.getByRole("dialog").getByText("Add Provider").first().waitFor();
+  assert.deepEqual(pageErrors, []);
+  console.log("PASS home offers Add Provider while the chosen folder's provider cannot answer");
+} finally {
+  await browser?.close();
+  await server.close();
+}

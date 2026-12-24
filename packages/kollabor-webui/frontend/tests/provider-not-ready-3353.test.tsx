@@ -39,14 +39,10 @@ const button = (label: string) =>
   [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label);
 
 describe("providerReady", () => {
+  // The engine tries what a start would try; tests/test_issue_3353_provider_ready.py in kollabor-engine has the cases.
   const cases: Array<[string, Profile | undefined, boolean]> = [
-    ["the shipped default with no key to detect", { name: "default", provider: "auto", effort_provider: "auto", api_key_set: false }, false],
-    ["the shipped default with a key", { name: "default", provider: "auto", effort_provider: "anthropic", api_key_set: true }, true],
-    ["a key provider without its key", { name: "a", provider: "anthropic", api_key_set: false }, false],
-    ["a key provider with its key", { name: "a", provider: "anthropic", api_key_set: true }, true],
-    ["a custom server, which needs no key", { name: "l", provider: "custom", base_url: "http://localhost:1234/v1", api_key_set: false }, true],
-    ["a harness, which signs in itself", { name: "c", provider: "acp", api_key_set: false, sign_in_status: "not_signed_in" }, true],
-    ["a ChatGPT login that is gone", { name: "openai-oauth", provider: "openai_responses", sign_in_status: "not_signed_in" }, false],
+    ["a provider that cannot start, whatever its key says", { name: "a", provider: "openai", api_key_set: true, ready: false }, false],
+    ["a key from an environment variable, which api_key_set leaves out", { name: "a", provider: "openai", api_key_set: false, ready: true }, true],
     ["a name the engine did not list", undefined, true],
   ];
   it.each(cases)("%s", (_label, profile, expected) => expect(providerReady(profile)).toBe(expected));

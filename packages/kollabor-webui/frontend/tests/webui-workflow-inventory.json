@@ -85,6 +85,28 @@
       ]
     },
     {
+      "name": "Home status and first provider",
+      "controls": [
+        "Add Provider on home",
+        "Start Session on home",
+        "Workspace field"
+      ],
+      "states": [
+        "no provider that can start",
+        "a folder whose provider has a key",
+        "a folder with its own provider and default",
+        "a model picked by hand before the folder changes"
+      ],
+      "status": "partial",
+      "suites": [
+        "home-provider-3353"
+      ],
+      "coverage": [
+        "tests/home-provider-3353.browser.mjs"
+      ],
+      "limitation": "The engine is mocked: whether a real provider starts is covered by the engine's own tests."
+    },
+    {
       "name": "Learn release notices",
       "controls": [
         "Learn notice links",

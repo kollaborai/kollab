@@ -316,6 +316,7 @@ test("the browser suite list is pinned and every suite script exists", async () 
     { name: "learn-topics", script: "tests/learn-topics-browser-acceptance.mjs" },
     { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
     { name: "agent-model-restore-2312", script: "tests/agent-model-restore-2312-browser-acceptance.mjs" },
+    { name: "home-provider-3353", script: "tests/home-provider-3353.browser.mjs" },
     { name: "learn-notices", script: "tests/learn-notices-browser-acceptance.mjs" },
     { name: "learn-retries", script: "tests/learn-retries-browser-acceptance.mjs" },
     { name: "prompts-overlay", script: "tests/acceptance/prompts-overlay-2360.browser.mjs" },

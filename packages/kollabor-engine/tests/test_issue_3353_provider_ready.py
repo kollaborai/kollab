@@ -1,0 +1,105 @@
+"""GET /profiles says which providers Kollab can start, by the rule that starts them (#3353)."""
+
+import os
+
+import pytest
+from kollabor_engine.routes.profiles import _redacted_profile_dict
+
+from kollabor_ai import LLMProfile
+
+KEY = "sk-" + "a" * 48
+OWN_SERVER = "http://127.0.0.1:9000/v1"
+AZURE = "https://example.openai.azure.com"
+
+
+@pytest.fixture(autouse=True)
+def no_keys_in_the_environment(monkeypatch):
+    for name in list(os.environ):
+        if name.endswith("_API_KEY") or name.startswith("KOLLAB_P_"):
+            monkeypatch.delenv(name)
+
+
+@pytest.mark.parametrize(
+    ("fields", "environment", "ready"),
+    [
+        pytest.param(
+            {"provider": "auto", "model": ""}, {}, False, id="nothing to detect"
+        ),
+        pytest.param(
+            {"provider": "auto", "api_key": KEY}, {}, True, id="detected from its key"
+        ),
+        pytest.param({"provider": "openai", "api_key": KEY}, {}, True, id="saved key"),
+        pytest.param({"provider": "openai"}, {}, False, id="no key"),
+        pytest.param(
+            {"provider": "openai", "base_url": OWN_SERVER},
+            {},
+            False,
+            id="own server, no key",
+        ),
+        pytest.param(
+            {"provider": "openai", "api_key_env": "MY_KEY"},
+            {"MY_KEY": KEY},
+            True,
+            id="named variable",
+        ),
+        pytest.param(
+            {"provider": "openai", "api_key_env": "MY_KEY"},
+            {},
+            False,
+            id="named variable not set",
+        ),
+        pytest.param(
+            {"provider": "azure_openai", "api_key": KEY},
+            {},
+            False,
+            id="Azure without its address",
+        ),
+        pytest.param(
+            {"provider": "azure_openai", "api_key": KEY, "azure_endpoint": AZURE},
+            {},
+            True,
+            id="Azure",
+        ),
+        pytest.param(
+            {"provider": "custom", "base_url": OWN_SERVER},
+            {},
+            True,
+            id="custom, no key",
+        ),
+        # A Profile can name the model for a provider that has none of its own.
+        pytest.param(
+            {"provider": "custom", "base_url": OWN_SERVER, "model": ""},
+            {},
+            True,
+            id="custom, no model",
+        ),
+        pytest.param(
+            {"provider": "acp", "model": "", "command": ("codex",)},
+            {},
+            True,
+            id="harness",
+        ),
+    ],
+)
+def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, ready):
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    profile = LLMProfile(**{"name": "p", "model": "gpt-5.4", **fields})
+    assert _redacted_profile_dict(profile)["ready"] is ready
+
+
+@pytest.mark.parametrize(("login", "ready"), [("token", True), ("", False)])
+def test_a_chatgpt_sign_in_that_is_gone_is_not_ready(monkeypatch, login, ready):
+    monkeypatch.setattr(
+        "kollabor_ai.oauth.token_storage.stored_login_mark", lambda *_: login
+    )
+    profile = LLMProfile(
+        name="openai-oauth",
+        provider="openai_responses",
+        model="gpt-5.4",
+        auth_type="oauth",
+        api_key="t" * 60,
+    )
+    answer = _redacted_profile_dict(profile)
+    assert answer["ready"] is ready
+    assert "t" * 60 not in str(answer)

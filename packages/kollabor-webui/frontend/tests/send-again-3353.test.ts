@@ -92,8 +92,8 @@ describe("a message sent again", () => {
   });
 });
 
-const NO_KEY: Profile = { name: "default", provider: "auto", effort_provider: "auto", api_key_set: false };
-const SERVER: Profile = { name: "My Server", provider: "custom", base_url: "http://localhost:1234/v1", api_key_set: false };
+const NO_KEY: Profile = { name: "default", provider: "auto", effort_provider: "auto", ready: false };
+const SERVER: Profile = { name: "My Server", provider: "custom", base_url: "http://localhost:1234/v1", ready: true };
 const DEFAULT_JOB = { name: "echo", profile: "My Server", provider: "custom", model: "echo-1", effort: "" };
 
 /** An engine with one chat. `refuses` names the profiles its agent cannot switch to. */
@@ -118,14 +118,14 @@ describe("takeReadyProvider", () => {
   });
 
   it("puts the chat back on its own provider once that one is fixed", async () => {
-    const fixed: Profile = { name: "work", provider: "openai", api_key_set: true };
+    const fixed: Profile = { name: "work", provider: "openai", ready: true };
     const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt", effort: "high" }, { profiles: [fixed, SERVER], default_loadout: DEFAULT_JOB });
     await takeReadyProvider(api, "s1");
     expect(setSessionProfile.mock.calls).toEqual([["s1", "work", "gpt", "high", false]]);
   });
 
   it("takes the Default when the chat's own provider still refuses", async () => {
-    const own: Profile = { name: "work", provider: "openai", api_key_set: true };
+    const own: Profile = { name: "work", provider: "openai", ready: true };
     const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, { profiles: [own, SERVER], default_loadout: DEFAULT_JOB }, ["work"]);
     await takeReadyProvider(api, "s1");
     expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work", "My Server"]);
