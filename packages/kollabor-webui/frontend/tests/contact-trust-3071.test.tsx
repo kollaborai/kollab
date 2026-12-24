@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentNetwork, EngineApi } from "@/api";
+import { KnocksCardBody, SessionKnocks, type KnocksView } from "@/components/shell/SessionKnocks";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { knockNotice } from "@/knock-notice";
+import { type KnocksCardData, knockCounts } from "@/knocks-card";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type Contact = KnocksCardData["contacts"][number];
+const KEY = "cd".repeat(32);
+
+const contact = (over: Partial<Contact> = {}): Contact => ({
+  key: KEY,
+  device: "home-mac",
+  route: "0011223344556677",
+  agents: [
+    { name: "lapis", allowed: true, online: true },
+    { name: "ruby", allowed: false, online: true },
+  ],
+  ...over,
+});
+const card = (...contacts: Contact[]): KnocksCardData => ({
+  address: "", domain: "kollabor.ai", mode: "everyone", online: true,
+  ringing: [], calls: [], missed: [], expected: [], blocked: [], contacts,
+});
+const held = (id: string, left: number, text = "Can we move Friday to 3 PM?") => ({
+  id, agent: "lapis", text, at: 1_800_000_000, left,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  window.matchMedia = (() => ({ matches: false, media: "", onchange: null, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+const show = (view: KnocksView, data: KnocksCardData, onAct = vi.fn()) => {
+  act(() =>
+    root.render(
+      <TooltipProvider>
+        <KnocksCardBody data={data} view={view} busy="" message="" surface="panel" onView={() => {}} onAct={onAct} onClose={() => {}} onCopy={() => {}} copied={false} />
+      </TooltipProvider>,
+    ),
+  );
+  return onAct;
+};
+const button = (name: string) => [...host.querySelectorAll("button")].find((item) => item.textContent?.trim() === name) as HTMLButtonElement | undefined;
+const radios = () => [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+const contactView: KnocksView = { name: "contact", key: KEY };
+const allowSwitch = '[aria-label="Let home-mac message lapis"]';
+
+describe("who sees a contact's messages first (#3071)", () => {
+  it("offers the three choices under one label, each with its one line", () => {
+    show(contactView, card(contact({ trust: "agents" })));
+    expect(host.textContent).toContain("Who Sees Their Messages First");
+    const group = [...host.querySelectorAll('[role="radiogroup"] label')].map((item) => item.textContent);
+    expect(group).toEqual([
+      "Always AllowStraight to any of your agents. Nobody is asked.",
+      "Allow Some AgentsOnly the agents you allow below.",
+      "Ask MeEvery message waits for you first.",
+    ]);
+    expect(radios().map((item) => item.value)).toEqual(["open", "agents", "ask"]);
+  });
+
+  it("checks the saved choice, and Allow Some Agents when none is saved", () => {
+    show(contactView, card(contact({ trust: "ask" })));
+    expect(radios().find((item) => item.checked)?.value).toBe("ask");
+    show(contactView, card(contact()));
+    expect(radios().find((item) => item.checked)?.value).toBe("agents");
+  });
+
+  it("sends the chosen level for this contact", () => {
+    const onAct = show(contactView, card(contact({ trust: "agents" })));
+    act(() => radios().find((item) => item.value === "open")!.click());
+    expect(onAct).toHaveBeenCalledWith("trust", { key: KEY, level: "open" });
+  });
+
+  it("hides the per-agent list under Always Allow, where it has no effect", () => {
+    show(contactView, card(contact({ trust: "open" })));
+    expect(host.querySelector(allowSwitch)).toBeNull();
+    expect(host.textContent).not.toContain("May Message");
+    show(contactView, card(contact({ trust: "ask" })));
+    expect(host.querySelector(allowSwitch)).not.toBeNull();
+  });
+
+  it("shows held messages with the time left, and Accept or Decline sends its id", () => {
+    const onAct = show(contactView, card(contact({ trust: "ask", held: [held("t1", 290)], waiting: 1 })));
+    const t = host.textContent ?? "";
+    expect(t).toContain("Can we move Friday to 3 PM?");
+    expect(t).toContain("4:50 left");
+    expect(t.indexOf("Can we move Friday")).toBeLessThan(t.indexOf("Who Sees Their Messages First"));
+    act(() => button("Accept")!.click());
+    expect(onAct).toHaveBeenCalledWith("accept_message", { id: "t1" });
+    act(() => button("Decline")!.click());
+    expect(onAct).toHaveBeenCalledWith("decline_message", { id: "t1" });
+  });
+
+  it("says how many more wait under the rows it shows, and nothing when none are left out", () => {
+    show(contactView, card(contact({ trust: "ask", held: [held("t1", 290)], waiting: 3 })));
+    expect(host.textContent).toContain("2 more waiting");
+    show(contactView, card(contact({ trust: "ask", held: [held("t1", 290)], waiting: 1 })));
+    expect(host.textContent).not.toContain("more waiting");
+  });
+
+  it("puts the held messages of every contact at the top of the card's list", () => {
+    show({ name: "list" }, card(
+      contact({ trust: "ask", held: [held("t1", 200, "Friday?")], waiting: 1 }),
+      contact({ key: "ee".repeat(32), device: "work-desk", route: "8899aabbccddeeff", trust: "agents", agents: [] }),
+    ));
+    const t = host.textContent ?? "";
+    expect(t).toContain("Friday?");
+    expect(t).toContain("3:20 left");
+    expect(t.indexOf("Friday?")).toBeLessThan(t.indexOf("Knock List"));
+  });
+
+  it("says what each Knock List row allows, by its choice", () => {
+    show({ name: "list" }, card(
+      contact({ key: "aa".repeat(32), device: "open-desk", trust: "open" }),
+      contact({ key: "bb".repeat(32), device: "ask-desk", trust: "ask" }),
+      contact({ key: "cc".repeat(32), device: "some-desk", trust: "agents" }),
+    ));
+    const t = host.textContent ?? "";
+    expect(t).toContain("Always allowed");
+    expect(t).toContain("Asks you first");
+    expect(t).toContain("May message 1 agent");
+  });
+
+  it("never tells the person to type a command", () => {
+    const busy = card(contact({ trust: "ask", held: [held("t1", 290)], waiting: 2 }));
+    show(contactView, busy);
+    expect(host.textContent).not.toContain("/connect");
+    show({ name: "list" }, busy);
+    expect(host.textContent).not.toContain("/connect");
+  });
+});
+
+describe("the owner hears about a message that waits (#3071)", () => {
+  const network = (knocks: Record<string, unknown>) =>
+    ({ device: "mac", remote: [], networks: [{ id: "a", name: "a", devices: [], folder: "/work", knocks }] }) as unknown as AgentNetwork;
+
+  it("counts the waiting messages for the folder's Knocks row", () => {
+    expect(knockCounts(network({ ringing: [], missed: 0, notices: [], asks: ["home-mac"], waiting: 2 }), "/work")).toEqual({ ringing: 0, missed: 0, waiting: 2 });
+  });
+
+  it("names the device that sent one message, and offers View", () => {
+    expect(knockNotice(network({ ringing: [], missed: 0, notices: [], asks: ["home-mac"], waiting: 1 }))).toMatchObject({
+      text: "home-mac sent a message that waits for you.",
+      action: "View",
+      folder: "/work",
+    });
+  });
+
+  it("counts several messages, and ringing still comes first", () => {
+    expect(knockNotice(network({ ringing: [], missed: 0, notices: [], asks: ["home-mac", "work-desk"], waiting: 2 }))?.text).toBe("2 messages wait for you.");
+    expect(knockNotice(network({ ringing: ["friend-desk"], missed: 0, notices: [], asks: ["home-mac"], waiting: 1 }))?.text).toBe("friend-desk is knocking.");
+  });
+
+  it("comes before the latest call outcome", () => {
+    const outcome = [{ at: 5, text: "Returned your knock." }];
+    expect(knockNotice(network({ ringing: [], missed: 0, notices: outcome, asks: ["home-mac"], waiting: 1 }))?.text).toBe("home-mac sent a message that waits for you.");
+  });
+
+  it("shows N waiting on the session panel's Knocks row when nothing rings", () => {
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <SessionKnocks api={{} as EngineApi} sessionId="s1" counts={{ ringing: 0, missed: 0, waiting: 2 }} />
+        </TooltipProvider>,
+      ),
+    );
+    expect(host.textContent).toContain("2 waiting");
+  });
+});
