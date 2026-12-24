@@ -1137,9 +1137,19 @@ literal:
 directive: <directive text>
 result: analysis: pattern X found in 17 of 20 samples
 
-review and approve with: <task_approve id="task-001">notes</task_approve>
-or reject: <task_reject id="task-001">reason</task_reject>
+this counts as approved, so a good result needs no answer.
+to send it back for rework: <task_reject id="task-001">what to change</task_reject>
 ```
+
+The reviewer's hub approves the card when this message arrives. Until the
+reviewer writes `<task_approve>`, `<task_reject>` still makes it active again. A
+reviewer on an ACP harness is told to message the worker with `hub_msg` instead,
+because its replies never reach the tag parser.
+
+These tags work for every role, also when its `tools` list leaves them out: the
+hub registers the tags it asks agents to write (`task_approve`, `task_reject`,
+`task_snooze`, `lane_claim`, `lane_release`, `file_watch`, `file_unwatch`) with
+`bypass_scope=True`. `<hub_reply>` follows `hub-msg`.
 
 For `<task_approve>` the reviewer-to-assignee message is:
 

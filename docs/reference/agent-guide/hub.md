@@ -42,6 +42,15 @@ Peer-to-peer agent mesh with persistent identity.
   an automatic retry. Refusal releases the claim, and successful delivery
   removes the record or atomically replaces it with a receipt. The orphan
   sweep removes empty directories only. See `docs/specs/hub-message-flow.md`.
+- Task review: a finished task counts as approved when its report arrives. While
+  the card's `qa_receipt_review_pending` is set (`task_ledger.py`), the agent in
+  its `report_to` can still decide: `<task_reject>` makes the card active again
+  and sends it back to the worker, `<task_approve>` adds a note and is final. See
+  `docs/features/tasks.md`.
+- The tags the hub itself asks agents to write (`task_approve`, `task_reject`,
+  `task_snooze`, `lane_claim`, `lane_release`, `file_watch`, `file_unwatch`)
+  register with `bypass_scope=True`, so a role's tool list cannot refuse them.
+  Register a new tag of this kind the same way.
 - Off-box mesh: `plugins.hub.endpoint_enabled` binds a TCP/TLS listener sharing the
   same `_handle_connection` handler; remote agents complete the same Ed25519 handshake.
   Default OFF (unix socket only). The endpoint always forces auth and refuses to bind
