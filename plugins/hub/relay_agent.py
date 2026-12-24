@@ -1914,7 +1914,10 @@ class RelayAgentBridge:
         try:
             target = self._local_agent(row["agent_id"])
         except RelayError:
-            return f"connect: {row['agent']} is not running on this device"
+            return (
+                f"connect: {row['agent']} stopped or restarted since this message came; "
+                f"ask {device} to send it again"
+            )
         try:
             released = self.store.release_held(row["id"])
         except RelayError:

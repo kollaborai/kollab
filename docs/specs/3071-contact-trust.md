@@ -85,7 +85,7 @@ Core, inside the bundled hub plugin (`plugins/hub/`), because trust gates live t
 2. A remote model turn tries to set trust: refused by `_require_human_network_context`.
 3. The contact is removed while the choice is open: the action fails with "no longer on your Knock List", and the card returns to the list.
 4. The owner never answers a held message: it expires with the message's own deadline, and the sender's own wait runs out.
-6. This device restarts with messages held: they stay held until their deadline. Accept refuses one whose agent is no longer running and says so.
+6. This device restarts with messages held: they stay held until their deadline. Accept refuses one whose agent stopped or restarted, because a new session never inherits an old one's messages, and says to ask the sender to send it again.
 5. Network trust is `manual`: the per-contact choice still saves, and the card says the network setting currently wins.
 
 ## Decisions
