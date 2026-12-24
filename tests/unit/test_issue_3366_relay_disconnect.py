@@ -56,7 +56,7 @@ async def test_room_recovers_after_failed_roster_push(dead_count):
         assert set(state.rooms["room"].values()) == {healthy}
         assert all(peer not in state.connections for peer in dead)
         assert healthy_socket.messages[-1] == {"type": "peers", "peers": []}
-        rejoined, records = await join(dead[0].key, Socket())
+        rejoined, records = await join("0" * 64, Socket())
         await state.activate(rejoined, records)
         assert set(state.rooms["room"].values()) == {healthy, rejoined}
         assert healthy_socket.messages[-1]["peers"] == [
