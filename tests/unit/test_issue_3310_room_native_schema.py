@@ -144,3 +144,41 @@ async def test_room_handler_cannot_override_an_explicit_run_limit(monkeypatch, l
     restrict(["room-reply"])
     assert (await executor.execute_tool(dict(post))).success
     handler.assert_awaited_once()
+
+
+def test_room_reply_xml_uses_named_attributes_and_body(queue):
+    from kollabor.llm.llm_coordinator import LLMService
+    from kollabor_agent.tool_definition import ToolDefinition, ToolParameter
+    from kollabor_agent.tool_registry import ToolRegistry
+    from kollabor_ai.response_parser import ResponseParser
+
+    tool = ToolDefinition(
+        name="room-reply",
+        description="Reply to an invited room.",
+        category="test",
+        xml_tag="room_reply",
+        xml_form="mixed",
+        xml_attributes=["invitation"],
+        xml_body_param="message",
+        parameters=[
+            ToolParameter("invitation", "string", "Room invitation", required=True),
+            ToolParameter("message", "string", "Reply text", required=True),
+        ],
+    )
+    registry = ToolRegistry()
+    registry.register(tool, replace=True)
+    coordinator = LLMService.__new__(LLMService)
+    coordinator.response_parser = ResponseParser()
+
+    with patch(
+        "kollabor_agent.tool_registry.get_registry", return_value=registry
+    ):
+        coordinator._register_registry_tool_tags()
+
+    parsed = coordinator.response_parser.parse_response(
+        '<room_reply invitation="web-room-1">hi</room_reply>'
+    )
+    room_calls = parsed["components"]["plugin_tools"]
+    assert len(room_calls) == 1
+    assert room_calls[0]["invitation"] == "web-room-1"
+    assert room_calls[0]["message"] == "hi"
