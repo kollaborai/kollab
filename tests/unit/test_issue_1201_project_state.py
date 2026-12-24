@@ -13,15 +13,27 @@ def test_colliding_legacy_names_use_distinct_state(tmp_path, monkeypatch):
     assert paths.get_project_data_dir(a) != paths.get_project_data_dir(b)
 
 
-def test_unclaimed_legacy_state_is_not_silently_assigned(tmp_path, monkeypatch):
+@pytest.mark.parametrize("parts", [("plain", "project"), ("a_b", "c")])
+def test_existing_legacy_state_is_claimed_in_place(tmp_path, monkeypatch, parts):
     root = tmp_path / "home"
     monkeypatch.setattr(paths, "get_config_directory_candidates", lambda: [root])
-    project = tmp_path / "a_b" / "c"
+    project = tmp_path.joinpath(*parts)
     legacy = root / "projects" / paths._legacy_encode_project_path(project)
-    legacy.mkdir(parents=True)
+    legacy.mkdir(parents=True, mode=0o700)
     (legacy / "private.txt").write_text("preserve", encoding="utf-8")
-    with pytest.raises(paths.ProjectStateLocationError):
-        paths.get_project_data_dir(project)
+    assert paths.get_project_data_dir(project) == legacy.resolve()
+    assert paths._read_project_owner(legacy) == paths._project_owner(project, None)
+    assert (legacy / "private.txt").read_text(encoding="utf-8") == "preserve"
+
+
+def test_read_only_lookup_finds_unclaimed_legacy_state_without_writing(tmp_path):
+    root = tmp_path / "config"
+    project = tmp_path / "plain" / "project"
+    legacy = root / "projects" / paths._legacy_encode_project_path(project)
+    legacy.mkdir(parents=True, mode=0o700)
+    (legacy / "private.txt").write_text("preserve", encoding="utf-8")
+    assert paths._posix_project_state_dir(project, root, create_new=False) == legacy.resolve()
+    assert paths._read_project_owner(legacy) is None
     assert (legacy / "private.txt").read_text(encoding="utf-8") == "preserve"
 
 
