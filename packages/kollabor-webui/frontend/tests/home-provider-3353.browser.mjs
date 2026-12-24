@@ -4,15 +4,18 @@ import assert from "node:assert/strict";
 
 import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel } from "./learn-browser-acceptance.mjs";
 
-const provider = (name, ready) => ({ name, provider: "openai", model: "gpt-test", api_key_set: ready, ready });
+const provider = (name, ready, model = "gpt-test") => ({ name, provider: "openai", model, api_key_set: ready, ready });
+const startsOn = (profile) => ({ name: "mine", profile, provider: "openai", model: "gpt-test", effort: "" });
 // What the engine lists for each folder. A folder's own config can give a shared provider a key, or add its own.
 const folders = {
   "": { profiles: [provider("default", false)] },
   "/work/with-key": { profiles: [provider("default", true)] },
   "/work/own-provider": {
     profiles: [provider("default", true), provider("local", false)],
-    default_loadout: { name: "mine", profile: "local", provider: "openai", model: "gpt-test", effort: "" },
+    default_loadout: startsOn("local"),
   },
+  "/work/no-model": { profiles: [provider("default", true, "")] },
+  "/work/model-from-profile": { profiles: [provider("default", true, "")], default_loadout: startsOn("default") },
 };
 
 const fixtures = makeFixtures({ recentFolders: Object.keys(folders).filter(Boolean) });
@@ -67,6 +70,11 @@ try {
   await isReady(); // the same provider name, with a key here
   await chooseFolder("/work/own-provider");
   await offersProvider("the folder's default runs on a provider that only this folder has");
+
+  await chooseFolder("/work/model-from-profile");
+  await isReady();
+  await chooseFolder("/work/no-model");
+  await offersProvider("a key, and no model to ask");
 
   // A model picked by hand stays picked, and its provider is still the one of the chosen folder.
   await chooseFolder("/work/with-key");

@@ -40,12 +40,16 @@ const button = (label: string) =>
 
 describe("providerReady", () => {
   // The engine tries what a start would try; tests/test_issue_3353_provider_ready.py in kollabor-engine has the cases.
-  const cases: Array<[string, Profile | undefined, boolean]> = [
-    ["a provider that cannot start, whatever its key says", { name: "a", provider: "openai", api_key_set: true, ready: false }, false],
-    ["a key from an environment variable, which api_key_set leaves out", { name: "a", provider: "openai", api_key_set: false, ready: true }, true],
-    ["a name the engine did not list", undefined, true],
+  const own = { name: "a", provider: "openai", model: "gpt" };
+  const cases: Array<[string, Profile | undefined, string, boolean]> = [
+    ["a provider that cannot start, whatever its key says", { ...own, api_key_set: true, ready: false }, "gpt", false],
+    ["a key from an environment variable, which api_key_set leaves out", { ...own, api_key_set: false, ready: true }, "", true],
+    ["no model at all: a start fails on that", { ...own, model: "", ready: true }, "", false],
+    ["a Profile's model on a provider without its own", { ...own, model: "", ready: true }, "gpt", true],
+    ["a harness, which has its own model", { name: "c", provider: "acp", model: "", ready: true }, "", true],
+    ["a name the engine did not list", undefined, "", true],
   ];
-  it.each(cases)("%s", (_label, profile, expected) => expect(providerReady(profile)).toBe(expected));
+  it.each(cases)("%s", (_label, profile, model, expected) => expect(providerReady(profile, model)).toBe(expected));
 });
 
 describe("home", () => {
