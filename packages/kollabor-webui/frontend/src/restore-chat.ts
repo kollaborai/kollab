@@ -12,6 +12,7 @@ export function chatToRestore<T extends { external?: boolean; device?: string | 
 ): T | undefined {
   if (opened) return undefined;
   const newest = [...sessions].reverse();
-  return newest.find((session) => !session.external) ??
-    (phone ? newest.find((session) => !session.device) : undefined);
+  return phone
+    ? newest.find((session) => !session.device)
+    : newest.find((session) => !session.external);
 }
