@@ -1,6 +1,7 @@
 // Open the bundled phone app's demo and cover part of the screen the way an iPhone keyboard does (#3319).
 // Run from this directory's parent with:
 //   node tests/phonelink-store-keyboard-3319-browser-proof.mjs [screenshot-dir]
+// Optional switches: CHROME_PATH selects Chromium; KOLLAB_PHONE_KEYBOARD_PROOF_NO_SHOTS=1 skips screenshot files.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
