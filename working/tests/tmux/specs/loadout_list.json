@@ -1,0 +1,27 @@
+{
+  "name": "loadout-list",
+  "description": "Regression spec for /profiles: opens the Profiles picker and returns cleanly to the input prompt on Esc.",
+  "config": {
+    "command": "bash -lc 'R=$(pwd); HOME=\"$HOME\" OPENAI_API_KEY=sk-test-dummy KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
+    "show_captures": false,
+    "app_init_sleep": 8,
+    "term_width": 120,
+    "term_height": 40,
+    "key_delay": 0.25,
+    "menu_delay": 0.5
+  },
+  "steps": [
+    { "action": "start_app" },
+    { "action": "wait_for", "pattern": "Ready mic off", "timeout": 30, "description": "app ready" },
+    { "action": "slash_command", "command": "llm" },
+    { "action": "sleep", "seconds": 1 },
+    { "action": "wait_for", "pattern": "Profiles", "timeout": 8, "description": "Profiles picker opened" },
+    { "action": "capture" },
+    { "action": "assert_contains", "pattern": "Profiles", "description": "Profiles picker content visible" },
+    { "action": "escape" },
+    { "action": "wait_for", "pattern": "❯|>", "timeout": 8, "description": "returned to input prompt" },
+    { "action": "capture" },
+    { "action": "assert_contains", "pattern": "❯|>", "description": "app returned to the input prompt" },
+    { "action": "assert_not_contains", "pattern": "New Profile|Edit Profile|press N to create", "description": "Profiles picker fully closed" }
+  ]
+}
