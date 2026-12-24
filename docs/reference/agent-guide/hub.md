@@ -42,10 +42,10 @@ Peer-to-peer agent mesh with persistent identity.
   an automatic retry. Refusal releases the claim, and successful delivery
   removes the record or atomically replaces it with a receipt. The orphan
   sweep removes empty directories only. See `docs/specs/hub-message-flow.md`.
-- Task review: a finished task counts as approved when its report arrives
-  (`APPROVED_ON_RECEIPT`, `task_ledger.py`). The agent in the card's `report_to`
-  can still decide: `<task_reject>` makes the card active again and sends it back
-  to the worker, `<task_approve>` adds a note and is final. See
+- Task review: a finished task counts as approved when its report arrives. While
+  the card's `qa_receipt_review_pending` is set (`task_ledger.py`), the agent in
+  its `report_to` can still decide: `<task_reject>` makes the card active again
+  and sends it back to the worker, `<task_approve>` adds a note and is final. See
   `docs/features/tasks.md`.
 - The tags the hub itself asks agents to write (`task_approve`, `task_reject`,
   `task_snooze`, `lane_claim`, `lane_release`, `file_watch`, `file_unwatch`)
