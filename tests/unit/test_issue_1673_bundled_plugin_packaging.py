@@ -401,11 +401,17 @@ def test_binary_verifier_checks_builtin_assets_only(tmp_path):
 
 def test_setup_loads_without_the_checkout_on_the_import_path(tmp_path):
     """An isolated build runs setup.py without the checkout on sys.path."""
-    script = (
-        "import runpy, sys, setuptools; "
-        "setuptools.setup = lambda **kwargs: print(sorted(kwargs[\"cmdclass\"])); "
-        "runpy.run_path(sys.argv[1])"
-    )
+    # The test environment need not have setuptools, so stand-ins replace it.
+    script = """
+import runpy, sys, types
+names = ("setuptools", "setuptools.command", "setuptools.command.build_py", "setuptools.command.sdist")
+modules = {name: types.ModuleType(name) for name in names}
+modules["setuptools"].setup = lambda **kwargs: print(sorted(kwargs["cmdclass"]))
+modules["setuptools.command.build_py"].build_py = type("build_py", (), {})
+modules["setuptools.command.sdist"].sdist = type("sdist", (), {})
+sys.modules.update(modules)
+runpy.run_path(sys.argv[1])
+"""
     result = subprocess.run(
         [sys.executable, "-I", "-c", script, str(ROOT / "setup.py")],
         check=False,
