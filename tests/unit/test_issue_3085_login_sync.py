@@ -111,6 +111,8 @@ class Device:
             raise TimeoutError
         reply = json.dumps(await self.net.devices[peer].sync.receive(self.key, json.loads(wire)))
         self.net.wire.append((self.net.names[peer], self.name, reply))
+        if peer in self.net.lost:
+            raise TimeoutError
         return json.loads(reply)
 
     async def login(self, identity="person", iat=None):
@@ -131,6 +133,7 @@ class Net:
         self.folder, self.now = folder, START
         self.devices, self.names, self.members, self.wire = {}, {}, [], []
         self.offline, self.deaf, self.sessions = set(), set(), {}
+        self.lost = set()  # devices whose answers never arrive
         self.openai = OpenAI(self)
 
     def add(self, name, *, member=True):
@@ -308,11 +311,27 @@ async def test_a_device_shared_with_while_joining_gets_it_when_it_lands(net):
 
 
 @pytest.mark.asyncio
+async def test_a_device_that_turns_the_login_down_later_is_named_once(net):
+    mac, off, other = net.add("mac"), net.add("off", member=False), net.add("other", member=False)
+    await mac.login()
+    off.on = False
+    await other.login("somebody-else")
+    for device in (off, other):
+        assert await mac.sync.share(device.key, joining=True) == "queued"
+        net.members.append(device.key)
+    await net.walk(700)
+    assert sorted(mac.notices) == [
+        "off is logged out of ChatGPT or has login sharing turned off",
+        "other is logged in to a different ChatGPT account and keeps it",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_device_accepted_without_the_login_gets_nothing(net):
     mac, server = net.add("mac"), net.add("server", member=False)
     await mac.login()
     await mac.sync.share(server.key, joining=True)
-    assert mac.sync.forget(server.key) is False
+    assert not mac.sync.forget(server.key)
     net.members.append(server.key)
     await net.settle()
     assert await server.token() is None
@@ -655,6 +674,46 @@ async def test_leaving_drops_the_copy_unless_nobody_else_has_it(net):
 
 
 @pytest.mark.asyncio
+async def test_leaving_right_after_the_other_one_logged_out_keeps_the_login(net):
+    server, mac = await shared(net, 2)
+    await server.storage.logout("openai")
+    assert await mac.sync.leave() is False
+    assert await mac.token() is not None
+
+
+@pytest.mark.asyncio
+async def test_a_device_whose_answer_got_lost_may_hold_the_login(net):
+    mac, server, far = net.add("mac"), net.add("server"), net.add("far")
+    token = await mac.login()
+    net.lost.add(server.key)
+    assert await mac.sync.share(server.key) == "silent"
+    assert await server.token() == token
+    net.drop(far)
+    assert await mac.sync.share(far.key) == "queued"  # nothing was sent to it
+    assert not mac.sync.forget(far.key)
+    assert await mac.sync.clear() == {"server": "sent"}
+    assert await mac.sync.share(server.key) == "silent"
+    assert mac.sync.forget(server.key) == "sent"
+
+
+@pytest.mark.asyncio
+async def test_a_lost_answer_is_settled_by_the_next_one(net):
+    mac, server = net.add("mac"), net.add("server")
+    await mac.login()
+    net.lost.add(server.key)
+    await mac.sync.share(server.key)
+    net.lost.clear()
+    await net.walk(100)
+    assert mac.sync.forget(server.key) == "holds"
+    await server.storage.logout("openai")
+    net.lost.add(server.key)
+    assert await mac.sync.share(server.key) == "silent"
+    net.lost.clear()
+    await net.walk(100)
+    assert not mac.sync.forget(server.key)  # it said it did not take it
+
+
+@pytest.mark.asyncio
 async def test_sharing_turned_off_sends_and_takes_nothing(net):
     server, mac = await shared(net, 2)
     server.on = False
@@ -675,7 +734,7 @@ async def test_sharing_turned_off_sends_and_takes_nothing(net):
 async def test_a_revoked_device_never_gets_the_next_login(net):
     lost, server, mac = await shared(net, 3)
     net.drop(lost)
-    assert mac.sync.forget(lost.key) is True
+    assert mac.sync.forget(lost.key) == "holds"
     for device in (mac, server):
         device.state.revoked.append(lost.key)
     net.now += 10
@@ -701,7 +760,7 @@ async def test_a_lone_holder_goes_back_to_refreshing_on_use(net):
 @pytest.mark.asyncio
 async def test_starting_a_new_room_names_who_still_holds_it(net):
     server, mac = await shared(net, 2)
-    assert await mac.sync.clear() == [server.name]
+    assert await mac.sync.clear() == {server.name: "holds"}
     assert mac.state.login_group == {} and (await mac.storage.read_login("openai")).shared_by is None
 
 

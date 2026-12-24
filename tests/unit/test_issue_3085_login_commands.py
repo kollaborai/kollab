@@ -215,9 +215,9 @@ def test_the_joined_line_says_how_a_login_gets_here():
 def connect(tmp_path):
     sync = SimpleNamespace(
         share=AsyncMock(return_value="shared"),
-        forget=MagicMock(return_value=True),
+        forget=MagicMock(return_value="holds"),
         leave=AsyncMock(return_value=True),
-        clear=AsyncMock(return_value=["server"]),
+        clear=AsyncMock(return_value={"server": "holds"}),
         status=AsyncMock(return_value={"login": "shared", "refreshed_by": "mac"}),
     )
     names = SimpleNamespace(state=SimpleNamespace(peer_devices={SERVER: "server"}, peer_trust={}))
@@ -258,7 +258,10 @@ async def test_connect_revoke_says_who_still_holds_the_login(connect):
     said = await connect._run("revoke server --here-only", source_agent=None)
     assert said.startswith("device revoked: server") and said.endswith(line)
     connect.client.state.approvals = [SERVER]
-    connect.sync.forget.return_value = False
+    connect.sync.forget.return_value = "sent"  # it got the login, or not: its answer was lost
+    said = await connect._run("revoke server --here-only", source_agent=None)
+    assert "server may still hold the ChatGPT login. Sign in here again" in said
+    connect.sync.forget.return_value = ""
     assert "still holds" not in await connect._run("revoke server --here-only", source_agent=None)
 
 
