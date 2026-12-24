@@ -1,9 +1,13 @@
 """A reply that is only a tool call leaves the tool card and no empty reply row (#3326)."""
 
+import httpx
 import pytest
+from kollabor_engine import server
+from kollabor_engine.routes import stream as stream_routes
 
 from kollabor.state.chat_stream import ChatStreamService
 from kollabor_events.data_models import ConversationMessage
+from unit.test_agent_dock_rooms import EXCHANGE, FIRST, Agent, membership
 from unit.test_chat_stream_producers import _events, _publish, _State
 
 UID = "conversation-a"
@@ -192,3 +196,50 @@ def test_a_saved_text_part_without_text_does_not_stop_the_chat_from_loading(chat
     )
 
     assert [row["kind"] for row in _rows(stream, "reply", "tool")] == ["tool"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("clean", "shared"), [("", True), ("A private answer", False)])
+async def test_a_room_post_is_shared_when_the_turn_ends_on_its_tool_call(
+    monkeypatch, clean, shared
+):
+    agents = {"jade": Agent(), "ruby": Agent()}
+    for key, agent in agents.items():
+        agent.daemon.identity = key.title()
+    monkeypatch.setattr(stream_routes, "get_session_registry", lambda: agents)
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    jade = agents["jade"]
+    try:
+        transport = httpx.ASGITransport(app=server.create_app())
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            await membership(client, "jade", "ruby")
+            body = {"id": FIRST, "text": "Choose a cover"}
+            sent = await client.post(
+                "/sessions/jade/inputs",
+                json={**body, "room_peer": "ruby", "room_exchange": EXCHANGE},
+            )
+            assert sent.status_code == 202
+            await jade.drain()
+
+        bus = jade.state._event_bus
+        service, tap = bus.get_service("chat_stream"), bus.get_service("display_tap")
+
+        def publish(kind, **fields):
+            for listener in tap.listeners:
+                listener({"type": kind, "request_id": FIRST, "turn_id": "t", **fields})
+
+        publish("turn_start", input_source="web")
+        assert "result" in service.post_to_room(FIRST, FIRST, "Use the blue cover.")
+        publish("token", text="<post>Use the blue cover.</post>")
+        publish("response", text=clean)
+        publish("tool_start", tool_id="a", tool_name="post")
+        publish("tool_result", tool_id="a", success=True)
+        publish("turn_complete", stop_reason="end_turn")
+
+        rows = service._rows[service._conversation_uid()]
+        assert ("room-post-" + FIRST in rows) is shared
+    finally:
+        for agent in agents.values():
+            await agent.runtime.close()
