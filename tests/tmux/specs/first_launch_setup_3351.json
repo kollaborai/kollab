@@ -1,6 +1,6 @@
 {
   "name": "first-launch-setup-3351",
-  "description": "A new user's first launch, played through (#3351): the default start (a daemon plus this window attached to it), an empty HOME, no provider. The Connect notice shows alone; Esc on it opens Add Provider without another key; a local server is added there; it answers the first message, so the daemon uses the new provider. Provider keys of the developer's shell are cleared. The model is tests/tmux/lib/fake_llm.py on a fixed local port, because its address is typed in.",
+  "description": "A new user's first launch, played through (#3351): the default start (a daemon plus this window attached to it), an empty HOME, no provider. The Connect notice shows alone; Esc on it opens Add Provider without another key; a local server is added there; it answers the first message, so the daemon uses the new provider. Provider keys of the developer's shell are cleared. The model is tests/tmux/lib/fake_llm.py; its address is typed in.",
   "config": {
     "command": "bash -lc 'R=$(pwd); exec env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GEMINI_API_KEY -u GOOGLE_API_KEY -u XAI_API_KEY -u ZAI_API_KEY -u MOONSHOT_API_KEY -u AZURE_OPENAI_API_KEY -u KOLLAB_API_KEY \"$R/.venv/bin/python\" \"$R/main.py\"'",
     "app_init_sleep": 3,
@@ -13,8 +13,8 @@
   "steps": [
     {
       "action": "shell",
-      "description": "a local model on port 58351",
-      "command": "R=$(pwd); (\"$R/.venv/bin/python\" \"$R/tests/tmux/lib/fake_llm.py\" \"$HOME/fake.port\" 58351 >/dev/null 2>&1 & echo $! > \"$HOME/fake.pid\"); for _ in $(seq 60); do [ -s \"$HOME/fake.port\" ] && break; sleep 0.5; done; grep -qx 58351 \"$HOME/fake.port\""
+      "description": "a local model on a free port",
+      "command": "R=$(pwd); (\"$R/.venv/bin/python\" \"$R/tests/tmux/lib/fake_llm.py\" \"$HOME/fake.port\" {{port}} >/dev/null 2>&1 & echo $! > \"$HOME/fake.pid\"); for _ in $(seq 60); do [ -s \"$HOME/fake.port\" ] && break; sleep 0.5; done; grep -qx {{port}} \"$HOME/fake.port\""
     },
     {
       "action": "start_app"
@@ -108,12 +108,12 @@
     },
     {
       "action": "type",
-      "text": "http://127.0.0.1:58351/v1",
+      "text": "http://127.0.0.1:{{port}}/v1",
       "delay": 0.03
     },
     {
       "action": "wait_for",
-      "pattern": "Base URL: http://127\\.0\\.0\\.1:58351/v1",
+      "pattern": "Base URL: http://127\\.0\\.0\\.1:{{port}}/v1",
       "timeout": 10,
       "description": "the address is typed"
     },

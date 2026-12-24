@@ -20,13 +20,17 @@ import kollabor.cli as cli
 import plugins.hub.plugin as hub_plugin
 from kollabor.application import TerminalLLMChat
 from kollabor.daemon import LAUNCH_ARGS_ENV
-from kollabor.panels.setup import PROVIDERS, create_and_activate_profile
+from kollabor.panels.setup import PROVIDERS
 from kollabor.state.handlers import register_state_handlers
 from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
+from kollabor.state.snapshots import ProfileSnapshot
+from kollabor_ai.jobs import get_jobs, resolve
+from kollabor_ai.profile_manager import ProfileManager
 from kollabor_config.service import ConfigService
 from kollabor_events.models import CommandResult, EventType
 from kollabor_rpc.errors import RpcMethodNotFound, RpcTimeoutError
+from plugins.altview.add_provider_altview import AddProviderAltView
 
 
 @pytest.fixture(autouse=True)
@@ -162,8 +166,16 @@ def test_a_daemon_too_busy_to_answer_is_asked_again():
     app.setup.assert_awaited_once()
 
 
-def test_a_daemon_that_never_answers_does_not_open_setup():
-    app = _window(error=RpcTimeoutError("busy"))
+def test_a_daemon_that_takes_long_is_asked_until_it_answers():
+    app = _window()
+    app.daemon.is_provider_available.side_effect = [RpcTimeoutError("busy")] * 7 + [False]
+    _run(app)
+    app.setup.assert_awaited_once()
+
+
+def test_a_daemon_that_goes_away_without_an_answer_opens_nothing():
+    app = _window()
+    app.daemon.is_provider_available.side_effect = [RpcTimeoutError("busy")] * 7 + [ConnectionResetError("closed")]
     _run(app)
     app.setup.assert_not_awaited()
     app.config.save_key.assert_not_called()
@@ -260,6 +272,33 @@ def test_setup_is_not_asked_twice_when_another_window_answered(elsewhere):
     _play(scenario())
 
 
+def test_setup_waits_for_a_screen_opened_while_the_daemon_is_asked_again():
+    async def scenario():
+        stack = Stack()
+        stack.names.append("connect-guide")
+        app = _window(stack=stack)
+        asked_again = asyncio.Event()
+
+        async def available():
+            if app.daemon.is_provider_available.await_count > 1 and not asked_again.is_set():
+                stack.names.append("config")  # the person opens a screen in this moment
+                asked_again.set()
+            return False
+
+        app.daemon.is_provider_available.side_effect = available
+        gate = asyncio.create_task(TerminalLLMChat._check_first_run_wizard(app))
+        await _settle()
+        stack.names.clear()  # the notice is closed
+        await asked_again.wait()
+        await _settle()
+        app.setup.assert_not_awaited()
+        stack.names.clear()
+        await gate
+        app.setup.assert_awaited_once()
+
+    _play(scenario())
+
+
 def test_closing_kollab_on_the_notice_opens_nothing():
     async def scenario():
         app = _window(stack=Stack())
@@ -306,32 +345,79 @@ def test_setup_is_remembered_after_the_daemon_wrote_the_config_too(tmp_path, mon
     assert saved["kollabor"]["llm"]["active_profile"] == "local"
 
 
-@pytest.mark.parametrize("answer", [RpcTimeoutError("no reply in 10 s"), {"error": "profile not found: 'local'"}])
-def test_a_provider_the_daemon_did_not_take_is_not_reported_as_ready(answer):
-    class Rpc:
-        async def call(self, method, params, timeout=None):
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
+class _Daemon:
+    """The daemon's end of the connection: one answer for each request to switch."""
 
-    profiles = types.SimpleNamespace(
-        get_profile=lambda name: None,
-        create_profile=lambda **values: True,
-        set_active_profile=MagicMock(return_value=True),
-    )
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    async def call(self, method, params, timeout=None):
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+SWITCHED = ProfileSnapshot(name="local", provider="custom").to_dict()
+
+
+def _add_provider(tmp_path, monkeypatch, *answers):
+    """Add Provider in an attached window, filled in for a local server, over a real config file."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    config = ConfigService(tmp_path / ".kollab" / "config.json", None, fast_mode=True)
+    profiles = ProfileManager(config)
     window_service = types.SimpleNamespace(switch_profile=AsyncMock(return_value=True))
-    with pytest.raises(RuntimeError, match="'local' is saved.*/llm"):
-        asyncio.run(
-            create_and_activate_profile(
-                profiles,
-                next(p for p in PROVIDERS if p.key == "local"),
-                base_url="http://127.0.0.1:1/v1",
-                model="m",
-                api_key="",
-                state_service=RemoteStateService(Rpc()),
-                llm_service=window_service,
-            )
-        )
+    state = RemoteStateService(_Daemon(*answers))
+    view = AddProviderAltView()
+    view.set_context(
+        profile_manager=profiles,
+        llm_service=window_service,
+        event_bus=types.SimpleNamespace(get_service={"state_service": state}.get),
+    )
+    view._provider = next(p for p in PROVIDERS if p.key == "local")
+    view._name = "local"
+    view._values = {"base_url": "http://127.0.0.1:1/v1", "model": "m", "api_key": ""}
+    return view, profiles, config, window_service
+
+
+def test_a_refused_provider_can_be_corrected_and_saved_again(tmp_path, monkeypatch):
+    view, profiles, config, window_service = _add_provider(
+        tmp_path, monkeypatch, {"error": "the address is wrong"}, SWITCHED
+    )
+
+    asyncio.run(view._save())
+    assert not view.result_saved
+    assert "the address is wrong" in view._error
+    # Nothing of it stays, so leaving now changes nothing and the next try is not a second provider.
+    assert profiles.get_profile("local") is None
+    assert not get_jobs(config)["default"].use
+
+    view._values["base_url"] = "http://127.0.0.1:2/v1"
+    asyncio.run(view._save())
+    assert view.result_saved
+    assert view.result_profile_name == "local"
+    assert resolve(config, profiles, "default").provider_profile == "local"
+    saved = json.loads((tmp_path / ".kollab" / "config.json").read_text())
+    added = [name for name in saved["kollabor"]["llm"]["profiles"] if name.startswith("local")]
+    assert added == ["local"]
+    assert saved["kollabor"]["llm"]["profiles"]["local"]["base_url"] == "http://127.0.0.1:2/v1"
+    window_service.switch_profile.assert_not_awaited()
+
+
+def test_a_switch_the_daemon_did_not_confirm_is_not_called_failed(tmp_path, monkeypatch):
+    view, profiles, config, window_service = _add_provider(
+        tmp_path, monkeypatch, RpcTimeoutError("no reply in 10 s")
+    )
+
+    asyncio.run(view._save())
+    # The switch may still finish, so the provider stays and the screen is done: saving again would add a second one.
+    assert view.result_saved
+    assert view.result_profile_name == "local"
+    assert "'local' is saved" in view.result_summary
+    assert "not confirmed" in view.result_summary
+    assert "ready" not in view.result_summary
+    assert profiles.get_profile("local") is not None
+    assert resolve(config, profiles, "default").provider_profile == "local"
     window_service.switch_profile.assert_not_awaited()
 
 
