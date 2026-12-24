@@ -653,6 +653,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // The folder (the Workspace field's value, "" for the engine's own) the providers and the form's starting model were
   // read for; null until startup has asked, undefined when it got no answer.
   const [startedFor, setStartedFor] = useState<string | null | undefined>(null);
+  // Why the chosen folder's providers could not be read. Apart from `error`, which says why a session did not start.
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [selectedIdentity, setSelectedIdentity] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
   const workspacePathRef = useRef(workspacePath);
@@ -1434,7 +1436,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const folder = workspacePath.trim();
     if (startedFor === null || folder === startedFor) return;
     let stale = false;
-    let failure = "";
     api
       .listProfiles(folder)
       .then((result) => {
@@ -1448,13 +1449,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         setStartedFor(folder);
       })
       .catch((reason) => {
-        if (stale) return;
-        failure = errorText(reason);
-        setError(failure);
+        if (!stale) setFolderError(errorText(reason));
       });
     return () => {
       stale = true;
-      if (failure) setError((shown) => (shown === failure ? null : shown)); // it was about the folder that is left now
+      setFolderError(null);
     };
   }, [workspacePath, startedFor]);
 
@@ -2297,7 +2296,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   {nextGem ? agentName(nextGem.name, nextGem.display_name) : "Start a Session"}
                 </h1>
                 <HomeStart
-                  error={error}
+                  error={error ?? folderError}
                   busy={busy}
                   busyMessage={busyMessage}
                   modelLabel={selectedModelLabel}
