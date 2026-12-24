@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import type { EngineApi } from "@/api";
 import { dockKey, readDock } from "@/components/shell/agent-dock";
-import { readRooms, roomKey } from "@/components/shell/agent-rooms";
+import { localRooms } from "@/components/shell/agent-rooms";
 import { createDockSync, type DockSnapshot } from "@/components/shell/dock-sync";
 import { inPhoneApp } from "@/utils/page-route";
 
@@ -11,8 +11,7 @@ function existingDock() {
   if (inPhoneApp(location.pathname)) return;
   try {
     const { pins, layout } = readDock(localStorage.getItem(dockKey));
-    const rooms = readRooms(localStorage.getItem(roomKey));
-    return { pins, rows: Array.isArray(layout) ? layout : null, rooms };
+    return { pins, rows: Array.isArray(layout) ? layout : null, rooms: localRooms() };
   } catch { return undefined; }
 }
 
