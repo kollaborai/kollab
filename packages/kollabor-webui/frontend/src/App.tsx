@@ -2296,7 +2296,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   {nextGem ? agentName(nextGem.name, nextGem.display_name) : "Start a Session"}
                 </h1>
                 <HomeStart
-                  error={error ?? folderError}
+                  error={[error, folderError].filter(Boolean).join(" ") || null}
                   busy={busy}
                   busyMessage={busyMessage}
                   modelLabel={selectedModelLabel}
