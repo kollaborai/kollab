@@ -427,7 +427,9 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
       ctx.quadraticCurveTo(0, 0.022 * k, -0.125 * k, 0);
       ctx.fillStyle = sideFill(ctx, silk, -0.125 * k, 0.125 * k, 0.7);
       ctx.fill();
-      edge(ctx, silk, k, 0.9);
+      ctx.strokeStyle = "rgba(190,190,205,0.8)";
+      ctx.lineWidth = Math.max(0.8, 0.014 * k);
+      ctx.stroke();
       ctx.fillStyle = dropFill(ctx, silk, -0.29 * k, -0.25 * k, 0.32, 0);
       ctx.beginPath();
       ctx.ellipse(0, -0.27 * k, 0.118 * k, 0.022 * k, 0, 0, TAU);
@@ -440,6 +442,7 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
       ctx.closePath();
       ctx.fillStyle = sideFill(ctx, f.rgb, -0.125 * k, 0.125 * k, 0.4);
       ctx.fill();
+      ctx.stroke();
       glint(ctx, -0.065 * k, -0.17 * k, 0.018 * k, 0.09 * k, 0.32);
       break;
     }

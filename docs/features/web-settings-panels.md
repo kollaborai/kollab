@@ -41,6 +41,8 @@ connections. A custom endpoint can have no matching logo.
 
 The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
 
+The black Top Hat has a light rim around its crown and band so its shape stays visible against dark backgrounds.
+
 On narrow screens, the gem preview stays visible as you scroll through appearance options in Agent Settings or Gem Studio.
 
 | Area | What it is | Where a change goes |
