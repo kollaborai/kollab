@@ -55,7 +55,8 @@ The relay routes on the key in layer 2 and never decrypts layer 3. The Box keys 
 | Active LLM profile and its API key | Once, when you accept | Sealed to the VPS key, inside the code-key envelope | Ciphertext |
 | Settings, loadouts, MCP servers, API keys, `agents/`, `skills/` | On every change and on reconnect | Signed by the Mac, sealed to the VPS key, inside TLS-in-Box | Ciphertext, size, timing |
 | Agent messages | When an agent sends one | TLS 1.3 inside Box | Size, timing, the two keys |
-| ChatGPT and other OAuth logins | Never | Run `/login` on each machine | Nothing |
+| ChatGPT login | Only when you share it (`s` on the request, or `/connect share`) | Signed by the sender, sealed to the receiver's key, inside TLS-in-Box | Ciphertext, size, timing |
+| Other OAuth logins | Never | Sign in on each machine | Nothing |
 | Project `.kollab/`, vaults, conversations | Never | Stay local | Nothing |
 
 - Default trust is `open`: any agent on either machine can message any other, and each runs a message with its own tools under its own permissions. `/connect trust agents` or `manual` tightens it.

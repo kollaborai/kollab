@@ -13,6 +13,7 @@ import stat
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 from kollabor_paths import get_config_directory
 from nacl.exceptions import CryptoError
@@ -144,6 +145,26 @@ def validate_public_key(value: str) -> str:
     return value
 
 
+def valid_login_group(group: Any) -> bool:
+    """The shape of ``RelayState.login_group``: empty, or who shares the login."""
+    if group == {}:
+        return True
+    if not isinstance(group, dict) or set(group) != {"identity", "devices", "mine", "proven", "version"}:
+        return False
+    devices, mine = group["devices"], group["mine"]
+    return (
+        isinstance(group["identity"], str)
+        and 0 < len(group["identity"]) <= 512
+        and isinstance(devices, dict)
+        and len(devices) <= MAX_APPROVALS
+        and all(KEY.fullmatch(key) and state in ("new", "sent", "holds", "gone") for key, state in devices.items())
+        and isinstance(mine, list)
+        and all(isinstance(key, str) and KEY.fullmatch(key) for key in mine)
+        and type(group["proven"]) is bool
+        and isinstance(group["version"], str)
+    )
+
+
 def parse_invite(token: str) -> dict:
     """Inspect an invitation without writing state or connecting anywhere."""
     if not isinstance(token, str) or len(token) > 4096 or not token.startswith(INVITE_PREFIX):
@@ -209,6 +230,12 @@ class RelayState:
     # none) and whether the "settings sync is off here" refusal was said.
     config_told_skipped: str = ""
     config_told_refused: bool = False
+    # Who shares this device's ChatGPT login (plugins/hub/login_sync_service.py):
+    # `identity`, `devices` (key -> new|holds|gone), `mine` (picked by a person
+    # here), `proven`, `version`. Empty when nothing is shared. No token.
+    login_group: dict[str, Any] = field(default_factory=dict, repr=False)
+    # Marks of the login lines the human was already told, so a restart repeats none.
+    login_told: list[str] = field(default_factory=list)
     # Let In Once guests (#3073): device key -> {"agent", "expires"}, epoch seconds.
     guests: dict[str, dict] = field(default_factory=dict)
 
@@ -491,6 +518,10 @@ class RelayStateStore:
             or type(value.config_told_refused) is not bool
         ):
             raise RelayError("invalid config sync notices")
+        if not valid_login_group(value.login_group):
+            raise RelayError("invalid login sharing list")
+        if not isinstance(value.login_told, list) or not all(isinstance(mark, str) for mark in value.login_told):
+            raise RelayError("invalid login notices")
         if (
             not isinstance(value.guests, dict)
             or len(value.guests) > MAX_GUESTS

@@ -134,8 +134,8 @@ def post_join_line(primary: str = "") -> str:
     code's issuer instead; `JoinLine` only falls back to that after a wait."""
     source = display_name(primary) if primary else "the device that issued the code"
     return (
-        f"Settings arrive sealed from {source}. Run /login on this computer: "
-        "a ChatGPT login does not travel."
+        f"Settings arrive sealed from {source}. A ChatGPT login comes along only when a "
+        "person there shares it; otherwise sign in here (/login, or Settings > Providers)."
     )
 
 
