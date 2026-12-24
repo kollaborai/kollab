@@ -164,6 +164,9 @@ class _RegistryDiscovery(PluginDiscovery):
         if module is None:
             return False
         for name, cls in inspect.getmembers(module, inspect.isclass):
+            # Every plugin module imports the base class; the example is only for plugin authors to copy.
+            if cls is BasePlugin or name == "ExampleContextPlugin":
+                continue
             if name.endswith("Plugin") and callable(getattr(cls, "get_config_widgets", None)):
                 self.loaded_classes[name] = cls
                 self.plugin_configs[name] = {}
