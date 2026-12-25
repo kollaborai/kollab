@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { EngineApi, Session } from "@/api";
+import { SessionPanel } from "@/components/shell/SessionPanel";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+const onStatus = vi.fn();
+const connectMcp = vi.fn();
+const disconnectMcp = vi.fn();
+let running: boolean; // what the session says about its server
+
+const show = (session_id: string) => act(async () => {
+  const api = {
+    connectMcp, disconnectMcp,
+    getSessionMcp: vi.fn(async () => ({
+      servers: { memory: running ? { status: "connected", tools: ["remember"] } : { status: "disconnected", error: "Connection not attempted or failed" } },
+    })),
+    listMcpServers: vi.fn(async () => ({ servers: { memory: {} } })),
+    getSessionContext: vi.fn(async () => ({
+      used: 1, window: 100, hard_cap: 100, threshold: 75, threshold_source: "automatic", estimated: true, status: "idle", source: "daemon",
+    })),
+  } as unknown as EngineApi;
+  const noop = () => {};
+  root.render(
+    <TooltipProvider>
+      <SessionPanel
+        api={api} session={{ session_id, name: "chat", workspace: "/work", approval_mode: "default" } as Session} profiles={[]} pool={[]}
+        onStatus={onStatus} onSessionUpdated={noop} onOpenSettings={noop} onHistoryCleared={async () => {}}
+        view="chat" onViewChange={noop} sheetOpen={false} onSheetOpenChange={noop}
+      />
+    </TooltipProvider>,
+  );
+});
+
+beforeEach(async () => {
+  window.matchMedia = ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  for (const mock of [onStatus, connectMcp, disconnectMcp]) mock.mockReset();
+  running = false;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await show("s1");
+  await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent?.includes("MCP Servers"))!.click());
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+const window_ = () => document.querySelector('[role="dialog"]')!;
+const button = (name: string) => [...window_().querySelectorAll("button")].find((item) => item.textContent?.trim() === name);
+const failure = () => window_().querySelector('[role="alert"]')?.textContent;
+
+it("shows that it is working, then why the server did not start (#3374)", async () => {
+  let answer = (_value: object) => {};
+  connectMcp.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  await act(async () => button("Connect")!.click());
+  expect(button("Connecting…")!.disabled).toBe(true);
+
+  await act(async () => answer({ ok: true, status: "enabled", error: "Node.js is not installed on this computer." }));
+  expect(failure()).toBe("Did not start. Node.js is not installed on this computer.");
+  expect(window_().textContent).toContain("Offline");
+  expect(window_().textContent).not.toContain("Connection not attempted or failed"); // the reason says more
+  expect(onStatus).not.toHaveBeenCalledWith(expect.stringMatching(/: connected/));
+
+  // The next try takes the line away, and only a server that is connected is called connected.
+  connectMcp.mockImplementationOnce(async () => { running = true; return { ok: true, status: "connected", error: "" }; });
+  await act(async () => button("Connect")!.click());
+  expect(failure()).toBeUndefined();
+  expect(window_().textContent).toContain("Connected");
+  expect(onStatus).toHaveBeenLastCalledWith("memory: connected");
+});
+
+it("says so without a reason, and for a request that fails", async () => {
+  connectMcp.mockResolvedValueOnce({ ok: true, status: "enabled" }); // an engine that gives no reason
+  await act(async () => button("Connect")!.click());
+  expect(failure()).toBe("Did not start.");
+  connectMcp.mockRejectedValueOnce(new Error("The computer cannot be reached."));
+  await act(async () => button("Connect")!.click());
+  expect(failure()).toBe("The computer cannot be reached.");
+});
+
+it("names what it does while a server is disconnected", async () => {
+  running = true;
+  await show("s2");
+  let done = () => {};
+  disconnectMcp.mockReturnValueOnce(new Promise<object>((resolve) => { done = () => { running = false; resolve({ ok: true }); }; }));
+  await act(async () => button("Disconnect")!.click());
+  expect(button("Disconnecting…")!.disabled).toBe(true);
+  await act(async () => done());
+  expect(onStatus).toHaveBeenLastCalledWith("memory: disconnected");
+  expect(failure()).toBeUndefined();
+});
+
+it("keeps the line with the chat it belongs to", async () => {
+  connectMcp.mockResolvedValueOnce({ ok: true, status: "enabled", error: "It did not answer within 15 seconds." });
+  await act(async () => button("Connect")!.click());
+  expect(failure()).toContain("It did not answer");
+  await show("s2");
+  expect(failure()).toBeUndefined();
+});
