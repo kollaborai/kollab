@@ -3,6 +3,7 @@
 An error keeps the form as it is, and pressing its button again adds the same provider once more.
 """
 
+import copy
 import json
 import time
 from types import SimpleNamespace
@@ -199,7 +200,13 @@ async def test_a_provider_that_was_not_saved_stays_an_error(busy_agent, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_a_chatgpt_sign_in_that_was_not_saved_stays_an_error(busy_agent, tmp_path, monkeypatch):
+@pytest.mark.parametrize("earlier", [False, True], ids=["the first sign-in", "a later one"])
+async def test_a_chatgpt_sign_in_that_was_not_saved_stays_an_error(busy_agent, tmp_path, monkeypatch, earlier):
+    if earlier:
+        await _finish_chatgpt(busy_agent, "gpt-older")
+    manager, saved = busy_agent._profile_manager, _saved(tmp_path)
+    before = copy.deepcopy(manager.get_profile("openai-oauth"))
+
     def refused(path, *_args, **_kwargs):
         raise PermissionError(path)
 
@@ -209,7 +216,8 @@ async def test_a_chatgpt_sign_in_that_was_not_saved_stays_an_error(busy_agent, t
 
     assert result["ok"] is False
     assert result["message"] == "could not save profile 'openai-oauth'"
-    assert _saved(tmp_path) == []
+    assert _saved(tmp_path) == saved
+    assert manager.get_profile("openai-oauth") == before  # the agent goes on with what it had
     assert panel._oauth_flows["flow"]["status"] == "signed_in"  # the button works again once it can be saved
 
 
