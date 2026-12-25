@@ -12,8 +12,8 @@ reports this gap; its frequency and actual spend have not been measured.
 
 ## Goal and non-goals
 
-Pause native model-backed agents at an owner-selected per-agent limit and let
-people resume them. Claude Code and Codex use ACP and are covered by #3559.
+Pause model-backed agents at an owner-selected per-agent limit and let
+people resume them. ACP sessions use the cost reported by the program (#3559).
 Notifications are covered by #2151. This is an API-price estimate, not a bill.
 
 ## Value and priority
@@ -59,7 +59,7 @@ Turn Off Limit. Request failures say `Couldn't change the limit. Try again.`
 
 `PUT /sessions/{id}/spend-limit` accepts `limit_usd`, null or an integer 1–1000,
 and returns the state. Session data has `spend_limit` containing `limit_usd`,
-`used_usd`, `price_known` and `paused`; older agents and ACP sessions return null.
+`used_usd`, `price_known` and `paused`; older agents return null.
 A paused turn ends with reason `spend_limit` and a non-error outcome. Queued
 messages wait. A turn that was cut after a tool result goes on with its next call,
 and the queued messages go into it. Check every provider call, including
@@ -100,6 +100,12 @@ pauses rather than silently assuming zero. A restart derives pause from saved
 cost and the persisted setting.
 
 ## Decisions
+
+ACP cost reports are cumulative per process in USD. Kollab keeps earlier process
+costs in the chat, pauses queued prompts at the limit, and waits briefly before
+cancelling an active turn so a completed response is preserved. A session that
+does not report a cost has an unknown price.
+
 
 The issue lead chose API prices including subscription usage and counting
 estimated tokens, because missing usage must not bypass a limit. The builder
