@@ -38,7 +38,9 @@ capability endpoint before offering a QR code.
 The native phone app checks the status endpoint for a fresh online invite. A
 saved directory opens the bundled loader directly, so its signature-verified
 cached app can start without a network connection. The status response allows
-cross-origin reads and is never cached.
+cross-origin reads and is never cached. The portal sends the loader compressed
+when the browser supports it. A matching content revision lets the browser cache
+the loader immutably; the portal page itself is never cached.
 
 ## PhoneLink contract
 
