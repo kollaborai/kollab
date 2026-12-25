@@ -1,8 +1,11 @@
 # Voice spoken form and turn pauses
 
-Issue: #3500, #3501  
-Status: Implemented  
-Owner: Voice runtime  
+Issue: #3500, #3501
+
+Status: Implemented
+
+Owner: Voice runtime
+
 Priority score: N/A: the source issues do not include factor scores | Blocks go-live: no
 
 ## Problem
