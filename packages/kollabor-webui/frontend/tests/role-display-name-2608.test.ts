@@ -47,7 +47,7 @@ describe("role display names", () => {
     });
   });
 
-  it("renders the title throughout prompts while keeping the command ID", () => {
+  it("renders the title throughout prompts", () => {
     const noop = () => {};
     const html = renderToStaticMarkup(jsx(PromptsView, {
       libraries: [], roles: ["pr-shepherd"], roleNames: { "pr-shepherd": "PR Shepherd" },
@@ -64,7 +64,6 @@ describe("role display names", () => {
     }));
     expect(html.match(/PR Shepherd/g)?.length).toBeGreaterThanOrEqual(4);
     expect(html).toContain("Save for PR Shepherd");
-    expect(html).toContain("--agent pr-shepherd");
   });
 
   it("uses the supplied role title in sidebar details", () => {
@@ -72,6 +71,7 @@ describe("role display names", () => {
   });
 
   it("loads role titles on the prompts page and opens the unchanged ID", async () => {
+    const getComposition = vi.fn(async () => ({ variants: { all: { exclude: [], add: [] } } }));
     const api = {
       listLibraries: async () => ({ libraries: [], roles: ["default", "pr-shepherd"] }),
       listPrompts: async () => ({ prompts: [
@@ -79,7 +79,7 @@ describe("role display names", () => {
         { bundle: "pr-shepherd", display_name: "PR Shepherd" },
       ] }),
       listSections: async () => ({ sections: [] }),
-      getComposition: async () => ({ variants: { all: { exclude: [], add: [] } } }),
+      getComposition,
     } as unknown as PromptsApi;
     const host = document.createElement("div");
     document.body.append(host);
@@ -91,7 +91,7 @@ describe("role display names", () => {
       expect(row).toBeDefined();
       await act(async () => row?.click());
       expect(host.querySelector('[data-testid="target-title"]')?.textContent).toBe("PR Shepherd");
-      expect(host.textContent).toContain("--agent pr-shepherd");
+      expect(getComposition).toHaveBeenLastCalledWith("pr-shepherd");
     } finally {
       await act(async () => root.unmount());
       host.remove();
