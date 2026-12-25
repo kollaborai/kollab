@@ -1,7 +1,6 @@
 """PhoneLink grants paired phones plugin management through the engine."""
 
 import pytest
-
 from kollabor_engine import phone_link
 from kollabor_engine.phone_link import PhoneLink
 
