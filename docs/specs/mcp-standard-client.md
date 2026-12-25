@@ -557,9 +557,16 @@ deprecated transport policy before removing that dependency. Avoid guessing or
 silently narrowing the requested capability set.
 
 The pinned SDK parses authorization metadata issuer URLs into a normalized URL
-object. The current protocol requires comparing the callback `iss` to the
-issuer string as published, without case folding or default-port elision. Retain
-and validate the original issuer string before claiming that compatibility;
-test accepted exact values and rejected normalized alternatives for both
-success and error responses. The current local callback additionally checks the
-issuer on denials, which the SDK's success-only code path does not cover.
+object. The draft retains the original validated metadata issuer, checks it
+against the selected advertised issuer, and compares callback `iss` without
+case folding, default-port elision, trailing-slash changes, or percent-encoding
+normalization. It adapts the already-validated value for the SDK afterward.
+Offline fixtures cover initial authorization, scope step-up, refresh, exact
+spelling variants, and success and denial callbacks. Real-provider behavior
+remains unverified.
+
+The current authorization code uses dynamic client registration. The current
+standard recommends Client ID Metadata Documents and also describes static
+pre-registration; both still need a user-configurable, protected implementation
+and interoperability tests. Publishing a metadata document or callback service
+is a separate deployment step and is not implied by this draft PR.
