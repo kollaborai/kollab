@@ -82,16 +82,20 @@ describe("gem routines never give a gem four hands (#2326)", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("counts every hand of a path, whatever else is in it", () => {
+  it("counts every hand of a path, also one with other proportions in a hand's paint", () => {
     const count = { hands: 0 };
     const ctx = countingCanvas(count);
-    ctx.beginPath();
-    for (const x of [10, 30, 50]) ctx.ellipse(x, 10, 4.2, 2.7, 0, 0, 7);
-    ctx.ellipse(70, 10, 3, 3, 0, 0, 7);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.fill();
-    expect(count.hands).toBe(3);
+    const fill = (paint: string, ...widths: number[]) => {
+      ctx.fillStyle = paint;
+      ctx.beginPath();
+      for (const rx of widths) ctx.ellipse(10, 10, rx, 2.7, 0, 0, 7);
+      ctx.fill();
+      return count.hands;
+    };
+    expect(fill("hand", 4.2, 4.2, 4.3)).toBe(3);
+    expect(fill("cup", 4.3)).toBe(3); // neither a hand's proportions nor its paint
+    expect(fill("hand", 3.6)).toBe(4);
+    expect(fill("hand")).toBe(4);
   });
 
   it("with its hands full, a gem only picks routines that draw none", () => {
