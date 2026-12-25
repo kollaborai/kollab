@@ -164,41 +164,22 @@ def read_only_project(busy_agent, tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_model_that_a_project_does_not_take_is_not_called_saved(read_only_project):
+@pytest.mark.parametrize("agent", [True, False], ids=["an agent", "the first start, without an agent"])
+async def test_a_project_that_stays_on_the_older_model_is_named(read_only_project, tmp_path, monkeypatch, agent):
     manager = read_only_project
-    panel, result = await _finish_chatgpt(LocalStateService(None, manager), "gpt-picked")
+    ctx = LocalStateService(None, manager) if agent else SimpleNamespace(_profile_manager=manager)
 
-    assert result["ok"] is False
-    assert result["message"] == "could not save profile 'openai-oauth'"
-    assert panel._oauth_flows["flow"]["status"] == "signed_in"  # the button works again once the file can be written
-    assert ProfileManager().get_profile("openai-oauth").model == "gpt-older"  # what the next start finds here
-
-
-def test_an_older_copy_in_the_project_that_stays_is_no_successful_save(read_only_project):
-    manager = read_only_project
-
-    assert manager.update_profile("openai-oauth", model="gpt-next", save_to_config=True) is False
-    assert manager.get_profile("openai-oauth").model == "gpt-older"
-    # A provider that the project has no copy of is read from the person's own settings, so it is saved.
-    assert manager.create_profile("other", provider="anthropic", model="claude-x", save_to_config=True) is not None
-    assert ProfileManager().get_profile("other").model == "claude-x"
-
-
-@pytest.mark.asyncio
-async def test_a_model_from_elsewhere_is_named_as_the_one_in_use(busy_agent):
-    """Such as one that the environment sets for the agent."""
-
-    class Agent(LocalStateService):
-        async def get_active_profile(self):
-            return SimpleNamespace(name="openai-oauth", model="gpt-of-the-environment")
-
-    _, result = await _finish_chatgpt(Agent(None, busy_agent._profile_manager), "gpt-picked")
+    _, result = await _finish_chatgpt(ctx, "gpt-picked")
 
     assert result["ok"] is True
     assert result["message"] == (
-        "Provider 'openai-oauth' is saved. The agent did not confirm the switch to it: "
-        "it runs on gpt-of-the-environment. Check which model is shown before you send a message."
+        "Provider 'openai-oauth' is saved. The agent did not confirm the switch to it: this project's own settings "
+        "could not be changed and stay on the model gpt-older. Check which model is shown before you send a message."
     )
+    # What the next start finds, here and in every other project.
+    assert ProfileManager().get_profile("openai-oauth").model == "gpt-older"
+    monkeypatch.chdir(tmp_path)
+    assert ProfileManager().get_profile("openai-oauth").model == "gpt-picked"
 
 
 @pytest.mark.asyncio

@@ -87,6 +87,16 @@ it("asks for a new list at once also while an answer is on its way", async () =>
   expect(asked).toEqual(["3s", "4s new", "7s"]);
 });
 
+it("waits for no request that goes on after it was given up", async () => {
+  engine = () => new Promise(() => {}); // such as one that renews the page's sign-in first
+  await pass(4);
+  engine = answers;
+  poll.now();
+  await pass(4);
+
+  expect(asked).toEqual(["3s", "4s new", "7s"]);
+});
+
 it("goes on asking for a new list until it has one", async () => {
   engine = down;
   poll.now();
