@@ -359,6 +359,9 @@ def _merge_openrouter_variants(
                 variant[field] = min(limits)
             else:
                 variant.pop(field, None)
+        suggested, ceiling = variant.get("default_output"), variant.get("max_output")
+        if _is_positive_int(suggested) and _is_positive_int(ceiling):
+            variant["default_output"] = min(suggested, ceiling)
         if entry["id"] in known or any(
             variant.get(field) != untagged.get(field) for field in LIMIT_FIELDS
         ):

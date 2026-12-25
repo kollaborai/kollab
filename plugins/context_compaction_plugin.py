@@ -142,13 +142,11 @@ def _load_model_registry() -> Dict[str, Any]:
         try:
             with open(user_path) as f:
                 user_data = json.load(f, parse_int=parse_json_int)
-            # Merge models (user wins)
-            if "models" in user_data:
-                apply_overrides(registry.setdefault("models", {}), user_data["models"])
-            if "provider_defaults" in user_data:
-                registry.setdefault("provider_defaults", {}).update(
-                    user_data["provider_defaults"]
-                )
+            # Merge models (user wins); a malformed file or section counts for nothing
+            for section, merge in (("models", apply_overrides), ("provider_defaults", dict.update)):
+                own = user_data.get(section) if isinstance(user_data, dict) else None
+                if isinstance(own, dict):
+                    merge(registry.setdefault(section, {}), own)
         except (json.JSONDecodeError, OSError) as e:
             logger.warning(f"Failed to load user model overrides {user_path}: {e}")
 
