@@ -917,8 +917,9 @@ class SetupPanel:
 
                 available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
                 model = openai_oauth.pick_best_model(available, fallback=model)
+            name = "openai-oauth"
             try:
-                name = save_openai_oauth_profile(ctx._profile_manager, tokens, model)
+                save_openai_oauth_profile(ctx._profile_manager, tokens, model)
             except RuntimeError as exc:
                 return error_result(str(exc))
             message = f"Provider ready: profile '{name}' (openai_responses), model {model}, active now."
