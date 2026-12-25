@@ -2251,6 +2251,9 @@ async def get_session_mcp(session_id: str):
                 "status": "disconnected",
                 "error": "Server disabled in configuration",
             }
+        error_code = extra.get("error_code")
+        if isinstance(error_code, str) and error_code:
+            result["servers"][server.name]["error_code"] = error_code
 
     result["total_tools"] = snapshot.total_tools
     return result
