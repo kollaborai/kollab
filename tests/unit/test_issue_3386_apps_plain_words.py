@@ -7,6 +7,7 @@ import pytest
 
 import kollabor.apps.service as service_module
 import kollabor.commands.mcp_apps as apps_command
+import kollabor.panels.apps as apps_panel
 from kollabor.apps.catalog import load_catalog
 from kollabor.apps.registry import NOT_REVIEWED, clear_cache, fingerprint
 from kollabor_agent import MCPManager
@@ -219,6 +220,33 @@ def test_the_confirm_step_covers_the_install_before_it(tmp_path):
 
     assert result["ok"] is False and svc.run.calls == []
     assert result["message"] == "What Add runs for this server has changed. Check the command again, then Add."
+
+
+def test_the_form_shows_what_is_installed_first(env):  # noqa: F811
+    folder = {"name": "FOLDER", "label": "Folder", "to": "arg", "required": True}
+    catalog = _with_node(_mcp("web", requires=["npx"], inputs=[folder]))
+
+    def sections(*on_computer):
+        svc = _service(env, available=on_computer, catalog=catalog)
+        return apps_panel._install_form(svc, _rows(svc)["mcp:web"], catalog["apps"][1])["sections"]
+
+    command, settings = sections("brew")
+    [runs] = command["fields"]
+    assert (runs["help"], runs["value"]) == ("Installs Node.js first", f"brew install node; {PY} -m server")
+    assert [field["path"] for field in settings["fields"]] == ["FOLDER"]
+    assert [section["title"] for section in sections("node", "npx")] == ["Settings"]  # nothing to install: as before
+
+
+def test_the_confirm_step_says_what_is_installed_first(tmp_path):
+    clear_cache()
+    svc = registry_case._service(tmp_path, registry_case.FakeRegistry([registry_case.NOTES]), on_path={"brew"})
+    svc.catalog = _with_node()
+    app, row = asyncio.run(svc.registry_app(registry_case.NOTES["name"]))
+
+    [runs] = apps_panel._install_form(svc, row, app)["sections"][0]["fields"]
+
+    assert runs["value"].startswith("brew install node; npx ")
+    assert runs["help"] == f"Installs Node.js first. {NOT_REVIEWED} Add saves it and starts it in this session."
 
 
 def test_a_wait_for_another_install_keeps_the_confirmed_command(tmp_path, node_lock):

@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { AppRow, AppsPicker, EngineApi } from "@/api";
+import type { AppRow, AppsPicker, EngineApi, PanelForm } from "@/api";
 import { MascotCatalogProvider } from "@/components/agents/mascot-catalog";
 import { AppsDialog } from "@/components/apps/AppsDialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -87,4 +87,61 @@ it("looks again when the person comes back from the installer", async () => {
 
   await act(async () => named("Add GitHub")!.click());
   expect(api.panelAction).toHaveBeenCalledWith("s1", "apps", "add", { id: "mcp:github" });
+});
+
+/** The confirm step of a server from the MCP Registry, as the daemon sends it. */
+const confirmForm = (runs: string, fingerprint: string): PanelForm => ({
+  panel: "apps-install",
+  kind: "form",
+  title: "Add Notes",
+  sections: [
+    { id: "command", title: "Command", fields: [{ path: "_runs", label: "Runs", type: "label", value: runs, editable: false }] },
+    { id: "s0", title: "Settings", fields: [{ path: "TOKEN", label: "Token", type: "text_input", value: null, editable: true }] },
+  ],
+  actions: [{ id: "install", label: "Add" }],
+  context: { id: "registry:notes", fingerprint },
+} as unknown as PanelForm);
+
+const openForm = async (form: PanelForm) => {
+  api.getPanel.mockResolvedValue(picker([{ ...GITHUB, state: "available", actions: ["add"], note: "", get: null }]));
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  api.panelAction.mockResolvedValueOnce({ ok: true, message: "", open: form });
+  await act(async () => named("Add GitHub")!.click());
+};
+
+it("says that it is adding while the form's Add installs a program", async () => {
+  await openForm(confirmForm("brew install node; npx notes", "f1"));
+  let finish = (_result: unknown) => {};
+  api.panelAction.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+
+  await act(async () => named("Add")!.click());
+
+  expect((named("Adding…") as HTMLButtonElement).disabled).toBe(true);
+  expect(document.body.textContent).not.toContain("Saving…");
+
+  await act(async () => finish({ ok: true, message: "Installed Node.js. Added Notes." }));
+  expect(document.body.textContent).toContain("Installed Node.js. Added Notes.");
+});
+
+it("shows the command again when it has changed, and keeps what was typed", async () => {
+  await openForm(confirmForm("brew install node; npx notes", "f1"));
+  const token = document.querySelector<HTMLInputElement>("input[type=text], input:not([type])")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(token, "abc");
+    token.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const refusal = "What Add runs for this server has changed. Check the command again, then Add.";
+  api.panelAction.mockResolvedValueOnce({ ok: false, message: refusal, panel: confirmForm("npx notes", "f2") });
+
+  await act(async () => named("Add")!.click());
+
+  expect(document.body.textContent).toContain(refusal);
+  expect(document.body.textContent).toContain("npx notes");
+  expect(document.body.textContent).not.toContain("brew install node");
+
+  await act(async () => named("Add")!.click());
+  expect(api.panelAction).toHaveBeenLastCalledWith("s1", "apps-install", "install", {
+    changes: { TOKEN: "abc" },
+    context: { id: "registry:notes", fingerprint: "f2" },
+  });
 });
