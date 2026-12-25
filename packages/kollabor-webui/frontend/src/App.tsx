@@ -1,3 +1,4 @@
+import { nativeNotifications } from "@/phonelink/notifications";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { shouldShowUpdateNotice } from "./update-notice";
@@ -1849,6 +1850,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
   const pluginHostActions = useRef({ returnToChat, selectSession });
   pluginHostActions.current = { returnToChat, selectSession };
+
+  // The phone can deliver a tap before this page has finished loading its sessions.
+  useEffect(() => {
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
+    const onOpen = nativeNotifications()?.onOpen;
+    if (onOpen) void onOpen((sessionId) => {
+      void api.listSessions().then(({ sessions: available }) => {
+        if (!disposed && available?.some((session) => session.session_id === sessionId)) {
+          pluginHostActions.current.returnToChat();
+          void pluginHostActions.current.selectSession(sessionId);
+        }
+      }).catch(() => undefined);
+    }).then((stop) => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => undefined);
+    return () => { disposed = true; unsubscribe?.(); };
+  }, []);
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
   useEffect(() => startPluginRuntime(api), []);
