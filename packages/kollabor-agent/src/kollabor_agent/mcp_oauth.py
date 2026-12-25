@@ -1,7 +1,6 @@
 """Coordinate an MCP SDK OAuth flow without opening a browser on the daemon."""
 
 import asyncio
-import logging
 import time
 from collections.abc import AsyncGenerator
 from urllib.parse import urlsplit
@@ -21,23 +20,6 @@ from mcp.client.auth.utils import (
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
 
 from .mcp_oauth_storage import MCPTokenStorage
-
-
-class _RedactOAuthDiagnostics(logging.Filter):
-    """The SDK may include authorization state and URLs in exception logs."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = "MCP OAuth diagnostic omitted to protect authorization data"
-        record.args = ()
-        record.exc_info = None
-        record.exc_text = None
-        record.stack_info = None
-        return True
-
-
-_oauth_logger = logging.getLogger("mcp.client.auth.oauth2")
-if not any(isinstance(item, _RedactOAuthDiagnostics) for item in _oauth_logger.filters):
-    _oauth_logger.addFilter(_RedactOAuthDiagnostics())
 
 
 def _validate_redirect_uri(uri: str) -> None:

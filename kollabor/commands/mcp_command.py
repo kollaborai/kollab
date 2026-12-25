@@ -713,7 +713,7 @@ class MCPCommandHandler:
         found / enabled / connected / tool_count / optional error.
         """
         lines: List[str] = []
-        lines.append(f"Testing MCP Server: {server_name}")
+        lines.append(f"MCP Server Status: {server_name}")
         lines.append("=" * 40)
         lines.append("")
 
@@ -725,8 +725,16 @@ class MCPCommandHandler:
         elif status.get("connected"):
             lines.append("Status: CONNECTED")
             lines.append("")
-            lines.append("Connection is active and working.")
+            lines.append("A connection is active; no new request was sent.")
             lines.append(f"Tools available: {status.get('tool_count', 0)}")
+        elif status.get("error_code") == "auth_required":
+            lines.append("Status: SIGN-IN REQUIRED")
+            lines.append("")
+            lines.append("Open Agent Settings → MCP Servers on the computer running this agent to sign in.")
+        elif status.get("transport") == "http":
+            lines.append("Status: NOT CONNECTED")
+            lines.append("")
+            lines.append("Check the server address and network, then reconnect in Agent Settings → MCP Servers.")
         else:
             lines.append("Status: NOT CONNECTED")
             lines.append("")

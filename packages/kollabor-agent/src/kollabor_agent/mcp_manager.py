@@ -225,6 +225,8 @@ class MCPManager:
             "enabled": enabled,
             "connected": connected,
             "tool_count": tool_count,
+            "transport": server_config.get("type", "stdio"),
+            "error_code": (getattr(mcp_integration, "server_errors", None) or {}).get(server_name, ""),
         }
 
     def enable_server(self, server_name: str) -> Dict[str, Any]:

@@ -17,18 +17,24 @@ async def test_mcp_diagnostic_filter_is_scoped_to_mcp_tasks(caplog):
     from kollabor_agent.mcp_log_redaction import protected_mcp_diagnostics
 
     caplog.set_level(logging.INFO, logger="httpx2")
+    caplog.set_level(logging.INFO, logger="mcp.client.auth.oauth2")
     logger = logging.getLogger("httpx2")
+    oauth_logger = logging.getLogger("mcp.client.auth.oauth2")
 
     async def log_protected():
         logger.info("private endpoint %s", "fixture-query-secret")
+        oauth_logger.info("private OAuth value %s", "fixture-oauth-secret")
 
     with protected_mcp_diagnostics():
         child = asyncio.create_task(log_protected())
     logger.info("ordinary request log")
+    oauth_logger.info("ordinary OAuth log")
     await child
     assert "fixture-query-secret" not in caplog.text
+    assert "fixture-oauth-secret" not in caplog.text
     assert "MCP transport diagnostic omitted" in caplog.text
     assert "ordinary request log" in caplog.text
+    assert "ordinary OAuth log" in caplog.text
 
 
 @pytest.mark.asyncio

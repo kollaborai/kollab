@@ -90,7 +90,7 @@ describe("MCP settings (#3467)", () => {
 
 it("opens authorization only after a protected server requests sign-in", async () => {
   const open = vi.spyOn(window, "open").mockImplementation(() => null);
-  const url = "https://auth.example/authorize?scope=dsk%3Aread%20dsk%3Awrite%20offline_access";
+  const url = "https://auth.example/authorize?scope=documents%3Aread%20documents%3Awrite%20offline_access";
   const api = {
     listMcpServers: vi.fn().mockResolvedValue({ servers: { protected: { type: "http" } } }),
     getSessionMcp: vi.fn().mockResolvedValue({ servers: {} }),
@@ -106,7 +106,7 @@ it("opens authorization only after a protected server requests sign-in", async (
   expect(api.beginMcpAuthorization).toHaveBeenCalledWith("agent-a", "protected");
   expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
   expect(element.textContent).toContain("Waiting for sign-in");
-  expect(element.textContent).toContain("Requested access: dsk:read, dsk:write, offline_access.");
+  expect(element.textContent).toContain("Requested access: documents:read, documents:write, offline_access.");
   expect(element.textContent).toContain("Signing in…");
   const cancel = [...element.querySelectorAll("button")].find((button) => button.textContent === "Cancel");
   await act(async () => cancel?.click());
