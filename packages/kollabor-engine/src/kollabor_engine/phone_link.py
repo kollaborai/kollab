@@ -138,7 +138,7 @@ API_ROOTS = frozenset(
     {
         "sessions", "agents", "profiles", "workspaces", "mcp", "hub", "sidebar", "rosters", "teams",
         "prompts", "voice", "phone-app", "update", "network", "phonelink", "setup",
-        "agent-types", "device-settings", "jobs", "loadouts", "media", "skills", "tools",
+        "agent-types", "device-settings", "open-on-computer", "jobs", "loadouts", "media", "skills", "tools",
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"
