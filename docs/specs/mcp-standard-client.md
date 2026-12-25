@@ -651,6 +651,14 @@ session coordination, a user-facing action, or confirmation. Do not ship the
 new storage lifecycle until those pieces, interrupted removal, vault-lock
 handling, and the capacity error have usable recovery and test coverage.
 
+An offline HTTP fixture with two SDK client instances verifies that removal
+waits for an in-flight request holding the shared lease and that the other
+client's next request no longer contains its stored token. A separate-process
+fixture also exercises the shared file lease and an isolated encrypted vault:
+removal waits for the other process and its subsequent credential read is
+empty. These fixtures do not prove coordination with actual daemons, long-lived
+streams, or a real provider; the keyring in the process fixture is simulated.
+
 #### Forgetting authorization
 
 - Present **Forget Sign-In** separately from disconnect and server removal.
