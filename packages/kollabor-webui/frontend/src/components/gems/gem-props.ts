@@ -11,7 +11,7 @@ import { BLACK, TAU, WHITE, drawFace, eyeGap, mix, rgba, type FaceFrame } from "
 const GLYPHS = ["{", "}", ";", "</>", "=>", "()", "0", "1", "[]", "&&"];
 const CODE_COLORS = ["#7ee787", "#79c0ff", "#d2a8ff", "#ffa657"];
 
-export function handAt(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color: string, angle = 0) {
+function handAt(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color: string, angle = 0) {
   ctx.fillStyle = color;
   ctx.strokeStyle = "rgba(0,0,0,0.35)";
   ctx.lineWidth = Math.max(0.8, s * 0.006);

@@ -1,8 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FaceFrame } from "../src/components/gems/gem-face";
-import { drawKeyHands, handAt } from "../src/components/gems/gem-props";
-import { ROUTINES, ROUTINE_MODES, pickRoutine } from "../src/components/gems/gem-routines";
-import { hand, rimHand } from "../src/components/gems/routines/kit";
+import { drawKeyHands } from "../src/components/gems/gem-props";
+import { ACTIVITY_OF, ROUTINES, ROUTINE_MODES, pickRoutine } from "../src/components/gems/gem-routines";
+
+/** What the functions that draw a hand paint, step by step, with the arguments and in the frames that they get here. */
+const own = vi.hoisted(() => {
+  const state = {
+    steps: undefined as string[] | undefined,
+    seen: new Set<string>(),
+    watched: <A extends unknown[]>(draw: (...args: A) => void) => (...args: A) => {
+      state.steps = [];
+      draw(...args);
+      state.seen.add(state.steps.filter((step) => !/^(save|restore|translate|rotate|scale)$/.test(step)).join(" "));
+      state.steps = undefined;
+    },
+  };
+  return state;
+});
+vi.mock("../src/components/gems/routines/kit", async (original) => {
+  const kit = await original<typeof import("../src/components/gems/routines/kit")>();
+  return { ...kit, hand: own.watched(kit.hand), rimHand: own.watched(kit.rimHand) };
+});
 
 /** One frame's filled ellipses for each paint, and whether one of them has a hand's proportions. */
 class Hands {
@@ -30,12 +48,15 @@ function countingCanvas(count: Hands) {
     },
   };
   return new Proxy(state, {
-    get: (s, k) => (k in s ? s[k] : () => stub),
+    get: (s, k) => {
+      if (typeof s[k] === "function" || !(k in s)) own.steps?.push(String(k)); // a call; the rest are settings
+      return k in s ? s[k] : () => stub;
+    },
     set: (s, k, v) => ((s[k] = v), true),
   }) as unknown as CanvasRenderingContext2D;
 }
 
-function frame(seed: number, count: Hands, keyHands?: boolean) {
+function frame(seed: number, count: Hands, keyHands?: boolean, activity: FaceFrame["activity"] = "idle") {
   return {
     ctx: countingCanvas(count),
     t: 0,
@@ -46,7 +67,7 @@ function frame(seed: number, count: Hands, keyHands?: boolean) {
     shift: { x: 0, y: 0 },
     look: { x: 0, y: 0 },
     blink: 1,
-    activity: "idle",
+    activity,
     style: "pill",
     hat: "none",
     season: "none",
@@ -74,11 +95,11 @@ function drawsHands(mode: (typeof ROUTINE_MODES)[number], index: number) {
     for (let u = 0; u <= 20; u += 0.05) {
       const c = { u, t: 100 + u, seed, desk: 1 };
       const count = new Hands();
-      const f = frame(seed, count, r.keyHands);
+      const f = { ...frame(seed, count, r.keyHands, ACTIVITY_OF[mode]), t: c.t, since: u };
       r.held?.(f, c);
       r.fx?.(f, c);
       found ||= count.hands > 0;
-      drawKeyHands(f);
+      own.watched(drawKeyHands)(f);
       expect(count.hands, `${mode}/${r.id} at ${u}`).toBeLessThanOrEqual(2);
     }
   }
@@ -113,25 +134,12 @@ describe("gem routines never give a gem four hands (#2326)", () => {
     expect(fill("hand")).toBe(5);
   });
 
-  // The counters know a hand by its shape or its paint, so what draws one must fill that one shape and nothing else.
-  it.each<[string, (f: FaceFrame, x: number, y: number) => void]>([
-    ["hand", hand],
-    ["rimHand", rimHand],
-    ["handAt", (f, x, y) => handAt(f.ctx, x, y, f.box.s, "hand")],
-  ])("%s fills one hand and nothing else", (_name, draw) => {
-    const count = new Hands();
-    const f = frame(0.4, count);
-    const others: PropertyKey[] = [];
-    f.ctx = new Proxy(f.ctx, {
-      get: (ctx, key) => {
-        if (/^(fill(Rect|Text)|drawImage|arc|arcTo|rect|roundRect|lineTo|bezierCurveTo|quadraticCurveTo)$/.test(String(key))) others.push(key);
-        return Reflect.get(ctx, key);
-      },
-      set: (ctx, key, value) => Reflect.set(ctx, key, value),
-    });
-    draw(f, 10, 10);
-    expect([...count.paints.values()]).toEqual([{ ellipses: 1, hand: true }]);
-    expect(others).toEqual([]);
+  it("draws every hand as one filled shape and nothing else", () => {
+    own.seen.clear();
+    for (const mode of ROUTINE_MODES) ROUTINES[mode].forEach((_, i) => void drawsHands(mode, i));
+    const hand = "beginPath ellipse fill stroke";
+    // None or two on the keys, one of a routine, and one of a routine with a white ring.
+    expect([...own.seen].sort()).toEqual(["", hand, `${hand} ${hand}`, `beginPath ellipse stroke ${hand}`]);
   });
 
   it("with its hands full, a gem only picks routines that draw none", () => {
