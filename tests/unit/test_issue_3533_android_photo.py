@@ -20,4 +20,5 @@ def test_photos_of_an_earlier_start_are_deleted():
     # The web view writes every photo from the camera to this folder and never deletes one.
     source = (APP / "java/ai/kollabor/kollab/MainActivity.kt").read_text(encoding="utf-8")
     start = re.search(r"override fun onCreate\([^)]*\) \{(.*?)\n  \}", source, re.S)
-    assert start and "getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.listFiles()?.forEach { it.delete() }" in start.group(1)
+    delete = "getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.listFiles()?.forEach { it.delete() }"
+    assert start and delete in start.group(1)
