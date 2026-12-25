@@ -104,7 +104,7 @@ def _safe_url(value: Any) -> str:
         parsed = urlsplit(value)
         host = parsed.hostname
         _ = parsed.port
-        if not host or parsed.username or parsed.password:
+        if not host or "@" in parsed.netloc:
             raise ValueError
         if parsed.scheme != "https":
             try:
