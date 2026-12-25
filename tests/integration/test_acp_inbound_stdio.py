@@ -738,7 +738,7 @@ async def test_real_owned_native_prompt_permission_tools_restore_and_eof(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_real_xml_terminal_source_id_reuse_is_unique_on_wire_and_unchanged_in_history(tmp_path):
+async def test_real_xml_terminal_source_id_reuse_is_unique_on_wire_and_in_history(tmp_path):
     home = tmp_path / "home"
     workspace = tmp_path / "project"
     workspace.mkdir()
@@ -803,7 +803,9 @@ async def test_real_xml_terminal_source_id_reuse_is_unique_on_wire_and_unchanged
                 for message in snapshot["messages"]
                 for tool in (message.get("metadata") or {}).get("xml_tool_calls", [])
             ]
-            assert source_ids == ["terminal_0"] * 3
+            # History keeps the first id and gives each reuse a unique suffix, so replay can tell them apart.
+            assert source_ids[0] == "terminal_0" and len(set(source_ids)) == 3
+            assert all(source_id.startswith("terminal_0_") for source_id in source_ids[1:])
             (tmp_path / "xml-source-id-proof.json").write_text(
                 json.dumps(
                     {
