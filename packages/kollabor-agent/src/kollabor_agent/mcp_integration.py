@@ -2045,7 +2045,10 @@ class MCPIntegration:
             return result
         except Exception as e:
             is_remote = self.mcp_servers.get(server_name, {}).get("type") == "http"
-            error = "Remote MCP tool call failed" if is_remote else str(e)
+            error = (
+                "Remote MCP tool call did not complete; the outcome may be unknown"
+                if is_remote else str(e)
+            )
             logger.error("Failed to execute MCP tool %s: %s", tool_name, error)
 
             error_result = {"error": error}

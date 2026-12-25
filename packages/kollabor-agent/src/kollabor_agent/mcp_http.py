@@ -22,6 +22,8 @@ class MCPHttpConnection:
     callers can still issue concurrent requests through the client.
     """
 
+    DEFAULT_REQUEST_TIMEOUT = 300.0
+
     def __init__(
         self,
         server_name: str,
@@ -36,6 +38,8 @@ class MCPHttpConnection:
         self.auth = auth
         self._http_transport = http_transport
         self._startup_timeout = startup_timeout
+        self._request_timeout = self.DEFAULT_REQUEST_TIMEOUT
+        self._timeout_factory = asyncio.timeout
         self.initialized = False
         self.capabilities: list[str] = []
         self.protocol_version: str | None = None
@@ -137,24 +141,25 @@ class MCPHttpConnection:
         if task is not None:
             self._pending_requests.add(task)
         try:
-            tools: list[dict[str, Any]] = []
-            cursor: str | None = None
-            seen: set[str] = set()
-            while True:
-                result = await self._client.list_tools(cursor=cursor)
-                tools.extend(
-                    t.model_dump(by_alias=True, exclude_none=True) for t in result.tools
-                )
-                if len(tools) > 10000:
-                    raise ValueError("Remote MCP server returned too many tools")
-                cursor = result.next_cursor
-                if cursor is None:
-                    return tools
-                if cursor in seen or len(seen) >= 1000:
-                    raise ValueError(
-                        "Remote MCP server returned invalid tool pagination"
+            async with self._timeout_factory(self._request_timeout):
+                tools: list[dict[str, Any]] = []
+                cursor: str | None = None
+                seen: set[str] = set()
+                while True:
+                    result = await self._client.list_tools(cursor=cursor)
+                    tools.extend(
+                        t.model_dump(by_alias=True, exclude_none=True) for t in result.tools
                     )
-                seen.add(cursor)
+                    if len(tools) > 10000:
+                        raise ValueError("Remote MCP server returned too many tools")
+                    cursor = result.next_cursor
+                    if cursor is None:
+                        return tools
+                    if cursor in seen or len(seen) >= 1000:
+                        raise ValueError(
+                            "Remote MCP server returned invalid tool pagination"
+                        )
+                    seen.add(cursor)
         finally:
             if task is not None:
                 self._pending_requests.discard(task)
@@ -174,9 +179,10 @@ class MCPHttpConnection:
         if task is not None:
             self._pending_requests.add(task)
         try:
-            result = await self._client.call_tool(
-                tool_name, arguments, read_timeout_seconds=timeout
-            )
+            async with self._timeout_factory(self._request_timeout if timeout is None else timeout):
+                result = await self._client.call_tool(
+                    tool_name, arguments, read_timeout_seconds=timeout
+                )
             return result.model_dump(by_alias=True, exclude_none=True)
         finally:
             if task is not None:
@@ -191,23 +197,24 @@ class MCPHttpConnection:
             if task is not None:
                 self._pending_requests.add(task)
             try:
-                items: list[dict[str, Any]] = []
-                cursor: str | None = None
-                seen: set[str] = set()
-                while True:
-                    result = await getattr(self._client, method)(cursor=cursor)
-                    items.extend(
-                        item.model_dump(by_alias=True, exclude_none=True)
-                        for item in getattr(result, result_field)
-                    )
-                    if len(items) > 10000:
-                        raise ValueError("Remote MCP server returned too many entries")
-                    cursor = result.next_cursor
-                    if cursor is None:
-                        return items
-                    if cursor in seen or len(seen) >= 1000:
-                        raise ValueError("Remote MCP server returned invalid pagination")
-                    seen.add(cursor)
+                async with self._timeout_factory(self._request_timeout):
+                    items: list[dict[str, Any]] = []
+                    cursor: str | None = None
+                    seen: set[str] = set()
+                    while True:
+                        result = await getattr(self._client, method)(cursor=cursor)
+                        items.extend(
+                            item.model_dump(by_alias=True, exclude_none=True)
+                            for item in getattr(result, result_field)
+                        )
+                        if len(items) > 10000:
+                            raise ValueError("Remote MCP server returned too many entries")
+                        cursor = result.next_cursor
+                        if cursor is None:
+                            return items
+                        if cursor in seen or len(seen) >= 1000:
+                            raise ValueError("Remote MCP server returned invalid pagination")
+                        seen.add(cursor)
             finally:
                 if task is not None:
                     self._pending_requests.discard(task)
@@ -229,7 +236,8 @@ class MCPHttpConnection:
             if task is not None:
                 self._pending_requests.add(task)
             try:
-                result = await getattr(self._client, method)(*args)
+                async with self._timeout_factory(self._request_timeout):
+                    result = await getattr(self._client, method)(*args)
                 return result.model_dump(by_alias=True, exclude_none=True)
             finally:
                 if task is not None:
