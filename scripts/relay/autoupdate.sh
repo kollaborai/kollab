@@ -50,6 +50,7 @@ look() {
   sudo -n "$PYTHON" -I - "$RELAY_HOME" "$PROC" "$HOME" "$@" <<'PY'
 import os, re, sys
 from bisect import bisect
+from errno import EINVAL, ENOENT, ESRCH
 from functools import cache
 from pathlib import Path
 
@@ -89,10 +90,12 @@ def units(path):
         follow(path.read_text(errors="replace"))
 
 def unless_ended(read, path, nothing=""):
-    """A process can end meanwhile, and one of the kernel has no program."""
+    """A process can end meanwhile, and one of the kernel has no program. EINVAL: ended, but its parent did not ask yet."""
     try:
         return read(path)
-    except (FileNotFoundError, ProcessLookupError):
+    except OSError as error:
+        if error.errno not in (EINVAL, ENOENT, ESRCH):
+            raise
         return nothing
 
 try:
