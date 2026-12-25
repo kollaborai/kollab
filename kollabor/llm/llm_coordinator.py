@@ -2898,8 +2898,11 @@ class LLMService:
 
     def _hub_name(self) -> str:
         """The name people know this agent by. Empty without a hub."""
-        hub = self.event_bus.get_service("hub_plugin") if self.event_bus else None
-        name = getattr(getattr(hub, "_identity", None), "identity", "")
+        service = self.event_bus.get_service if self.event_bus else lambda _name: None
+        # The state service hears the name first: a restarted agent opens its chat before the hub is ready.
+        name = getattr(service("state_service"), "_context_identity", "") or getattr(
+            getattr(service("hub_plugin"), "_identity", None), "identity", ""
+        )
         return name if isinstance(name, str) else ""
 
     def _next_model_has_price(self) -> bool:
