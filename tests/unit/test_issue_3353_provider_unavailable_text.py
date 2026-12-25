@@ -54,3 +54,17 @@ def test_a_refused_request_is_remembered_until_a_provider_works(tmp_path, monkey
 
     asyncio.run(run())
     assert seen == [(False, False), (False, True), (False, True), (True, False)]
+
+
+def test_a_provider_whose_setup_fails_halfway_does_not_count_as_one_that_works(tmp_path, monkeypatch):
+    config = types.SimpleNamespace(get=lambda _key, default=None: default)
+    profile = LLMProfile.from_dict("work", {"provider": "custom", "model": "echo", "base_url": "http://127.0.0.1:9/v1"})
+    service = APICommunicationService(config, tmp_path, profile)
+    service.refused_without_provider = True
+
+    def no_folder():
+        raise PermissionError("the folder for generated images")
+
+    monkeypatch.setattr(service, "_configure_generated_image_store", no_folder)
+    assert asyncio.run(service.reinitialize_provider(profile)) is False
+    assert service.refused_without_provider

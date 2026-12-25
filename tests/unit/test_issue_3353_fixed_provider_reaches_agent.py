@@ -456,6 +456,35 @@ async def test_without_a_default_profile_the_saved_provider_is_taken(agent):
 
 
 @pytest.mark.asyncio
+async def test_a_default_profile_that_cannot_be_applied_gives_way_to_the_saved_provider(agent):
+    # As at the start of a new agent: this model takes no level.
+    _save(agent.home, provider="openai", model="gpt-5.4", work="", other="key", added="key")
+    agent.profiles.config = _Config(agent.home)
+    _save_default(agent.home, "added", "gpt-4.1", effort="high")
+
+    await _send(agent)
+    await _send(agent)
+
+    assert _runs_on(agent) == ("other", "gpt-5.4")
+    assert agent.profiles.active_loadout_name != "First"
+
+
+@pytest.mark.asyncio
+async def test_settings_that_cannot_be_read_move_the_agent_nowhere(agent):
+    config = agent.profiles.config = _Config(agent.home)
+    _save(agent.home, work="", other="key")
+    read_again, config.reload = config.reload, lambda: False  # what the config service answers then
+
+    for _message in range(2):
+        await _send(agent)
+        assert _runs_on(agent) == ("work", "picked")
+
+    config.reload = read_again
+    await _send(agent)
+    assert _runs_on(agent)[0] == "other"
+
+
+@pytest.mark.asyncio
 async def test_the_chat_says_it_again_when_no_provider_is_ready_yet(agent):
     agent.profiles.config = _Config(agent.home)
     _save_default(agent.home, "other", SONNET)
@@ -502,7 +531,7 @@ async def test_a_provider_that_works_again_by_itself_is_kept(agent):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("other", "runs_on"), [("key", "other"), ("", "work")])
 async def test_a_provider_that_was_deleted_is_not_started_again(agent, other, runs_on):
-    # Not with the key that the agent still holds, and not with one that turns up in the environment or by a sign-in.
+    # A new agent would not have it. The key that this one still holds does not change that.
     agent.profiles.update_profile("work", api_key="held", save_to_config=False)
     _save(agent.home, other=other)
 
