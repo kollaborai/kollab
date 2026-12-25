@@ -34,6 +34,7 @@ def test_last_activity_tracks_messages_and_tools_but_not_metadata(tmp_path):
 async def test_list_sessions_stamps_local_discovered_and_offline(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
+    from kollabor_engine.history_store import read_history_from_disk_async
     from kollabor_engine.routes import sessions
 
     from kollabor_config import config_utils
@@ -74,3 +75,11 @@ async def test_list_sessions_stamps_local_discovered_and_offline(tmp_path, monke
     assert [r["last_activity"] for r in result["sessions"]] == [1767225600, 1767225600]
     assert result["discovered"][0]["last_activity"] == 1767225600
     assert result["offline"][0]["last_activity"] == 42
+
+    async def history():
+        return {"history": await read_history_from_disk_async(folder, "conversation")}
+
+    registry["local"].get_history_nonblocking = history
+    monkeypatch.setattr(sessions, "_conversations_dir", lambda: folder)
+    await sessions.get_history("local")
+    assert (await sessions.list_sessions())["sessions"][0]["last_activity"] == 1767225600
