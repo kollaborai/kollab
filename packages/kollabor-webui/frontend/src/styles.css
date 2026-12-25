@@ -313,6 +313,9 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
 .xterm .xterm-scrollable-element > .scrollbar {
   display: none !important;
 }
+/* Monaco's own picture of a keyboard for iPhone and iPad (#3122): it has no name and covers text, and a tap on the text
+   opens the keyboard. */
+.monaco-editor .iPadShowKeyboard { display: none; }
 .monaco-editor .kollab-diff-added { color: var(--highlight) !important; }
 .monaco-editor .kollab-diff-removed { color: var(--destructive) !important; }
 /* xterm renders its scrollback in a native-scrolled viewport element. */

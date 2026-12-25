@@ -47,6 +47,7 @@ so the blocker status takes precedence over the numeric score.
   Commands” opens the system prompt for each command approval. Denying or
   cancelling leaves the command pending and shows “Approval needs Face ID.” or
   “Approval needs Fingerprint.” The approval can be retried.
+- An iPhone with a Home button says “Touch ID” in all of these places (#3494).
 - The app applies an opaque page cover immediately on `visibilitychange` to
   hidden and `pagehide` so content is not shown in the app-switcher snapshot.
   This is best effort from JavaScript. Tauri exposes native suspend/resume
@@ -158,8 +159,8 @@ the plugin.
 - Marco's writer brief for #2152: use the official Tauri biometric plugin,
   passcode fallback, store-only Security settings, both defaults on, one shared
   approval gate, and a five-minute app lock.
-- The biometric label follows the plugin status type: FaceID displays “Face ID”;
-  the Android fingerprint type displays “Fingerprint”.
+- The biometric label follows the plugin status type: on iOS, FaceID displays
+  “Face ID” and TouchID “Touch ID”; Android always displays “Fingerprint”.
 - JavaScript immediately covers the page on hide. A UIKit lifecycle overlay is
   outside this lane unless source inspection shows it can be added safely; the
   remaining snapshot timing limit is reported.

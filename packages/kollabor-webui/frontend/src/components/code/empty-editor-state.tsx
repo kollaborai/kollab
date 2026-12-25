@@ -7,7 +7,7 @@ interface EmptyEditorStateProps {
 
 export function EmptyEditorState({ showFilePicker, onOpenFiles }: EmptyEditorStateProps) {
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" data-empty-editor="">
       <div className="relative flex flex-1 flex-col items-center justify-center gap-4">
         <div className="absolute inset-0 text-muted-foreground opacity-[0.03]" style={{ backgroundImage: "radial-gradient(circle, currentColor 1px, transparent 1px)", backgroundSize: "12px 12px" }} />
         <div className="relative flex flex-col items-center gap-3">
