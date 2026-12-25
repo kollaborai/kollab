@@ -22,7 +22,8 @@ The newer pull request receives one summary listing the older PRs with shared is
 
 - `.github/workflows/pr-overlap.yml` runs from the trusted base branch on `opened`, `reopened`, `synchronize`, `edited`, and `closed` pull request events.
 - `.github/scripts/pr_overlap_detector.py` compares open PRs in the same repository. It recognizes `Fixes #N`, `Closes #N`, `Resolves #N`, and `Refs #N` in titles and bodies, identical head branches, stacked head/base branches, and intersecting changed lines in a shared source file.
-- Line comparisons use the GitHub merge base for each PR. Files without patches, different merge bases, lockfiles, and the generated workflow inventory do not provide line evidence.
+- Merge bases and changed lines come from git: the check fetches the open PRs into a temporary bare repository and only reads them. GitHub API calls are left for the list of open PRs, this bot's comments (two GraphQL queries for up to 50 PRs) and changed summaries, because all workflows share one hourly quota (#3617).
+- Line comparisons use the merge base of each PR. Files without patches, different merge bases, lockfiles, and the generated workflow inventory do not provide line evidence.
 - A stable summary marker identifies the bot's comment on the newer PR. Serialized runs reconcile the open set and update existing summaries only when their content changes.
 - The action has read access to repository contents and write access only to PR issue comments. It does not execute PR code.
 - Koordinator's repository intake instruction checks `gh pr list --state open` and inspects matching PRs before dispatching a new lane for the same issue.
@@ -40,7 +41,7 @@ The newer pull request receives one summary listing the older PRs with shared is
 
 1. GitHub API access fails: fail the action with the API error; do not publish a no-overlap result.
 2. A patch is absent for a binary or oversized file, or merge bases differ: issue or branch evidence can still flag the pair.
-3. More than one page of open PRs or changed files exists: use `gh api --paginate --slurp` and compare all pages.
+3. More than one page of open PRs or comments exists: read all pages. Changed files come from git and have no pages.
 4. Two workflow events race: serialize runs per repository and reconcile summaries from the open PR set.
 5. A branch name is missing: skip branch comparison and retain issue/file checks.
 6. An open PR has no issue reference and disjoint changes: do not flag it based on the common base branch alone.

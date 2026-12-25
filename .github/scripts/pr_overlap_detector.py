@@ -7,12 +7,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from typing import Any, Iterable
 
 _ISSUE_REF = re.compile(
     r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?|refs?)\s+#(\d+)\b", re.IGNORECASE
 )
 _GH_TIMEOUT_SECONDS = 30
+_GIT_TIMEOUT_SECONDS = 240
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 _GENERATED_FILES = frozenset(
     {
@@ -26,6 +28,28 @@ _GENERATED_FILES = frozenset(
 )
 _SUMMARY_MARKER = "<!-- kollab-pr-overlap-summary -->"
 _LEGACY_MARKER = re.compile(r"<!-- kollab-pr-overlap:(\d+):(\d+) -->")
+_BOT = "github-actions"
+_COMMENTS_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 50, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        comments(first: 100) {
+          pageInfo { hasNextPage }
+          nodes { id author { login } }
+        }
+      }
+    }
+  }
+}
+"""
+_BODIES_QUERY = """
+query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on IssueComment { databaseId body } }
+}
+"""
 
 
 class OverlapMatch:
@@ -240,6 +264,157 @@ def _gh_pages(path: str) -> list[dict[str, Any]]:
     return [item for page in pages for item in page]
 
 
+def _graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    body = json.dumps({"query": query, "variables": variables})
+    return _gh_api("graphql", method="POST", body=body)["data"]
+
+
+def _bot_comments(repo: str) -> dict[int, list[dict[str, Any]]]:
+    """This bot's comments on every open PR, in the shape of the REST API.
+
+    A PR with more than 100 comments is left out, so its comments are read alone.
+    """
+    owner, name = repo.split("/", 1)
+    owners: dict[str, int] = {}
+    found: dict[int, list[dict[str, Any]]] = {}
+    after = None
+    while True:
+        variables = {"owner": owner, "name": name, "after": after}
+        page = _graphql(_COMMENTS_QUERY, variables)["repository"]["pullRequests"]
+        for pull in page["nodes"]:
+            if pull["comments"]["pageInfo"]["hasNextPage"]:
+                continue
+            found[int(pull["number"])] = []
+            for comment in pull["comments"]["nodes"]:
+                if (comment.get("author") or {}).get("login") == _BOT:
+                    owners[comment["id"]] = int(pull["number"])
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        after = page["pageInfo"]["endCursor"]
+    # The texts of all comments together are too large for the first query.
+    ids = list(owners)
+    for start in range(0, len(ids), 100):
+        part = ids[start : start + 100]
+        for node_id, node in zip(part, _graphql(_BODIES_QUERY, {"ids": part})["nodes"]):
+            if node:  # deleted since the first query
+                found[owners[node_id]].append(
+                    {
+                        "id": node["databaseId"],
+                        "user": {"login": f"{_BOT}[bot]"},
+                        "body": node["body"],
+                    }
+                )
+    return found
+
+
+def _repository_url(repo: str) -> str:
+    return f"https://github.com/{repo}"
+
+
+def _git(folder: str, *args: str, stdin: str | None = None) -> str:
+    # No clean-up in the background: the folder is removed right afterwards.
+    config = ("-c", "core.quotePath=false", "-c", "maintenance.auto=false")
+    try:
+        proc = subprocess.run(
+            ["git", "-C", folder, *config, *args],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"git {args[0]} failed: {exc}") from exc
+    if proc.returncode:
+        raise RuntimeError(
+            f"git {args[0]} failed: {proc.stderr.strip() or proc.returncode}"
+        )
+    return proc.stdout
+
+
+def _parse_diff(text: str) -> list[dict[str, Any]]:
+    """Turn the output of ``git diff --no-prefix`` into the files of the REST API."""
+    files: list[dict[str, Any]] = []
+    rows: list[str] = []
+    in_hunks = False
+    for line in text.split("\n"):
+        if line.startswith("diff --git "):
+            rows, in_hunks = [], False
+            files.append({"filename": None, "patch": rows})
+        elif not files:
+            continue
+        elif in_hunks or line.startswith("@@ "):
+            in_hunks = True
+            rows.append(line)
+        elif line.startswith("rename from "):
+            files[-1]["previous_filename"] = line.removeprefix("rename from ")
+        elif line.startswith(("--- ", "+++ ")):
+            # git ends a name that has a space in it with a tab
+            name = line[4:].rstrip("\t")
+            if name != "/dev/null":
+                files[-1]["filename"] = name
+    return [
+        {**item, "patch": "\n".join(item["patch"])}
+        for item in files
+        if item["filename"]
+    ]
+
+
+def _load_changes(repo: str, pulls: list[dict[str, Any]]) -> None:
+    """Add the merge base and the changed lines to each PR.
+
+    They come from git, because git does not count against the API quota that all
+    workflows of the repository share. The PRs' files are only read, never run.
+    """
+    if len(pulls) < 2:
+        return
+    bases = sorted({str(pull["base"]["ref"]) for pull in pulls})
+    fetch = ("fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin")
+    with tempfile.TemporaryDirectory(prefix="pr-overlap-") as folder:
+        _git(folder, "init", "--quiet", "--bare")
+        _git(folder, "remote", "add", "origin", _repository_url(repo))
+        _git(
+            folder,
+            *fetch,
+            *(f"+refs/heads/{ref}:refs/heads/{ref}" for ref in bases),
+            *(f"+refs/pull/{p['number']}/head:refs/pull/{p['number']}" for p in pulls),
+        )
+        blobs: set[str] = set()
+        for pull in pulls:
+            head = f"refs/pull/{pull['number']}"
+            base = f"refs/heads/{pull['base']['ref']}"
+            pull["_merge_base"] = _git(folder, "merge-base", base, head).strip()
+            raw = _git(
+                folder, "diff-tree", "-r", "--no-renames", pull["_merge_base"], head
+            )
+            for row in raw.splitlines():
+                old_mode, new_mode, old, new = row.lstrip(":").split()[:4]
+                blobs.update(
+                    blob
+                    for mode, blob in ((old_mode, old), (new_mode, new))
+                    if mode not in ("000000", "160000")  # absent, submodule
+                )
+        # In one go; otherwise git asks for the contents of each PR on its own.
+        if blobs:
+            _git(folder, *fetch, "--stdin", stdin="\n".join(sorted(blobs)))
+        for pull in pulls:
+            pull["files"] = _parse_diff(
+                _git(
+                    folder,
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-prefix",
+                    "--find-renames",
+                    pull["_merge_base"],
+                    f"refs/pull/{pull['number']}",
+                )
+            )
+
+
 def _summary_comment(matches: list[OverlapMatch]) -> str:
     lines = [_SUMMARY_MARKER, "Koordinator: possible overlap with these open PRs.", ""]
     for match in sorted(matches, key=lambda item: item.number):
@@ -253,12 +428,18 @@ def _summary_comment(matches: list[OverlapMatch]) -> str:
     return "\n".join(lines)
 
 
-def _sync_summary(repo: str, number: int, matches: list[OverlapMatch]) -> None:
-    comments = _gh_pages(f"repos/{repo}/issues/{number}/comments?per_page=100")
+def _sync_summary(
+    repo: str,
+    number: int,
+    matches: list[OverlapMatch],
+    comments: list[dict[str, Any]] | None = None,
+) -> None:
+    if comments is None:
+        comments = _gh_pages(f"repos/{repo}/issues/{number}/comments?per_page=100")
     owned = [
         comment
         for comment in comments
-        if (comment.get("user") or {}).get("login") == "github-actions[bot]"
+        if (comment.get("user") or {}).get("login") == f"{_BOT}[bot]"
     ]
     existing = next(
         (
@@ -309,25 +490,7 @@ def check_pull_request(repo: str, number: int) -> list[OverlapMatch]:
         ),
         key=lambda pull: int(pull["number"]),
     )
-    for pull in pulls:
-        pr_number = int(pull["number"])
-        pull["files"] = _gh_pages(f"repos/{repo}/pulls/{pr_number}/files?per_page=100")
-    # Resolve merge bases only for pairs with potentially intersecting edits.
-    needs_base: set[int] = set()
-    for index, pull in enumerate(pulls):
-        for other in pulls[:index]:
-            if _shared_changed_files(pull, other):
-                needs_base.update((int(pull["number"]), int(other["number"])))
-    for pull in pulls:
-        if int(pull["number"]) not in needs_base:
-            continue
-        base_sha = (pull.get("base") or {}).get("sha")
-        head_sha = (pull.get("head") or {}).get("sha")
-        if base_sha and head_sha:
-            comparison = _gh_api(
-                f"repos/{repo}/compare/{base_sha}...{head_sha}?per_page=1"
-            )
-            pull["_merge_base"] = (comparison.get("merge_base_commit") or {}).get("sha")
+    _load_changes(repo, pulls)
     summaries: dict[int, list[OverlapMatch]] = {
         int(pull["number"]): [] for pull in pulls
     }
@@ -345,8 +508,9 @@ def check_pull_request(repo: str, number: int) -> list[OverlapMatch]:
                 event_matches.append(OverlapMatch(older_number, reasons))
             elif number == older_number:
                 event_matches.append(OverlapMatch(newer_number, reasons))
+    comments = _bot_comments(repo)
     for pr_number, matches in summaries.items():
-        _sync_summary(repo, pr_number, matches)
+        _sync_summary(repo, pr_number, matches, comments.get(pr_number))
     return event_matches
 
 
