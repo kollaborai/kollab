@@ -151,6 +151,19 @@ export function AppsDialog({
     setRegistryBusy(false);
   }, [open, load]);
 
+  // Back from a program's own installer ("Get Docker"): its rows can be added now.
+  const missing = Boolean(picker?.rows.some((row) => row.get));
+  const registryMissing = Boolean(registry?.rows.some((row) => row.get));
+  useEffect(() => {
+    if (!open || !(missing || registryMissing)) return;
+    const lookAgain = () => {
+      load();
+      if (registryMissing) setRegistryTick((tick) => tick + 1);
+    };
+    window.addEventListener("focus", lookAgain);
+    return () => window.removeEventListener("focus", lookAgain);
+  }, [open, missing, registryMissing, load]);
+
   const rows = useMemo(() => picker?.rows ?? [], [picker]);
   const byId = useMemo(
     () => new Map(rows.map((row): [string, AppRow] => [row.id, row])),
