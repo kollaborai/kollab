@@ -1762,6 +1762,24 @@ def _retire_agent_seed_files(
             preserved += 1
         else:
             retired += 1
+    # Only remove directories that could have contained a bundled file.  An
+    # unknown directory, link, or remaining user file keeps its parent intact.
+    directories = {global_agent_dir}
+    for relative_path in known_files:
+        parent = (global_agent_dir / relative_path).parent
+        while parent != global_agent_dir:
+            directories.add(parent)
+            parent = parent.parent
+    for directory in sorted(directories, key=lambda path: len(path.parts), reverse=True):
+        try:
+            with _seed_directory(directory.parent, create=False) as parent_fd:
+                if parent_fd is None:
+                    if not _is_link_or_reparse(directory):
+                        directory.rmdir()
+                else:
+                    os.rmdir(directory.name, dir_fd=parent_fd)
+        except OSError:
+            pass  # Missing, nonempty, linked, or inaccessible: preserve it.
     return retired, preserved
 
 
