@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
-import { viteBundled } from "../vite-bundled.mjs";
+import { ownViteServer, viteBundled } from "../vite-bundled.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
@@ -14,29 +12,19 @@ const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 /** A Vite server with a cache of its own that has done its work for the fixture's page. */
 export async function startChatStoreVite(fixture) {
   const startedAt = performance.now();
-  const cacheDir = mkdtempSync(path.join(os.tmpdir(), "kollab-chat-store-vite-"));
-  let vite;
-  const close = async () => {
-    try {
-      await vite?.close();
-    } finally {
-      rmSync(cacheDir, { recursive: true, force: true });
-    }
-  };
+  const vite = await ownViteServer({
+    root: frontendRoot,
+    configFile: path.join(frontendRoot, "vite.config.ts"),
+    // Avoid writing Vite's bundled config beside the linked node_modules.
+    configLoader: "runner",
+    // Scan the fixture's imports up front; some acceptance fixtures bypass the app entrypoint.
+    optimizeDeps: { entries: [`tests/acceptance/${fixture}.html`] },
+    clearScreen: false,
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0, strictPort: false },
+  });
+  const close = () => vite.close();
   try {
-    vite = await createServer({
-      root: frontendRoot,
-      configFile: path.join(frontendRoot, "vite.config.ts"),
-      // Avoid writing Vite's bundled config beside the linked node_modules.
-      configLoader: "runner",
-      // Keep dependency optimizer writes outside the linked node_modules too.
-      cacheDir,
-      // Scan the fixture's imports up front; some acceptance fixtures bypass the app entrypoint.
-      optimizeDeps: { entries: [`tests/acceptance/${fixture}.html`] },
-      clearScreen: false,
-      logLevel: "error",
-      server: { host: "127.0.0.1", port: 0, strictPort: false },
-    });
     await vite.listen();
     const url = `/tests/acceptance/${fixture}.html`;
     const html = readFileSync(path.join(frontendRoot, url), "utf8");
