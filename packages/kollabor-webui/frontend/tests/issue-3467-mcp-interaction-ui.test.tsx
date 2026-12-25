@@ -78,3 +78,22 @@ it("preserves valid empty values in required schema properties", async () => {
     expect(api.respondMcpElicitation).toHaveBeenCalledWith("agent", "docs", id, "accept", { name: "", choice: "", tags: [] });
   } finally { await act(async () => root.unmount()); element.remove(); }
 });
+
+it("does not show an old session's late response after switching sessions", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const element = document.createElement("div"); document.body.append(element);
+  const root = createRoot(element);
+  let resolveOld!: (value: unknown) => void;
+  const old = new Promise((resolve) => { resolveOld = resolve; });
+  const api = { listMcpElicitations: vi.fn((session: string) => session === "old" ? old : Promise.resolve({ requests: [{
+    id: "e".repeat(32), server: "new-server", mode: "form", message: "New request",
+    schema: { type: "object", properties: {} },
+  }] })) } as unknown as EngineApi;
+  try {
+    await act(async () => root.render(<McpInteraction api={api} sessionId="old" />));
+    await act(async () => root.render(<McpInteraction api={api} sessionId="new" />));
+    await act(async () => resolveOld({ requests: [{ id: "f".repeat(32), server: "old-server", mode: "form", message: "Old request", schema: {} }] }));
+    expect(element.textContent).toContain("New request");
+    expect(element.textContent).not.toContain("Old request");
+  } finally { await act(async () => root.unmount()); element.remove(); }
+});

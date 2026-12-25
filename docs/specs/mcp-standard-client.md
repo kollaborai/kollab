@@ -238,15 +238,18 @@ the person consented to the external interaction, not that it succeeded. Provide
 separate Continue, Decline and Cancel actions, and permit retry when the server
 still needs input.
 The 2025-11-25 URL flow may signal completion with
-`notifications/elicitation/complete` and its `elicitationId`; correlate that
-signal to the exact pending interaction and handle cancellation and timeouts.
+`notifications/elicitation/complete` and its `elicitationId`. This client does
+not use that optional notification to replay calls or assert completion; if a
+future UI reacts to it, correlate it to the exact outstanding interaction.
 The current multi-round-trip flow has no such completion notification and
 resumes by sending the response and server-provided request state.
 
 Pending requests and answers remain ephemeral, scoped to the exact session,
-server connection and originating operation. A session switch, connection
-replacement, turn cancellation, timeout or shutdown cancels only its own pending
-requests; a stale or duplicate response cannot satisfy another request. Bound
+server connection and originating operation. Switching sessions hides the old
+session's prompts without canceling an operation that may be visible on another
+device; a late response cannot appear in the new session. Connection replacement,
+turn cancellation, timeout or shutdown cancels its own pending requests; a stale
+or duplicate response cannot satisfy another request. Bound
 pending counts, form size and wait duration. The host must not persist answers or
 copy them into logs, analytics, model context or unrelated sessions. Legacy requests whose
 origin cannot be safely associated with an active operation must be declined
@@ -259,12 +262,12 @@ before the SDK dispatches callbacks, limits human input to a total additional
 two minutes per operation, and preserves the normal network deadline outside
 that interval. Legacy `-32042` URL requirements are shown for consent and do
 not automatically replay the original call. The user must decide whether to
-retry after finishing the external step. The legacy completion notification,
-session-switch cancellation and installed-device browser handoff still need
+retry after finishing the external step. Legacy completion notifications,
+session-switch isolation and installed-device browser handoff still need
 end-to-end proof. The older specification's optional string `pattern` is
 checked using a bounded matcher; compatibility with every ECMAScript pattern
 still needs investigation, and unsupported patterns must fail closed. No
-capability should be advertised until these remaining paths are handled.
+capability should ship until these remaining paths are handled.
 
 ## Authentication and safety
 
