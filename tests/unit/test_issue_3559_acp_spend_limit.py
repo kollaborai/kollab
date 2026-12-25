@@ -343,3 +343,25 @@ async def test_turn_completion_distinguishes_human_stop_from_spend_cut(harness, 
     assert turn["stop_reason"] == reason
     if spend_cut:
         assert turn["error"] == llm.spend_limit.pause_text
+
+
+@pytest.mark.asyncio
+async def test_human_stop_during_grace_is_not_relabelled(harness, monkeypatch):
+    from kollabor.llm import acp_orchestrator as module
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    llm.session_stats["total_cost_usd"] = 2
+    runner = SimpleNamespace(session_id="session", generation=1, _active_turn_id=7,
+                             _cancelled_turn_id=7, _active_rpc_task=object())
+    acp._runner = runner
+    acp.schedule_cancel = Mock(return_value=True)
+
+    async def grace(_seconds):
+        pass
+
+    monkeypatch.setattr(module, "spend_poll_sleep", grace)
+    await acp._cut_after_spend_grace(runner, 1, 7)
+    acp.schedule_cancel.assert_not_called()
+    assert acp._spend_cut_turn is None
+    assert "cut_by_spend_limit" not in llm.session_stats
