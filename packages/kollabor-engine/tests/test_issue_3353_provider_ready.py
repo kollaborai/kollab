@@ -9,6 +9,7 @@ from kollabor_engine.routes import profiles as routes
 
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor_ai import LLMProfile
+from kollabor_ai.api_communication_service import APICommunicationService
 
 KEY = "sk-" + "a" * 48
 OWN_SERVER = "http://127.0.0.1:9000/v1"
@@ -96,6 +97,38 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
         monkeypatch.setenv(name, value)
     profile = LLMProfile(**{"name": "p", "model": "gpt-5.4", **fields})
     assert routes._redacted_profile_dict(profile)["ready"] is ready
+
+
+@pytest.mark.parametrize(
+    ("fields", "starts"),
+    [
+        pytest.param({"provider": "openai_responses"}, True, id="a key"),
+        pytest.param(
+            {"provider": "openai_responses", "api_key": f"\u201c{KEY}\u201d"},
+            False,
+            id="a key pasted with its quotes, which no HTTP header can carry",
+        ),
+        pytest.param(
+            {"provider": "openai_responses", "extra_headers": {"X-Team": "\u00e9quipe"}},
+            False,
+            id="a header that cannot be sent",
+        ),
+        pytest.param(
+            {"provider": "azure_openai", "azure_endpoint": AZURE}, True, id="Azure"
+        ),
+        pytest.param(
+            {"provider": "azure_openai", "azure_endpoint": AZURE, "model": "gpt-5.4\n"},
+            False,
+            id="a line break in the model, which is part of Azure's address",
+        ),
+    ],
+)
+def test_ready_is_what_a_real_start_finds(tmp_path, fields, starts):
+    profile = LLMProfile(**{"name": "p", "model": "gpt-5.4", "api_key": KEY, **fields})
+    config = SimpleNamespace(get=lambda key, default=None: default)
+    agent = APICommunicationService(config, tmp_path, profile)
+    assert asyncio.run(agent.reinitialize_provider(profile)) is starts
+    assert routes._redacted_profile_dict(profile)["ready"] is starts
 
 
 @pytest.mark.parametrize(
