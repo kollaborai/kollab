@@ -6,18 +6,20 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const COMMIT = { hash: "abcd1234", shortHash: "abcd", message: "the last commit", author: "Test", date: "today", refs: "" };
+const CHANGED = { path: "slow.txt", name: "slow.txt", staged: false, unstaged: true, untracked: false, statusCode: " M" };
 const GIT: Record<string, unknown> = {
-  status: { branch: "main", upstream: null, ahead: 0, behind: 0, files: [] },
+  status: { branch: "main", upstream: null, ahead: 0, behind: 0, files: [CHANGED] },
   list_branches: { current: "main", branches: [] },
   log: { entries: [COMMIT] },
   show_commit: { content: "the patch" },
 };
-const { opened } = vi.hoisted(() => ({ opened: [] as string[] }));
+const { opened, head } = vi.hoisted(() => ({ opened: [] as string[], head: Promise.withResolvers<{ content: string }>() }));
+const answer = (action: string) => (action === "show" ? head.promise : GIT[action]);
 vi.mock("@/lib/code-fetch", async (load) => ({
   ...(await load<typeof import("@/lib/code-fetch")>()),
   codeFetch: async (url: string, init?: RequestInit) => {
     const data = url.startsWith("/api/git")
-      ? GIT[(JSON.parse(String(init?.body)) as { action: string }).action]
+      ? await answer((JSON.parse(String(init?.body)) as { action: string }).action)
       : url.startsWith("/api/fs/search")
         ? { results: [{ path: "found.txt", line: 3, column: 1, text: "needle here" }], truncated: false }
         : { default: "/w", folders: [{ path: "/w", branch: "main" }] };
@@ -27,6 +29,7 @@ vi.mock("@/lib/code-fetch", async (load) => ({
 vi.mock("@/components/code/open-file", async (load) => ({
   ...(await load<object>()),
   openWorkspaceFile: async (_workspace: string, path: string) => (opened.push(path), true),
+  openWorkspaceDiff: async (_workspace: string, path: string) => void opened.push(`diff ${path}`),
 }));
 vi.mock("@/components/code/split-container", () => ({ SplitContainer: () => null }));
 vi.mock("@/components/code/quick-open", () => ({ QuickOpen: () => null, FileTypeIcon: () => null }));
@@ -51,6 +54,20 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+});
+
+it("closes the list at the tap on a changed file, not when its slow answer comes", async () => {
+  await show("git");
+  await vi.waitFor(() => expect(host.querySelector('[title="slow.txt"]')).not.toBeNull());
+  await press('[title="slow.txt"]');
+  expect(listOpen()).toBe("false");
+
+  await show("code");
+  await press('[aria-label="Files sidebar"]'); // the person looks at the files meanwhile
+  await act(async () => head.resolve({ content: "before" }));
+
+  await vi.waitFor(() => expect(opened).toEqual(["diff /w/slow.txt"]));
+  expect(listOpen()).toBe("true");
 });
 
 it("shows a commit from the log without the list over it", async () => {
@@ -81,6 +98,6 @@ it("shows a match from the search without the list over it", async () => {
 
   await act(async () => match()!.click());
 
-  expect(opened).toEqual(["/w/found.txt"]);
+  expect(opened.at(-1)).toBe("/w/found.txt");
   expect(listOpen()).toBe("false");
 });
