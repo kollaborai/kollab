@@ -139,6 +139,53 @@ async def test_revocation_during_start_never_delivers_challenge(setup):
 
 
 @pytest.mark.asyncio
+async def test_request_cancellation_does_not_interrupt_stale_start_cleanup(setup):
+    broker, owner, state, _registry, _session, _now, _attempt = setup
+    starting, release_start, cleaning, release_cleanup, cleaned, stopped = (asyncio.Event() for _ in range(6))
+    result = state.begin_remote_mcp_authorization.return_value
+
+    async def beginning(_server):
+        starting.set()
+        await release_start.wait()
+        return result
+
+    async def abandoning(_server, _attempt_id):
+        cleaning.set()
+        try:
+            await release_cleanup.wait()
+        except asyncio.CancelledError:
+            stopped.set()
+            raise
+        cleaned.set()
+
+    state.begin_remote_mcp_authorization = beginning
+    state.abandon_mcp_authorization_start = abandoning
+    task = asyncio.create_task(broker.start("agent", "fixture", owner))
+    try:
+        await asyncio.wait_for(starting.wait(), 30)
+        owner.revoked = True
+        release_start.set()
+        await asyncio.wait_for(cleaning.wait(), 30)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        release_cleanup.set()
+        done_wait, stopped_wait = asyncio.create_task(cleaned.wait()), asyncio.create_task(stopped.wait())
+        try:
+            completed, _ = await asyncio.wait({done_wait, stopped_wait}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+            assert done_wait in completed
+        finally:
+            done_wait.cancel()
+            stopped_wait.cancel()
+            await asyncio.gather(done_wait, stopped_wait, return_exceptions=True)
+    finally:
+        release_start.set()
+        release_cleanup.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await broker.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cause", ["revoked", "replaced", "expired"])
 async def test_stale_attempt_is_abandoned_before_delivery(setup, cause):
     broker, owner, state, registry, _session, now, attempt = setup
