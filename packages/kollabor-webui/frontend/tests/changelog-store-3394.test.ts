@@ -41,6 +41,11 @@ it("holds the two shown releases, without entries that name another phone platfo
   ]);
 });
 
+it("leaves out a heading that names another phone platform, with its entries", () => {
+  const store = storeChangelog(CHANGELOG.replace("### Added", "### Android\n\n- Faster startup.\n\n### Added"));
+  expect(store).toBe(storeChangelog(CHANGELOG));
+});
+
 it("leaves out a release that has nothing left to show", () => {
   const store = storeChangelog(CHANGELOG.replace("- The iPhone app shows the `Git` page.\n", ""));
   expect(parseChangelog(store).map((section) => section.version)).toEqual(["0.35.0", "0.34.0"]);

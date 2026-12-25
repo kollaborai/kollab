@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from kollabor_agent.mcp_integration import MCPIntegration, MCPServerConnection
+from kollabor_agent.mcp_integration import MCPIntegration, MCPRequestTimeoutError, MCPServerConnection
 
 SECRET = "sk-only-for-the-server"
 
@@ -23,10 +23,10 @@ def start(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("KOLLAB_NO_MCP", raising=False)
 
-    async def run(command: str) -> str:
+    async def run(command: str, settings: dict) -> str:
         integration = MCPIntegration(workspace=tmp_path)
         integration.session_servers["memory"] = {
-            "type": "stdio", "command": command, "enabled": True, "env": {"TOKEN": SECRET},
+            "type": "stdio", "command": command, "enabled": True, "env": {"TOKEN": SECRET}, **settings,
         }
         try:
             summary = await integration.reload_mcp_servers()
@@ -35,7 +35,7 @@ def start(tmp_path, monkeypatch):
         assert summary["failed_servers"] == (["memory"] if summary["failed_reasons"] else [])
         return summary["failed_reasons"].get("memory", "")
 
-    return lambda command: asyncio.run(run(command))
+    return lambda command, settings={}: asyncio.run(run(command, settings))
 
 
 @pytest.mark.parametrize(
@@ -73,8 +73,20 @@ def test_a_server_that_refuses_keeps_its_message_out(start, tmp_path):
 
 
 def test_a_silent_server_names_the_wait(start, tmp_path, monkeypatch):
-    monkeypatch.setattr(MCPServerConnection.__init__, "__defaults__", (None, None, 300.0, 0.2))
-    assert start(_python(tmp_path, "import sys\nsys.stdin.read()\n")) == "It did not answer within 0.2 seconds."
+    async def no_answer(connection, request, timeout):
+        assert timeout == connection.startup_timeout
+        raise MCPRequestTimeoutError(request["method"])
+
+    monkeypatch.setattr(MCPServerConnection, "_send_request", no_answer)
+    assert start(_python(tmp_path, "import sys\nsys.stdin.read()\n")) == "It did not answer within 15 seconds."
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"command": ""}, {"command": None}, {"command": "server", "args": "--stdio"}, {"type": "http"}, {"type": None}],
+)
+def test_settings_without_a_program_to_start_say_so(start, settings):
+    assert start("server", settings) == "Its settings do not name a program that Kollab can start."
 
 
 def test_a_server_that_starts_has_no_reason(start, tmp_path):

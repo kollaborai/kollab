@@ -14,6 +14,7 @@ const onStatus = vi.fn();
 const connectMcp = vi.fn();
 const disconnectMcp = vi.fn();
 let running: boolean; // what the session says about its server
+let configured: object; // the servers in the settings
 
 const show = (session_id: string) => act(async () => {
   const api = {
@@ -21,7 +22,7 @@ const show = (session_id: string) => act(async () => {
     getSessionMcp: vi.fn(async () => ({
       servers: { memory: running ? { status: "connected", tools: ["remember"] } : { status: "disconnected", error: "Connection not attempted or failed" } },
     })),
-    listMcpServers: vi.fn(async () => ({ servers: { memory: {} } })),
+    listMcpServers: vi.fn(async () => ({ servers: configured })),
     getSessionContext: vi.fn(async () => ({
       used: 1, window: 100, hard_cap: 100, threshold: 75, threshold_source: "automatic", estimated: true, status: "idle", source: "daemon",
     })),
@@ -44,6 +45,7 @@ beforeEach(async () => {
   window.matchMedia = ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   for (const mock of [onStatus, connectMcp, disconnectMcp]) mock.mockReset();
   running = false;
+  configured = { memory: {} };
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -77,6 +79,22 @@ it("shows that it is working, then why the server did not start (#3374)", async 
   expect(failure()).toBeUndefined();
   expect(window_().textContent).toContain("Connected");
   expect(onStatus).toHaveBeenLastCalledWith("memory: connected");
+});
+
+it("shows it for each server that is starting", async () => {
+  configured = { memory: {}, search: {} };
+  await show("s2");
+  await openWindow();
+  const answers: ((value: object) => void)[] = [];
+  connectMcp.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+  await act(async () => button("Connect")!.click());
+  await act(async () => button("Connect")!.click());
+  expect(connectMcp.mock.calls.map((call) => call[1])).toEqual(["memory", "search"]);
+  expect(button("Connect")).toBeUndefined();
+
+  await act(async () => answers[1]({ ok: true, status: "enabled", error: "" }));
+  expect(button("Connecting…")!.disabled).toBe(true); // memory
+  expect(button("Connect")!.disabled).toBe(false); // search
 });
 
 it("says so without a reason, and for a request that fails", async () => {
