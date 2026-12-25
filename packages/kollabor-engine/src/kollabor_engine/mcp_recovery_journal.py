@@ -1,7 +1,6 @@
 """Private, exclusively owned records for interrupted MCP authorization.
 
-This persistence primitive is not yet wired into the authorization broker.
-Callers must verify the daemon generation and remote acknowledgements before
+The broker verifies the daemon generation and remote acknowledgements before
 marking either side settled. Records deliberately have no credential fields.
 """
 

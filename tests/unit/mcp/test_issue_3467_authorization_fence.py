@@ -9,12 +9,14 @@ import kollabor_agent.mcp_integration as integration_module
 from kollabor_agent.mcp_integration import MCPIntegration
 
 OPERATION = "a" * 32
+ENDPOINT = "e" * 64
 CALLBACK = "https://callback.example/mcp/return"
 
 
 @pytest.fixture(autouse=True)
 def isolated_fences(monkeypatch):
     monkeypatch.setattr(integration_module, "_REMOTE_AUTH_FENCES", {})
+    monkeypatch.setattr(MCPIntegration, "fenced_mcp_server_identity", lambda _self, _name: ENDPOINT)
 
 
 @pytest.mark.asyncio
@@ -25,7 +27,7 @@ async def test_cleanup_before_start_fences_late_request(tmp_path):
 
     await integration.abandon_fenced_remote_mcp_authorization("one", OPERATION)
     with pytest.raises(ValueError):
-        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION)
+        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
     integration.begin_remote_mcp_authorization.assert_not_awaited()
     integration.abandon_mcp_authorization_start.assert_awaited_once_with("one", OPERATION)
 
@@ -38,7 +40,7 @@ async def test_replacing_integration_cannot_drop_or_claim_process_fence(tmp_path
     replacement.abandon_mcp_authorization_start = AsyncMock()
     await original.abandon_fenced_remote_mcp_authorization("one", OPERATION)
     with pytest.raises(ValueError):
-        await replacement.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION)
+        await replacement.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
     with pytest.raises(ValueError, match="owner changed"):
         await replacement.abandon_fenced_remote_mcp_authorization("one", OPERATION)
     replacement.abandon_mcp_authorization_start.assert_not_awaited()
@@ -49,8 +51,8 @@ async def test_cleanup_waits_for_started_request_and_does_not_touch_sibling(tmp_
     integration = MCPIntegration(workspace=tmp_path)
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def begin(server, callback, *, _attempt_id):
-        assert (server, callback, _attempt_id) == ("one", CALLBACK, OPERATION)
+    async def begin(server, callback, *, _attempt_id, _endpoint_identity):
+        assert (server, callback, _attempt_id, _endpoint_identity) == ("one", CALLBACK, OPERATION, ENDPOINT)
         started.set()
         try:
             await asyncio.Event().wait()
@@ -61,7 +63,9 @@ async def test_cleanup_waits_for_started_request_and_does_not_touch_sibling(tmp_
 
     integration.begin_remote_mcp_authorization = begin
     integration.abandon_mcp_authorization_start = AsyncMock()
-    starting = asyncio.create_task(integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION))
+    starting = asyncio.create_task(
+        integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+    )
     await started.wait()
     cleanup = asyncio.create_task(integration.abandon_fenced_remote_mcp_authorization("one", OPERATION))
     await cancelled.wait()
@@ -82,7 +86,7 @@ async def test_failed_cleanup_can_retry_but_never_reopens_start(tmp_path):
     with pytest.raises(ValueError):
         await integration.abandon_fenced_remote_mcp_authorization("one", OPERATION)
     with pytest.raises(ValueError):
-        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION)
+        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
     await integration.abandon_fenced_remote_mcp_authorization("one", OPERATION)
     assert integration.abandon_mcp_authorization_start.await_count == 2
 
@@ -109,7 +113,9 @@ async def test_retry_does_not_interrupt_start_cleanup_a_second_time(tmp_path):
 
     integration.begin_remote_mcp_authorization = begin
     integration.abandon_mcp_authorization_start = AsyncMock()
-    starting = asyncio.create_task(integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION))
+    starting = asyncio.create_task(
+        integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+    )
     await started.wait()
     first = asyncio.create_task(integration.abandon_fenced_remote_mcp_authorization("one", OPERATION))
     await cancelling.wait()
@@ -128,12 +134,14 @@ async def test_retry_does_not_interrupt_start_cleanup_a_second_time(tmp_path):
 async def test_fenced_start_uses_reserved_identifier(tmp_path):
     integration = MCPIntegration(workspace=tmp_path)
     integration.begin_mcp_authorization = AsyncMock(return_value={"status": "connected", "attempt_id": OPERATION})
-    result = await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION)
+    result = await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
     assert result["attempt_id"] == OPERATION
     assert integration_module._REMOTE_AUTH_FENCES[OPERATION].task is None
-    integration.begin_mcp_authorization.assert_awaited_once_with("one", CALLBACK, _attempt_id=OPERATION)
+    integration.begin_mcp_authorization.assert_awaited_once_with(
+        "one", CALLBACK, _attempt_id=OPERATION, _endpoint_identity=ENDPOINT
+    )
     with pytest.raises(ValueError):
-        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION)
+        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
 
 
 @pytest.mark.asyncio
@@ -145,5 +153,5 @@ async def test_fence_capacity_blocks_new_operations_without_forgetting_old_ones(
     with pytest.raises(ValueError, match="capacity"):
         await integration.abandon_fenced_remote_mcp_authorization("one", "z" * 32)
     with pytest.raises(ValueError):
-        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, f"{0:032d}")
+        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, f"{0:032d}", ENDPOINT)
     await integration.abandon_fenced_remote_mcp_authorization("one", f"{0:032d}")

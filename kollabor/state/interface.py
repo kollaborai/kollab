@@ -660,12 +660,23 @@ class StateService(Protocol):
         ...
 
     async def begin_fenced_remote_mcp_authorization(
-        self, name: str, callback_uri: str, operation_id: str,
+        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str,
     ) -> dict[str, Any]:
         """Start a pre-recorded operation that can be fenced before arrival."""
         ...
 
-    async def abandon_fenced_remote_mcp_authorization(self, name: str, operation_id: str) -> None:
+    async def fenced_mcp_server_identity(self, name: str) -> str:
+        """Return an image-bound opaque identity for a configured endpoint."""
+        ...
+
+    async def complete_fenced_remote_mcp_authorization(
+        self, name: str, operation_id: str, endpoint_identity: str, state: str,
+        issuer: str | None, code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        """Complete the reserved operation on its confirmed endpoint."""
+        ...
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str | None, operation_id: str) -> None:
         """Fence late starts and confirm cleanup for the selected operation."""
         ...
 

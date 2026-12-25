@@ -16,6 +16,7 @@ from kollabor_tui.display_tap import DisplayTap
 
 IMAGE = "a" * 12
 OPERATION = "b" * 32
+ENDPOINT = "e" * 64
 CALLBACK = "https://callback.example/mcp/return"
 
 
@@ -30,6 +31,8 @@ async def test_attach_binds_fenced_calls_to_daemon_image(monkeypatch, handler_im
             "status": "connected", "attempt_id": OPERATION,
         }),
         abandon_fenced_remote_mcp_authorization=AsyncMock(),
+        fenced_mcp_server_identity=AsyncMock(return_value=ENDPOINT),
+        complete_fenced_remote_mcp_authorization=AsyncMock(return_value={"status": "connected"}),
     )
     rpc = RpcServer()
     register_state_handlers(rpc, state, daemon_image=handler_image)
@@ -41,14 +44,16 @@ async def test_attach_binds_fenced_calls_to_daemon_image(monkeypatch, handler_im
         path = await server.start()
         await handle.connect(str(path))
         if handler_image == IMAGE:
-            result = await handle.state.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION)
+            result = await handle.state.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION, ENDPOINT)
             assert result["daemon_image_confirmed"] == IMAGE
             await handle.state.abandon_fenced_remote_mcp_authorization("fixture", OPERATION)
-            state.begin_fenced_remote_mcp_authorization.assert_awaited_once_with("fixture", CALLBACK, OPERATION)
+            state.begin_fenced_remote_mcp_authorization.assert_awaited_once_with(
+                "fixture", CALLBACK, OPERATION, ENDPOINT
+            )
             state.abandon_fenced_remote_mcp_authorization.assert_awaited_once_with("fixture", OPERATION)
         else:
             with pytest.raises(ValueError):
-                await handle.state.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION)
+                await handle.state.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION, ENDPOINT)
             with pytest.raises(ValueError):
                 await handle.state.abandon_fenced_remote_mcp_authorization("fixture", OPERATION)
             state.begin_fenced_remote_mcp_authorization.assert_not_awaited()

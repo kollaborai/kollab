@@ -22,7 +22,9 @@ async def test_engine_enables_broker_only_for_valid_local_configuration(monkeypa
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "http://insecure.example/return")
     assert getattr(create_app().state, "mcp_remote_authorization", None) is None
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/mcp/return")
-    broker = create_app().state.mcp_remote_authorization
+    app = create_app()
+    assert app.state.mcp_remote_authorization is None
+    broker = app.state.mcp_remote_authorization_pending
     assert isinstance(broker, RemoteMCPAuthorizationBroker)
     await broker.close()
 

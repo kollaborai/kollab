@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import json
 import logging
+import os
 import socket
 import ssl
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import httpx2
+import psutil
 import pytest
 import pytest_asyncio
 import uvicorn
@@ -22,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.x509.oid import NameOID
 from kollabor_engine.mcp_callback_mailbox import create_callback_app
 from kollabor_engine.mcp_callback_mailbox_client import CallbackMailboxClient
+from kollabor_engine.mcp_recovery_journal import MCPRecoveryJournal
 from kollabor_engine.mcp_remote_authorization import RemoteMCPAuthorizationBroker
 from kollabor_engine.routes import sessions
 from mcp.server import Server
@@ -117,9 +120,18 @@ async def callback_target(request, monkeypatch, tmp_path):
             await task
 
 
+@pytest.fixture(params=[False, True], ids=["ordinary", "durable"])
+def recovery_journal(request, tmp_path):
+    if not request.param:
+        yield None
+    else:
+        with MCPRecoveryJournal(tmp_path / "recovery") as journal:
+            yield journal
+
+
 @pytest.mark.asyncio
 async def test_phone_mailbox_completes_sdk_exchange_without_sending_code_to_phone(
-    setup_link, monkeypatch, tmp_path, caplog, callback_target  # noqa: F811
+    setup_link, monkeypatch, tmp_path, caplog, callback_target, recovery_journal  # noqa: F811
 ):
     caplog.set_level(logging.DEBUG)
     caplog.set_level(logging.WARNING, logger="httpx")
@@ -209,7 +221,8 @@ async def test_phone_mailbox_completes_sdk_exchange_without_sending_code_to_phon
     local = LocalStateService.__new__(LocalStateService)
     local._llm_service = SimpleNamespace(mcp_integration=integration)
     rpc = RpcServer()
-    register_state_handlers(rpc, local)
+    image = "a" * 12
+    register_state_handlers(rpc, local, daemon_image=image)
 
     class Bridge:
         async def call(self, name, params, timeout=None):
@@ -220,11 +233,14 @@ async def test_phone_mailbox_completes_sdk_exchange_without_sending_code_to_phon
             assert response["error"] is None
             return response["result"]
 
-    session = SimpleNamespace(state=RemoteStateService(Bridge()), _mcp_lock=asyncio.Lock())
+    state = RemoteStateService(Bridge(), daemon_image=image)
+    daemon = SimpleNamespace(pid=os.getpid(), process_started_at=psutil.Process().create_time(),
+                             _daemon_image=image, state=state)
+    session = SimpleNamespace(state=state, daemon=daemon, _mcp_lock=asyncio.Lock())
     registry = {"agent": session}
     monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
     mailbox = CallbackMailboxClient(callback, "T" * 43, transport=callback_target["transport"])
-    broker = RemoteMCPAuthorizationBroker(callback, registry.get, mailbox=mailbox)
+    broker = RemoteMCPAuthorizationBroker(callback, registry.get, mailbox=mailbox, journal=recovery_journal)
     phone_manager, _offer, _host, _phone, wire, _ = setup_link
     phone_manager.app.include_router(sessions.router)
     phone_manager.app.state.mcp_remote_authorization = broker
@@ -240,6 +256,8 @@ async def test_phone_mailbox_completes_sdk_exchange_without_sending_code_to_phon
 
             status, started = await _post(recorded_packet, path)
             assert status == 200 and started["status"] == "authorization_required" and started["transport"] == "remote"
+            if recovery_journal is not None:
+                assert len(recovery_journal.snapshot()) == 1
             retrieval = broker._attempts[started["attempt_id"]].mailbox_secret
             assert retrieval and retrieval not in json.dumps(started)
             query = parse_qs(urlsplit(started["authorization_url"]).query)
@@ -253,6 +271,8 @@ async def test_phone_mailbox_completes_sdk_exchange_without_sending_code_to_phon
                 assert response.status_code == 200 and "fixture-private-code" not in response.text
             status_path = f"{path}/remote/{started['attempt_id']}/poll"
             assert await _post(recorded_packet, status_path) == (200, {"status": "connected"})
+            if recovery_journal is not None:
+                assert recovery_journal.snapshot() == []
             assert len(token_calls) == 1
             client = integration.server_connections["fixture"]
             assert [tool["name"] for tool in await client.list_tools()] == ["read"]

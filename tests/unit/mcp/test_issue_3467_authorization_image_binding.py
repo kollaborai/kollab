@@ -12,6 +12,7 @@ from kollabor_rpc import RpcCallerContext, RpcServer
 OLD_IMAGE = "a" * 12
 NEW_IMAGE = "b" * 12
 OPERATION = "c" * 32
+ENDPOINT = "e" * 64
 CALLBACK = "https://callback.example/mcp/return"
 
 
@@ -21,6 +22,8 @@ def state_service():
             "status": "connected", "attempt_id": OPERATION,
         }),
         abandon_fenced_remote_mcp_authorization=AsyncMock(),
+        fenced_mcp_server_identity=AsyncMock(return_value=ENDPOINT),
+        complete_fenced_remote_mcp_authorization=AsyncMock(return_value={"status": "connected"}),
     )
 
 
@@ -42,6 +45,7 @@ async def test_replacement_daemon_rejects_missing_or_old_image(method, image):
     register_state_handlers(rpc, state, daemon_image=NEW_IMAGE)
     result = await invoke(rpc, f"state.{method}_fenced_remote_mcp_authorization", {
         "name": "fixture", "operation_id": OPERATION, "callback_uri": CALLBACK, "daemon_image": image,
+        "endpoint_identity": ENDPOINT,
     })
     assert result["error"]
     state.begin_fenced_remote_mcp_authorization.assert_not_awaited()
@@ -64,7 +68,7 @@ async def test_replacement_between_capability_check_and_action_cannot_run(method
     remote = RemoteStateService(SwitchingBridge(), daemon_image=OLD_IMAGE)
     with pytest.raises(ValueError):
         if method == "begin":
-            await remote.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION)
+            await remote.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION, ENDPOINT)
         else:
             await remote.abandon_fenced_remote_mcp_authorization("fixture", OPERATION)
     new_state.begin_fenced_remote_mcp_authorization.assert_not_awaited()
@@ -80,6 +84,37 @@ async def test_handler_without_image_never_advertises_recovery():
 
 
 @pytest.mark.asyncio
+async def test_completion_cannot_cross_daemon_image():
+    state = state_service()
+    rpc = RpcServer()
+    register_state_handlers(rpc, state, daemon_image=NEW_IMAGE)
+    result = await invoke(rpc, "state.complete_fenced_remote_mcp_authorization", {
+        "name": "fixture", "operation_id": OPERATION, "endpoint_identity": ENDPOINT,
+        "state": "state", "issuer": None, "code": "code", "error": None, "daemon_image": OLD_IMAGE,
+    })
+    assert result["error"]
+    state.complete_fenced_remote_mcp_authorization.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["operation_id_confirmed", "daemon_image_confirmed", "endpoint_identity_confirmed"])
+async def test_completion_requires_exact_acknowledgement(field):
+    async def call(rpc_method, params, timeout=None):
+        if rpc_method == "state.mcp_fenced_authorization_capabilities":
+            return {"fenced_authorization": True, "daemon_image_confirmed": OLD_IMAGE}
+        result = {"status": "connected", "operation_id_confirmed": OPERATION,
+                  "daemon_image_confirmed": OLD_IMAGE, "endpoint_identity_confirmed": ENDPOINT}
+        result[field] = "wrong"
+        return result
+
+    remote = RemoteStateService(SimpleNamespace(call=call), daemon_image=OLD_IMAGE)
+    with pytest.raises(ValueError):
+        await remote.complete_fenced_remote_mcp_authorization(
+            "fixture", OPERATION, ENDPOINT, "state", None, "code", None
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["begin", "abandon"])
 async def test_client_rejects_acknowledgement_from_different_image(method):
     async def call(rpc_method, params, timeout=None):
@@ -88,11 +123,12 @@ async def test_client_rejects_acknowledgement_from_different_image(method):
         return {
             "status": "connected" if method == "begin" else "abandoned",
             "attempt_id": OPERATION, "operation_id_confirmed": OPERATION, "daemon_image_confirmed": NEW_IMAGE,
+            "endpoint_identity_confirmed": ENDPOINT,
         }
 
     remote = RemoteStateService(SimpleNamespace(call=call), daemon_image=OLD_IMAGE)
     with pytest.raises(ValueError):
         if method == "begin":
-            await remote.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION)
+            await remote.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION, ENDPOINT)
         else:
             await remote.abandon_fenced_remote_mcp_authorization("fixture", OPERATION)

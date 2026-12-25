@@ -3661,14 +3661,33 @@ class LocalStateService(StateService):
         return await integration.begin_remote_mcp_authorization(name, callback_uri)
 
     async def begin_fenced_remote_mcp_authorization(
-        self, name: str, callback_uri: str, operation_id: str,
+        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str,
     ) -> dict[str, Any]:
         integration = getattr(self._llm_service, "mcp_integration", None)
         if integration is None:
             raise ValueError("MCP integration is not available")
-        return await integration.begin_fenced_remote_mcp_authorization(name, callback_uri, operation_id)
+        return await integration.begin_fenced_remote_mcp_authorization(
+            name, callback_uri, operation_id, endpoint_identity
+        )
 
-    async def abandon_fenced_remote_mcp_authorization(self, name: str, operation_id: str) -> None:
+    async def fenced_mcp_server_identity(self, name: str) -> str:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration.fenced_mcp_server_identity(name)
+
+    async def complete_fenced_remote_mcp_authorization(
+        self, name: str, operation_id: str, endpoint_identity: str, state: str,
+        issuer: str | None, code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.complete_fenced_remote_mcp_authorization(
+            name, operation_id, endpoint_identity, state, issuer, code, error
+        )
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str | None, operation_id: str) -> None:
         integration = getattr(self._llm_service, "mcp_integration", None)
         if integration is None:
             raise ValueError("MCP integration is not available")

@@ -22,10 +22,11 @@ async def test_explicit_configuration_loads_only_scoped_secret(monkeypatch, capl
     calls = []
     monkeypatch.setattr(profile_manager, "_keyring_get", lambda key: calls.append(key) or RECORD)
     app = create_app()
-    assert app.state.mcp_remote_authorization.mailbox_enabled
+    assert app.state.mcp_remote_authorization is None
+    assert app.state.mcp_remote_authorization_pending.mailbox_enabled
     assert calls == [REF]
     assert SECRET not in caplog.text
-    await app.state.mcp_remote_authorization.close()
+    await app.state.mcp_remote_authorization_pending.close()
     await app.state.mcp_callback_mailbox.aclose()
 
 
@@ -38,8 +39,10 @@ def test_missing_or_invalid_reference_never_reads_another_secret(monkeypatch, re
     app = create_app()
     if ref:
         assert app.state.mcp_remote_authorization is None
+        assert app.state.mcp_remote_authorization_pending is None
     else:
-        assert not app.state.mcp_remote_authorization.mailbox_enabled
+        assert app.state.mcp_remote_authorization is None
+        assert not app.state.mcp_remote_authorization_pending.mailbox_enabled
 
 
 @pytest.mark.parametrize("mode", ["missing", "error", "invalid-callback"])
@@ -60,6 +63,7 @@ def test_unavailable_secret_or_wrong_callback_fails_closed(monkeypatch, caplog, 
     monkeypatch.setattr(profile_manager, "_keyring_get", get)
     app = create_app()
     assert app.state.mcp_remote_authorization is None
+    assert app.state.mcp_remote_authorization_pending is None
     assert "synthetic-private-error" not in caplog.text and SECRET not in caplog.text
 
 
@@ -68,7 +72,8 @@ def test_without_experimental_flag_no_callback_secret_is_read(monkeypatch):
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/callback")
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF", REF)
     monkeypatch.setattr(profile_manager, "_keyring_get", lambda _key: pytest.fail("unexpected credential read"))
-    assert create_app().state.mcp_remote_authorization is None
+    app = create_app()
+    assert app.state.mcp_remote_authorization is None and app.state.mcp_remote_authorization_pending is None
 
 
 @pytest.mark.parametrize(
@@ -86,5 +91,6 @@ def test_secret_cannot_be_sent_to_an_unbound_callback_origin(monkeypatch, record
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/callback")
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF", REF)
     monkeypatch.setattr(profile_manager, "_keyring_get", lambda _key: record)
-    assert create_app().state.mcp_remote_authorization is None
+    app = create_app()
+    assert app.state.mcp_remote_authorization is None and app.state.mcp_remote_authorization_pending is None
     assert SECRET not in caplog.text

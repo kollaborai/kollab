@@ -985,21 +985,55 @@ class RemoteStateService(StateService):
             raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent")
 
     async def begin_fenced_remote_mcp_authorization(
-        self, name: str, callback_uri: str, operation_id: str,
+        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str,
     ) -> dict[str, Any]:
         await self._require_mcp_fenced_authorization()
         result = await self._rpc.call(
             "state.begin_fenced_remote_mcp_authorization",
             {"name": name, "callback_uri": callback_uri, "operation_id": operation_id,
-             "daemon_image": self._daemon_image}, timeout=45,
+             "daemon_image": self._daemon_image, "endpoint_identity": endpoint_identity}, timeout=45,
         )
         if (not isinstance(result, dict) or result.get("error") or result.get("attempt_id") != operation_id
                 or result.get("operation_id_confirmed") != operation_id
-                or result.get("daemon_image_confirmed") != self._daemon_image):
+                or result.get("daemon_image_confirmed") != self._daemon_image
+                or result.get("endpoint_identity_confirmed") != endpoint_identity):
             raise ValueError("Agent could not confirm remote MCP authorization")
         return result
 
-    async def abandon_fenced_remote_mcp_authorization(self, name: str, operation_id: str) -> None:
+    async def fenced_mcp_server_identity(self, name: str) -> str:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.fenced_mcp_server_identity", {"name": name, "daemon_image": self._daemon_image},
+            timeout=self._timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error")
+                or result.get("daemon_image_confirmed") != self._daemon_image
+                or not isinstance(result.get("endpoint_identity"), str)
+                or re.fullmatch(r"[a-f0-9]{64}", result["endpoint_identity"]) is None):
+            raise ValueError("Agent could not confirm MCP server identity")
+        return result["endpoint_identity"]
+
+    async def complete_fenced_remote_mcp_authorization(
+        self, name: str, operation_id: str, endpoint_identity: str, state: str,
+        issuer: str | None, code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.complete_fenced_remote_mcp_authorization",
+            {"name": name, "operation_id": operation_id, "endpoint_identity": endpoint_identity,
+             "daemon_image": self._daemon_image, "state": state, "issuer": issuer, "code": code, "error": error},
+            timeout=65,
+        )
+        if isinstance(result, dict) and result.get("error_code") == "invalid_mcp_callback":
+            raise InvalidRemoteMCPCallback("Invalid remote MCP authorization response")
+        if (not isinstance(result, dict) or result.get("error") or result.get("status") not in ("connected", "denied")
+                or result.get("operation_id_confirmed") != operation_id
+                or result.get("daemon_image_confirmed") != self._daemon_image
+                or result.get("endpoint_identity_confirmed") != endpoint_identity):
+            raise ValueError("Agent could not confirm remote MCP authorization completion")
+        return result
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str | None, operation_id: str) -> None:
         await self._require_mcp_fenced_authorization()
         result = await self._rpc.call(
             "state.abandon_fenced_remote_mcp_authorization",

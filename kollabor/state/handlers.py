@@ -526,12 +526,27 @@ def register_state_handlers(
         supported = (isinstance(daemon_image, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", daemon_image)
                      is not None and all(callable(getattr(state_service, name, None)) for name in (
                          "begin_fenced_remote_mcp_authorization", "abandon_fenced_remote_mcp_authorization",
+                         "fenced_mcp_server_identity", "complete_fenced_remote_mcp_authorization",
                      )))
         return {"fenced_authorization": supported, "daemon_image_confirmed": daemon_image if supported else None}
 
     def _matches_fenced_image(params: dict[str, Any]) -> bool:
         return (isinstance(daemon_image, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", daemon_image) is not None
                 and params.get("daemon_image") == daemon_image)
+
+    async def _fenced_mcp_server_identity(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        name = params.get("name")
+        if (caller is None or not caller.is_local_operator or not caller.principal_id
+                or not _matches_fenced_image(params) or not isinstance(name, str) or not name or len(name) > 64):
+            return {"error": "MCP server identity is unavailable"}
+        try:
+            identity = await state_service.fenced_mcp_server_identity(name)
+            if not isinstance(identity, str) or re.fullmatch(r"[a-f0-9]{64}", identity) is None:
+                raise ValueError
+            return {"endpoint_identity": identity, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP server identity is unavailable"}
 
     async def _disconnect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
@@ -645,17 +660,19 @@ def register_state_handlers(
             return {"error": "Remote MCP authorization is unavailable"}
         if not _matches_fenced_image(params):
             return {"error": "Remote MCP authorization is unavailable"}
-        name, operation = params.get("name"), params.get("operation_id")
+        name, operation, endpoint = params.get("name"), params.get("operation_id"), params.get("endpoint_identity")
         if (not isinstance(name, str) or not name or len(name) > 64
-                or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)):
+                or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)
+                or not isinstance(endpoint, str) or not re.fullmatch(r"[a-f0-9]{64}", endpoint)):
             return {"error": "Invalid remote MCP authorization operation"}
         try:
             callback = validate_remote_callback_uri(params.get("callback_uri"))
-            result = await state_service.begin_fenced_remote_mcp_authorization(name, callback, operation)
+            result = await state_service.begin_fenced_remote_mcp_authorization(name, callback, operation, endpoint)
             if (not isinstance(result, dict) or result.get("status") not in ("connected", "authorization_required")
                     or result.get("attempt_id") != operation):
                 raise ValueError
-            return {**result, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
+            return {**result, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image,
+                    "endpoint_identity_confirmed": endpoint}
         except Exception:
             return {"error": "Remote MCP authorization could not start"}
 
@@ -666,7 +683,7 @@ def register_state_handlers(
         if not _matches_fenced_image(params):
             return {"error": "Remote MCP authorization is unavailable"}
         name, operation = params.get("name"), params.get("operation_id")
-        if (not isinstance(name, str) or not name or len(name) > 64
+        if ((name is not None and (not isinstance(name, str) or not name or len(name) > 64))
                 or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)):
             return {"error": "Invalid remote MCP authorization operation"}
         try:
@@ -690,6 +707,34 @@ def register_state_handlers(
             return {"error": "Invalid remote MCP authorization response"}
         try:
             return await state_service.complete_remote_mcp_authorization(name, attempt, state, issuer, code, error)
+        except InvalidRemoteMCPCallback:
+            return {"error": "Invalid remote MCP authorization response", "error_code": "invalid_mcp_callback"}
+        except Exception:
+            return {"error": "Remote MCP authorization could not be completed"}
+
+    async def _complete_fenced_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        name, operation, endpoint, state = (
+            params.get("name"), params.get("operation_id"), params.get("endpoint_identity"), params.get("state")
+        )
+        issuer, code, error = params.get("issuer"), params.get("code"), params.get("error")
+        if (caller is None or not caller.is_local_operator or not caller.principal_id
+                or not _matches_fenced_image(params) or not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)
+                or not isinstance(endpoint, str) or not re.fullmatch(r"[a-f0-9]{64}", endpoint)
+                or not isinstance(state, str) or not state or len(state) > 8192
+                or any(value is not None and not isinstance(value, str) for value in (issuer, code, error))
+                or any(value is not None and len(value) > limit
+                       for value, limit in ((issuer, 8192), (code, 8192), (error, 256)))):
+            return {"error": "Invalid remote MCP authorization response"}
+        try:
+            result = await state_service.complete_fenced_remote_mcp_authorization(
+                name, operation, endpoint, state, issuer, code, error
+            )
+            if not isinstance(result, dict) or result.get("status") not in ("connected", "denied"):
+                raise ValueError
+            return {**result, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image,
+                    "endpoint_identity_confirmed": endpoint}
         except InvalidRemoteMCPCallback:
             return {"error": "Invalid remote MCP authorization response", "error_code": "invalid_mcp_callback"}
         except Exception:
@@ -1222,6 +1267,7 @@ def register_state_handlers(
         "state.disable_mcp_server": _disable_mcp_server,
         "state.mcp_stop_capabilities": _mcp_stop_capabilities,
         "state.mcp_fenced_authorization_capabilities": _mcp_fenced_authorization_capabilities,
+        "state.fenced_mcp_server_identity": _fenced_mcp_server_identity,
         "state.disconnect_mcp_server": _disconnect_mcp_server,
         "state.connect_mcp_server": _connect_mcp_server,
         "state.capture_mcp_overrides": _capture_mcp_overrides,
@@ -1231,6 +1277,7 @@ def register_state_handlers(
         "state.begin_fenced_remote_mcp_authorization": _begin_fenced_remote_mcp_authorization,
         "state.abandon_fenced_remote_mcp_authorization": _abandon_fenced_remote_mcp_authorization,
         "state.complete_remote_mcp_authorization": _complete_remote_mcp_authorization,
+        "state.complete_fenced_remote_mcp_authorization": _complete_fenced_remote_mcp_authorization,
         "state.access_mcp_primitive": _access_mcp_primitive,
         "state.get_mcp_elicitations": _get_mcp_elicitations,
         "state.respond_mcp_elicitation": _respond_mcp_elicitation,

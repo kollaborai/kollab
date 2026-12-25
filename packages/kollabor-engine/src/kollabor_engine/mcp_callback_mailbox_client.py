@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -97,6 +98,13 @@ class CallbackMailboxClient:
                     return self._generation
             except Exception:
                 raise CallbackMailboxError("Callback mailbox is unavailable") from None
+
+    async def service_identity(self) -> str:
+        """Bind recovery to the callback origin, credential and service lifetime."""
+        generation = await self.service_generation()
+        callback = str(self._callback).encode("ascii")
+        message = b"kollab-mcp-callback\0" + len(callback).to_bytes(4, "big") + callback + generation.encode("ascii")
+        return hmac.new(self._service_secret.encode("ascii"), message, hashlib.sha256).hexdigest()
 
     async def _request_json(self, operation: str, body: dict[str, str]) -> tuple[int, dict[str, Any]]:
         try:

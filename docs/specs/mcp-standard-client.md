@@ -503,17 +503,16 @@ the authenticated generation and requires it on every control request and
 response; a restarted or different instance rejects requests bearing the old
 generation. Fences are bounded and retained until the instance ends, so a busy
 service can exhaust capacity and require operator intervention. An actionable
-capacity message and a safe recovery procedure remain open. The journal is not
-yet connected to this generation, so restart recovery is not established. An
-offline test exits a disposable loopback service process and checks that its
-replacement rejects the previous generation; it does not establish proxy or
-engine recovery behavior. The
+capacity message and a safe recovery procedure remain open. The journal binds
+its cleanup record to this generation. Offline process tests cover recovery
+around mailbox arming and reject a replacement service generation; they do not
+establish deployed proxy behavior. The
 polling API still requires the separate retrieval secret; the
 service and its TLS intermediaries can see the callback data. A normal
 cancellation 404 can mean a missing entry, a closed entry, or a secret
 mismatch. The client requires a successful cleanup-only acknowledgement
 before treating that response as cancelled.
-Durable engine recovery and generation-bound daemon cleanup are still needed.
+The remaining recovery and ownership limitations are described below.
 The wiring is experimental and disabled by default. Do not enable it for real
 use until the service, authenticated engine polling, initiating-device status
 and cancellation, deployment configuration, and actual proxy log behavior have
@@ -565,8 +564,8 @@ retry the cleanup-only action using the state digest. It keeps the attempt
 blocked until the service explicitly acknowledges the tombstone and daemon
 cleanup also succeeds. If the original arm request never settles, cleanup
 remains blocked because its eventual outcome is unknown. This path has offline
-fixture coverage; recovery after engine restart still needs a durable,
-verifiable policy.
+fixture coverage. The recovery path below persists cleanup obligations; its
+full production behavior still needs the remaining crash and device checks.
 
 The broker retains failed daemon cleanup without a mailbox, removes the state
 from that pending record, and retries before allowing another start for the same
@@ -577,29 +576,38 @@ start with a known agent attempt marker uses the same pending-cleanup record;
 that record holds neither the rejected URL nor callback state and does not arm
 a mailbox. An in-flight cleanup can temporarily retain its original response.
 Offline fixtures cover failed cleanup, revocation, concurrent retries
-and unaffected servers. These records are memory-only: a lost or invalid
-attempt marker, a start that never returns, and engine restart still need the
-durable recovery contract below. The experimental path is not production-ready.
+and unaffected servers. The engine now uses the durable record below when it
+exposes this experimental path. The path is not production-ready.
 
 #### Required restart recovery contract
 
-The following is a target contract, not implemented behavior. A durable digest
-alone does not cover a crash before the daemon returns an attempt ID, or a
-start request that reaches the daemon after cleanup. Implement and validate the
-whole sequence before enabling the mailbox for real use:
+The following is the required contract. A durable digest alone does not cover a
+crash before the daemon returns an attempt ID, or a start request that reaches
+the daemon after cleanup. Implement and validate the whole sequence before
+enabling the mailbox for real use:
 
-The development branch has a standalone private POSIX journal primitive and a
-process-scoped agent fence with capability-checked RPC methods. The engine's
-local attach now supplies the daemon image ID, and the fenced RPC validates and
-confirms that ID on each action. Offline tests cover a mismatched image and the
-Unix attach path; an actual in-place daemon replacement is not yet verified.
-These pieces are not connected to the broker or startup recovery, so they do
-not yet establish this contract. The journal currently refuses Windows; a
-tested Windows persistence and ownership implementation is required before
-claiming cross-platform recovery. A fence survives replacement of the MCP
-integration in the same process, but cleanup through a different integration
-remains unresolved and fails closed. The bounded fence store is retained until
-process exit; no time-based fence retirement is assumed safe.
+The draft engine claims one private POSIX journal before exposing remote
+sign-in. The broker records an operation before the agent start and records the
+state digest before arming the mailbox. An image-bound agent RPC supplies an
+opaque identity for the effective endpoint, so aliases cannot bypass a pending
+record without putting URL queries into the journal. Startup retries agent and
+mailbox cleanup independently and preserves records when either cannot be
+confirmed. The journal is shared across engine ports in one config directory;
+only its owner can use this path. Completion also requires the original agent
+image, operation and endpoint and cannot run after cleanup begins. A PhoneLink
+fixture exercises the journal, OAuth SDK exchange, callback and tool invocation
+together. Separate-process fixtures cover an engine exit after the agent
+receives a start but before it replies, exits before and after callback arming,
+and a callback service restart. They do not cover every crash point or a
+deployed service.
+
+The journal currently refuses Windows; a tested Windows persistence and
+ownership implementation is required before claiming cross-platform recovery.
+An actual in-place daemon replacement and engines using different config
+directories remain unverified. A fence survives replacement of the MCP
+integration in one process, but cleanup through a different integration fails
+closed. Agent and mailbox fence stores remain bounded until their respective
+processes exit; actionable capacity recovery remains open.
 
 - The engine reserves an unguessable operation ID and durably records it
   before asking the daemon to start. The record identifies the engine owner,
