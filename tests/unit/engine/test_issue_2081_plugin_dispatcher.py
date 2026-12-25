@@ -24,13 +24,14 @@ def _loaded_plugin(dispatcher_module, revision="old", name="old"):
 
 
 def _registry(monkeypatch):
-    from kollabor_plugins import packages
+    # `services` copies the name when it is imported. Import it before the change, or it keeps the fake for good.
+    from kollabor_plugins import packages, services
 
-    monkeypatch.setattr(
-        packages,
-        "_read_registry",
-        lambda _path: {"plugins": {"hello": {"files_sha256": "new"}}, "dev": {}},
-    )
+    def fake(_path):
+        return {"plugins": {"hello": {"files_sha256": "new"}}, "dev": {}}
+
+    monkeypatch.setattr(packages, "_read_registry", fake)
+    monkeypatch.setattr(services, "_read_registry", fake)
 
 
 @pytest.mark.asyncio

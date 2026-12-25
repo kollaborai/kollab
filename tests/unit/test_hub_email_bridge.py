@@ -10,7 +10,6 @@ import asyncio
 import imaplib
 import importlib.util
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -124,17 +123,16 @@ async def test_filter_ignored_on_non_gmail_server(imap_server):
 
 
 @pytest.mark.asyncio
-async def test_disconnect_ends_a_poll_blocked_in_idle(imap_server):
+async def test_disconnect_ends_a_poll_blocked_in_idle(imap_server, monkeypatch):
+    monkeypatch.setattr(email_bridge, "IDLE_SECONDS", 300)
     box = imap_server()
     bridge = _bridge()
     await bridge.connect()
     worker = asyncio.get_running_loop().run_in_executor(None, bridge._poll_sync)
-    await asyncio.to_thread(box.idling.wait, 5)
-    started = time.monotonic()
-    await bridge.disconnect()
-    # The worker thread must not sit out the rest of its IDLE.
-    assert await asyncio.wait_for(worker, 3) == []
-    assert time.monotonic() - started < 3
+    assert await asyncio.to_thread(box.idling.wait, 60)
+    await asyncio.wait_for(bridge.disconnect(), 60)
+    # IDLE lasts longer than the hang limit, so only disconnect can end it.
+    assert await asyncio.wait_for(worker, 60) == []
     assert await bridge.poll() == []
 
 
