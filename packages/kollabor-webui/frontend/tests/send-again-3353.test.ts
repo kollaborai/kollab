@@ -157,7 +157,24 @@ describe("takeReadyProvider", () => {
     const fixed: Profile = { name: "work", provider: "openai", ready: true };
     const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt", effort: "high" }, { profiles: [fixed, SERVER], default_loadout: DEFAULT_JOB });
     await takeReadyProvider(api, "s1");
-    expect(setSessionProfile.mock.calls).toEqual([["s1", "work", "gpt", "high", false]]);
+    // Without a model: the agent keeps one that was chosen for this chat, and else takes the one saved since.
+    expect(setSessionProfile.mock.calls).toEqual([["s1", "work", undefined, "", false]]);
+  });
+
+  it("counts a model that only the chat has, when its provider is saved without one", async () => {
+    const saved: Profile = { name: "work", provider: "openai", model: "", ready: true };
+    const own = { profile: "work", provider: "openai" };
+    for (const [model, tried] of [["gpt", ["work"]], ["", ["My Server"]]] as const) {
+      const { api, setSessionProfile } = engine({ ...own, model }, { profiles: [saved, SERVER], default_loadout: DEFAULT_JOB });
+      await takeReadyProvider(api, "s1");
+      expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(tried);
+    }
+  });
+
+  it("asks for nothing more when the chat itself could only be read too late", async () => {
+    const { api, listProfiles } = engine({ profile: "work", provider: "openai" }, { profiles: [SERVER] });
+    await takeReadyProvider(api, "s1", AbortSignal.abort());
+    expect(listProfiles).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -222,9 +239,8 @@ describe("takeReadyProvider", () => {
     const harness: Profile = { name: "work", provider: "acp", ready: true };
     const asDefault = { name: "work", profile: "work", provider: "acp", model: "", effort: "" };
     const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, { profiles: [harness], default_loadout: asDefault });
-    setSessionProfile.mockRejectedValueOnce(new ApiError("ACP profile owns model settings", 400, null));
     await takeReadyProvider(api, "s1");
-    expect(setSessionProfile.mock.calls).toEqual([["s1", "work", "gpt", "", false], ["s1", "work", undefined, undefined, false]]);
+    expect(setSessionProfile.mock.calls).toEqual([["s1", "work", undefined, undefined, false]]);
   });
 
   it("leaves the chat on a provider that was picked while it looked for one", async () => {

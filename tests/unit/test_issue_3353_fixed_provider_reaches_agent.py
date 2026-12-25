@@ -34,10 +34,13 @@ class _Api:
         return self.available
 
 
-def _save(home, **keys):
+OPUS, SONNET, PICKED = "claude-opus-5-5", "claude-sonnet-5", "claude-opus-4-8"
+
+
+def _save(home, provider="anthropic", model="saved", effort="", **keys):
     """The config file: one provider for each name, with its key, and `other` as the saved choice."""
     profiles = {
-        name: {"provider": "anthropic", "model": "saved", "api_key": key}
+        name: {"provider": provider, "model": model, "effort": effort, "api_key": key}
         for name, key in keys.items()
     }
     llm = {"profiles": profiles, "active_profile": "other"}
@@ -74,6 +77,65 @@ async def test_an_agent_without_a_provider_uses_the_key_saved_since(agent):
     assert snapshot.name == "work"
     assert agent.api.keys == ["saved-since"]
     assert _runs_on(agent) == ("work", "picked")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("chosen", "runs"),
+    [
+        ({}, (SONNET, "low")),
+        ({"model": OPUS, "effort": "high"}, (SONNET, "low")),  # a launch that names what is saved
+        ({"model": PICKED}, (PICKED, "low")),
+        ({"model": PICKED, "effort": ""}, (PICKED, "")),
+        ({"model": PICKED, "effort": "max"}, (PICKED, "max")),
+        ({"effort": ""}, (SONNET, "")),
+    ],
+)
+async def test_the_model_saved_since_counts_unless_the_session_has_its_own(agent, chosen, runs):
+    _save(agent.home, model=OPUS, effort="high", work="", other="")
+    agent.profiles.reload()
+    agent.profiles.set_active_profile("work", persist=False)
+    if chosen:
+        agent.profiles.update_profile("work", save_to_config=False, **chosen)
+    _save(agent.home, model=SONNET, effort="low", work="key", other="")
+
+    await agent.state.set_active_profile("work", effort="")
+
+    active = agent.profiles.get_active_profile()
+    assert (active.model, active.effort) == runs
+
+
+@pytest.mark.asyncio
+async def test_what_the_session_chose_gives_way_when_the_fixed_provider_does_not_take_it(agent):
+    _save(agent.home, provider="openai", model="gpt-5.4", work="", other="")
+    agent.profiles.reload()
+    agent.profiles.set_active_profile("work", persist=False)
+    agent.profiles.update_profile("work", model="gpt-5.5", effort="none", save_to_config=False)
+    _save(agent.home, model=OPUS, work="key", other="")  # a provider without that level
+
+    await agent.state.set_active_profile("work")
+
+    active = agent.profiles.get_active_profile()
+    assert (active.provider, active.model, active.effort) == ("anthropic", OPUS, "")
+
+
+@pytest.mark.asyncio
+async def test_a_choice_that_was_saved_is_the_sessions_own_no_more(agent):
+    agent.profiles.update_profile("work", model="picked-and-saved", save_to_config=True)
+    _save(agent.home, model="saved-since", work="key", other="")
+
+    await agent.state.set_active_profile("work")
+
+    assert _runs_on(agent) == ("work", "saved-since")
+
+
+@pytest.mark.asyncio
+async def test_a_reload_that_was_asked_for_takes_everything_as_it_is_saved(agent):
+    _save(agent.home, model="saved-since", work="key", other="")
+
+    await agent.state.set_active_profile("work", reload_profile=True)
+
+    assert _runs_on(agent) == ("work", "saved-since")
 
 
 @pytest.mark.asyncio
