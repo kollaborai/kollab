@@ -1,0 +1,112 @@
+"""Kollab's calls to its own servers on this computer do not go to a proxy that is set here (#3575)."""
+
+import asyncio
+import http.server
+import json
+import socket
+import threading
+
+import httpx
+import kollabor_webui
+import kollabor_webui.server as webui
+import pytest
+from kollabor_engine import auth
+from kollabor_engine.routes import phonelink
+from starlette.requests import Request
+
+import kollabor.cli as cli
+
+ANSWER = {"version": "1.2.3", "info": {"title": "Kollab WebUI", "x-kollab-channel": "stable"}}
+
+
+@pytest.fixture(autouse=True, params=["http", "socks5"])
+def proxy(request, monkeypatch):
+    """A proxy of each kind that no call gets through: its address refuses every connection."""
+    monkeypatch.setattr(auth, "read_token_from_disk", lambda: "token")
+    monkeypatch.setattr(phonelink, "read_token_from_disk", lambda: "token")
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            for spelled in (name, name.lower()):
+                monkeypatch.setenv(spelled, f"{request.param}://127.0.0.1:{closed.getsockname()[1]}")
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        yield
+
+
+@pytest.fixture
+def local():
+    """One of Kollab's own servers: (port, the calls that reached it)."""
+    calls = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def answer(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            calls.append(f"{self.command} {self.path}")
+            body = json.dumps(ANSWER).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = answer
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1], calls
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_launcher_finds_the_web_ui_that_is_running(monkeypatch, capsys, local):
+    monkeypatch.setenv("KOLLAB_WEBUI_PORT", str(local[0]))
+    monkeypatch.setattr(kollabor_webui, "rebuild_stale_bundle", lambda: None)
+    asyncio.run(cli._handle_cli_web_ui())
+    assert "already running" in capsys.readouterr().out
+
+
+def test_the_launcher_sees_its_engine(monkeypatch, local):
+    found = []
+
+    def pick(_version, engine_version, *_args, **_kwargs):
+        found.append(engine_version(local[0]))
+        raise RuntimeError("far enough")
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        monkeypatch.setenv("KOLLAB_WEBUI_PORT", str(free.getsockname()[1]))
+        monkeypatch.setattr(cli, "_pick_engine_port", pick)
+        with pytest.raises(SystemExit):
+            asyncio.run(cli._handle_cli_web_ui())
+    assert found == ["1.2.3"]
+
+
+def test_a_restart_reaches_the_engine(monkeypatch, local):
+    monkeypatch.setattr(cli, "_webui_engine_port", lambda _port: local[0])
+    assert cli._request_webui_handover(8080) is True
+    assert local[1] == ["POST /handover"]
+
+
+def test_the_web_ui_reaches_the_engine(local):
+    app = webui.create_app(f"http://127.0.0.1:{local[0]}", bind_hosts=["127.0.0.1"])
+
+    async def ask():
+        page = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=page, base_url="http://localhost:8080", trust_env=False) as client:
+                return await client.get("/api/config", headers={"Origin": "http://localhost:8080"})
+
+    assert asyncio.run(ask()).json()["engine_version"] == "1.2.3"
+
+
+def test_a_phonelink_call_reaches_the_engine_that_owns_the_phones(local):
+    async def body():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    scope = {"type": "http", "method": "GET", "path": "/phonelink/state", "query_string": b"", "headers": []}
+    call = Request({**scope, "scheme": "http", "server": ("test", 80)}, body)
+    answer = asyncio.run(phonelink._forward(call, {"port": local[0]}))
+    assert answer is not None and json.loads(answer.body) == ANSWER
