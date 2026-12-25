@@ -2316,6 +2316,7 @@ class ACPOrchestrator:
         active = getattr(runner, "_active_rpc_task", None)
         if (self._runner is not runner or not self.spend_paused or runner.generation != generation
                 or runner._active_turn_id != turn_id or active is None
+                or getattr(runner, "_cancelled_turn_id", None) == turn_id
                 or (hasattr(active, "done") and active.done())):
             return
         if self._spend_cut_turn == (runner, turn_id):
