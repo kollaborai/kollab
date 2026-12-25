@@ -53,14 +53,19 @@ class Stack:
         self.names = []
         self.opened = []
         self.closed = asyncio.Event()
+        self.shown = asyncio.Event()  # a screen opened
+        self.seen = asyncio.Event()  # the setup gate looked and found a screen open
 
     @property
     def is_in_altview(self):
+        if self.names:
+            self.seen.set()
         return bool(self.names)
 
     async def push(self, view, name, reuse=False):
         self.names.append(name)
         self.opened.append(name)
+        self.shown.set()
         await self.closed.wait()
         self.names.remove(name)
 
@@ -71,6 +76,14 @@ def _window(*, available=False, error=None, stack=None, completed=False, default
         is_provider_available=AsyncMock(return_value=available, side_effect=error)
     )
     services = {"state_service": state, "altview_stack_manager": stack}
+    awaits_notice = asyncio.Event()
+
+    def get_service(name):
+        if name == "connect_guide_task":
+            # Only the setup gate asks for it, and it awaits the notice right after.
+            awaits_notice.set()
+        return services.get(name)
+
     handler = AsyncMock(return_value=CommandResult(success=True, message="connected and ready"))
     registry = MagicMock()
     registry.get_command.return_value = types.SimpleNamespace(handler=handler)
@@ -87,13 +100,14 @@ def _window(*, available=False, error=None, stack=None, completed=False, default
         _is_first_install=True,
         config=config,
         event_bus=types.SimpleNamespace(
-            get_service=services.get,
+            get_service=get_service,
             register_service=services.__setitem__,
             emit_with_hooks=AsyncMock(),
         ),
         input_handler=types.SimpleNamespace(command_registry=registry),
         llm_service=types.SimpleNamespace(api_service=api),
         setup=handler,
+        awaits_notice=awaits_notice,
         daemon=state,
         saved=values,
     )
@@ -106,11 +120,6 @@ def _play(scenario):
 
 def _run(app):
     _play(TerminalLLMChat._check_first_run_wizard(app))
-
-
-async def _settle(rounds=20):
-    for _ in range(rounds):
-        await asyncio.sleep(0)
 
 
 # ------------------------------------------------- which window shows setup
@@ -229,10 +238,10 @@ def test_setup_opens_after_the_connect_notice_not_under_it(monkeypatch):
         await _hub(app, stack, has_network)._on_startup_connect_guide({}, None)
         await asked.wait()  # the notice is on its way, no screen is open yet
         gate = asyncio.create_task(TerminalLLMChat._check_first_run_wizard(app))
-        await _settle()
+        await app.awaits_notice.wait()
         app.setup.assert_not_awaited()
         answered.set()
-        await _settle()
+        await stack.shown.wait()
         assert stack.names == ["connect-guide"]
         app.setup.assert_not_awaited()
         stack.closed.set()
@@ -269,7 +278,7 @@ def test_setup_is_not_asked_twice_when_another_window_answered(elsewhere):
 
         app.config.reload.side_effect = reload
         gate = asyncio.create_task(TerminalLLMChat._check_first_run_wizard(app))
-        await _settle()
+        await stack.seen.wait()
         if elsewhere == "provider added":
             app.daemon.is_provider_available.return_value = True
         stack.names.clear()
@@ -294,10 +303,11 @@ def test_setup_waits_for_a_screen_opened_while_the_daemon_is_asked_again():
 
         app.daemon.is_provider_available.side_effect = available
         gate = asyncio.create_task(TerminalLLMChat._check_first_run_wizard(app))
-        await _settle()
+        await stack.seen.wait()
+        stack.seen.clear()
         stack.names.clear()  # the notice is closed
         await asked_again.wait()
-        await _settle()
+        await stack.seen.wait()  # the gate found the screen that opened meanwhile
         app.setup.assert_not_awaited()
         stack.names.clear()
         await gate
@@ -312,7 +322,7 @@ def test_closing_kollab_on_the_notice_opens_nothing():
         guide = asyncio.create_task(asyncio.Event().wait())
         app.event_bus.register_service("connect_guide_task", guide)
         gate = asyncio.create_task(TerminalLLMChat._check_first_run_wizard(app))
-        await _settle()
+        await app.awaits_notice.wait()
         guide.cancel()
         await gate
         app.setup.assert_not_awaited()
