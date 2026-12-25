@@ -1046,9 +1046,8 @@ export function useChatStore(): ChatStoreView {
   const store = useContext(ChatStoreContext);
   if (!store) throw new Error("useChatStore needs a ChatStoreProvider above it");
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  return useMemo(
+  const actions = useMemo<Pick<ChatStoreView, "send" | "sendNow" | "cancel" | "stop" | "loadOlder" | "retry" | "checkGoalReply">>(
     () => ({
-      ...snap,
       send: (input) => store.send(input),
       sendNow: (inputId) => store.sendNow(inputId),
       cancel: (inputId) => store.cancel(inputId),
@@ -1057,6 +1056,7 @@ export function useChatStore(): ChatStoreView {
       retry: () => store.retry(),
       checkGoalReply: (inputId) => store.checkGoalReply(inputId),
     }),
-    [snap, store],
+    [store],
   );
+  return useMemo(() => ({ ...snap, ...actions }), [snap, actions]);
 }
