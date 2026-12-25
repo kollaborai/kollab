@@ -3546,12 +3546,14 @@ class ProfileManager:
         settings = ("temperature", "max_tokens", "supports_tools", "timeout", "top_p", "streaming")
         own = {key: getattr(profile, key) for key in settings
                if getattr(profile, key) != getattr(original_profile, key)}
+        before = dict(profile.session_choice)
         if profile.model != original_profile.model:
+            before.pop("effort", None)  # chosen for the model before
             named = {"model": model, "effort": effort}  # the level is this model's, also when it is the one before
             own.update({key: value for key, value in named.items() if value is not None})
         elif profile.effort != original_profile.effort:
             own["effort"] = profile.effort  # a launch names the model as well; only the level was chosen
-        profile.session_choice = {**profile.session_choice, **own}
+        profile.session_choice = {**before, **own}
         profile.revision += 1
 
         # Handle rename

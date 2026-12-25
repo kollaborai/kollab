@@ -2071,6 +2071,15 @@ class LocalStateService(StateService):
         except Exception as e:
             logger.warning("Failed to apply overrides to profile %r (%s)", name, type(e).__name__)
 
+    def _take_over(self, name: str, choices: dict[str, Any]) -> None:
+        """Use what the session chose before. It stays the session's own, also where the same is saved by now."""
+        if not choices:
+            return
+        self._override_profile(name, choices)
+        now = self._profile_manager.get_profile(name)
+        if all(getattr(now, key) == value for key, value in choices.items()):
+            now.session_choice = {**choices, **now.session_choice}
+
     async def _set_active_profile_owned(
         self,
         name: str,
@@ -2491,7 +2500,7 @@ class LocalStateService(StateService):
             picked = {}  # a level goes with the model it was chosen for
         if str(target_provider).lower() != "acp":
             # One after the other: a level that the provider refuses takes its model along, not the other settings.
-            self._override_profile(name, picked)
+            self._take_over(name, picked)
             if chosen and self._profile_manager.get_profile(name).get_model() != ran_model:
                 chosen.pop("max_tokens", None)  # another model may not take a limit that high
             if model or effort:
@@ -2499,13 +2508,7 @@ class LocalStateService(StateService):
                 # clears an earlier pick.
                 self._override_profile(name, {"model": model or None, "effort": effort})
             self._drop_refused(name, chosen)
-            self._override_profile(name, chosen)
-            chosen.update(picked)
-            if chosen:
-                # What was taken over stays the session's own, also where the same is saved by now.
-                now = self._profile_manager.get_profile(name)
-                kept = {key: value for key, value in chosen.items() if getattr(now, key) == value}
-                now.session_choice = {**kept, **now.session_choice}
+            self._take_over(name, chosen)
 
         profile = self._profile_manager.get_active_profile()
 
