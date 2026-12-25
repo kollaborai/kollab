@@ -3601,42 +3601,46 @@ class ProfileManager:
             (path for path in get_local_config_path_candidates() if path.exists()),
             None,
         )
+        in_project = None
         try:
             if project_path and project_path.resolve() != global_path.resolve():
                 try:
-                    self._remove_saved_profile(project_path, name)
+                    in_project = self._swap_saved_profile(project_path, name, None)
                 except ValueError as e:  # not JSON: a save skipped it as well
                     logger.debug(f"Skipping project config: {e}")
-            self._remove_saved_profile(global_path, name)
+            self._swap_saved_profile(global_path, name, None)
             logger.info(f"Deleted profile from config: {name}")
             return True
 
         except Exception as e:
             logger.error(f"Failed to delete profile from config: {e}")
+            if project_path and in_project is not None:
+                self._swap_saved_profile(project_path, name, in_project)
             return False
 
     @staticmethod
-    def _remove_saved_profile(config_path: Path, name: str) -> None:
-        """Take one profile out of one config.json; nothing changes when it is not there."""
+    def _swap_saved_profile(
+        config_path: Path, name: str, entry: Optional[dict]
+    ) -> Optional[dict]:
+        """Save ``entry`` under ``name`` in one config.json, or nothing when it is None. Returns what was there."""
 
-        def saved() -> dict:
-            if not config_path.exists():
-                return {}
-            data: dict = json.loads(config_path.read_text(encoding="utf-8"))
-            return data
+        def read() -> tuple[dict, dict]:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+            return data, data.get("kollabor", {}).get("llm", {}).get("profiles", {})
 
-        def profiles(data: dict) -> dict:
-            return data.get("kollabor", {}).get("llm", {}).get("profiles") or {}
-
-        if name not in profiles(saved()):
-            return
+        if not config_path.exists() or (entry is None and name not in read()[1]):
+            return None
         lock_path = config_path.with_name(f"{config_path.name}.lock")
         with locked_file(lock_path, private=True):
-            data = saved()
-            if profiles(data).pop(name, None) is not None:
+            data, profiles = read()
+            previous: Optional[dict] = profiles.pop(name, None)
+            if entry is not None:
+                profiles[name] = entry
+            if entry != previous:
                 write_text_atomic(
                     config_path, json.dumps(data, indent=2, ensure_ascii=False)
                 )
+        return previous
 
     def is_active(self, name: str) -> bool:
         """
