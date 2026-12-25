@@ -332,21 +332,24 @@ def _merge_openrouter_variants(
             if field not in merged or (merged[field] is None and value is not None):
                 merged[field] = value
 
+    def saved(name: str) -> dict:
+        entry = known.get(name)
+        return entry if isinstance(entry, dict) else {}
+
     variants = {registry_key: merged}
+    untagged = {**saved(registry_key), **merged}  # the key's entry after this refresh
     for entry, mapped in zip(ordered_entries, mapped_entries):
         if entry["id"] == registry_key:
             continue
-        # A tagged ID takes the lower of its own limit and the key's limit. It
-        # also takes every field it lacks from the key, because an exact entry
-        # owns each field it has, even when the field is absent.
-        variant = dict(mapped)
-        for field, value in merged.items():
-            if field not in variant or (variant[field] is None and value is not None):
-                variant[field] = value
+        # A lookup takes every field from an exact entry, also a missing one.
+        # So what the tagged row does not state comes from the entry it has, or
+        # else from the untagged one, which the lookup used until now.
+        stated = {field: value for field, value in mapped.items() if value is not None}
+        variant = {**untagged, **saved(entry["id"]), **stated}
         for field in LIMIT_FIELDS:
             limits = [
                 value
-                for value in (mapped.get(field), merged.get(field))
+                for value in (variant.get(field), untagged.get(field))
                 if _is_positive_int(value)
             ]
             if limits:
@@ -354,7 +357,7 @@ def _merge_openrouter_variants(
             else:
                 variant.pop(field, None)
         if entry["id"] in known or any(
-            variant.get(field) != merged.get(field) for field in LIMIT_FIELDS
+            variant.get(field) != untagged.get(field) for field in LIMIT_FIELDS
         ):
             variants[entry["id"]] = variant
     return variants

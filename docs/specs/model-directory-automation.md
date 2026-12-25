@@ -52,8 +52,10 @@ does not write the registry.
   `max_output`, and other variants fill missing fields. A tagged ID with a
   lower window or cap gets its own entry under its full ID, so the lookup
   reports that lower value for it (an exact entry is found before the untagged
-  prefix). A key with no untagged row takes the lowest positive value any
-  variant reports. The result does not depend on row order.
+  prefix). That entry starts as a copy of the untagged one, and a refresh
+  changes in it only what its own row states and a limit above the untagged
+  one. A key with no untagged row takes the lowest positive value any variant
+  reports. The result does not depend on row order.
 - `OPENROUTER_MAX_OUTPUT_OVERRIDES` in the generator holds output caps the
   source comments tie to the providers' own model specs (DeepSeek V4.1 Flash,
   GLM 5.2 to 5.4). An override applies to a model or to the alias target it points at,
