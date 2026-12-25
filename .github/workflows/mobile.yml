@@ -338,7 +338,7 @@ jobs:
 
       - name: Build unsigned Android APK rehearsal
         if: >-
-          github.event_name == 'pull_request' ||
+          inputs.upload != true ||
           env.ANDROID_SIGNING_AVAILABLE != 'true'
         working-directory: desktop
         env:
@@ -348,7 +348,7 @@ jobs:
 
       - name: Collect APK and enforce 16 KB native page alignment
         if: >-
-          github.event_name == 'pull_request' ||
+          inputs.upload != true ||
           env.ANDROID_SIGNING_AVAILABLE != 'true'
         run: |
           set -euo pipefail
