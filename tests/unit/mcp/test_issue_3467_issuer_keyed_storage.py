@@ -3,10 +3,12 @@
 import json
 
 import pytest
-from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from mcp.client.auth import OAuthFlowError
+from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
 
 import kollabor_agent.mcp_oauth_storage as storage_module
 import kollabor_ai.oauth.token_storage as token_storage
+from kollabor_agent.mcp_oauth import MCPAuthorization
 
 
 @pytest.mark.asyncio
@@ -115,3 +117,64 @@ async def test_interrupted_legacy_copy_preserves_original_and_can_retry(monkeypa
         assert all(vault[key] == value for key, value in original.items())
         fail_copy = False
         assert (await store.get_tokens()).access_token == "old-token"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "advertised,client_issuer",
+    [
+        ("https://other.example/auth", "https://issuer.example/auth"),
+        ("https://issuer.example/auth", "https://other.example/auth"),
+        (None, "https://issuer.example/auth"),
+    ],
+)
+async def test_new_record_requires_matching_validated_original_issuer(monkeypatch, tmp_path, advertised, client_issuer):
+    vault = {}
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
+    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
+    authorization = MCPAuthorization("https://resource.example/mcp", "http://127.0.0.1:12345/callback", store)
+    authorization.provider.context.oauth_metadata = OAuthMetadata(
+        issuer="https://issuer.example/auth",
+        authorization_endpoint="https://issuer.example/authorize",
+        token_endpoint="https://issuer.example/token",
+    )
+    authorization.provider.raw_advertised_issuer = advertised
+    authorization.provider.raw_metadata_issuer = "https://issuer.example/auth" if advertised else None
+    try:
+        async with store.lease():
+            with pytest.raises(OAuthFlowError):
+                await store.set_client_info(OAuthClientInformationFull(client_id="client", issuer=client_issuer))
+        assert not vault
+    finally:
+        authorization.cancel()
+
+
+@pytest.mark.asyncio
+async def test_credential_inventory_includes_prior_and_interrupted_generations(monkeypatch, tmp_path):
+    vault = {}
+    fail_active = False
+
+    def save(key, value):
+        if fail_active and key.endswith("-active"):
+            return False
+        vault[key] = value
+        return True
+
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "_keyring_set", save)
+    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
+    async with store.lease():
+        await store.set_client_info(OAuthClientInformationFull(client_id="a", issuer="https://issuer-a.example"))
+        await store.set_tokens(OAuthToken(access_token="token-a"))
+        await store.set_client_info(OAuthClientInformationFull(client_id="b", issuer="https://issuer-b.example"))
+        await store.set_tokens(OAuthToken(access_token="token-b"))
+        fail_active = True
+        with pytest.raises(RuntimeError):
+            await store.set_client_info(OAuthClientInformationFull(client_id="c", issuer="https://issuer-c.example"))
+        inventory = set(await store.credential_keys())
+    recorded = {key for key in vault if key.endswith(("-client", "-tokens"))}
+    assert recorded <= inventory
+    assert len(recorded) == 5
