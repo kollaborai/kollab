@@ -410,8 +410,10 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
                 # New registry entries require a valid context window.
                 continue
             entry = dict(mapped)
-            for field in CAPABILITY_FIELDS:
-                entry.setdefault(field, False)
+            # A tagged entry is a copy of the untagged one, unknown capabilities too.
+            if openrouter_catalog_id(key) not in models:
+                for field in CAPABILITY_FIELDS:
+                    entry.setdefault(field, False)
             additions[key] = entry
         elif not isinstance(existing, dict):
             continue
@@ -443,8 +445,9 @@ def apply_merge(data: dict, models_dev: dict, openrouter: dict, today: str):
     for key, mapped in additions.items():
         entry = dict(mapped)
         source = "OpenRouter" if entry.get("provider") == "openrouter" else "models.dev"
-        entry["notes"] = (
-            f"Auto-generated from {source} on {today}; review capability and pricing before relying on them."
+        entry.setdefault(
+            "notes",
+            f"Auto-generated from {source} on {today}; review capability and pricing before relying on them.",
         )
         models[key] = entry
         report.append(f"added {key} ({entry.get('provider')})")
