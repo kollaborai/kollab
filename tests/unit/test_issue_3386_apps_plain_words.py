@@ -44,6 +44,7 @@ def shipped():
         ("mcp:docker", ("uvx",), "Docker is not installed on this computer.", GET_DOCKER),
         ("skill:officecli-docx", (), "OfficeCLI is not installed on this computer.", None),
         ("cli:gh", (), "Kollab installs it with Homebrew, which is not installed on this computer.", None),
+        ("cli:node", (), "Kollab installs it with Homebrew, which is not installed on this computer.", GET_NODE),
         (
             "cli:vercel",
             (),
