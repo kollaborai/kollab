@@ -4,7 +4,9 @@ import { HOST_MISSING_GRACE_MS, PhoneTransport } from "../src/phonelink/phone-tr
 
 const RELAY = "https://relay.example.com";
 const HOST = "d".repeat(64);
-const IDENTITY = { id: "b".repeat(32), room: "c".repeat(64), host: HOST, seed: "e".repeat(64), approved: true, expires: 4_102_444_800 };
+const PAIRED = { id: "b".repeat(32), room: "c".repeat(64), host: HOST, seed: "e".repeat(64), approved: true, expires: 4_102_444_800 };
+
+let IDENTITY = PAIRED;
 
 /** A relay in the page: each test says how far a try gets. */
 class Relay {
@@ -15,6 +17,7 @@ class Relay {
   static last: Relay;
   static reachable = true;
   static computer = true;
+  static slow = 0;
   static dropped = (_: Error) => {};
   readyState = 0;
   onmessage: ((event: { data: string }) => void) | null = null;
@@ -24,7 +27,8 @@ class Relay {
   constructor(url: string) {
     Relay.urls.push(url);
     Relay.last = this;
-    queueMicrotask(() => {
+    const answer = Relay.slow ? (run: () => void) => setTimeout(run, Relay.slow) : queueMicrotask;
+    answer(() => {
       if (!Relay.reachable) return this.onerror?.();
       this.readyState = 1;
       this.frame({ type: "challenge", protocol: "kollab-relay/1", origin: RELAY, nonce: "a".repeat(64) });
@@ -55,7 +59,8 @@ describe("the phone knows who did not answer (#2173)", () => {
   beforeEach(async () => {
     await sodium.ready;
     vi.useFakeTimers();
-    Object.assign(Relay, { urls: [], reachable: true, computer: true });
+    Object.assign(Relay, { urls: [], reachable: true, computer: true, slow: 0 });
+    IDENTITY = { ...PAIRED };
     vi.stubGlobal("WebSocket", Relay);
     vi.stubGlobal("location", { protocol: "tauri:", hostname: "localhost", host: "localhost", origin: "tauri://localhost" });
     vi.stubGlobal("localStorage", { getItem: (key: string) => key === "kollab.phone.directory" ? `${RELAY}/relay/v1/phone/` : null });
@@ -107,12 +112,16 @@ describe("the phone knows who did not answer (#2173)", () => {
     expect([transport.trouble, Relay.urls]).toEqual(["pairing", []]);
   });
 
-  it("tries no more once the pairing code has expired", async () => {
-    transport.close();
-    transport = new PhoneTransport({ ...IDENTITY, approved: false, expires: Date.now() / 1000 + 60 }, (state) => states.push(state));
-    expect(transport.canReconnect()).toBe(true);
-    vi.setSystemTime(Date.now() + 61_000);
-    expect(transport.canReconnect()).toBe(false);
+  it.each([["while it tries", 0.5], ["between two tries", 2]])("says that the pairing code expired %s", async (_when, seconds) => {
+    Relay.reachable = false;
+    Object.assign(IDENTITY, { approved: false, expires: Date.now() / 1000 + seconds });
+    if (seconds < 1) Relay.slow = 1_000;
+    start();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await vi.waitFor(() => expect([states.at(-1), transport.trouble]).toEqual(["offline", "expired"]));
+    expect(Relay.urls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(Relay.urls).toHaveLength(1);
   });
 
   it("goes from the relay to the computer to nobody while they come back", async () => {
