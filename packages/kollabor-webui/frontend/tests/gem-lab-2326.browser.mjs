@@ -84,16 +84,17 @@ async function drawn(page, n, timeout = 30_000 + n * 1000) {
   );
 }
 
-// Writes down, frame by frame as the engine draws them, which routines were on screen from their start to their end, with
-// their seconds. One that is cut short does not count, nor one of which a quarter of a second or more was never drawn: a
-// page that stood still, or a gem that was not on screen. A celebration has no end of its own, it ends when the next starts.
+// Writes down, frame by frame as the engine draws them, which routines were on screen from their start to their end, each
+// with the second of its last frame that was drawn. One that is cut short does not count, nor one of which a quarter of a
+// second or more was never drawn: a page that stood still, or a gem that was not on screen. A celebration has no end of
+// its own, it ends when the next starts.
 function watchRoutines() {
   const engine = window.gemEngine;
   const paint = engine.paint2d.bind(engine);
   const playing = new Map();
   window.__whole = new Map();
   const ended = (gem, on, end) => {
-    if (Math.max(on.undrawn, end - on.at) < 0.25) window.__whole.set(gem, [on.id, end]);
+    if (Math.max(on.undrawn, end - on.at) < 0.25) window.__whole.set(gem, [on.id, on.at]);
   };
   engine.paint2d = (frame, atlas) => {
     paint(frame, atlas);
@@ -219,9 +220,9 @@ try {
         await drawn(page, 2);
         await wakeAll(page, 2, played);
         if (played && name.startsWith("routines-")) {
-          // By the seconds that each routine's own definition asks for, not by the end that the engine set.
+          // A frame at or after the end that each routine's own definition asks for, not the end that the engine set.
           const all = await page.evaluate((mode) => window.gemRoutines.filter((r) => r.id.startsWith(`${mode}/`)), name.slice("routines-".length));
-          const missed = all.filter((r) => !(played.get(r.id) > r.least - 0.01)).map((r) => `${r.id} (${(played.get(r.id) ?? 0).toFixed(1)} of ${r.least} s)`);
+          const missed = all.filter((r) => !(played.get(r.id) >= r.least)).map((r) => `${r.id} (${(played.get(r.id) ?? 0).toFixed(1)} of ${r.least} s)`);
           if (missed.length || !all.length) failures.push(`${name}: not drawn to the end: ${missed.join(", ") || "no routine at all"}`);
           const [longest, seconds] = [...played].sort((a, b) => b[1] - a[1])[0];
           console.log(`${name}: ${all.length - missed.length} of ${all.length} routines drawn to the end, the longest ${longest} for ${seconds.toFixed(1)} s`);
