@@ -202,29 +202,49 @@ async def test_a_provider_that_was_not_saved_stays_an_error(busy_agent, tmp_path
     assert _saved(tmp_path) == []
 
 
+def _refused(path, *_args, **_kwargs):
+    raise PermissionError(path)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("earlier", [False, True], ids=["the first sign-in", "a later one"])
-async def test_a_chatgpt_sign_in_that_was_not_saved_stays_an_error(busy_agent, tmp_path, monkeypatch, earlier):
+@pytest.mark.parametrize("agent", [True, False], ids=["an agent", "the first start, without an agent"])
+async def test_a_chatgpt_sign_in_counts_when_only_its_model_cannot_be_saved(busy_agent, monkeypatch, earlier, agent):
+    manager = busy_agent._profile_manager
+    ctx = LocalStateService(None, manager) if agent else SimpleNamespace(_profile_manager=manager)
+    if earlier:
+        await _finish_chatgpt(ctx, "gpt-older")
+    monkeypatch.setattr(profile_manager, "write_text_atomic", _refused)
+
+    panel, result = await _finish_chatgpt(ctx, "gpt-picked", "another account")
+
+    assert result["ok"] is True
+    assert result["message"] == (
+        "Provider ready: profile 'openai-oauth' (openai_responses), model gpt-picked, active now. "
+        "Its model could not be saved, so the next start can use another one."
+    )
+    running = manager.get_active_profile()
+    account = running.extra_headers["ChatGPT-Account-Id"]
+    assert (running.name, running.model, account) == ("openai-oauth", "gpt-picked", "another account")
+    assert (await OAuthTokenStorage().load_tokens("openai")).account_id == "another account"
+    assert panel._oauth_flows == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("earlier", [False, True], ids=["the first sign-in", "a later one"])
+async def test_a_chatgpt_sign_in_that_was_not_saved_changes_nothing(busy_agent, tmp_path, monkeypatch, earlier):
     if earlier:
         await _finish_chatgpt(busy_agent, "gpt-older")
-    manager, saved = busy_agent._profile_manager, _saved(tmp_path)
-    before = copy.deepcopy(manager.get_profile("openai-oauth"))
+    manager, config = busy_agent._profile_manager, tmp_path / ".kollab" / "config.json"
+    before = copy.deepcopy(manager.get_profile("openai-oauth")), config.exists() and config.read_text()
+    monkeypatch.setattr(OAuthTokenStorage, "_atomic_write", _refused)
 
-    def refused(path, *_args, **_kwargs):
-        raise PermissionError(path)
+    with pytest.raises(PermissionError):
+        await _finish_chatgpt(busy_agent, "gpt-picked", "another account")
 
-    monkeypatch.setattr(profile_manager, "write_text_atomic", refused)
-
-    panel, result = await _finish_chatgpt(busy_agent, "gpt-picked", "another account")
-
-    assert result["ok"] is False
-    assert result["message"] == "could not save profile 'openai-oauth'"
-    assert _saved(tmp_path) == saved
-    # The agent goes on with what it had, also after it reads the sign-in again.
-    assert manager.get_profile("openai-oauth") == before
+    assert (manager.get_profile("openai-oauth"), config.exists() and config.read_text()) == before
     signed_in = await OAuthTokenStorage().load_tokens("openai")
     assert (signed_in and signed_in.account_id) == ("account" if earlier else None)
-    assert panel._oauth_flows["flow"]["status"] == "signed_in"  # the button works again once it can be saved
 
 
 @pytest.mark.asyncio
@@ -238,11 +258,7 @@ async def test_a_login_in_the_terminal_app_runs_on_its_model(busy_agent, monkeyp
     stack, state = SimpleNamespace(push=AsyncMock()), LocalStateService(None, manager)
     services = {"altview_stack_manager": stack, "state_service": state}
     if not writable:
-
-        def refused(path, *_args, **_kwargs):
-            raise PermissionError(path)
-
-        monkeypatch.setattr(profile_manager, "write_text_atomic", refused)
+        monkeypatch.setattr(profile_manager, "write_text_atomic", _refused)
 
     result = await LoginCommandHandler(None, SimpleNamespace(get_service=services.get), manager)._login_openai()
 
