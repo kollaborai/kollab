@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 import httpx
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils
 
@@ -59,7 +60,7 @@ def load_config(env: dict) -> PushConfig:
             apns = serialization.load_pem_private_key(Path(apns_path).read_bytes(), password=None)
             if not isinstance(apns, ec.EllipticCurvePrivateKey) or not isinstance(apns.curve, ec.SECP256R1):
                 raise ValueError()
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, UnsupportedAlgorithm):
             raise RelayConfigError("KOLLAB_RELAY_APNS_KEY_FILE must name a valid ES256 private key") from None
     elif key_id or team_id:
         raise RelayConfigError("KOLLAB_RELAY_APNS_KEY_FILE is required")
@@ -80,7 +81,7 @@ def load_config(env: dict) -> PushConfig:
             fcm_key = serialization.load_pem_private_key(data["private_key"].encode(), password=None)
             if not isinstance(fcm_key, rsa.RSAPrivateKey):
                 raise ValueError()
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, UnsupportedAlgorithm):
             raise RelayConfigError("KOLLAB_RELAY_FCM_FILE must name a valid service account file") from None
     return PushConfig(apns, key_id, team_id, fcm_key, email, project, uri)
 
