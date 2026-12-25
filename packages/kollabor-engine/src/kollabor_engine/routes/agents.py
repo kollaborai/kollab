@@ -1148,5 +1148,6 @@ async def list_tools() -> Dict[str, Any]:
     tools = [
         {"name": tool.name, "description": tool.description, "category": tool.category}
         for tool in get_registry().list()
+        if tool.expose_native  # the others come and go by themselves (speak, in voice mode)
     ]
     return {"tools": tools, "count": len(tools)}

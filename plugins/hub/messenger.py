@@ -2326,8 +2326,7 @@ class AgentSocketServer:
                         if self._rpc_server is not None:
                             # Requests answer in the order they came (a Stop
                             # sent after a Send runs after it), so no handler
-                            # may wait on a turn: a talk-over's cut is queued
-                            # on its turn instead (record_interrupted_voice_reply).
+                            # may wait on a turn.
                             try:
                                 line = await self._rpc_server.handle_wire_line(
                                     msg, caller_context=rpc_caller_context

@@ -7,7 +7,8 @@ reply. A yes answers only the agent's last reply, once it is finished: a short
 yes lets each call that reply asked for run once, a short no drops them, and
 anything else is a normal turn that leaves nothing for a later yes. A yes said
 while the reply is still being written or spoken (a talk-over) answers nothing,
-and a voice ask stops counting after ASK_OPEN_SECONDS.
+and a voice ask stops counting after ASK_OPEN_SECONDS. In voice mode the ask is said with
+the speak tool, before the turn is over: from there on a yes answers it (`asked_aloud`).
 
 A typed turn's approval prompt that its turn leaves open (a Stop, 5 minutes with
 no answer) is parked here too: its card answers it, and the user's typed yes or
@@ -28,8 +29,8 @@ from .voice_admission import is_voice_origin
 logger = logging.getLogger(__name__)
 
 NEEDS_YES = (
-    "Not run yet: this needs the user's OK. In your reply, say in a few plain words "
-    "what you want to run and why, and ask for a yes. Their yes runs it."
+    "Not run yet: this needs the user's OK. Tell them in a few plain words what you "
+    "want to run and why, and ask for a yes. Their yes runs it."
 )
 # A turn the user did not say (the voice greeting) asks for nothing.
 NOT_IN_HIDDEN_TURN = (
@@ -108,7 +109,7 @@ class YesApprovals:
         self._replying: dict[str, tuple[str, str | None]] = {}
         self._asked: dict[str, str] = {}  # the last finished reply's: approval key -> what it runs
         self._asked_until = 0.0  # when a voice ask stops counting (0: a typed one never does)
-        self._cut: set[str] = set()  # voice turns a talk-over cut short
+        self._aloud = False  # the turn that runs asked with the speak tool
         self._approved: set[str] = set()
         self._note = ""
         self._conversation: str | None = None
@@ -150,9 +151,12 @@ class YesApprovals:
 
     def on_reply_done(self) -> None:
         """The agent's reply is finished: what it asked for, or nothing, is what a yes answers now."""
-        asks = {key: ask for key, ask in self._replying.items() if ask[1] not in self._cut}
+        asks = dict(self._replying)
         self._replying.clear()
-        self._cut.clear()
+        if self._aloud:  # what it asked for out loud stays open; the rest was never heard
+            self._aloud = False
+            self._replying_cards.clear()
+            return
         self._asked = {key: what for key, (what, _) in asks.items()}
         self._asked_cards = {
             key: set(self._replying_cards.get(key, set())) for key in asks
@@ -161,11 +165,12 @@ class YesApprovals:
         spoken = any(turn is not None for _, turn in asks.values())
         self._asked_until = time.monotonic() + ASK_OPEN_SECONDS if spoken else 0.0
 
-    def reply_cut(self, turn: str) -> None:
-        """A talk-over cut a voice reply short: the user never heard its ask whole."""
-        self._cut.add(turn)  # on_reply_done drops its asks, late ones too
-        self._asked.clear()
-        self._asked_cards.clear()
+    def asked_aloud(self) -> None:
+        """The agent said a line with the speak tool: a yes answers what it asked for up to here."""
+        if self._replying:
+            self._aloud = False
+            self.on_reply_done()
+            self._aloud = True
 
     def has_open_ask(self) -> bool:
         """The agent's last reply asked for an OK that a yes would still answer."""
@@ -248,6 +253,7 @@ class YesApprovals:
         self._note = ""
         self._replying.clear()  # said before that reply was done: it answers none of it
         self._replying_cards.clear()
+        self._aloud = False
         if conversation != self._conversation:
             if self._conversation is not None:
                 # /resume or a new chat: what the agent asked is not in this one.

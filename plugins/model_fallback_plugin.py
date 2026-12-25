@@ -154,7 +154,12 @@ class ModelFallbackPlugin(BasePlugin):
             message, error_type=data.get("error_type"), error_code=data.get("error_code")
         )
         if kind:
-            self._advise(message, kind=kind, job=data.get("job", "default"))
+            from kollabor_ai.jobs import get_jobs
+
+            job, voice = data.get("job", "default"), get_jobs(self.config)["voice"]
+            if job == "voice" and not voice.use and not voice.fallback:
+                job = "default"  # nothing is picked for Voice: the chat's own model failed
+            self._advise(message, kind=kind, job=job)
         return data
 
     def _harness_runner(self) -> Any:

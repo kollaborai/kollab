@@ -19549,6 +19549,13 @@ class HubPlugin(BasePlugin):
             )
         if ROOM_INPUT.fullmatch(str(getattr(active, "request_id", ""))):
             return {"error": _ROOM_DENIAL}
+        if name == "speak":
+            from kollabor.llm.voice_mode import SAID
+
+            llm = self.event_bus.get_service("llm_service")
+            said = arguments if isinstance(arguments, dict) else {}
+            error = llm.voice_mode.say(said.get("text"), quiet=said.get("quiet"))
+            return {"error": error} if error else {"result": SAID}
         origin = getattr(active, "origin", None) or {}
         relay_token = None
         if relay is not None and origin.get("relay_turn_id"):

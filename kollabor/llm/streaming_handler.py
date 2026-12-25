@@ -22,7 +22,7 @@ from kollabor_tui.status.core_widgets import get_token_io_state
 # Delegated thinking display formatting (kollabor_tui)
 from kollabor_tui.thinking_display import ThinkingDisplayFormatter
 
-from .voice_turn import voice_provider, voice_turn_settings, with_overlay
+from .voice_turn import voice_provider, voice_turn_settings
 
 logger = logging.getLogger(__name__)
 
@@ -147,9 +147,6 @@ class StreamingHandler:
                     else None
                 )
                 if voice is not None:
-                    conversation_history = with_overlay(
-                        conversation_history, voice.get("voice_prompt_overlay")
-                    )
                     await stack.enter_async_context(
                         voice_provider(
                             self.api_service,

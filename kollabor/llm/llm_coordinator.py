@@ -75,6 +75,7 @@ from .message_handler import MessageHandler
 from .session_manager import SessionManager
 from .status_service import StatusService
 from .streaming_handler import StreamingHandler
+from .voice_mode import SAID, VoiceMode
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +243,10 @@ class LLMService:
     # late must not clobber a newer batch's tail.
     _batch_tail_uuid: str | None = None
     _batch_tail_serial: int | None = None
+    # Whether the user listens to this agent (#3506). This one is off for good: each
+    # service makes its own (_init_config).
+    voice_mode = VoiceMode()
+    _acp_voice_note: tuple[Any, str] = (None, "")  # (CLI session, the state note it has)
 
     def _is_hidden_voice_message(self, message) -> bool:
         """The user message that carries a hidden voice turn's instruction."""
@@ -614,7 +619,9 @@ class LLMService:
         self.event_bus = event_bus
         self.renderer = renderer
         self.profile_manager = profile_manager
-        self._voice_aside = None  # VoiceAside, made on the first spoken aside (#388)
+        self.voice_mode = VoiceMode(
+            lambda text: publish_semantic(self.event_bus, "voice_say", text=text)
+        )
         self.agent_manager = agent_manager
         self._initialize_active_operation_tracking()
 
@@ -1358,6 +1365,7 @@ class LLMService:
         self.tool_executor.register_plugin_handler(
             "room_reply", self._room_reply, bypass_scope=True
         )
+        self.tool_executor.register_plugin_handler("speak", self._speak, bypass_scope=True)
         # Issue #202: tool loads change the dynamic scope inside the
         # executor; refresh the native API schemas so loaded tools are
         # callable in native mode immediately.
@@ -1769,7 +1777,7 @@ class LLMService:
             # A voice turn's settings reach its model calls through the running
             # turn's origin context; every other turn has none.
             origin_context=lambda: getattr(
-                getattr(self, "_queue_processor", None), "active_origin_context", None
+                getattr(self, "_queue_processor", None), "voice_model_origin", None
             ),
             profile_manager=lambda: getattr(self, "profile_manager", None),
         )
@@ -1812,6 +1820,7 @@ class LLMService:
             add_message_fn=self._add_conversation_message,
             max_queue_size=self.task_config.queue.max_size,
         )
+        self._queue_processor.voice_mode = self.voice_mode
 
         # Message handler (owns event/message handling methods)
         self._message_handler = MessageHandler(coordinator=self)
@@ -2082,6 +2091,18 @@ class LLMService:
         return ToolExecutionResult(
             tool_id=tool_data.get("id", "unknown"), tool_type="room_reply",
             success="result" in result, output=result.get("result", ""), error=result.get("error"),
+        )
+
+    async def _speak(self, tool_data):
+        """The speak tool: what it is given is said out loud in the voice room (#3506)."""
+        from kollabor_agent.tool_executor import ToolExecutionResult
+
+        error = self.voice_mode.say(tool_data.get("text"), quiet=tool_data.get("quiet"))
+        if error is None:
+            self.tool_executor.yes_approvals.asked_aloud()
+        return ToolExecutionResult(
+            tool_id=tool_data.get("id", "unknown"), tool_type="speak",
+            success=error is None, output="" if error else SAID, error=error or "",
         )
 
     def _register_registry_tool_tags(self) -> None:
@@ -3472,6 +3493,15 @@ class LLMService:
         claims_voice_origin = isinstance(origin_context, dict) and is_voice_origin(origin_context)
         if claims_voice_origin and not validate_voice_origin(origin_context):
             return {"status": "rejected", "reason": "Invalid or expired voice admission"}
+        if claims_voice_origin and self._spoken_stop(display_text, origin_context):
+            return {"status": "submitted"}
+        if operator_inputs or claims_voice_origin:
+            said = origin_context if claims_voice_origin else {}
+            self.voice_mode.user_said(
+                spoken=claims_voice_origin,
+                heard=str(said.get("voice_heard") or ""),
+                missed=str(said.get("voice_missed") or ""),
+            )
 
         # ACP owns the chat: never enqueue on the native queue behind its back.
         acp = self._active_acp()
@@ -3513,11 +3543,6 @@ class LLMService:
             prompt_context = None
         if (voice or trusted_origin_context) and self._queue_processor.processing_queue.full():
             return {"status": "rejected", "reason": "Agent input queue is full"}
-
-        # Words said while a turn runs get an answer now (#388); the turn keeps going.
-        if trusted_origin_context and self._voice_aside_due(trusted_origin_context):
-            if await self._answer_voice_aside(display_text, trusted_origin_context):
-                return {"status": "submitted"}
 
         # A hidden voice turn (the greeting) is an instruction, not something the
         # user said: it is never shown as a user message.
@@ -3804,70 +3829,23 @@ class LLMService:
                 logger.error("Queue-admitted message could not start the native drain")
         return {"status": "queued", "request_id": queue_handoff.request_id}
 
-    def _voice_aside_due(self, origin: dict) -> bool:
-        """A spoken message while a turn runs gets an aside (#388): never the greeting,
-        never while that turn is being stopped, never while the agent's ask is open
-        (a yes or no is for the ask)."""
-        return (
-            self.is_processing
-            and not self.cancel_processing
-            and origin.get("voice_hidden") is not True
-            and bool(origin.get("turn_id"))
-            and not self.tool_executor.yes_approvals.has_open_ask()
-        )
+    def _spoken_stop(self, text: str, origin: Mapping[str, Any]) -> bool:
+        """A spoken "stop" is the Stop button: no model is asked, and nothing is queued (#3506).
 
-    async def _answer_voice_aside(self, text: str, origin: dict) -> bool:
-        """True when answered or stopped; False: a line was said, queue the words."""
-        from kollabor_tui.display_tap import publish_semantic, resolve_tap
+        With nothing running, the talk-over already cut the line. Only the agent's open
+        ask gets the words then: they are the user's no.
+        """
+        from kollabor_voice.responder import STOP_LINE, is_stop
 
-        from .voice_aside import VoiceAside
-
-        if self._voice_aside is None:
-            self._voice_aside = VoiceAside()
-        tap = resolve_tap(self.event_bus)
-        return await self._voice_aside.answer(
-            text,
-            str(origin["turn_id"]),
-            tap.get_snapshot() if tap is not None else [],
-            self._ask_voice_model,
-            lambda kind, **fields: publish_semantic(self.event_bus, kind, **fields),
-            stop=self.cancel_current_request,  # a spoken stop is ESC
-        )
-
-    async def _ask_voice_model(self, snapshot: str, text: str) -> Any:
-        """Call the Voice Profile and forward provider failures to fallback advice."""
-        from kollabor_ai.message_content import redact_error_media
-        from kollabor_ai.providers.errors import structured_error_info
-
-        from .voice_aside import quick_model_reply
-
-        try:
-            return await quick_model_reply(
-                self.api_service, self.profile_manager, snapshot, text
-            )
-        except Exception as exc:
-            event_bus = self.event_bus
-            if event_bus is not None:
-                try:
-                    info = structured_error_info(exc)
-                    await event_bus.emit_with_hooks(
-                        EventType.LLM_REQUEST_ERROR,
-                        {
-                            "error_type": type(exc).__name__,
-                            "error_class": info.error_class,
-                            "error_code": info.error_code,
-                            "provider": info.provider,
-                            "retryable": info.retryable,
-                            "context_window_exceeded": False,
-                            "message": redact_error_media(str(exc)),
-                            "streamed": False,
-                            "job": "voice",
-                        },
-                        "llm_service",
-                    )
-                except Exception:
-                    logger.exception("Failed to dispatch Voice request error hooks")
-            raise
+        if not self.voice_mode.on or origin.get("voice_hidden") is True or not is_stop(text):
+            return False
+        approvals = self.tool_executor.yes_approvals
+        if self.is_processing:
+            approvals.on_human_input(text, self.conversation_manager.current_session_id)
+            self.cancel_current_request()
+            self.voice_mode.say(STOP_LINE)
+            return True
+        return not approvals.has_open_ask()
 
     async def submit_human_input(
         self,
@@ -4503,21 +4481,10 @@ class LLMService:
         if not message.strip() and not images:
             return {"status": "rejected", "reason": "empty message"}
         voice = data.get("voice")
-        if voice is None and is_voice_origin(origin) and validate_voice_admission_context(origin):
-            # A LiveKit room's mic turn carries no voice dict (#1079): the
-            # validated origin context is the turn's voice identity, the way
-            # voice_turn_settings reads it on the native path. It gets the
-            # voice tag and queues instead of steering a running turn, like a
-            # /voice mic turn. The rules ride the room session's first turn
-            # and then once per generation, keyed off the derived epoch. The
-            # reply is not handed to this process's /voice speech: a room
-            # turn's audio is the voice runtime's, not the device speech the
-            # acp.voice_turns path plays.
-            voice = {
-                "epoch": f"{origin.get('voice_session_id')}:{origin.get('generation')}",
-                # room_turn: never registered into acp.voice_turns; see below.
-                "room_turn": True,
-            }
+        voice_note, notes = self._acp_voice_notes(acp)
+        prompt_context = "\n\n---\n\n".join(filter(None, (notes, prompt_context))) or None
+        # A room's greeting is an instruction, not something the user said.
+        hidden = origin.get("voice_hidden") is True and validate_voice_admission_context(origin)
         if voice:
             # A mic turn carries the voice rules, as on the native path, and
             # its reply is spoken when the turn ends (acp.voice_turns).
@@ -4526,13 +4493,14 @@ class LLMService:
             epoch = voice.get("epoch")
             message = voice_preamble(voice, epoch in acp.voice_rules_epochs) + message
             acp.voice_rules_epochs.add(epoch)
-        elif queue_handoff is None:
+        elif queue_handoff is None and not hidden:
             try:
                 steered = await acp.steer(
                     message, origin=origin, thread_id=data.get("thread_id"),
                     request_id=data.get("request_id") or None,
                     record_request_id=request_id,
                     **({"images": images} if images else {}),
+                    **({"prompt_context": notes} if notes else {}),
                 )
             except ACPSteeringUnconfirmed:
                 # The harness may have accepted it; queueing it would send it twice.
@@ -4545,6 +4513,7 @@ class LLMService:
                     return {"status": "rejected", "reason": "This harness can't take images."}
                 raise
             if steered:
+                self._acp_voice_note = voice_note
                 result = {"status": "injected", "request_id": request_id}
                 if isinstance(steered, dict):
                     for key in ("joined_request_id", "joined_turn_id"):
@@ -4560,7 +4529,7 @@ class LLMService:
             }
 
         if queue_handoff is not None:
-            return await self._admit_acp_queue_handoff(
+            handed = await self._admit_acp_queue_handoff(
                 acp,
                 queue_handoff,
                 message,
@@ -4573,12 +4542,16 @@ class LLMService:
                 queue_handoff_batch=queue_handoff_batch,
                 prompt_context=prompt_context,
             )
+            if handed.get("status") != "rejected":
+                self._acp_voice_note = voice_note
+            return handed
 
         try:
             admission = acp.admit(
                 message, request_id=request_id, source=source,
                 thread_id=data.get("thread_id"),
                 origin=origin,
+                **({"record": False} if hidden else {}),
                 **({"prompt_context": prompt_context} if prompt_context else {}),
                 **(
                     {"operator_inputs": data["operator_inputs"]}
@@ -4601,9 +4574,9 @@ class LLMService:
             if "full" in str(exc).lower():
                 return {"status": "rejected", "reason": "acp_queue_full"}
             return {"status": "rejected", "reason": "acp_admission_failed"}
-        if voice and not voice.get("room_turn"):
-            # A /voice mic turn's reply is spoken by this process's voice
-            # plugin; a LiveKit room turn's audio is the voice runtime's.
+        self._acp_voice_note = voice_note
+        if voice:
+            # A /voice mic turn's reply is spoken by this process's voice plugin.
             # Key includes the turn id: this admission's metadata must not
             # be overwritten by a later admission that reuses the same
             # caller request ID (#597), and the orchestrator pops by the
@@ -4614,6 +4587,19 @@ class LLMService:
             "request_id": admission.request_id,
             "turn_id": admission.turn_id,
         }
+
+    def _acp_voice_notes(self, acp: Any) -> tuple[tuple[Any, str], str]:
+        """What an agent CLI's next words tell it about voice mode (#3506): (state, text).
+
+        The state goes along when it changed or the CLI's session is a new one. The caller
+        keeps it as `_acp_voice_note` once the CLI has taken the words.
+        """
+        note = self.voice_mode.state_note()
+        if not note:  # voice never was on
+            return self._acp_voice_note, ""
+        state = (getattr(acp.runner, "session_id", None), note)
+        told = [] if state == self._acp_voice_note else [note]
+        return state, "\n\n---\n\n".join([*told, *self.voice_mode.once_notes(working_for=0.0)])
 
     async def _admit_acp_queue_handoff(
         self,

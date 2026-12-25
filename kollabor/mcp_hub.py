@@ -108,6 +108,11 @@ def _tools() -> list[Tool]:
     return [
         tool("room_reply", "Post a message into the current shared chat room. Only during an active room invitation.",
              {"invitation": text, "message": text}, ["invitation", "message"]),
+        tool("speak", "Say something out loud to the user. Only while voice mode is on: then they hear "
+             "only what you say with this tool. One or two short sentences, the way people talk.",
+             {"text": text, "quiet": {
+                 "type": "boolean", "description": "True when you will say nothing more until you are done."}},
+             ["text"]),
         tool("hub_status", "Online agents on this device and its network.", {}),
         tool("hub_agents", "Names of agents this agent can message.", {}),
         tool("hub_msg", "Send a message; the final answer to an incoming request is returned automatically.",

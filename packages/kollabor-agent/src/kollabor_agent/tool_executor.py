@@ -3742,8 +3742,9 @@ class ToolExecutor:
             registry = get_registry()
 
             for tool in registry.list():
-                # Skip the on-demand tools themselves — no recursive searching
-                if tool.category == "on_demand":
+                # Skip the on-demand tools themselves — no recursive searching —
+                # and tools that are only there while a feature is on (speak).
+                if tool.category == "on_demand" or not tool.expose_native:
                     continue
 
                 if not query:

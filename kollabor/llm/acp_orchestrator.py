@@ -13,8 +13,10 @@ import os
 import re
 import secrets
 import sys
+import time
 import uuid
 from collections import deque
+from collections.abc import Awaitable
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -40,6 +42,7 @@ from .acp_bridge import (
 )
 from .acp_state import ACPBindingStore
 from .agent_hud import AgentHudEntry, build_hub_note, format_agent_hud
+from .voice_mode import VoiceMode
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +104,10 @@ class _ObservedTurn:
     text: str = ""
     updates: list[dict[str, Any]] = field(default_factory=list)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
+    started: float = field(default_factory=time.monotonic)
+    begun: bool = False  # the reply since the last tool call is on the screen
+    held: str = ""  # that reply when it is only a period so far (_held_back)
+    silent: bool = False  # something was held back: `text` is what the screens show
 
 
 # Saved picks are keyed by what the option means, so a harness that renames its option still restores it.
@@ -1667,6 +1674,7 @@ class ACPOrchestrator:
         request_id: str | None = None,
         record_request_id: str | None = None,
         images: tuple[dict[str, str], ...] = (),
+        prompt_context: str | None = None,
     ) -> dict[str, Any] | bool:
         runner = self._runner
         active = getattr(runner, "_active_context", None)
@@ -1684,7 +1692,8 @@ class ACPOrchestrator:
         if not runner or (request_id and not owner_correlatable):
             return False
         kwargs = {"images": images} if images else {}
-        if not await runner.steer(text, origin=origin, thread_id=thread_id, **kwargs):
+        prompt = f"{prompt_context}\n\n---\n\n{text}" if prompt_context else text
+        if not await runner.steer(prompt, origin=origin, thread_id=thread_id, **kwargs):
             return False
         if owner_correlatable and (
             self._runner is not runner
@@ -2085,6 +2094,8 @@ class ACPOrchestrator:
             failed=result.stop_reason != "end_turn",
         )
         self._flush_observations()
+        if result.stop_reason == "end_turn" and any(ch.isalnum() for ch in result.text):
+            self._ask_to_say_the_answer()
         return {"text": result.text, "session_id": result.session_id,
                 "generation": result.generation, "turn_id": result.turn_id,
                 "request_id": result.request_id, "stop_reason": result.stop_reason,
@@ -2127,6 +2138,9 @@ class ACPOrchestrator:
                 "is_error": payload.get("status") == "failed",
                 "metadata": {"acp": dict(payload)}}
         metadata["tool_calls"] = list(tools.values())
+        observed = self._observed_turns.get((result.request_id, result.turn_id))
+        shown = {"display_content": observed.text} if observed is not None and observed.silent else {}
+        metadata.update(shown)
         if manager is not None and not elsewhere:
             manager.add_message("assistant", reply_text,
                                 parent_uuid=parent, metadata=metadata)
@@ -2147,7 +2161,7 @@ class ACPOrchestrator:
                 await logger_service.log_assistant_message(reply_text,
                     parent_uuid=parent or "", model=self._profile_name,
                     thinking_content=thoughts, tool_calls=list(tools.values()), display_metadata=metadata,
-                    **owner)
+                    **shown, **owner)
             except Exception as exc:
                 logger.error("ACP reply not written to history: %s", exc)
                 display = getattr(llm, "message_display_service", None)
@@ -2180,6 +2194,54 @@ class ACPOrchestrator:
             return
         sys.stderr.buffer.write(b"[acp] " + chunk)
         sys.stderr.buffer.flush()
+
+    def _voice_mode(self) -> VoiceMode | None:
+        llm = self.event_bus.get_service("llm_service") if self.event_bus else None
+        voice_mode = getattr(llm, "voice_mode", None)
+        return voice_mode if isinstance(voice_mode, VoiceMode) and voice_mode.on else None
+
+    def _held_back(self, observed: _ObservedTurn, kind: str, update: dict[str, Any]) -> bool:
+        """In voice mode a reply of only a period says nothing: no screen shows one (#3506).
+
+        It waits here until more text proves that it was the start of something.
+        """
+        if kind == "tool_call":
+            observed.held, observed.begun = "", False
+        if kind != "token":
+            return False
+        text = observed.held + str(update.get("text") or "")
+        if not observed.begun and text.strip() in {"", "."} and self._voice_mode() is not None:
+            observed.held, observed.silent = text, True
+            return True
+        update["text"], observed.held, observed.begun = text, "", True
+        return False
+
+    def _ask_to_say_the_answer(self) -> None:
+        """The words the user said were answered only in writing: a hidden turn asks for it (#3506)."""
+        voice_mode, runner = self._voice_mode(), self._runner
+        if voice_mode is None or runner is None or runner.busy:  # their next words come first
+            return
+        if note := voice_mode.unsaid_answer():
+            self._send_voice_note(self.submit(note, record=False))
+
+    def _remind_to_speak(self, observed: _ObservedTurn) -> None:
+        """The harness works on, and the user has heard nothing for a while (#3506)."""
+        voice_mode, runner = self._voice_mode(), self._runner
+        if voice_mode is None or runner is None or not runner.supports_steering:
+            return
+        for note in voice_mode.once_notes(working_for=time.monotonic() - observed.started):
+            self._send_voice_note(runner.steer(note, origin={"operator": True}))
+
+    def _send_voice_note(self, sending: Awaitable[Any]) -> None:
+        async def send() -> None:
+            try:
+                await sending
+            except Exception as exc:
+                logger.warning("ACP voice note not sent (%s)", type(exc).__name__)
+
+        task = asyncio.create_task(send(), name="acp-voice-note")
+        self._delivery_tasks.add(task)
+        task.add_done_callback(self._delivery_tasks.discard)
 
     def _speak_reply(self, voice: dict[str, Any], text: str) -> None:
         """Hand a mic turn's reply to voice, as the native pipeline does."""
@@ -2243,6 +2305,8 @@ class ACPOrchestrator:
             observed = self._observed_turns[key] = _ObservedTurn(
                 str(getattr(self._runner, "session_id", None) or ""), int(update["generation"]),
             )
+        elif observed is not None and self._held_back(observed, kind, update):
+            return None
         elif observed is not None:
             if kind == "turn_finished":
                 observed.finished.set()
@@ -2296,6 +2360,8 @@ class ACPOrchestrator:
         if kind in {"tool_call", "tool_call_update"}:
             tool_id = str(payload.get("toolCallId") or "")
             if kind == "tool_call":
+                if observed is not None:
+                    self._remind_to_speak(observed)
                 publish_semantic(self.event_bus, "tool_start", tool_id=tool_id,
                     tool_name=payload.get("title") or payload.get("kind") or "Harness Tool",
                     tool_type=payload.get("kind") or "acp", input=payload.get("rawInput") or {},
