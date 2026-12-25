@@ -134,7 +134,7 @@ describe("Let In Once on the ringing walkthrough (#3073)", () => {
     const api = apiReturning(false, "Let In Once is not available here.", data());
     await openRing(api);
     await act(async () => button("Let In Once")!.click());
-    expect(host.querySelector('[role="status"]')!.textContent).toBe("Let In Once is not available here.");
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Let In Once is not available here.");
     expect(host.textContent).toContain("friend-desk is knocking");
     expect(host.textContent).toContain("Step 1 of 2");
     expect(button("Let In Once")).toBeTruthy();
