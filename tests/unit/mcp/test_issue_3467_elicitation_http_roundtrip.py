@@ -21,6 +21,9 @@ async def test_http_input_required_waits_for_answer_and_continues():
         method = body["method"]
         if method == "server/discover":
             result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}
+        elif method == "tools/list":
+            result = {"resultType": "complete", "ttlMs": 0, "cacheScope": "private",
+                      "tools": [{"name": "probe", "inputSchema": {"type": "object"}}]}
         elif method == "tools/call":
             calls.append(body["params"])
             if len(calls) == 1:
