@@ -441,7 +441,9 @@ def _can_start(fields: Dict[str, Any]) -> bool:
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     """Return profile metadata safe for list/get/create/update API responses."""
     result = profile.to_dict()
-    if str(getattr(profile, "provider", "")).lower() == "acp":
+    # The provider that runs: the environment can name another one than the saved one.
+    harness = str(result.get("provider", "")).lower() == "acp"
+    if harness:
         result["choices_fingerprint"] = _launch_digest(profile)
         checked = _HARNESS_SIGN_IN.get(profile.name)
         if checked and checked[0] == result["choices_fingerprint"]:
@@ -457,7 +459,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     result["effort_provider"] = profile.get_effort_provider()
     # A harness brings its own sign-in, so only a check that found none speaks against it.
     result["ready"] = result.get("sign_in_status") != "not_signed_in" and (
-        str(getattr(profile, "provider", "")).lower() == "acp" or _can_start(result)
+        harness or _can_start(result)
     )
     for key in (
         "api_key",
@@ -487,7 +489,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         )
 
     command = result.pop("command", None)
-    if str(result.get("provider", "")).lower() == "acp":
+    if harness:
         result["acp_command"] = _redacted_acp_command(command)
         result["acp_adapter"] = _safe_acp_adapter(command)
 
