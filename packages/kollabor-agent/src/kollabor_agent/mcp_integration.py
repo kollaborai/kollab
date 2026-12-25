@@ -3,10 +3,8 @@
 Provides integration with MCP servers for tool discovery and execution,
 enabling the LLM to interact with external tools and services.
 
-Implements MCP JSON-RPC 2.0 protocol over stdio for:
-- Server initialization handshake
-- tools/list for tool discovery
-- tools/call for tool execution
+Uses SDK clients for local stdio and remote Streamable HTTP discovery,
+tool calls, and server resources and prompts.
 """
 
 import asyncio
@@ -20,7 +18,6 @@ import shlex
 import shutil
 import subprocess
 import unicodedata
-import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -31,24 +28,19 @@ from kollabor_config.config_utils import (
 )
 from kollabor_events.models import EventType
 
+from .mcp_command import split_command
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
 from .mcp_oauth import MCPAuthorization
 from .mcp_oauth_callback import MCPLoopbackCallback
 from .mcp_oauth_storage import MCPTokenStorage
+from .mcp_stdio_client import MCPServerConnection
 from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
 
 if TYPE_CHECKING:
     from kollabor_events.bus import EventBus
 
 logger = logging.getLogger(__name__)
-
-# Keep large MCP tool results usable while bounding per-connection stdout memory.
-MAX_MCP_FRAME_BYTES = 16 * 1024 * 1024
-
-
-def _valid_json_rpc_id(value: Any) -> bool:
-    return isinstance(value, str) or type(value) is int
 
 
 def _safe_mcp_name(value: Any) -> bool:
@@ -65,67 +57,12 @@ def _mcp_tool_id(server: str, endpoint: str, name: str) -> str:
     return f"mcp_{digest}_{readable}"
 
 
-def _valid_json_rpc_params(message: Dict[str, Any]) -> bool:
-    params = message.get("params")
-    return "params" not in message or isinstance(params, (dict, list))
-
-
-def _valid_json_rpc_error(error: Any) -> bool:
-    return (
-        isinstance(error, dict)
-        and type(error.get("code")) is int
-        and isinstance(error.get("message"), str)
-    )
-
-
-def split_command(command: str) -> list[str]:
-    """Split a configured MCP command into the argv that starts it.
-
-    Windows (#428): POSIX shlex drops backslashes (``C:\\srv`` becomes ``C:srv``), so
-    split in Windows mode and drop the quotes around a token. CreateProcess never
-    searches PATHEXT, so resolve the program with ``shutil.which`` (``npx`` finds
-    ``npx.cmd``).
-    """
-    if os.name != "nt":
-        return shlex.split(command)
-    # ponytail: a quote inside a token is not unescaped; parse with CommandLineToArgvW if configs need it.
-    parts = [
-        (
-            part[1:-1]
-            if len(part) > 1 and part[0] == part[-1] and part[0] in "\"'"
-            else part
-        )
-        for part in shlex.split(command, posix=False)
-    ]
-    if parts:
-        parts[0] = shutil.which(parts[0]) or parts[0]
-    return parts
-
-
-class MCPRequestTimeoutError(TimeoutError):
-    """Raised when an MCP JSON-RPC request times out and closes the connection."""
-
-
-class MCPRequestInterruptedError(RuntimeError):
-    """Raised when a shared MCP session closes while a request is pending."""
-
-
 def _get_loop():
     """Return the running event loop, or create one if none is running."""
     try:
         return asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.new_event_loop()
-
-
-def _get_version() -> str:
-    """Get application version without circular import."""
-    try:
-        from importlib.metadata import version
-
-        return version("kollabor")
-    except Exception:
-        return "1.0.0"
 
 
 def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
@@ -165,594 +102,6 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
         return None
     schema["required"] = required
     return schema
-
-
-class MCPServerConnection:
-    """Manages a connection to an MCP server via stdio."""
-
-    DEFAULT_REQUEST_TIMEOUT = 300.0
-    DEFAULT_STARTUP_TIMEOUT = 15.0
-    MAX_MESSAGE_BYTES = 16 * 1024 * 1024
-
-    def __init__(
-        self,
-        server_name: str,
-        command: str,
-        cwd: Optional[Path] = None,
-        extra_env: Optional[dict[str, str]] = None,
-        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
-        startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
-    ):
-        self.server_name = server_name
-        self.command = command
-        self.cwd = cwd
-        self.extra_env = extra_env or {}
-        self.request_timeout = request_timeout
-        self.startup_timeout = startup_timeout
-        self.process: Optional[asyncio.subprocess.Process] = None
-        self.initialized = False
-        self._closing = False
-        self._read_buffer = b""
-        self._pending_requests: Dict[str, asyncio.Future] = {}
-        self._pending_request_written: Dict[str, bool] = {}
-        self._reader_task: Optional[asyncio.Task] = None
-        self._stderr_task: Optional[asyncio.Task] = None
-        self._stderr_bytes = 0
-        self._write_lock = asyncio.Lock()
-        self._close_lock = asyncio.Lock()
-
-    async def connect(self) -> bool:
-        """Start the MCP server process."""
-        try:
-            command_parts = split_command(self.command)
-            env = {**os.environ, **self.extra_env}
-            self.process = await asyncio.create_subprocess_exec(
-                *command_parts,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(self.cwd) if self.cwd else None,
-                env=env,
-            )
-            self._closing = False
-            logger.info(f"Started MCP server process: {self.server_name}")
-            self._stderr_bytes = 0
-            if self.process.stderr:
-                self._stderr_task = asyncio.create_task(
-                    self._drain_stderr(self.process.stderr),
-                    name=f"mcp_stderr:{self.server_name}",
-                )
-            self._ensure_reader_task()
-            return True
-        except Exception as e:
-            logger.error(f"Failed to start MCP server {self.server_name}: {e}")
-            return False
-
-    async def initialize(self) -> bool:
-        """Send MCP initialize request and wait for response."""
-        if not self.process:
-            logger.error(f"MCP server {self.server_name} process not available")
-            return False
-
-        request = {
-            "jsonrpc": "2.0",
-            "id": str(uuid.uuid4()),
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {"name": "kollab", "version": _get_version()},
-            },
-        }
-
-        logger.debug(f"Sending initialize request to {self.server_name}")
-        try:
-            response = await self._send_request(request, timeout=self.startup_timeout)
-        except (MCPRequestTimeoutError, MCPRequestInterruptedError):
-            response = None
-
-        if response is None:
-            logger.warning(
-                f"MCP server {self.server_name} initialization failed: "
-                f"No response (timeout, connection lost, or process crashed)"
-            )
-            # A dropped connection can be seen before the child is reaped. Give the
-            # exit a moment so its status is reported, unless close() is already
-            # ending the connection.
-            if (
-                self.process
-                and self.process.returncode is None
-                and not self._close_lock.locked()
-            ):
-                try:
-                    await asyncio.wait_for(self.process.wait(), timeout=1)
-                except asyncio.TimeoutError:
-                    pass
-            # Check if process is still running
-            if self.process and self.process.returncode is not None:
-                logger.error(
-                    f"MCP server {self.server_name} process exited with code {self.process.returncode}. "
-                    f"Check if the server command is correct and the MCP server binary exists."
-                )
-                if self._stderr_task:
-                    try:
-                        await asyncio.wait_for(asyncio.shield(self._stderr_task), timeout=1)
-                    except asyncio.TimeoutError:
-                        pass
-                    except asyncio.CancelledError:
-                        current_task = asyncio.current_task()
-                        if current_task is not None and current_task.cancelling():
-                            raise
-                logger.error(
-                    "MCP server %s emitted %d diagnostic bytes (content omitted)",
-                    self.server_name,
-                    self._stderr_bytes,
-                )
-            return False
-
-        # Check for error response
-        if "error" in response:
-            error_info = response["error"]
-            error_msg = error_info.get("message", "Unknown error")
-            error_code = error_info.get("code", "unknown")
-            logger.error(
-                f"MCP server {self.server_name} returned error response: "
-                f"[{error_code}] {error_msg}"
-            )
-            return False
-
-        # Check for success response
-        if "result" in response:
-            self.initialized = True
-            logger.info(f"MCP server {self.server_name} initialized successfully")
-
-            # Send initialized notification
-            notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-            await self._send_notification(notification)
-            return True
-
-        # Unexpected response format
-        logger.warning(
-            f"MCP server {self.server_name} initialization failed: "
-            f"Unexpected response format (no 'result' or 'error' key): {response!r}"
-        )
-        return False
-
-    async def list_tools(self) -> List[Dict[str, Any]]:
-        """Request tools list from server."""
-        if not self.initialized:
-            return []
-        tools: List[Dict[str, Any]] = []
-        cursor: str | None = None
-        seen: set[str] = set()
-        while True:
-            request = {
-                "jsonrpc": "2.0",
-                "id": str(uuid.uuid4()),
-                "method": "tools/list",
-                "params": {"cursor": cursor} if cursor is not None else {},
-            }
-            try:
-                response = await self._send_request(request, timeout=self.startup_timeout)
-            except (MCPRequestTimeoutError, MCPRequestInterruptedError):
-                return []
-            result = response.get("result") if isinstance(response, dict) else None
-            if not isinstance(result, dict) or not isinstance(result.get("tools", []), list):
-                return []
-            tools.extend(result.get("tools", []))
-            if len(tools) > 10000:
-                raise ValueError("MCP server returned too many tools")
-            cursor = result.get("nextCursor")
-            if cursor is None:
-                logger.info("Got %s tools from %s", len(tools), self.server_name)
-                return tools
-            if not isinstance(cursor, str) or cursor in seen or len(seen) >= 1000:
-                raise ValueError("MCP server returned invalid tool pagination")
-            seen.add(cursor)
-
-    async def call_tool(
-        self,
-        tool_name: str,
-        arguments: Dict[str, Any],
-        timeout: float | None = None,
-    ) -> Dict[str, Any]:
-        """Call a tool on the server."""
-        if not self.initialized:
-            return {"error": "Server not initialized"}
-
-        request = {
-            "jsonrpc": "2.0",
-            "id": str(uuid.uuid4()),
-            "method": "tools/call",
-            "params": {"name": tool_name, "arguments": arguments},
-        }
-
-        try:
-            response = await self._send_request(request, timeout=timeout)
-        except MCPRequestTimeoutError as e:
-            return {"error": str(e)}
-        except MCPRequestInterruptedError as e:
-            return {"error": str(e)}
-        if response:
-            if "result" in response:
-                return response["result"]  # type: ignore[no-any-return]
-            elif "error" in response:
-                return {"error": response["error"].get("message", "Unknown error")}  # type: ignore[no-any-return]
-
-        return {"error": "No response from server"}
-
-    async def _send_request(
-        self,
-        request: Dict[str, Any],
-        timeout: float | None = None,
-    ) -> Optional[Dict[str, Any]]:
-        """Send JSON-RPC request and wait for response."""
-        if not self.process or not self.process.stdin:
-            return None
-
-        request_id = request.get("id")
-        if request_id is None:
-            request_id = str(uuid.uuid4())
-            request["id"] = request_id
-        request_id = str(request_id)
-
-        loop = asyncio.get_running_loop()
-        response_future = loop.create_future()
-        self._pending_requests[request_id] = response_future
-        self._pending_request_written[request_id] = False
-        self._ensure_reader_task()
-        effective_timeout = self.request_timeout if timeout is None else float(timeout)
-
-        try:
-            message = json.dumps(request) + "\n"
-            async with asyncio.timeout(effective_timeout):
-                async with self._write_lock:
-                    stdin = self.process.stdin if self.process else None
-                    if (
-                        self._closing
-                        or request_id not in self._pending_requests
-                        or stdin is None
-                        or stdin.is_closing()
-                    ):
-                        raise MCPRequestInterruptedError(
-                            "MCP request interrupted because the shared MCP connection "
-                            "is closing; the request was not written"
-                        )
-                    self._pending_request_written[request_id] = True
-                    stdin.write(message.encode())
-                    await stdin.drain()
-                return await response_future
-        except asyncio.TimeoutError:
-            timeout_display = self._format_timeout(effective_timeout)
-            logger.warning(
-                "MCP request timed out after %s seconds for %s",
-                timeout_display,
-                self.server_name,
-            )
-            self._closing = True
-            if not response_future.done():
-                response_future.cancel()
-            was_written = self._pending_request_written.get(request_id, False)
-            detail = (
-                "the outcome may be unknown because the request was written"
-                if was_written
-                else "the request was not written"
-            )
-            await self.close()
-            raise MCPRequestTimeoutError(
-                f"MCP request timed out after {timeout_display} seconds; {detail}"
-            )
-        except asyncio.CancelledError:
-            logger.warning(
-                f"MCP request cancelled for {self.server_name}; closing connection"
-            )
-            self._closing = True
-            if not response_future.done():
-                response_future.cancel()
-            await self.close()
-            raise
-        except MCPRequestInterruptedError:
-            raise
-        except Exception as e:
-            logger.error(f"Error sending request to {self.server_name}: {e}")
-            return None
-        finally:
-            self._pending_requests.pop(request_id, None)
-            self._pending_request_written.pop(request_id, None)
-
-    @staticmethod
-    def _format_timeout(timeout: float) -> str:
-        """Format timeout seconds without noisy trailing zeros."""
-        return f"{timeout:g}"
-
-    async def _send_notification(self, notification: Dict[str, Any]) -> None:
-        """Send JSON-RPC notification (no response expected)."""
-        if not self.process or not self.process.stdin:
-            return
-
-        try:
-            message = json.dumps(notification) + "\n"
-            async with self._write_lock:
-                self.process.stdin.write(message.encode())
-                await self.process.stdin.drain()
-        except Exception as e:
-            logger.error(f"Error sending notification to {self.server_name}: {e}")
-
-    def _ensure_reader_task(self) -> None:
-        """Start the single stdout reader for this connection if needed."""
-        if self._reader_task is not None and not self._reader_task.done():
-            return
-        if not self.process or not self.process.stdout:
-            return
-        self._reader_task = asyncio.create_task(
-            self._reader_loop(), name=f"mcp_reader:{self.server_name}"
-        )
-
-    async def _drain_stderr(self, stream: asyncio.StreamReader) -> None:
-        """Prevent pipe backpressure without retaining untrusted diagnostics."""
-        try:
-            while chunk := await stream.read(4096):
-                self._stderr_bytes = min(self._stderr_bytes + len(chunk), 2**63 - 1)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.warning("Could not read MCP server %s diagnostics", self.server_name)
-
-    async def _reader_loop(self) -> None:
-        """Read JSON-RPC messages and resolve pending request futures by id."""
-        if not self.process or not self.process.stdout:
-            return
-
-        try:
-            while True:
-                oversized_frame = False
-                while b"\n" in self._read_buffer:
-                    line, self._read_buffer = self._read_buffer.split(b"\n", 1)
-                    if len(line) > MAX_MCP_FRAME_BYTES:
-                        oversized_frame = True
-                        break
-                    if not line.strip():
-                        continue
-                    try:
-                        message = json.loads(line.decode("utf-8", errors="replace"))
-                    except json.JSONDecodeError:
-                        logger.debug(
-                            "Ignoring invalid JSON frame from MCP server %s",
-                            self.server_name,
-                        )
-                        continue
-                    server_error_response = self._dispatch_incoming_message(message)
-                    if server_error_response is not None:
-                        async with self._write_lock:
-                            stdin = self.process.stdin if self.process else None
-                            if (
-                                self._closing
-                                or stdin is None
-                                or stdin.is_closing()
-                            ):
-                                continue
-                            stdin.write(
-                                (json.dumps(server_error_response) + "\n").encode()
-                            )
-                            await stdin.drain()
-                if len(self._read_buffer) > MAX_MCP_FRAME_BYTES:
-                    oversized_frame = True
-                if oversized_frame:
-                    error_message = (
-                        "MCP server frame exceeded the "
-                        f"{MAX_MCP_FRAME_BYTES}-byte limit"
-                    )
-                    logger.warning(
-                        "MCP server %s sent a frame over the %d-byte limit",
-                        self.server_name,
-                        MAX_MCP_FRAME_BYTES,
-                    )
-                    for request_id, future in list(self._pending_requests.items()):
-                        if not future.done():
-                            future.set_result(
-                                {
-                                    "jsonrpc": "2.0",
-                                    "id": request_id,
-                                    "error": {"code": -32000, "message": error_message},
-                                }
-                            )
-                    break
-
-                read_size = min(
-                    4096,
-                    MAX_MCP_FRAME_BYTES - len(self._read_buffer) + 1,
-                )
-                chunk = await self.process.stdout.read(read_size)
-                if not chunk:
-                    break
-                self._read_buffer += chunk
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            logger.error(f"MCP reader failed for {self.server_name}: {e}")
-        finally:
-            self._closing = True
-            self._interrupt_pending_requests("the MCP server closed its output stream")
-            # EOF or a reader failure means the stdio process is no longer a
-            # usable MCP session. Leave the process object for the normal
-            # cleanup path, but make the integration's reconnect gate see the
-            # dead connection and discard any partial JSON before reconnecting.
-            if self.initialized:
-                logger.warning(
-                    "MCP server %s reader closed; marking connection inactive",
-                    self.server_name,
-                )
-            self.initialized = False
-            self._read_buffer = b""
-
-    def _interrupt_pending_requests(self, reason: str) -> None:
-        for request_id, future in list(self._pending_requests.items()):
-            if not future.done():
-                was_written = self._pending_request_written.get(request_id, False)
-                detail = (
-                    "the outcome may be unknown because the request was written"
-                    if was_written
-                    else "the request was not written"
-                )
-                future.set_exception(
-                    MCPRequestInterruptedError(
-                        f"MCP request interrupted because {reason}; {detail}"
-                    )
-                )
-            self._pending_requests.pop(request_id, None)
-            self._pending_request_written.pop(request_id, None)
-
-    def _dispatch_incoming_message(
-        self, message: Any
-    ) -> Optional[Dict[str, Any]]:
-        """Validate and dispatch JSON-RPC responses; reject unsupported requests."""
-        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
-            logger.debug("Ignoring malformed JSON-RPC frame from %s", self.server_name)
-            return None
-
-        if "method" in message:
-            method = message["method"]
-            if (
-                not isinstance(method, str)
-                or "result" in message
-                or "error" in message
-                or not _valid_json_rpc_params(message)
-            ):
-                logger.debug(
-                    "Ignoring malformed JSON-RPC request from %s", self.server_name
-                )
-                if "id" not in message:
-                    return None
-                response_id = message.get("id")
-                if not _valid_json_rpc_id(response_id):
-                    response_id = None
-                return {
-                    "jsonrpc": "2.0",
-                    "id": response_id,
-                    "error": {"code": -32600, "message": "Invalid Request"},
-                }
-            if "id" not in message:
-                logger.debug("Ignoring MCP notification from %s", self.server_name)
-                return None
-
-            response_id = message["id"]
-            if not _valid_json_rpc_id(response_id):
-                logger.debug(
-                    "Rejecting JSON-RPC request with malformed id from %s",
-                    self.server_name,
-                )
-                return {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32600, "message": "Invalid Request"},
-                }
-            return {
-                "jsonrpc": "2.0",
-                "id": response_id,
-                "error": {"code": -32601, "message": "Method not found"},
-            }
-
-        response_id = message.get("id")
-        if (
-            not _valid_json_rpc_id(response_id)
-            or ("result" in message) == ("error" in message)
-            or ("error" in message and not _valid_json_rpc_error(message["error"]))
-            or "params" in message
-        ):
-            logger.debug(
-                "Ignoring malformed JSON-RPC response from %s", self.server_name
-            )
-            return None
-
-        future = self._pending_requests.get(str(response_id))
-        if future is None:
-            logger.debug(
-                "Ignoring unmatched MCP response from %s",
-                self.server_name,
-            )
-            return None
-        if not future.done():
-            future.set_result(message)
-        return None
-
-    async def close(self) -> None:
-        """Close the server connection.
-
-        Explicitly closes transports to prevent Python 3.12 asyncio
-        __del__ warnings (BaseSubprocessTransport._closed AttributeError).
-        """
-        async with self._close_lock:
-            await self._close_impl()
-
-    async def _close_impl(self) -> None:
-        """Close the connection; caller must hold ``_close_lock``."""
-        self._closing = True
-        if self.process:
-            self._interrupt_pending_requests("the shared MCP connection was closed")
-            if self._reader_task and not self._reader_task.done():
-                self._reader_task.cancel()
-                try:
-                    await self._reader_task
-                except asyncio.CancelledError:
-                    pass
-                except Exception as e:
-                    logger.debug("MCP reader shutdown failed for %s: %s", self.server_name, e)
-            self._reader_task = None
-
-            try:
-                # Close stdin first to signal server
-                if self.process.stdin and not self.process.stdin.is_closing():
-                    self.process.stdin.close()
-            except Exception as exc:
-                logger.debug(
-                    "Could not close stdin for MCP server %s: %s",
-                    self.server_name,
-                    exc,
-                )
-
-            try:
-                self.process.terminate()
-                await asyncio.wait_for(self.process.wait(), timeout=5)
-            except asyncio.TimeoutError:
-                try:
-                    self.process.kill()
-                    await self.process.wait()
-                except Exception as exc:
-                    logger.debug(
-                        "Force kill failed for MCP server %s during shutdown: %s",
-                        self.server_name,
-                        exc,
-                    )
-            except Exception as e:
-                logger.warning(f"Error closing MCP server {self.server_name}: {e}")
-            finally:
-                if self._stderr_task:
-                    if not self._stderr_task.done():
-                        self._stderr_task.cancel()
-                    try:
-                        await self._stderr_task
-                    except asyncio.CancelledError:
-                        pass
-                    self._stderr_task = None
-                # Explicitly close transports to prevent __del__ gc warnings
-                for transport in (
-                    self.process.stdin,
-                    self.process.stdout,
-                    self.process.stderr,
-                ):
-                    if transport and hasattr(transport, "close"):
-                        try:
-                            transport.close()
-                        except Exception as exc:
-                            logger.debug(
-                                "Could not close %s transport for MCP server %s: %s",
-                                type(transport).__name__,
-                                self.server_name,
-                                exc,
-                            )
-                self.process = None
-            self.initialized = False
-            logger.info(f"Closed MCP server connection: {self.server_name}")
 
 
 class MCPIntegration:
@@ -1057,21 +406,24 @@ class MCPIntegration:
                 if command:
                     # Connect and register tools
                     tools = await self._connect_and_list_tools(server_name, command, expected_generation=generation)
+                    connection = self.server_connections.get(server_name)
+                    active = bool(connection and connection.initialized)
                     # Update server info with connection results
                     discovered[server_name] = {
                         "name": server_name,
                         "type": "local",
                         "tools": [t.get("name") for t in tools],
                         "tool_count": len(tools),
-                        "status": "connected" if tools else "no_tools",
+                        "status": "connected" if active and tools else "no_tools" if active else "error",
                         "path": server_info.get("path"),
                         "manifest": manifest,
                     }
-                    logger.info(
-                        f"Connected to local MCP server: {server_name} with {len(tools)} tools"
-                    )
-                    self._push_env_mcp_connect(server_name, len(tools))
-                    await self._auto_grant_mcp_tools(server_name, tools)
+                    if active and tools:
+                        logger.info(
+                            f"Connected to local MCP server: {server_name} with {len(tools)} tools"
+                        )
+                        self._push_env_mcp_connect(server_name, len(tools))
+                        await self._auto_grant_mcp_tools(server_name, tools)
                 else:
                     logger.warning(
                         f"Local MCP server {server_name} has no command in manifest"
@@ -1112,21 +464,16 @@ class MCPIntegration:
                             ]
                         else:
                             tools = await self._connect_and_list_tools_unlocked(server_name, command)
+                    connection = self.server_connections.get(server_name)
+                    active = bool(connection and connection.initialized)
                     discovered[server_name] = {
                         "name": server_name,
                         "type": server_config.get("type"),
                         "tools": [t.get("name") for t in tools],
                         "tool_count": len(tools),
-                        "status": (
-                            "connected" if tools else "no_tools"
-                            if server_config.get("type") != "http" or bool(
-                                self.server_connections.get(server_name)
-                                and self.server_connections[server_name].initialized
-                            )
-                            else "error"
-                        ),
+                        "status": "connected" if active and tools else "no_tools" if active else "error",
                     }
-                    if tools and not already_connected:
+                    if active and tools and not already_connected:
                         self._push_env_mcp_connect(server_name, len(tools))
                         await self._auto_grant_mcp_tools(server_name, tools)
 
@@ -1655,11 +1002,8 @@ class MCPIntegration:
     ) -> List[Dict[str, Any]]:
         """Connect to an MCP server and list its tools.
 
-        Uses proper MCP JSON-RPC protocol:
-        1. Start server process
-        2. Send initialize request
-        3. Send tools/list request
-        4. Register discovered tools
+        Start the configured transport, negotiate its protocol, and register
+        the discovered tools.
 
         Args:
             server_name: Name of the server

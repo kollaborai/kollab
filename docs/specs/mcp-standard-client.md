@@ -203,6 +203,13 @@ OAuth completion uses the same grant path, and explicit disconnect and shutdown
 invalidate successful sign-in status. This does not yet establish
 revocation when a connected server changes its tool definitions dynamically.
 
+The stdio migration replaces tests that called the old private JSON-RPC reader
+with SDK-backed peers and bounded transport tests. The replacement covers
+fragmented UTF-8, multiple and invalid frames, limits, pagination, concurrent
+and interrupted calls, no-replay behavior, reconnect, diagnostics, cancellation,
+and process cleanup. Invalid UTF-8 is rejected instead of being replaced. The
+Windows-specific launcher and cleanup paths still require Windows CI evidence.
+
 ## Authentication and safety
 
 Use the SDK's OAuth authorization-code flow with PKCE, protected-resource and
@@ -351,10 +358,10 @@ release workflow requires them; this issue does not authorize publication.
 
 ## Open questions
 
-The draft can browse HTTP server resources, templates, and prompts on explicit
+The draft can browse local and HTTP server resources, templates, and prompts on explicit
 user request, displaying text and the full structured response. A person can add
 the text to the matching open agent draft without sending it automatically.
-Automatic agent use, stdio primitive access, change notifications, subscriptions,
+Automatic agent use, change notifications, subscriptions,
 interactive input requests, and full binary handling still need implementation
 and end-to-end verification. Resource responses are bounded after receipt and
 before crossing the state boundary; a streaming transport-level size limit is
