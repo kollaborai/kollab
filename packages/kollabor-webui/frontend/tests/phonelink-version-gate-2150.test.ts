@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   APP_API_VERSION,
-  HOST_UPDATE_COMMAND,
   MIN_HOST_API,
   MIN_HOST_VERSION,
   appTooOldMessage,
@@ -34,9 +33,8 @@ describe("PhoneLink version gate (#2150)", () => {
     );
     expect(result.hostApiVersion).toBe(0);
     expect(result.outcome).toBe("host-too-old");
-    expect(HOST_UPDATE_COMMAND).toBe("/upgrade");
     expect(hostTooOldMessage(result.kollabVersion)).toBe(
-      "Your computer runs Kollab 0.27.0. Update it to 0.33.0 or later to use this app.",
+      "Your computer runs Kollab 0.27.0. This app needs 0.33.0 or later. Open Kollab on your computer and press Update Now, then try again.",
     );
   });
 
@@ -46,7 +44,7 @@ describe("PhoneLink version gate (#2150)", () => {
     const result = evaluateVersionGate({});
     expect(result.outcome).toBe("host-too-old");
     expect(hostTooOldMessage(result.kollabVersion)).toBe(
-      "Your computer runs an older version of Kollab. Update it to 0.33.0 or later to use this app.",
+      "Your computer runs an older version of Kollab. This app needs 0.33.0 or later. Open Kollab on your computer and press Update Now, then try again.",
     );
     expect(evaluateVersionGate({ api_version: 1 }).outcome).toBe("compatible");
     // 0.33.0 is the first release whose computer sends api_version 1.
