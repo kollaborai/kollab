@@ -44,6 +44,8 @@ from .agent_hud import AgentHudEntry, build_hub_note, format_agent_hud
 
 logger = logging.getLogger(__name__)
 
+spend_poll_sleep = asyncio.sleep
+
 _UNEXECUTED_HUB_TASK_TAG = re.compile(
     r"<task_(checkpoint|complete)\s+id=([\"'])(.*?)\2>(.*?)</task_\1\s*>",
     re.IGNORECASE | re.DOTALL,
@@ -242,6 +244,8 @@ class ACPOrchestrator:
     def is_processing(self) -> bool:
         """Whether an admitted ACP turn is active or waiting in FIFO."""
         runner = self._runner
+        if self.spend_paused and runner is not None:
+            return bool(getattr(runner, "_active_rpc_task", None))
         return bool(
             self._completion_tasks
             or (runner is not None and getattr(runner, "is_processing", False) is True)
@@ -624,6 +628,7 @@ class ACPOrchestrator:
             )
             owned_runner.session_mode_callback = self._apply_session_mode
             self._runner = owned_runner
+            owned_runner.before_prompt = self._wait_for_limit
             self._runner.stderr_callback = self._on_runner_stderr
             self._profile_name = profile.name
             llm = self.event_bus.get_service("llm_service")
@@ -1682,6 +1687,8 @@ class ACPOrchestrator:
         images: tuple[dict[str, str], ...] = (),
     ) -> dict[str, Any] | bool:
         runner = self._runner
+        if self.spend_paused:
+            return False
         active = getattr(runner, "_active_context", None)
         turn_id = getattr(runner, "_active_turn_id", 0)
         generation = getattr(runner, "_active_generation", 0)
@@ -2210,6 +2217,17 @@ class ACPOrchestrator:
         ), name="acp-voice-reply")
         self._delivery_tasks.add(task)
         task.add_done_callback(self._delivery_tasks.discard)
+
+    @property
+    def spend_paused(self) -> bool:
+        llm = self.event_bus.get_service("llm_service")
+        limit = getattr(llm, "spend_limit", None)
+        return limit is not None and limit.paused
+
+    async def _wait_for_limit(self) -> None:
+        # ponytail: the per-agent limit can change in another process, so poll only while paused.
+        while self.spend_paused:
+            await spend_poll_sleep(1)
 
     def _count_spend_report(self, cost: Any) -> None:
         """Count cumulative USD reports once, even when a process restarts."""

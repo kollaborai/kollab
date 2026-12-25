@@ -761,6 +761,7 @@ class ACPRunner:
         self.permission_bridge = permission_bridge or ACPPermissionBridge()
         self.update_callback = update_callback
         self.lifecycle_callback = lifecycle_callback
+        self.before_prompt: Callable[[], Awaitable[None]] | None = None
         self.remember_options = remember_options
         self.operation_timeout = operation_timeout
         self.startup_timeout = startup_timeout
@@ -1814,6 +1815,8 @@ class ACPRunner:
             identity = self._worker_identity
         while identity is self._worker_identity:
             await self._queue_release.wait()
+            if self.before_prompt is not None:
+                await self.before_prompt()
             if identity is not self._worker_identity:
                 return
             waiting_for_input = False
@@ -2703,6 +2706,8 @@ class ACPRunner:
         # Wake an idle consumer without relying on cancellation of a Queue.get
         # waiter, which can remain pending under SDK callbacks.
         if worker is not None and not worker.done():
+            if self.before_prompt is not None and self._active_rpc_task is None:
+                worker.cancel()
             self._queue.put_nowait(None)
             self._queue_changed.set()
         if self._active_future is not None and not self._active_future.done():
