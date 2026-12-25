@@ -2164,7 +2164,7 @@ class LocalStateService(StateService):
                     type(restore_error).__name__,
                 )
                 return False
-        if held_profile is not None:
+        if held_profile is not None and str(target_provider).lower() != "acp":
             self._profile_manager.hold_profile(target_profile)
         if loadout is not None and str(target_provider).lower() != "acp":
             # Layer the loadout preset onto the provider profile in memory
@@ -2317,6 +2317,8 @@ class LocalStateService(StateService):
                         if not await restore_previous() and isinstance(exc, Exception):
                             raise ValueError(f"{exc}{not_restarted}") from None
                         raise
+                if held_profile is not None:  # the harness runs, so nothing refuses it anymore
+                    self._profile_manager.hold_profile(target_profile)
                 ok = bool(self._profile_manager.set_active_profile(name))
         else:
             if str(current_provider).lower() == "acp" and orchestrator is not None:
