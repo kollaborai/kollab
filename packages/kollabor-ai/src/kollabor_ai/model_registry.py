@@ -42,6 +42,23 @@ def parse_json_int(text: str) -> int | float:
         return float(text)
 
 
+def apply_overrides(current: Dict[str, Any], overrides: Dict[str, Any]) -> None:
+    """Put a person's entries on top of the bundled ones.
+
+    Their entry counts in any spelling and for the tagged ids (":tee") of its
+    model too. A bundled name keeps its own spelling, which readers of one
+    exact id ask for, and holds the person's values. A bundled tagged entry
+    goes away: without one, the lookup finds the person's entry.
+    """
+    own = {name.lower(): entry for name, entry in overrides.items()}
+    for name in list(current):
+        if name.lower() in own:
+            current[name] = own[name.lower()]
+        elif name.lower().rsplit(":", 1)[0] in own:
+            del current[name]
+    current.update(overrides)
+
+
 def load_model_registry() -> Dict[str, Any]:
     """Load and merge the model registry.
 
@@ -100,7 +117,7 @@ def load_model_registry() -> Dict[str, Any]:
                     if not isinstance(current, dict):
                         current = {}
                         registry[section] = current
-                    current.update(overrides)
+                    apply_overrides(current, overrides)
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("Failed to load user model overrides %s: %s", user_path, exc)
 

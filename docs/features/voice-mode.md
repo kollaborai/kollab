@@ -43,10 +43,13 @@ which code runs, as Service code). A page that goes away without stopping voice
 (a crashed browser, a sleeping laptop, a lost network) has its voice ended
 within a minute and a half; turning voice back on within a minute rejoins the
 same room.
-Web voice also needs
-`livekit-server` (`brew install livekit`) and, to install voice support, `uv`
-(`brew install uv`); a missing one is named at once. Kollab.app opened from the
-Dock finds them on your login shell's PATH, as a terminal does.
+Web voice uses two more programs: `livekit-server` for the voice room and, to
+install voice support, `uv`. Kollab uses the copies on your login shell's PATH
+when they are there. Otherwise the first start downloads a pinned build of each,
+checks its size and checksum, and keeps it in `~/.kollab/voice/tools`, so nobody
+installs anything by hand. The Python that this `uv` gets, and its cache, stay in
+the same folder. Kollab.app opened from the Dock searches your login shell's
+PATH too, as a terminal does.
 
 Synthesized audio is clipped to the playable PCM range before it is sent to the
 voice worker. Non-finite samples still fail the speech stream.

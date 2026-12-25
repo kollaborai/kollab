@@ -139,6 +139,27 @@ REMOTE_MESSAGE_AUTH_FIELDS = frozenset(
         "conversation_id",
     }
 )
+
+# An attach connection may have independent RPCs in flight together. Keep a
+# separate, smaller lane for operations that mutate or cancel the active turn;
+# one extra slot is reserved so a cancellation is still read at turn capacity.
+MAX_ATTACHED_RPC_TASKS = 32
+MAX_ATTACHED_TURN_TASKS = 8
+MAX_ATTACHED_CANCEL_RESERVE = 1
+MAX_ATTACHED_DISPLAY_QUEUE = 500  # as many as the display tap keeps per client
+MAX_ATTACHED_OVERLOAD_REPLIES = 64
+ORDERED_ATTACHED_RPC_METHODS = frozenset(
+    {
+        "state.send_message",
+        "state.send_message_batch",
+        "state.cancel_current_request",
+        "state.voice_interrupted_reply",
+        # ACP client turns use a separate broker but still require submit/cancel
+        # ordering on this connection.
+        "state.acp_submit",
+        "state.acp_cancel",
+    }
+)
 REMOTE_MESSAGE_ALLOWED_METADATA_FIELDS = frozenset({REMOTE_MESSAGE_AUTH_KEY})
 REMOTE_MESSAGE_METHOD = "POST"
 REMOTE_MESSAGE_PATH = "/hub/direct/message"
@@ -1754,7 +1775,9 @@ class AgentSocketServer:
                         # daemon can see a visible attach client immediately.
                         # Permission prompts may be requested as soon as input
                         # is accepted, while the snapshot can still be draining.
-                        sub_queue = self._display_tap.subscribe(client_id)
+                        sub_queue = self._display_tap.subscribe(
+                            client_id, detach_on_overflow=True
+                        )
 
                         # Send ack. The version is the one this image runs: a window
                         # that attaches again after a restart in place (#968) says it.
@@ -1776,15 +1799,10 @@ class AgentSocketServer:
                         writer.write(ack.encode())
                         await writer.drain()
 
-                        # Send snapshot (catch-up) - one event per line
-                        # to avoid exceeding readline buffer limits
+                        # The stream writer owns the bounded snapshot lane.
+                        # Start the request reader alongside it so a slow
+                        # snapshot consumer cannot block RPC admission.
                         snapshot = self._display_tap.get_snapshot()
-                        for event in snapshot:
-                            line = json.dumps(event, default=str) + "\n"
-                            writer.write(line.encode())
-                        await writer.drain()
-
-                        # Enter persistent streaming loop
                         await self._stream_to_attacher(
                             reader,
                             writer,
@@ -1794,6 +1812,7 @@ class AgentSocketServer:
                             sender=(authenticated_as if require_auth else self._local_designation) or None,
                             operator=not require_auth,
                             rpc_caller_context=rpc_caller_context,
+                            initial_snapshot=snapshot,
                         )
                         return  # Connection ends when attacher detaches
 
@@ -2232,6 +2251,7 @@ class AgentSocketServer:
         sender: str | None = None,
         operator: bool = False,
         rpc_caller_context: Any | None = None,
+        initial_snapshot: list[dict[str, Any]] | None = None,
     ) -> None:
         """Persistent streaming loop for an attached client.
 
@@ -2243,18 +2263,36 @@ class AgentSocketServer:
         if self._display_tap is None:
             return
         if sub_queue is None:
-            sub_queue = self._display_tap.subscribe(client_id)
+            sub_queue = self._display_tap.subscribe(
+                client_id, detach_on_overflow=True
+            )
 
-        # Serialize writes on the shared StreamWriter between _send_events
-        # (server->client event stream) and the RPC reply branch in
-        # _recv_input. Without this lock, NDJSON frames can interleave
-        # mid-drain() and corrupt the wire protocol.
-        write_lock = asyncio.Lock()
+        # Display frames use bounded per-connection queues. RPC replies bypass
+        # them and append their complete frame while display drain is pending.
+        # Reconnect supplies a snapshot if either display queue overflows.
+        display_queue: asyncio.Queue[bytes] = asyncio.Queue(
+            maxsize=MAX_ATTACHED_DISPLAY_QUEUE
+        )
+        writer_ready = asyncio.Event()
+        display_overflow = asyncio.Event()
+        snapshot = initial_snapshot or []
+        snapshot_seqs = frozenset(
+            seq
+            for event in snapshot
+            if isinstance(event, dict)
+            and isinstance((seq := event.get("seq")), int)
+        )
+
+        async def _write_frame(frame: bytes) -> None:
+            # write() appends one complete NDJSON frame synchronously. No lock
+            # is held during drain(), so an RPC reply can follow a stalled
+            # display frame without waiting for its flow-control drain.
+            writer.write(frame)
+            await writer.drain()
 
         async def _send_events():
-            # Generator variant of sub_queue.get for asyncio.to_thread: the
-            # 5s timeout heartbeat needs to distinguish "queue empty" from an
-            # exception escaping the worker thread.
+            # DisplayTap is thread-safe and publish() may run outside asyncio.
+            # Feed one bounded async queue; never write on the socket here.
             def _get_event():
                 try:
                     return sub_queue.get(timeout=5.0)
@@ -2277,32 +2315,296 @@ class AgentSocketServer:
                         await asyncio.sleep(0.5)
                         continue
 
+                    if getattr(sub_queue, "overflowed", False):
+                        logger.warning(
+                            "Detached attach %s: DisplayTap subscriber overflow",
+                            client_id,
+                        )
+                        display_overflow.set()
+                        writer_ready.set()
+                        return
+
                     if event is None:
-                        # Heartbeat (queue empty)
-                        hb = json.dumps({"type": "heartbeat"}) + "\n"
-                        try:
-                            async with write_lock:
-                                writer.write(hb.encode())
-                                await writer.drain()
-                        except (ConnectionError, BrokenPipeError, OSError):
-                            return
+                        # The writer owns heartbeats while this feeder waits.
                         continue
 
                     # Queued before a /resume or new session: not for this window.
-                    if not self._display_tap.in_live_conversation(event):
+                    if not isinstance(event, dict) or not self._display_tap.in_live_conversation(event):
+                        continue
+                    seq = event.get("seq")
+                    if isinstance(seq, int) and seq in snapshot_seqs:
                         continue
 
-                    line = json.dumps(event, default=str) + "\n"
+                    frame = (json.dumps(event, default=str) + "\n").encode("utf-8")
                     try:
-                        async with write_lock:
-                            writer.write(line.encode())
-                            await writer.drain()
-                    except (ConnectionError, BrokenPipeError, OSError):
+                        display_queue.put_nowait(frame)
+                        writer_ready.set()
+                    except asyncio.QueueFull:
+                        # The client must reconnect for the retained snapshot;
+                        # continuing would silently omit chat output.
+                        logger.warning(
+                            "Detached attach %s: socket display queue overflow",
+                            client_id,
+                        )
+                        display_overflow.set()
+                        writer_ready.set()
                         return
             except (ConnectionError, BrokenPipeError, OSError):
                 pass
 
+        async def _write_display():
+            snapshot_index = 0
+            try:
+                while True:
+                    if display_overflow.is_set():
+                        return
+
+                    frame: bytes | None = None
+                    while snapshot_index < len(snapshot):
+                        event = snapshot[snapshot_index]
+                        snapshot_index += 1
+                        if self._display_tap.in_live_conversation(event):
+                            frame = (
+                                json.dumps(event, default=str) + "\n"
+                            ).encode("utf-8")
+                            break
+                    if frame is None:
+                        try:
+                            frame = display_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            writer_ready.clear()
+                            if (
+                                display_queue.qsize()
+                                or snapshot_index < len(snapshot)
+                                or display_overflow.is_set()
+                            ):
+                                continue
+                            try:
+                                await asyncio.wait_for(
+                                    writer_ready.wait(), timeout=5.0
+                                )
+                            except TimeoutError:
+                                frame = b'{"type":"heartbeat"}\n'
+                            else:
+                                continue
+
+                    if frame is None:
+                        continue
+                    await _write_frame(frame)
+            except (ConnectionError, BrokenPipeError, OSError):
+                return
+
         async def _recv_input():
+            work_tasks: set[asyncio.Task[Any]] = set()
+            regular_tasks: set[asyncio.Task[Any]] = set()
+            turn_tasks: set[asyncio.Task[Any]] = set()
+            reserved_cancel_tasks: set[asyncio.Task[Any]] = set()
+            ordered_tail: asyncio.Task[Any] | None = None
+            urgent_reply_count = 0
+
+            def _write_urgent_frame(frame: bytes) -> None:
+                nonlocal urgent_reply_count
+                if urgent_reply_count >= MAX_ATTACHED_OVERLOAD_REPLIES:
+                    logger.warning(
+                        "Detached attach %s: too many overload frames", client_id
+                    )
+                    writer.close()
+                    return
+                urgent_reply_count += 1
+                writer.write(frame)
+
+            def _reply_overloaded(msg: dict[str, Any]) -> None:
+                reply = {
+                    "action": "rpc_reply",
+                    "request_id": msg.get("request_id", ""),
+                    "error": "attached RPC task limit reached",
+                    "error_kind": "handler",
+                }
+                _write_urgent_frame(
+                    (json.dumps(reply, default=str) + "\n").encode()
+                )
+
+            def _track_work(
+                factory: Callable[[], Any],
+                *,
+                name: str,
+                ordered: bool,
+                cancellation: bool = False,
+                rpc_message: dict[str, Any] | None = None,
+            ) -> asyncio.Task[Any] | None:
+                nonlocal ordered_tail
+                extra_cancel_slot = cancellation and (
+                    len(turn_tasks) >= MAX_ATTACHED_TURN_TASKS
+                    or len(work_tasks)
+                    >= MAX_ATTACHED_RPC_TASKS + MAX_ATTACHED_TURN_TASKS
+                )
+                if (
+                    len(work_tasks)
+                    >= MAX_ATTACHED_RPC_TASKS
+                    + MAX_ATTACHED_TURN_TASKS
+                    + MAX_ATTACHED_CANCEL_RESERVE
+                    or (
+                        not ordered
+                        and len(regular_tasks) >= MAX_ATTACHED_RPC_TASKS
+                    )
+                    or (
+                        ordered
+                        and len(turn_tasks) >= MAX_ATTACHED_TURN_TASKS
+                        and not extra_cancel_slot
+                    )
+                    or (extra_cancel_slot and reserved_cancel_tasks)
+                    or (
+                        len(work_tasks)
+                        >= MAX_ATTACHED_RPC_TASKS + MAX_ATTACHED_TURN_TASKS
+                        and not extra_cancel_slot
+                    )
+                ):
+                    if rpc_message is not None:
+                        _reply_overloaded(rpc_message)
+                    else:
+                        logger.warning(
+                            "Rejected interactive input from %s: turn task limit reached",
+                            client_id,
+                        )
+                        _write_urgent_frame(
+                            b'{"type":"error","msg":"interactive input queue is full"}\n'
+                        )
+                    return None
+
+                previous = ordered_tail if ordered else None
+
+                async def _run() -> None:
+                    if previous is not None:
+                        # wait, not await: its cancellation must not end the lane
+                        await asyncio.wait({previous})
+                    await factory()
+
+                task = asyncio.create_task(
+                    _run(),
+                    name=f"attached-rpc:{client_id}:{name}"
+                    if rpc_message is not None
+                    else f"attached-input:{client_id}",
+                )
+                work_tasks.add(task)
+                if ordered:
+                    turn_tasks.add(task)
+                    ordered_tail = task
+                else:
+                    regular_tasks.add(task)
+                if extra_cancel_slot:
+                    reserved_cancel_tasks.add(task)
+
+                def _task_done(done: asyncio.Task[Any]) -> None:
+                    work_tasks.discard(done)
+                    regular_tasks.discard(done)
+                    turn_tasks.discard(done)
+                    reserved_cancel_tasks.discard(done)
+                    try:
+                        error = done.exception()
+                    except asyncio.CancelledError:
+                        return
+                    if error is not None:
+                        logger.debug(
+                            "attached task %s failed: %s",
+                            done.get_name(),
+                            type(error).__name__,
+                        )
+
+                task.add_done_callback(_task_done)
+                return task
+
+            async def _run_rpc(msg: dict[str, Any]) -> None:
+                if self._rpc_server is None:
+                    line = json.dumps(
+                        {
+                            "action": "rpc_reply",
+                            "request_id": msg.get("request_id", ""),
+                            "error": "rpc server not initialized",
+                            "error_kind": "handler",
+                        },
+                        default=str,
+                    ) + "\n"
+                else:
+                    try:
+                        line = await self._rpc_server.handle_wire_line(
+                            msg, caller_context=rpc_caller_context
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "rpc request failed on attached connection: %s",
+                            exc,
+                            exc_info=True,
+                        )
+                        line = json.dumps(
+                            {
+                                "action": "rpc_reply",
+                                "request_id": msg.get("request_id", ""),
+                                "error": repr(exc),
+                                "error_kind": "handler",
+                            },
+                            default=str,
+                        ) + "\n"
+                try:
+                    await _write_frame(line.encode("utf-8"))
+                except (ConnectionError, BrokenPipeError, OSError):
+                    return
+
+            async def _inject_input(msg: dict[str, Any]) -> None:
+                text = msg.get("text", "")
+                if not text or self._on_input_inject is None:
+                    return
+                try:
+                    callback = self._on_input_inject
+                    context = {
+                        "request_id": msg.get("request_id"),
+                        "thread_id": msg.get("thread_id"),
+                        "sender": sender,
+                        "operator": operator,
+                    }
+                    try:
+                        signature = inspect.signature(callback)
+                        context_names = {
+                            "request_id",
+                            "thread_id",
+                            "sender",
+                            "operator",
+                        }
+                        accepts_context = any(
+                            parameter.kind == inspect.Parameter.VAR_KEYWORD
+                            or (
+                                name in context_names
+                                and parameter.kind
+                                in {
+                                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                    inspect.Parameter.KEYWORD_ONLY,
+                                }
+                            )
+                            for name, parameter in signature.parameters.items()
+                        )
+                    except (TypeError, ValueError):
+                        accepts_context = False
+                    if accepts_context:
+                        has_var_kwargs = any(
+                            parameter.kind == inspect.Parameter.VAR_KEYWORD
+                            for parameter in signature.parameters.values()
+                        )
+                        callback_context = (
+                            context
+                            if has_var_kwargs
+                            else {
+                                name: value
+                                for name, value in context.items()
+                                if name in signature.parameters
+                            }
+                        )
+                        result = callback(text, **callback_context)
+                    else:
+                        result = callback(text)
+                    if asyncio.iscoroutine(result):
+                        await result
+                except Exception as exc:
+                    logger.debug("Input inject error: %s", exc)
+
             try:
                 while True:
                     try:
@@ -2318,119 +2620,66 @@ class AgentSocketServer:
                         msg = json.loads(data.decode().strip())
                     except (json.JSONDecodeError, UnicodeDecodeError):
                         continue
+                    if not isinstance(msg, dict):
+                        continue
 
                     # RPC request on attached connection - dispatch to
                     # RpcServer. Must be checked before the msg_type branches
                     # because rpc frames use "action", not "type".
                     if msg.get("action") == "rpc_request":
-                        if self._rpc_server is not None:
-                            # Requests answer in the order they came (a Stop
-                            # sent after a Send runs after it), so no handler
-                            # may wait on a turn: a talk-over's cut is queued
-                            # on its turn instead (record_interrupted_voice_reply).
-                            try:
-                                line = await self._rpc_server.handle_wire_line(
-                                    msg, caller_context=rpc_caller_context
-                                )
-                            except Exception as exc:
-                                logger.warning(
-                                    "rpc request failed on attached connection: %s",
-                                    exc,
-                                    exc_info=True,
-                                )
-                                line = json.dumps({
-                                    "action": "rpc_reply",
-                                    "request_id": msg.get("request_id", ""),
-                                    "error": repr(exc),
-                                    "error_kind": "handler",
-                                }, default=str) + "\n"
-                            # A failed write is a closed connection: the
-                            # read loop's handler below ends it.
-                            async with write_lock:
-                                writer.write(line.encode("utf-8"))
-                                await writer.drain()
-                        else:
-                            # No RpcServer wired; return handler error so the
-                            # client doesn't hang forever waiting for a reply.
-                            error_reply = {
-                                "action": "rpc_reply",
-                                "request_id": msg.get("request_id", ""),
-                                "error": "rpc server not initialized",
-                                "error_kind": "handler",
-                            }
-                            try:
-                                async with write_lock:
-                                    writer.write(
-                                        (
-                                            json.dumps(error_reply, default=str) + "\n"
-                                        ).encode("utf-8")
-                                    )
-                                    await writer.drain()
-                            except Exception:
-                                pass
+                        method = msg.get("method")
+                        ordered = (
+                            isinstance(method, str)
+                            and method in ORDERED_ATTACHED_RPC_METHODS
+                        )
+                        is_cancel = method == "state.cancel_current_request"
+                        _track_work(
+                            lambda msg=msg: _run_rpc(msg),
+                            name=str(method or "unknown"),
+                            ordered=ordered,
+                            cancellation=is_cancel,
+                            rpc_message=msg,
+                        )
                         continue
 
                     msg_type = msg.get("type", "")
                     if msg_type == "detach":
                         break
                     elif msg_type == "input" and mode == "interactive":
-                        text = msg.get("text", "")
-                        if text and self._on_input_inject:
-                            try:
-                                callback = self._on_input_inject
-                                context = {
-                                    "request_id": msg.get("request_id"),
-                                    "thread_id": msg.get("thread_id"),
-                                    "sender": sender,
-                                    "operator": operator,
-                                }
-                                try:
-                                    signature = inspect.signature(callback)
-                                    context_names = {"request_id", "thread_id", "sender", "operator"}
-                                    accepts_context = any(
-                                        parameter.kind == inspect.Parameter.VAR_KEYWORD
-                                        or (
-                                            name in context_names
-                                            and parameter.kind
-                                            in {
-                                                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                                inspect.Parameter.KEYWORD_ONLY,
-                                            }
-                                        )
-                                        for name, parameter in signature.parameters.items()
-                                    )
-                                except (TypeError, ValueError):
-                                    accepts_context = False
-                                if accepts_context:
-                                    has_var_kwargs = any(
-                                        parameter.kind == inspect.Parameter.VAR_KEYWORD
-                                        for parameter in signature.parameters.values()
-                                    )
-                                    callback_context = (
-                                        context
-                                        if has_var_kwargs
-                                        else {
-                                            name: value
-                                            for name, value in context.items()
-                                            if name in signature.parameters
-                                        }
-                                    )
-                                    result = callback(text, **callback_context)
-                                else:
-                                    result = callback(text)
-                                if asyncio.iscoroutine(result):
-                                    await result
-                            except Exception as e:
-                                logger.debug(f"Input inject error: {e}")
+                        if msg.get("text") and self._on_input_inject:
+                            _track_work(
+                                lambda msg=msg: _inject_input(msg),
+                                name="interactive-input",
+                                ordered=True,
+                            )
             except (ConnectionError, BrokenPipeError, OSError):
                 pass
+            else:
+                # The client left. Turn requests it already sent still take
+                # effect, in order; other requests end with the connection.
+                if turn_tasks:
+                    await asyncio.wait(tuple(turn_tasks))
+            finally:
+                pending = tuple(work_tasks)
+                for task in pending:
+                    if not task.done():
+                        task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
 
-        send_task = asyncio.create_task(_send_events())
-        recv_task = asyncio.create_task(_recv_input())
+        send_task = asyncio.create_task(
+            _send_events(), name=f"attached-display:{client_id}"
+        )
+        recv_task = asyncio.create_task(
+            _recv_input(), name=f"attached-input-reader:{client_id}"
+        )
+        write_task = asyncio.create_task(
+            _write_display(), name=f"attached-writer:{client_id}"
+        )
 
         try:
             await asyncio.wait(
-                [send_task, recv_task],
+                [send_task, recv_task, write_task],
                 return_when=asyncio.FIRST_COMPLETED,
             )
         finally:
@@ -2438,7 +2687,7 @@ class AgentSocketServer:
             # cancelled externally (for example during server shutdown). A
             # normal detach cancels the still-running sender; cancellation of
             # this coroutine must do the same or the sender leaks indefinitely.
-            for task in (send_task, recv_task):
+            for task in (send_task, recv_task, write_task):
                 if not task.done():
                     task.cancel()
             # Cancelling to_thread does not stop the queue.get already running
@@ -2448,7 +2697,9 @@ class AgentSocketServer:
                 sub_queue.put_nowait(None)
             except queue_mod.Full:
                 pass  # A full queue already has something to wake the reader.
-            await asyncio.gather(send_task, recv_task, return_exceptions=True)
+            await asyncio.gather(
+                send_task, recv_task, write_task, return_exceptions=True
+            )
             if self._display_tap is not None:
                 self._display_tap.unsubscribe(client_id)
             try:
