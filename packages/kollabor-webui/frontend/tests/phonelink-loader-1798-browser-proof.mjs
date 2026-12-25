@@ -91,6 +91,7 @@ const proofPlugin = {
 
 const server = await createServer({
   configFile: false,
+  define: { __KOLLAB_STORE_BUILD__: "false" },
   root: frontendRoot,
   logLevel: "error",
   plugins: [proofPlugin],

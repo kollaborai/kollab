@@ -88,7 +88,7 @@ try {
     localStorage.setItem(identityKey, JSON.stringify({
       id: "1".repeat(32),
       room: "2".repeat(64),
-      host: "3".repeat(64),
+      host: "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1",
       seed: "4".repeat(64),
       expires: 4102444800,
       approved: true,
@@ -102,7 +102,7 @@ try {
 
   const shell = page.locator("#kollab-phone-shell");
   await page.waitForFunction(
-    () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Your computer is offline."),
+    () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Can't reach 127.0.0.1."),
     null,
     { timeout: 30000 },
   );
@@ -115,7 +115,7 @@ try {
   await unpair.click();
   await shell.getByText(OFFLINE_COPY, { exact: true }).waitFor();
   await shell.getByRole("button", { name: "Cancel" }).click();
-  await shell.getByText("Your computer is offline.", { exact: false }).first().waitFor();
+  await shell.getByText("Can't reach 127.0.0.1.", { exact: false }).first().waitFor();
   assert.ok(await page.evaluate((key) => localStorage.getItem(key), IDENTITY), "Cancel erased the link");
 
   await shell.getByRole("button", { name: "Unpair This Phone" }).click();
