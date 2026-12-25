@@ -12,4 +12,4 @@ it("decodes named HTML spacing entities before checking visible copy", () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-}, 30_000);
+});
