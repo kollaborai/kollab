@@ -17,11 +17,11 @@ vi.mock("@assistant-ui/react", () => ({
 
 type Send = (text: string) => void | Promise<void>;
 
-/** A fake EngineApi: getSessionState reports `system`, read live from the object. */
+/** A fake EngineApi reads voice state live from the object. */
 function fakeApi(system: Record<string, unknown>) {
   return {
     system,
-    getSessionState: vi.fn(async () => ({ system: { ...system } })),
+    getVoiceState: vi.fn(async () => ({ ...system })),
     getHistory: vi.fn(async () => ({ history: [] as unknown[] })),
   };
 }
@@ -207,6 +207,6 @@ describe("voice mode toggle through props", () => {
 
     expect(latest.pending).toBe(false);
     expect(latest.on).toBe(true);
-    expect(api.getSessionState).toHaveBeenCalled();
+    expect(api.getVoiceState).toHaveBeenCalled();
   });
 });
