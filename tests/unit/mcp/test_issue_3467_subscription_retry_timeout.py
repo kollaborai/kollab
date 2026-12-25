@@ -53,6 +53,17 @@ async def test_hanging_subscription_retries_end_in_reported_loss():
     async def immediate_retry(_delay):
         return None
 
+    class InjectedDeadline:
+        async def __aenter__(self):
+            self.task = asyncio.current_task()
+            asyncio.get_running_loop().call_soon(self.task.cancel)
+
+        async def __aexit__(self, exc_type, _exc, _traceback):
+            if exc_type is asyncio.CancelledError:
+                self.task.uncancel()
+                raise TimeoutError
+            return False
+
     notifier = MCPToolChangeNotifier()
     notifier.set_tools_changed_handler(changed)
     notifier.set_tools_subscription_paused_handler(paused)
@@ -60,7 +71,7 @@ async def test_hanging_subscription_retries_end_in_reported_loss():
     notifier._subscription_retry_wait = immediate_retry
     try:
         await notifier._start_tools_subscription(Client(), 10)
-        notifier._subscription_retry_timeout = 0
+        notifier._subscription_timeout_factory = lambda _timeout: InjectedDeadline()
         lost.set()
         await asyncio.wait_for(reported.wait(), 10)
         assert len(attempts) == 4

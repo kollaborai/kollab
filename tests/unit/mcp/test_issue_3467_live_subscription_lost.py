@@ -20,6 +20,10 @@ for line in sys.stdin:
     if method == "server/discover":
         result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {"listChanged": True}}}
     elif method == "subscriptions/listen":
+        if subscription is not None:
+            print(json.dumps({"jsonrpc": "2.0", "id": request["id"],
+                              "error": {"code": -32601, "message": "not found"}}), flush=True)
+            continue
         subscription = request["id"]
         notice = {"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
                   "params": {"_meta": {"io.modelcontextprotocol/subscriptionId": subscription},
@@ -48,6 +52,17 @@ for line in sys.stdin:
             return None
 
     monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
+    original_connection = mcp_integration.MCPServerConnection
+
+    async def immediate_retry(_delay):
+        return None
+
+    class FixtureConnection(original_connection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._subscription_retry_wait = immediate_retry
+
+    monkeypatch.setattr(mcp_integration, "MCPServerConnection", FixtureConnection)
     integration = mcp_integration.MCPIntegration(workspace=tmp_path, event_bus=EventBus())
     integration.mcp_servers = {"fixture": {"type": "stdio", "command": sys.executable, "args": [str(fixture)]}}
     try:
