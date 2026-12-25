@@ -9,7 +9,8 @@ from kollabor_engine.server import create_app  # type: ignore[import-not-found]
 
 @pytest.mark.asyncio
 async def test_an_agent_started_elsewhere_appears_after_a_background_poll(monkeypatch, tmp_path):
-    clock, reads, running = [1000.0], [], [{"agent_id": "a1", "identity": "lapis", "state": "idle", "project": str(tmp_path)}]
+    clock, reads = [1000.0], []
+    running = [{"agent_id": "a1", "identity": "lapis", "state": "idle", "project": str(tmp_path)}]
     bridge = hub_bridge.HubBridge()
     monkeypatch.setattr(hub_bridge.time, "time", lambda: clock[0])
     monkeypatch.setattr(bridge, "_read_presence_files", lambda: (reads.append(clock[0]), list(running))[1])

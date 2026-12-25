@@ -2172,10 +2172,16 @@ export class EngineApi {
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "", signal?: AbortSignal) {
-    const query = new URLSearchParams({ refresh: "true" });
+  listLaunchPool(workspace = "", signal?: AbortSignal, refresh = true) {
+    const query = new URLSearchParams(refresh ? { refresh: "true" } : {});
     if (workspace) query.set("workspace", workspace);
     return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
+  }
+
+  /** Both lists for the background poll, as the engine has them: it reads the computer's agents again every few seconds.
+   * What a person does asks for new lists instead, with the two calls above. */
+  pollAgents(workspace = "", signal?: AbortSignal) {
+    return Promise.all([this.listAgentPool(false, signal), this.listLaunchPool(workspace, signal, false)]);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */

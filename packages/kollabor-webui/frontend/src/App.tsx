@@ -1068,10 +1068,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           }
           // Live hub state for the sidebar gems; skip the update when nothing
           // moved so the chat does not re-render every poll.
-          const [poolResult, launchResult] = await Promise.all([
-            api.listAgentPool(true, controller.signal),
-            api.listLaunchPool(workspacePathRef.current.trim(), controller.signal),
-          ]);
+          const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), controller.signal);
           const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
           if (!controller.signal.aborted) {
             setRestartAgents(restartFlag === true);
