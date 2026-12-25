@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx2
 from mcp.client import Client
+from mcp.client.session import ElicitationFnT
 from mcp.client.streamable_http import streamable_http_client
 
 from .mcp_change_notifier import MCPToolChangeNotifier
@@ -34,6 +35,7 @@ class MCPHttpConnection(MCPToolChangeNotifier):
         auth: Any = None,
         http_transport: httpx2.AsyncBaseTransport | None = None,
         startup_timeout: float = 30,
+        elicitation_callback: ElicitationFnT | None = None,
     ):
         super().__init__()
         # The SDK can stop retrying an older GET event stream without exposing
@@ -43,6 +45,7 @@ class MCPHttpConnection(MCPToolChangeNotifier):
         self.url = url
         self.auth = auth
         self._http_transport = http_transport
+        self._elicitation_callback = elicitation_callback
         self._startup_timeout = startup_timeout
         self._request_timeout = self.DEFAULT_REQUEST_TIMEOUT
         self._timeout_factory = asyncio.timeout
@@ -110,7 +113,8 @@ class MCPHttpConnection(MCPToolChangeNotifier):
             ) as http:
                 transport = streamable_http_client(self.url, http_client=http)
                 async with Client(
-                    transport, raise_exceptions=True, cache=None, message_handler=self._mcp_message_handler
+                    transport, raise_exceptions=True, cache=None, message_handler=self._mcp_message_handler,
+                    elicitation_callback=self._elicitation_callback,
                 ) as client:
                     self._client = client
                     capabilities = client.session.server_capabilities

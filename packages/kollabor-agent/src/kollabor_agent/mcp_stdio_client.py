@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from mcp.client import Client
+from mcp.client.session import ElicitationFnT
 
 from .mcp_change_notifier import MCPToolChangeNotifier
 from .mcp_command import split_command
@@ -32,6 +33,7 @@ class MCPServerConnection(MCPToolChangeNotifier):
         extra_env: dict[str, str] | None = None,
         request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
         startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
+        elicitation_callback: ElicitationFnT | None = None,
     ):
         super().__init__()
         self.server_name = server_name
@@ -40,6 +42,7 @@ class MCPServerConnection(MCPToolChangeNotifier):
         self.extra_env = extra_env if extra_env is not None else {}
         self.request_timeout = request_timeout
         self.startup_timeout = startup_timeout
+        self._elicitation_callback = elicitation_callback
         self.initialized = False
         self.capabilities: list[str] = []
         self.protocol_version: str | None = None
@@ -100,7 +103,8 @@ class MCPServerConnection(MCPToolChangeNotifier):
         assert self._started and self._ready
         try:
             async with Client(
-                self._streams(), raise_exceptions=True, cache=None, message_handler=self._mcp_message_handler
+                self._streams(), raise_exceptions=True, cache=None, message_handler=self._mcp_message_handler,
+                elicitation_callback=self._elicitation_callback,
             ) as client:
                 self._client = client
                 capabilities = client.session.server_capabilities
