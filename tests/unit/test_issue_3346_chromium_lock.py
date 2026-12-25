@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 # `flock [-n] <file> <command..>` of util-linux, which macOS does not have (#3524). The lock goes with the command.
-FLOCK = f"""#!{sys.executable}
+FLOCK = """
 import fcntl, os, sys
 now = sys.argv[1] == "-n"
 file, *command = sys.argv[1 + now:]
@@ -34,7 +35,8 @@ def test_retry_waits_for_leftover_package_lock(tmp_path, workflow, step_name):
     step = next(step for job in data["jobs"].values() for step in job.get("steps", [])
                 if step.get("name") == step_name)
     lock, flock = tmp_path / "lock", tmp_path / "flock"
-    flock.write_text(FLOCK)
+    (tmp_path / "flock.py").write_text(FLOCK)
+    flock.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, f"{flock}.py"])} "$@"\n')
     flock.chmod(0o755)
     holder = subprocess.Popen(
         [str(flock), str(lock), "sh", "-c", "echo ready; exec /bin/sleep 300"],
