@@ -173,13 +173,15 @@ async def test_a_project_that_stays_on_the_older_model_is_named(read_only_projec
 
     assert result["ok"] is True
     assert result["message"] == (
-        "Provider 'openai-oauth' is saved. The agent did not confirm the switch to it: this project's own settings "
-        "could not be changed and stay on the model gpt-older. Check which model is shown before you send a message."
+        "Provider 'openai-oauth' is saved. The agent did not confirm the switch to it: it runs on gpt-older, "
+        "which this project's settings or the environment name for it. "
+        "Check which model is shown before you send a message."
     )
     # What the next start finds, here and in every other project.
     assert ProfileManager().get_profile("openai-oauth").model == "gpt-older"
     monkeypatch.chdir(tmp_path)
-    assert ProfileManager().get_profile("openai-oauth").model == "gpt-picked"
+    elsewhere = ProfileManager().get_active_profile()
+    assert (elsewhere.name, elsewhere.model) == ("openai-oauth", "gpt-picked")
 
 
 @pytest.mark.asyncio
@@ -194,6 +196,21 @@ async def test_a_provider_that_was_not_saved_stays_an_error(busy_agent, tmp_path
     assert result["ok"] is False
     assert result["message"] == "no space left on the disk"
     assert _saved(tmp_path) == []
+
+
+@pytest.mark.asyncio
+async def test_a_chatgpt_sign_in_that_was_not_saved_stays_an_error(busy_agent, tmp_path, monkeypatch):
+    def refused(path, *_args, **_kwargs):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(profile_manager, "write_text_atomic", refused)
+
+    panel, result = await _finish_chatgpt(busy_agent, "gpt-picked")
+
+    assert result["ok"] is False
+    assert result["message"] == "could not save profile 'openai-oauth'"
+    assert _saved(tmp_path) == []
+    assert panel._oauth_flows["flow"]["status"] == "signed_in"  # the button works again once it can be saved
 
 
 @pytest.mark.asyncio
