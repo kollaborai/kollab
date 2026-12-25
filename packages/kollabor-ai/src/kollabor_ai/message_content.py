@@ -23,6 +23,10 @@ DEFAULT_MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024
 _DATA_URI_PREFIX = re.compile(r"^data:(image/[a-z0-9.+-]+);base64$", re.I)
 _BASE64 = re.compile(r"^[A-Za-z0-9+/]*={0,2}$")
 _IMAGE_DATA_URL = re.compile(r"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+", re.I)
+_AUDIO_DATA_URL = re.compile(
+    r"data:audio/[a-z0-9.+-]+(?:;[a-z0-9._+-]+=[a-z0-9._+-]+)*;base64,[A-Za-z0-9+/=\r\n]+",
+    re.I,
+)
 
 
 class MessageContentError(ValueError):
@@ -519,11 +523,14 @@ def serialize_gemini_parts(
 
 
 def redact_media_data(value: Any) -> Any:
-    """Copy a payload while replacing provider-ready image bytes."""
+    """Copy a payload while replacing provider-ready image and audio bytes."""
     if isinstance(value, str):
         if _is_image_data_url(value):
             return "[image data redacted]"
-        return _IMAGE_DATA_URL.sub("[image data redacted]", value)
+        if value.lower().startswith("data:audio/"):
+            return "[audio data redacted]"
+        value = _IMAGE_DATA_URL.sub("[image data redacted]", value)
+        return _AUDIO_DATA_URL.sub("[audio data redacted]", value)
     if isinstance(value, list):
         return [redact_media_data(item) for item in value]
     if isinstance(value, tuple):
@@ -531,8 +538,13 @@ def redact_media_data(value: Any) -> Any:
     if isinstance(value, dict):
         media_type = value.get("media_type") or value.get("mime_type") or value.get("mimeType")
         image_data = isinstance(media_type, str) and media_type.lower().startswith("image/")
+        audio_data = isinstance(media_type, str) and media_type.lower().startswith("audio/")
         return {
-            key: "[image data redacted]" if key == "data" and image_data else redact_media_data(item)
+            key: (
+                "[image data redacted]" if key == "data" and image_data
+                else "[audio data redacted]" if key == "data" and audio_data
+                else redact_media_data(item)
+            )
             for key, item in value.items()
         }
     return value
