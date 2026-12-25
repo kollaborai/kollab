@@ -1967,8 +1967,9 @@ class LocalStateService(StateService):
         """Before a message is handed over: when no turn can run, take a provider that was fixed or added since (#3353).
 
         The agent's own provider comes first, as it is saved now. When that one still cannot answer, the turn says so,
-        and only from the next message on does the agent take what a new one in its folder starts on: the person was
-        told by then. Nobody picked it, so nothing is saved. When it cannot answer either, the agent stays where it is.
+        and only from the next message on does the agent take the Default Profile or else the saved provider, as a new
+        one in its folder: the person was told by then. Nobody picked it, so nothing is saved. When none of them can
+        answer, the agent stays where it is.
         """
         profiles = self._profile_manager
         transition = getattr(self._llm_service, "provider_transition", None)
@@ -1988,17 +1989,20 @@ class LocalStateService(StateService):
                 return  # nobody was told yet
             from kollabor_ai.jobs import resolve
 
-            loadout = resolve(profiles.config, saved, "default")
-            if loadout is not None and not self._apply_loadout(profiles.as_saved(), loadout):
-                loadout = None  # a new agent starts on the saved provider then
-            name = loadout.provider_profile if loadout is not None else saved.active_profile_name
-            added = saved.get_profile(name)
-            if added is None or (name == own and loadout is None):
-                return
-            if profiles.get_profile(name) is None:
-                profiles.hold_profile(added)
-            if await self._takes(name, loadout) and loadout is not None:
-                profiles.active_loadout_name = loadout.name
+            default = resolve(profiles.config, saved, "default")
+            for loadout in [None] if default is None else [default, None]:
+                if loadout is not None and not self._apply_loadout(profiles.as_saved(), loadout):
+                    continue
+                name = loadout.provider_profile if loadout is not None else saved.active_profile_name
+                added = saved.get_profile(name)
+                if added is None or (name == own and loadout is None):
+                    continue
+                if profiles.get_profile(name) is None:
+                    profiles.hold_profile(added)
+                if await self._takes(name, loadout) and loadout is not None:
+                    profiles.active_loadout_name = loadout.name
+                if not self._waits_for_a_provider():
+                    return
 
     async def _takes(self, name: str, loadout: Any = None) -> bool:
         """Switch to a provider, unless it cannot be used. The agent keeps what it ran then."""
@@ -2015,7 +2019,7 @@ class LocalStateService(StateService):
         A harness gets them when it starts.
         """
         if self._is_acp(profiles.get_profile(loadout.provider_profile)):
-            return True
+            return loadout.temperature is None and loadout.max_tokens is None  # it has no such settings
         layer: dict[str, Any] = {"save_to_config": False, "model": loadout.model}
         if loadout.temperature is not None:
             layer["temperature"] = loadout.temperature
@@ -2031,6 +2035,24 @@ class LocalStateService(StateService):
         except Exception as e:
             logger.warning("Failed to apply loadout %r (%s)", loadout.name, type(e).__name__)
             return False
+
+    def _drop_refused(self, name: str, settings: dict[str, Any]) -> None:
+        """Leave out each setting with which the provider does not start, when it does without it."""
+        from kollabor_ai.providers.registry import create_config_from_profile
+
+        profile = self._profile_manager.get_profile(name).to_dict()
+
+        def starts(**setting: Any) -> bool:
+            try:
+                create_config_from_profile({**profile, **setting})
+            except ValueError:
+                return False
+            return True
+
+        if starts():
+            for key in [key for key, value in settings.items() if not starts(**{key: value})]:
+                logger.warning("provider %r does not take this session's %s", name, key)
+                del settings[key]
 
     def _override_profile(self, name: str, overrides: dict[str, Any]) -> None:
         """Change a profile for this session only. What cannot be applied is logged, and the profile stays."""
@@ -2470,6 +2492,7 @@ class LocalStateService(StateService):
             self._override_profile(name, own_model)
             if chosen and self._profile_manager.get_profile(name).get_model() != ran_model:
                 chosen.pop("max_tokens", None)  # another model may not take a limit that high
+            self._drop_refused(name, chosen)
             self._override_profile(name, chosen)
             chosen.update(picked)
             if chosen:
