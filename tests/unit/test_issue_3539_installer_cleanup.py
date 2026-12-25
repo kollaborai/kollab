@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-
 spec = importlib.util.spec_from_file_location(
     "installer_verification", Path(__file__).with_name("test_install_script_verification.py")
 )
