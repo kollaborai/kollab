@@ -31,7 +31,10 @@ export function startBackgroundPoll(read: (signal: AbortSignal, fresh: boolean) 
       }
       request = new AbortController();
       const { signal } = request;
-      const answered = await read(signal, fresh).then(() => true, () => false);
+      const answered = await new Promise<boolean>((resolve) => {
+        read(signal, fresh).then(() => resolve(true), () => resolve(false));
+        signal.addEventListener("abort", () => resolve(false)); // also when a part of `read` goes on
+      });
       if (signal.aborted) continue;
       if (answered) fresh = false;
       // What is on screen stays while the engine does not answer; the longer waits avoid storms.

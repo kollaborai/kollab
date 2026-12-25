@@ -2832,22 +2832,18 @@ class ProfileManager:
             # Run from $HOME the "local" config is the global one: it was just
             # written, and a second write would swap its reference for a scoped one.
             if local_path.exists() and local_path.resolve() != global_path.resolve():
-                has_copy = False
                 try:
                     local_data = json.loads(local_path.read_text(encoding="utf-8"))
                     local_profiles = (
                         local_data.get("kollabor", {}).get("llm", {}).get("profiles")
                     )
                     if local_profiles:
-                        has_copy = profile.name in local_profiles
                         _write_profile_config(
                             local_path,
                             "local",
                             _project_secret_name(profile.name, local_path),
                         )
                 except Exception as e:
-                    if has_copy:  # it comes first here, so this project would go on with the older values
-                        raise
                     logger.debug(f"Skipping local config update: {e}")
 
             return True

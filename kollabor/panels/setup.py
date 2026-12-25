@@ -924,13 +924,17 @@ class SetupPanel:
             message = f"Provider ready: profile '{name}' (openai_responses), model {model}, active now."
             try:
                 if hasattr(ctx, "set_active_profile"):
-                    await ctx.set_active_profile(name, persist=True, reload_profile=True)
-                    # The environment can name another model for it.
-                    running = (await ctx.get_active_profile()).model
-                    if running != model:
-                        raise RuntimeError(f"it runs on {running}")
+                    # Without `persist`, which would save the values again, with what a project's copy (below) says.
+                    await ctx.set_active_profile(name, reload_profile=True)
                 else:
                     ctx._profile_manager.set_active_profile(name, persist=True)
+                    ctx._profile_manager.reload()
+                # A project's own copy of the provider comes first there, and cannot always be written.
+                running = ctx._profile_manager.get_profile(name).model
+                if running != model:
+                    raise RuntimeError(
+                        f"it runs on {running}, which this project's settings or the environment name for it"
+                    )
             except Exception as exc:  # noqa: BLE001 - whatever it is, the sign-in is saved by now
                 reason = redact_error(str(exc), tokens.access_token, tokens.refresh_token) or type(exc).__name__
                 message = str(
