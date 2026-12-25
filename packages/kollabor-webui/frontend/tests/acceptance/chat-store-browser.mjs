@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
+import { viteBundled } from "../vite-bundled.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
@@ -37,16 +38,12 @@ export async function startChatStoreVite(fixture) {
       server: { host: "127.0.0.1", port: 0, strictPort: false },
     });
     await vite.listen();
-    // A cold Vite can take longer than a page waits (#2363), so it bundles the dependencies and transforms the
-    // fixture before there is a page, in whatever time a busy computer needs.
-    const { client } = vite.environments;
-    await client.depsOptimizer?.scanProcessing;
     const url = `/tests/acceptance/${fixture}.html`;
     const html = readFileSync(path.join(frontendRoot, url), "utf8");
     const script = /<script type="module" src="([^"]+)"/.exec(html)?.[1];
     assert.ok(script, `${url} has no module script`);
-    await client.transformRequest(new URL(script, `http://localhost${url}`).pathname);
-    await Promise.all((client.depsOptimizer?.metadata.depInfoList ?? []).map((dep) => dep.processing));
+    await vite.environments.client.transformRequest(new URL(script, `http://localhost${url}`).pathname);
+    await viteBundled(vite);
     console.log(`Vite was ready for ${fixture} after ${((performance.now() - startedAt) / 1000).toFixed(1)} s`);
     return { vite, close };
   } catch (error) {

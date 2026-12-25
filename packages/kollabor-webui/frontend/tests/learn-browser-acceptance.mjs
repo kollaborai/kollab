@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { viteBundled } from "./vite-bundled.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(scriptDir, "..");
@@ -400,6 +401,7 @@ export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
     server.close = () => close().finally(() => fs.rmSync(ownCache, { recursive: true, force: true }));
   }
   await server.listen();
+  await viteBundled(server);
   const address = server.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Vite did not expose its local listener address.");
   return { server, baseUrl: `http://127.0.0.1:${address.port}` };
@@ -422,6 +424,7 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
   }, { state: initialGuideState, version: frontendVersion });
 
   const page = await context.newPage();
+  page.setDefaultTimeout(120_000); // a busy computer is slow, not wrong
   const pageErrors = [];
   const consoleErrors = [];
   const externalRequests = [];
