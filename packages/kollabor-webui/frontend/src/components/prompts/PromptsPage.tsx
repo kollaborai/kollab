@@ -716,10 +716,7 @@ export function PromptsView(props: {
           </div>
           <p className="text-muted-foreground text-xs">
             {isRole ? (
-              <>
-                Pick the sections this role sends. Runs as any persona:{" "}
-                <code className="font-mono whitespace-nowrap">kollab --agent {target.name} --as lapis</code>
-              </>
+              "Pick the sections this role sends."
             ) : target.name === DEFAULTS_LIBRARY ? (
               "Ships with Kollab. An edit here reaches every role that sends the section."
             ) : (
