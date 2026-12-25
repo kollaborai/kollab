@@ -68,6 +68,15 @@ describe("the paperclip takes a photo in the Android app (#3533)", () => {
     expect(opened[0].isConnected).toBe(false);
   });
 
+  it("shows no hover text over the photo", async () => {
+    await openApp(ANDROID);
+    await tapPaperclip();
+    await choose("Take Photo");
+    await vi.waitFor(() => expect(entries()).toEqual([]));
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+  });
+
   it("leaves nothing behind when no photo was taken", async () => {
     await openApp(ANDROID);
     await tapPaperclip();
