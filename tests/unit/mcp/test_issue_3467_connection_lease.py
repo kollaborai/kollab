@@ -1,10 +1,12 @@
 """Credential removal must exclude all live connections for the same identity."""
 
 import asyncio
+import os
 import sys
 
 import pytest
 
+import kollabor_agent.mcp_connection_lease as lease_module
 from kollabor_agent.mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry
 
 
@@ -33,6 +35,69 @@ async def test_multiple_connections_and_recovery_after_close(tmp_path):
         pass
     async with registry.connection():
         pass
+
+
+@pytest.mark.asyncio
+async def test_forget_guard_blocks_and_cancellation_releases_waiter(tmp_path, monkeypatch):
+    registry = MCPConnectionRegistry(tmp_path, "server", "https://one.example/mcp")
+    blocked = asyncio.Event()
+    original = lease_module.try_lock
+
+    def observe_lock(fd):
+        result = original(fd)
+        if not result:
+            blocked.set()
+        return result
+
+    monkeypatch.setattr(lease_module, "try_lock", observe_lock)
+
+    async def connect():
+        async with registry.connection():
+            pytest.fail("Connection entered while removal held the guard")
+
+    async with registry.forget_guard():
+        task = asyncio.create_task(connect())
+        await asyncio.wait_for(blocked.wait(), timeout=30)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    async with registry.connection():
+        pass
+
+
+@pytest.mark.asyncio
+async def test_busy_removal_releases_slots_it_already_checked(tmp_path):
+    registry = MCPConnectionRegistry(tmp_path, "server", "https://one.example/mcp")
+    first = registry.connection()
+    second = registry.connection()
+    await first.__aenter__()
+    await second.__aenter__()
+    try:
+        await first.__aexit__(None, None, None)
+        with pytest.raises(MCPConnectionBusy):
+            async with registry.forget_guard():
+                pass
+        async with registry.connection():
+            pass
+    finally:
+        await second.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX symbolic links")
+async def test_coordination_refuses_symlinked_slot(tmp_path):
+    registry = MCPConnectionRegistry(tmp_path, "server", "https://one.example/mcp")
+    async with registry.connection():
+        pass
+    slot = next(tmp_path.glob("mcp-connections-*/slot-00.lock"))
+    slot.unlink()
+    target = tmp_path / "unrelated"
+    target.write_text("unchanged")
+    slot.symlink_to(target)
+    with pytest.raises(OSError):
+        async with registry.connection():
+            pass
+    assert target.read_text() == "unchanged"
 
 
 @pytest.mark.asyncio
