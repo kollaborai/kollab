@@ -195,7 +195,11 @@ function CodeEditorFolder({
   const setSidebarView = useEditorStore((s) => s.setSidebarView);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [fileFilterOpen, setFileFilterOpen] = useState(false);
-  const sidebar = useFileSidebarVisibility();
+  const sidebar = useFileSidebarVisibility(active && mode === "git");
+  /** On a phone the list lies over the editor: a picked file closes it. */
+  const picked = () => {
+    if (shouldHideSidebarAfterFileSelection(sidebar)) sidebar.hide();
+  };
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Git has its own view now: a sidebar choice saved as "git" falls back to the file tree
@@ -296,8 +300,14 @@ function CodeEditorFolder({
               workspace={workspace}
               active={active}
               daemonNotice={daemonNotice}
-              onOpenFile={(absPath) => void openFileInActivePane(workspace, absPath)}
-              onOpenDiff={(absPath, headContent) => void openWorkspaceDiff(workspace, absPath, headContent)}
+              onOpenFile={(absPath) => {
+                picked();
+                void openFileInActivePane(workspace, absPath);
+              }}
+              onOpenDiff={(absPath, headContent) => {
+                picked();
+                void openWorkspaceDiff(workspace, absPath, headContent);
+              }}
             />
           ) : (
             <>
@@ -321,9 +331,7 @@ function CodeEditorFolder({
                 workspace={workspace}
                 daemonNotice={daemonNotice}
                 filterOpen={fileFilterOpen}
-                onFileSelect={() => {
-                  if (shouldHideSidebarAfterFileSelection(sidebar)) sidebar.hide();
-                }}
+                onFileSelect={picked}
               />}
               {sidebarView === "search" && <SearchPanel workspace={workspace} />}
               {sidebarView === "config" && <EditorConfigPanel />}

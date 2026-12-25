@@ -63,16 +63,13 @@ function FileRow({
   onUnstage: (path: string) => void;
   onOpen: (file: GitStatusEntry) => void;
 }) {
-  const [hovered, setHovered] = useState(false);
   const canStage = file.unstaged || file.untracked;
   const canUnstage = file.staged;
   const dir = file.path.includes("/") ? file.path.replace(`/${file.name}`, "") : null;
 
   return (
     <div
-      className="flex cursor-pointer items-center gap-1.5 px-3 py-0.5 transition-colors hover:bg-accent"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="group/file flex cursor-pointer items-center gap-1.5 px-3 py-0.5 transition-colors hover:bg-accent"
       onClick={() => onOpen(file)}
     >
       <StatusBadge code={file.statusCode} />
@@ -80,36 +77,35 @@ function FileRow({
         {file.name}
         {dir && <span className="ml-1 text-[9px] text-muted-foreground">{dir}</span>}
       </span>
-      {hovered && (
-        <div className="flex shrink-0 items-center gap-0.5">
-          {canStage && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onStage(file.path);
-              }}
-              title="Stage file"
-              className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-highlight"
-            >
-              <AddFilled className="h-3 w-3" />
-            </button>
-          )}
-          {canUnstage && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onUnstage(file.path);
-              }}
-              title="Unstage file"
-              className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-amber-600"
-            >
-              <MinusFilled className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      )}
+      {/* Always there on a touch screen: when a row changes under the finger, iOS holds the tap back (#3478). */}
+      <div className="hidden shrink-0 items-center gap-0.5 group-hover/file:flex pointer-coarse:flex">
+        {canStage && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onStage(file.path);
+            }}
+            title="Stage file"
+            className="flex h-5 w-5 pointer-coarse:size-11 items-center justify-center rounded text-muted-foreground transition-colors hover:text-highlight"
+          >
+            <AddFilled className="h-3 w-3" />
+          </button>
+        )}
+        {canUnstage && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUnstage(file.path);
+            }}
+            title="Unstage file"
+            className="flex h-5 w-5 pointer-coarse:size-11 items-center justify-center rounded text-muted-foreground transition-colors hover:text-amber-600"
+          >
+            <MinusFilled className="h-3 w-3" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
