@@ -370,3 +370,11 @@ updated in place: the prompt offers the release page instead.
 | `app-icon.png` | 1024 px icon source (the Kollab mark) |
 | `src-tauri/icons/` | App icons from `cargo tauri icon`, plus `tray.png` (template image) |
 | `scripts/phone-icons.sh` | Writes the phone app's icons (the iOS icon set and the Android launcher images) from `app-icon.svg` |
+
+### Android notifications
+
+The Android build reads `KOLLAB_FIREBASE_APP_ID`, `KOLLAB_FIREBASE_API_KEY`,
+`KOLLAB_FIREBASE_PROJECT_ID` and `KOLLAB_FIREBASE_SENDER_ID` from its build
+environment. Without the Firebase app ID the Notifications row is hidden; a
+working configuration needs all four values and Google Play services. The app
+includes Firebase messaging only, with analytics disabled.
