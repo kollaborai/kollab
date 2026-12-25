@@ -32,3 +32,15 @@ describe("a spoken line in the chat (#3506)", () => {
     expect(shown(row("a", part))).toMatchObject([{ type: "tool-call" }]);
   });
 });
+
+describe("a reply that stays quiet (#3506)", () => {
+  const reply = (id: string, ...parts: ChatPart[]): ChatRow => ({ ...row(id, ...parts), kind: "reply", status: "completed" });
+
+  it("has no message: the line was not for the agent", () => {
+    expect(toRepository([reply("quiet"), reply("next", { type: "text", text: "Yes." })]).messages.map(({ message }) => message.id)).toEqual(["next"]);
+  });
+
+  it("is not the same as a reply that the model left empty", () => {
+    expect(toRepository([reply("empty", { type: "text", text: "" })]).messages).toHaveLength(1);
+  });
+});
