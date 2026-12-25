@@ -195,7 +195,7 @@ function CodeEditorFolder({
   const setSidebarView = useEditorStore((s) => s.setSidebarView);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [fileFilterOpen, setFileFilterOpen] = useState(false);
-  const sidebar = useFileSidebarVisibility();
+  const sidebar = useFileSidebarVisibility(active && mode === "git");
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Git has its own view now: a sidebar choice saved as "git" falls back to the file tree
@@ -296,8 +296,14 @@ function CodeEditorFolder({
               workspace={workspace}
               active={active}
               daemonNotice={daemonNotice}
-              onOpenFile={(absPath) => void openFileInActivePane(workspace, absPath)}
-              onOpenDiff={(absPath, headContent) => void openWorkspaceDiff(workspace, absPath, headContent)}
+              onOpenFile={(absPath) => {
+                if (shouldHideSidebarAfterFileSelection(sidebar)) sidebar.hide();
+                void openFileInActivePane(workspace, absPath);
+              }}
+              onOpenDiff={(absPath, headContent) => {
+                if (shouldHideSidebarAfterFileSelection(sidebar)) sidebar.hide();
+                void openWorkspaceDiff(workspace, absPath, headContent);
+              }}
             />
           ) : (
             <>

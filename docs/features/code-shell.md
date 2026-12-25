@@ -162,3 +162,5 @@ the same daemon would refuse the request again.
 ## Worktrees
 
 The Code and Git views list the agent computer's linked Git worktrees in the folder selector, which can also browse any readable folder on that computer. A single delivered assignment that names an available linked worktree opens it initially. When no unique assignment is available, the daemon's folder opens first. Selecting a folder changes the editor and Git view; terminal shells still start in the daemon's folder.
+
+On a narrow screen, opening Git shows the changes list. Selecting a file opens it and closes the list so the editor is visible; use the files sidebar button to show the list again. Stage and unstage actions stay visible on touch screens.

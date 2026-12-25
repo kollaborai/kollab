@@ -46,15 +46,20 @@ function saveWidth(width: number): void {
 
 /**
  * Whether the files sidebar shows. At 640px and wider it always shows. Below 640px it starts hidden,
- * and `toggle` shows or hides it. The caller renders the toggle in the window's title bar when `narrow`.
+ * and `toggle` shows or hides it. `showOnEntry` opens it on entering a view.
+ * The caller renders the toggle in the window's title bar when `narrow`.
  */
 export function shouldHideSidebarAfterFileSelection(state: { narrow: boolean; visible: boolean }): boolean {
   return state.narrow && state.visible;
 }
 
-export function useFileSidebarVisibility(): { narrow: boolean; visible: boolean; toggle: () => void; hide: () => void } {
+export function useFileSidebarVisibility(showOnEntry = false): { narrow: boolean; visible: boolean; toggle: () => void; hide: () => void } {
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches);
-  const [hidden, setHidden] = useState(true);
+  const [hidden, setHidden] = useState(() => !showOnEntry);
+
+  useEffect(() => {
+    if (showOnEntry) setHidden(false);
+  }, [showOnEntry]);
 
   useEffect(() => {
     const query = window.matchMedia(NARROW_QUERY);
