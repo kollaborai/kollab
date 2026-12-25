@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 from contextlib import aclosing
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
@@ -1245,6 +1246,79 @@ def _offline_agents(
     return rows
 
 
+# Cache by file identity and modification metadata; the list route polls frequently.
+_activity_cache: dict[Path, tuple[int, int, Optional[float]]] = {}
+
+
+def _last_activity(path: Path) -> Optional[float]:
+    from kollabor_ai.conversation_manager import is_system_initialization_record
+
+    try:
+        stat = path.stat()
+        key = (stat.st_size, stat.st_mtime_ns)
+        cached = _activity_cache.get(path)
+        if cached and cached[:2] == key:
+            return cached[2]
+        with path.open("rb") as stream:
+            start = max(0, stat.st_size - 65536)
+            stream.seek(start)
+            if start:
+                stream.readline()
+            lines = stream.read().splitlines()
+        result = None
+        for line in reversed(lines):
+            try:
+                record = json.loads(line)
+                if not isinstance(record, dict):
+                    continue
+                inner = record.get("message") or {}
+                metadata = inner.get("metadata") if isinstance(inner, dict) else {}
+                metadata = metadata if isinstance(metadata, dict) else {}
+                if (record.get("isMeta") or record.get("hidden") or metadata.get("hidden")
+                    or metadata.get("injected") or is_system_initialization_record(record)):
+                    continue
+                kind = record.get("type")
+                if kind not in ("user", "assistant", "tool_use", "tool_result") and not (
+                    kind == "system" and (record.get("toolUseID") or "tool_result" in record)
+                ):
+                    continue
+                stamp = datetime.fromisoformat(str(record["timestamp"]).replace("Z", "+00:00"))
+                result = stamp.replace(tzinfo=timezone.utc).timestamp() if stamp.tzinfo is None else stamp.timestamp()
+                break
+            except (ValueError, TypeError, KeyError, UnicodeDecodeError):
+                continue
+        _activity_cache[path] = (*key, result)
+        return result
+    except OSError:
+        _activity_cache.pop(path, None)
+        return None
+
+
+def _stamp_last_activity(rows: list[dict[str, Any]], offline: bool = False) -> None:
+    from kollabor_config.config_utils import get_project_data_dir
+
+    from ..history_store import _jsonl_path
+
+    for row in rows:
+        value = None
+        workspace = row.get("workspace")
+        conversation_id = row.get("conversation_id")
+        if not row.get("device") and workspace:
+            directory = Path(get_project_data_dir(Path(workspace))) / "conversations"
+            log = row.get("session_log")
+            if log:
+                candidate = Path(log).expanduser()
+                try:
+                    if directory.resolve() in candidate.resolve().parents:
+                        value = _last_activity(candidate)
+                except OSError:
+                    pass
+            elif (isinstance(conversation_id, str) and conversation_id
+                  and Path(conversation_id).name == conversation_id and conversation_id not in {".", ".."}):
+                value = _last_activity(_jsonl_path(directory, conversation_id))
+        row["last_activity"] = value if value is not None else row.get("last_ran") if offline else None
+
+
 @router.get("")
 async def list_sessions():
     """List this engine's sessions plus every other live agent on this computer.
@@ -1291,11 +1365,14 @@ async def list_sessions():
     network = merge_view_and_memberships(
         await asyncio.to_thread(_network_view, live_network)
     )
+    offline = await asyncio.to_thread(_offline_agents, found, registry)
+    await asyncio.gather(asyncio.to_thread(_stamp_last_activity, rows),
+                         asyncio.to_thread(_stamp_last_activity, offline, True))
     return {
         "sessions": rows,
         "discovered": discovered,
         "active_count": len(sessions) + len(discovered),
-        "offline": await asyncio.to_thread(_offline_agents, found, registry),
+        "offline": offline,
         # The rows the user hid, for every client of this engine (hidden_agents.py).
         "hidden": hidden_agents.visible({row["instance"] for row in rows}),
         "order": order_state.order,
