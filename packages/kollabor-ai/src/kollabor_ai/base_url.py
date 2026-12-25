@@ -12,17 +12,20 @@ from urllib.parse import urlsplit
 
 def base_url_host(value: str) -> Optional[str]:
     """Return the lowercase host of an http or https URL, if structurally valid."""
+    import httpx  # here, because it is slow to load
+
     value = value.strip()
     if any(c.isspace() or category(c) == "Cc" for c in value):
         return None
     if re.search(r"%(?![0-9A-Fa-f]{2})", value):
         return None
     try:
+        httpx.URL(value)  # raises for what the client that sends the requests cannot read
         parts = urlsplit(value)
         parts.port  # raises for a port that is not one
         host = parts.hostname or ""
         host.encode("idna")  # raises for a name with an empty or overlong part
-    except ValueError:
+    except (ValueError, httpx.InvalidURL):
         return None
     if parts.scheme not in ("http", "https") or not parts.netloc or "\\" in parts.netloc:
         return None
