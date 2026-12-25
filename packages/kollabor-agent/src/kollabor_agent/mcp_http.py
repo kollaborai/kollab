@@ -118,7 +118,7 @@ class MCPHttpConnection:
             raise
         except Exception:
             # Endpoint URLs, headers, and OAuth errors may contain credentials.
-            logger.warning("Remote MCP connection failed for %s", self.server_name)
+            logger.warning("Remote MCP connection failed")
             if not self._ready.done():
                 self._ready.set_result(False)
         finally:

@@ -123,7 +123,7 @@ class MCPServerConnection:
         except Exception:
             # Server messages and process diagnostics can contain secrets.
             self.error_kind = "connection_failed"
-            logger.warning("MCP stdio connection failed for %s", self.server_name)
+            logger.warning("MCP stdio connection failed")
         finally:
             self.initialized = False
             self._client = None
@@ -216,7 +216,7 @@ class MCPServerConnection:
             try:
                 await self.close()
             except RuntimeError:
-                logger.warning("MCP server %s did not stop after cancellation", self.server_name)
+                logger.warning("MCP server did not stop after cancellation")
             raise
         finally:
             if task is not None:
@@ -257,7 +257,7 @@ class MCPServerConnection:
             try:
                 await self.close()
             except RuntimeError:
-                logger.warning("MCP server %s did not stop after cancellation", self.server_name)
+                logger.warning("MCP server did not stop after cancellation")
             raise
         except Exception:
             if self._closing or (self._transport and self._transport.output_closed.is_set()):
