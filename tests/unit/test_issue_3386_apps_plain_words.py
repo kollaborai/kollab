@@ -222,6 +222,25 @@ def test_the_confirm_step_covers_the_install_before_it(tmp_path):
     assert result["message"] == "What Add runs for this server has changed. Check the command again, then Add."
 
 
+@pytest.mark.parametrize(
+    ("on_computer", "command", "state"),
+    [
+        ({"brew"}, "npx", "available"),  # Kollab installs Node.js first; it cannot install Docker
+        ({"brew", "docker"}, "docker", "available"),  # nothing to install
+        (set(), "docker", "unavailable"),  # neither: the first one the server lists
+    ],
+)
+def test_a_server_with_several_packages_runs_one_kollab_can_add(tmp_path, on_computer, command, state):
+    clear_cache()
+    several = {**registry_case.NOTES, "packages": [registry_case.OCI, *registry_case.NOTES["packages"]]}
+    svc = registry_case._service(tmp_path, registry_case.FakeRegistry([several]), on_path=on_computer)
+    svc.catalog = _with_node()
+
+    app, row = asyncio.run(svc.registry_app(several["name"]))
+
+    assert (app["mcp"]["command"], row["state"]) == (command, state)
+
+
 def test_the_form_shows_what_is_installed_first(env):  # noqa: F811
     folder = {"name": "FOLDER", "label": "Folder", "to": "arg", "required": True}
     catalog = _with_node(_mcp("web", requires=["npx"], inputs=[folder]))
