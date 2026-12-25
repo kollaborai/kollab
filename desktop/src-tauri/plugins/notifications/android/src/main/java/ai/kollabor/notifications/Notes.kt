@@ -9,10 +9,20 @@ import android.os.Build
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import java.util.UUID
 import org.json.JSONObject
 
 object Notes {
     @Volatile var inFront = false
+    /** The chat of a tapped notification, once: Android hands over the same intent again when it brings Kollab back from the recent apps. */
+    fun tapped(context: Context, intent: Intent?): String? {
+        val session = intent?.getStringExtra("kollab.session") ?: return null
+        val tap = intent.getStringExtra("kollab.tap") ?: return null
+        val prefs = context.getSharedPreferences("kollab-notifications", Context.MODE_PRIVATE)
+        if (tap == prefs.getString("tap", null)) return null
+        prefs.edit().putString("tap", tap).apply()
+        return session
+    }
     fun show(context: Context, data: Map<String, String>) {
         if (inFront) return
         val key = Keys(context).peek() ?: return
@@ -37,7 +47,7 @@ object Notes {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
         val pending = launch?.let {
             it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            if (session != null) it.putExtra("kollab.session", session)
+            if (session != null) it.putExtra("kollab.session", session).putExtra("kollab.tap", UUID.randomUUID().toString())
             PendingIntent.getActivity(context, session?.hashCode() ?: 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val builder = NotificationCompat.Builder(context, "agents").setSmallIcon(R.drawable.notification_mark)

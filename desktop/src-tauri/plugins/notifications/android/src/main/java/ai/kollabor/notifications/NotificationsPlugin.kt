@@ -88,8 +88,7 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
         }
     }
     private fun readIntent(intent: Intent?) {
-        val session = intent?.getStringExtra("kollab.session") ?: return
-        intent.removeExtra("kollab.session")
+        val session = Notes.tapped(host, intent) ?: return
         opened = session
         trigger("opened", JSObject().put("session", session))
     }
