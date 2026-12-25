@@ -401,21 +401,28 @@
       "controls": [
         "MCP navigation below PhoneLink",
         "Add Server, Edit, Enable and Remove",
-        "local command and remote URL fields"
+        "local command and remote URL fields",
+        "optional public client metadata URL"
       ],
       "states": [
         "empty and configured server lists",
         "local and remote definitions",
         "save, validation and connection errors",
-        "responsive layout and themes"
+        "responsive layout and themes",
+        "metadata URL save and edit"
       ],
       "status": "partial",
-      "suites": [],
+      "suites": [
+        "app-settings-mcp",
+        "mcp-client-metadata"
+      ],
       "coverage": [
         "tests/mcp-settings-3467.test.tsx",
-        "tests/mcp-settings-3467.browser.mjs"
+        "tests/mcp-settings-3467.browser.mjs",
+        "tests/issue-3467-cimd-settings.test.tsx",
+        "tests/issue-3467-cimd-settings.browser.mjs"
       ],
-      "limitation": "The fixture browser test is not in the required parallel suite and does not prove real remote authorization or physical-device behavior."
+      "limitation": "The browser suites use fixtures and do not prove real remote authorization or physical-device behavior."
     },
     {
       "name": "Responsive navigation sidebar",
@@ -2437,11 +2444,13 @@
       "src/components/panels/McpSettings.tsx:Input:1",
       "src/components/panels/McpSettings.tsx:Input:2",
       "src/components/panels/McpSettings.tsx:Input:3",
+      "src/components/panels/McpSettings.tsx:Input:4",
       "src/components/panels/McpSettings.tsx:form:1",
       "src/components/panels/McpSettings.tsx:input:1",
       "src/components/panels/McpSettings.tsx:p:1",
       "src/components/panels/McpSettings.tsx:p:2",
       "src/components/panels/McpSettings.tsx:select:1",
+      "src/components/panels/McpSettings.tsx:summary:1",
       "src/components/panels/McpSettings.tsx:textarea:1",
       "src/components/panels/ModelVisibilityList.tsx:Button:1",
       "src/components/panels/ModelVisibilityList.tsx:Button:2",

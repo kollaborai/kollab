@@ -7,7 +7,7 @@ import { createServer } from "vite";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const output = process.argv[2];
+const output = process.argv[2] ?? process.env.KOLLAB_BROWSER_ARTIFACT_DIR;
 const vite = await createServer({ root, configFile: path.join(root, "vite.config.ts"), clearScreen: false, logLevel: "error", server: { host: "127.0.0.1", port: 0 } });
 let browser;
 try {
@@ -15,7 +15,7 @@ try {
   const address = vite.httpServer.address();
   assert.ok(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}`;
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH, args: process.platform === "linux" ? ["--no-sandbox"] : [] });
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));

@@ -625,11 +625,21 @@ bad content or an unsupported response. It currently rejects document HTTP
 redirects and client authentication methods other than `none`. The exact
 identifier is retained, dot path segments are rejected, and allowed query
 strings are public client-identifier data: the UI must state that they are sent
-to authorization servers and must never contain credentials. This option is not
-yet wired to server settings or a published metadata endpoint, so it is not a
-user-facing CIMD implementation. Where metadata advertises neither an
-available document nor a registration endpoint, the draft stops instead of
-guessing a registration URL; user-entered pre-registration is still needed.
+to authorization servers and must never contain credentials. App Settings now
+offers an optional public metadata URL for an HTTP server, and an offline
+engine-to-agent fixture exercises it through a complete SDK connection. No
+Kollab metadata document is published yet: a person using this option must
+provide a document the authorization server can reach. Cross-origin private
+metadata hosts remain restricted by the current network boundary. Where issuer
+metadata advertises neither an available document nor a registration endpoint,
+the draft stops instead of guessing a registration URL; user-entered
+pre-registration is still needed.
+
+Stored credentials are associated with the configured client metadata URL as
+well as server and issuer. Changing the URL withholds the old client's token
+without deleting it; it remains in the server's protected inventory for the
+future forget action. A non-interactive reconnect stops at an authorization
+challenge instead of registering a new client or opening a sign-in flow.
 
 For pre-registration, provide a user-facing way to configure the client ID and
 any issuer-required credentials, keep secrets in protected storage, and bind

@@ -35,7 +35,12 @@ from .mcp_command import split_command
 from .mcp_elicitation import MCPElicitationBroker
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
-from .mcp_oauth import InvalidRemoteMCPCallback, MCPAuthorization, validate_remote_callback_uri
+from .mcp_oauth import (
+    InvalidRemoteMCPCallback,
+    MCPAuthorization,
+    validate_client_metadata_url,
+    validate_remote_callback_uri,
+)
 from .mcp_oauth_callback import MCPLoopbackCallback
 from .mcp_oauth_storage import MCPTokenStorage
 from .mcp_stdio_client import MCPServerConnection
@@ -245,6 +250,12 @@ class MCPIntegration:
                 _ = parsed.port
             except ValueError:
                 errors.append(f"{server_name}: Invalid HTTP MCP server URL")
+            metadata_url = config.get("client_metadata_url")
+            if metadata_url is not None:
+                try:
+                    validate_client_metadata_url(metadata_url)
+                except ValueError:
+                    errors.append(f"{server_name}: Invalid MCP client metadata URL")
         elif (
             "command" not in config
             or not isinstance(config["command"], str)
@@ -267,6 +278,9 @@ class MCPIntegration:
                         )
             except ValueError as e:
                 errors.append(f"{server_name}: Invalid command format: {e}")
+
+        if config.get("type") == "stdio" and config.get("client_metadata_url"):
+            errors.append(f"{server_name}: Client metadata is available only for HTTP servers")
 
         if "args" in config and (
             not isinstance(config["args"], list)
@@ -1066,8 +1080,10 @@ class MCPIntegration:
         if any(attempt[0] == server_name for attempt in self._oauth_attempts.values()):
             raise ValueError("Authorization is already in progress for this server")
 
-        storage = MCPTokenStorage(server_name, url)
-        authorization = MCPAuthorization(url, redirect_uri, storage)
+        metadata_url = config.get("client_metadata_url")
+        auth_options = {"client_metadata_url": metadata_url} if metadata_url else {}
+        storage = MCPTokenStorage(server_name, url, **auth_options)
+        authorization = MCPAuthorization(url, redirect_uri, storage, **auth_options)
         connection = MCPHttpConnection(server_name, url, auth=authorization.provider, startup_timeout=300)
         attempt_id = secrets.token_urlsafe(24)
         connection._mcp_authorization_attempt_id = attempt_id
@@ -1267,9 +1283,11 @@ class MCPIntegration:
         if remote and connection_override is not None:
             connection = connection_override
         elif remote and MCPTokenStorage.has_prior_attempt(server_name, command):
-            storage = MCPTokenStorage(server_name, command)
+            metadata_url = server_config.get("client_metadata_url")
+            auth_options = {"client_metadata_url": metadata_url} if metadata_url else {}
+            storage = MCPTokenStorage(server_name, command, **auth_options)
             authorization = MCPAuthorization(
-                command, "http://127.0.0.1:1/callback", storage, interactive=False
+                command, "http://127.0.0.1:1/callback", storage, interactive=False, **auth_options
             )
             connection = MCPHttpConnection(server_name, command, auth=authorization.provider)
         elif remote:

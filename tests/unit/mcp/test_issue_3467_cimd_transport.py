@@ -13,7 +13,9 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
 @pytest_asyncio.fixture
 async def auth(monkeypatch, tmp_path):
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
+    store = storage_module.MCPTokenStorage(
+        "server", "https://resource.example/mcp", client_metadata_url="https://client.example/client.json"
+    )
     authorization = MCPAuthorization(
         "https://resource.example/mcp",
         "http://127.0.0.1:54321/callback",

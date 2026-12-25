@@ -18,8 +18,8 @@ async def test_cached_step_up_rechecks_metadata_before_opening_browser(monkeypat
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
     monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
-    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     client_id, issuer = "https://client.example/client.json", "https://issuer.example/auth"
+    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp", client_metadata_url=client_id)
     async with store.lease():
         await store.set_client_info(OAuthClientInformationFull(client_id=client_id, issuer=issuer))
         await store.set_tokens(OAuthToken(access_token="fixture-token"))

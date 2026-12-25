@@ -95,6 +95,20 @@ def validate_remote_callback_uri(uri: str) -> str:
         raise ValueError("Remote MCP callback configuration is invalid") from None
 
 
+def validate_client_metadata_url(url: str) -> None:
+    """Validate a public URL client ID without normalizing its spelling."""
+    try:
+        parsed = urlsplit(url)
+        if (len(url) > 2048 or any(ord(char) <= 32 or ord(char) >= 127 for char in url)
+                or "#" in url or "\\" in url or re.search(r"%(?![0-9A-Fa-f]{2})", url)
+                or parsed.path in ("", "/")
+                or any(segment in (b".", b"..") for segment in unquote_to_bytes(parsed.path).split(b"/"))):
+            raise ValueError
+        validate_remote_callback_uri(urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", "")))
+    except (TypeError, ValueError):
+        raise ValueError("MCP client metadata URL is invalid") from None
+
+
 def _validate_auth_url(url: str, server_url: str) -> None:
     _validate_redirect_uri(url)
     if urlsplit(url).scheme == "http" and urlsplit(server_url).scheme != "http":
@@ -106,8 +120,9 @@ def _validate_auth_url(url: str, server_url: str) -> None:
 class _StoredOAuthClientProvider(OAuthClientProvider):
     """Serialize refresh and rediscover a stored issuer before using its token."""
 
-    def __init__(self, *args, storage: MCPTokenStorage, **kwargs):
+    def __init__(self, *args, storage: MCPTokenStorage, interactive: bool = True, **kwargs):
         self._stored = storage
+        self._interactive = interactive
         self.raw_advertised_issuer: str | None = None
         self.raw_metadata_issuer: str | None = None
         super().__init__(*args, storage=storage, **kwargs)
@@ -266,6 +281,12 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                     while True:
                         _validate_auth_url(str(outgoing.url), self.context.server_url)
                         response = yield outgoing
+                        if (not self._interactive and outgoing.url == httpx2.URL(self.context.server_url)
+                                and (response.status_code == 401 or (
+                                    response.status_code == 403
+                                    and extract_field_from_www_auth(response, "error") == "insufficient_scope"
+                                ))):
+                            return
                         cached_metadata = self.context.oauth_metadata
                         cached_client = self.context.client_info
                         if (outgoing.url == httpx2.URL(self.context.server_url) and response.status_code == 403
@@ -356,18 +377,9 @@ class MCPAuthorization:
         if client_metadata_url is not None:
             if not isinstance(storage, MCPTokenStorage):
                 raise ValueError("MCP client metadata requires protected storage")
-            try:
-                parsed = urlsplit(client_metadata_url)
-                if (len(client_metadata_url) > 2048
-                        or any(ord(char) <= 32 or ord(char) >= 127 for char in client_metadata_url)
-                        or "#" in client_metadata_url or "\\" in client_metadata_url
-                        or re.search(r"%(?![0-9A-Fa-f]{2})", client_metadata_url)
-                        or parsed.path in ("", "/")
-                        or any(segment in (b".", b"..") for segment in unquote_to_bytes(parsed.path).split(b"/"))):
-                    raise ValueError
-                validate_remote_callback_uri(urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", "")))
-            except (TypeError, ValueError):
-                raise ValueError("MCP client metadata URL is invalid") from None
+            validate_client_metadata_url(client_metadata_url)
+        if isinstance(storage, MCPTokenStorage) and storage.client_metadata_url != client_metadata_url:
+            raise ValueError("MCP client metadata does not match protected storage")
         self._server_url = server_url
         self._interactive = interactive
         loop = asyncio.get_running_loop()
@@ -378,6 +390,7 @@ class MCPAuthorization:
             if isinstance(storage, MCPTokenStorage)
             else OAuthClientProvider
         )
+        provider_options = {"interactive": interactive} if provider_class is _StoredOAuthClientProvider else {}
         self.provider = provider_class(
             server_url=server_url,
             client_metadata=OAuthClientMetadata(
@@ -389,6 +402,7 @@ class MCPAuthorization:
             redirect_handler=self._redirect,
             callback_handler=self._receive_callback,
             client_metadata_url=client_metadata_url,
+            **provider_options,
         )
 
     async def _redirect(self, url: str) -> None:

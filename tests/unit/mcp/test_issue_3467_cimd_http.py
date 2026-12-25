@@ -104,7 +104,7 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
             return await manager.handle_request(scope, receive, send)
         return await app(scope, receive, send)
 
-    store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp")
+    store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp", client_metadata_url=metadata_url)
     auth = MCPAuthorization(
         "https://fixture.test/mcp", "http://127.0.0.1:54321/callback", store, client_metadata_url=metadata_url
     )
@@ -156,7 +156,7 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
 )
 async def test_unsafe_metadata_urls_are_rejected_without_echoing_them(url, monkeypatch, tmp_path):
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp")
+    store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp", client_metadata_url=url)
     with pytest.raises(ValueError) as error:
         MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", store, client_metadata_url=url)
     assert "fixture-secret" not in str(error.value)
@@ -166,7 +166,7 @@ async def test_unsafe_metadata_urls_are_rejected_without_echoing_them(url, monke
 async def test_metadata_client_id_retains_its_original_spelling(monkeypatch, tmp_path):
     metadata_url = "https://CLIENT.example:443/mcp/client.json?version=public"
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp")
+    store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp", client_metadata_url=metadata_url)
     auth = MCPAuthorization(
         "https://fixture.test/mcp", "http://127.0.0.1:54321/callback", store, client_metadata_url=metadata_url
     )

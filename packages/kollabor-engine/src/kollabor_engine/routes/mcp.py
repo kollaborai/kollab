@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from kollabor_agent.mcp_config_redaction import MASKED_QUERY, redact_url
 from kollabor_agent.mcp_config_store import mcp_config_lock
+from kollabor_agent.mcp_oauth import validate_client_metadata_url
 from kollabor_agent.mcp_url_secret import MCPQueryStorageUnavailable, protect_url_query, redact_stored_query
 from kollabor_config.config_utils import get_config_directory
 
@@ -71,6 +72,7 @@ class MCPServerConfig(BaseModel):
     type: str = "stdio"
     command: str = ""
     url: str = ""
+    client_metadata_url: str | None = None
     args: list[str] | None = None
     enabled: bool = True
     description: str = ""
@@ -84,6 +86,7 @@ class AddServerRequest(BaseModel):
     type: str = "stdio"
     command: str = ""
     url: str = ""
+    client_metadata_url: str | None = None
     args: list[str] | None = None
     enabled: bool = True
     description: str = ""
@@ -96,6 +99,7 @@ class UpdateServerRequest(BaseModel):
     type: str = "stdio"
     command: str = ""
     url: str = ""
+    client_metadata_url: str | None = None
     args: list[str] | None = None
     enabled: bool = True
     description: str = ""
@@ -120,6 +124,8 @@ def _redact_server(server: dict[str, Any]) -> dict[str, Any]:
 
 def _validate_definition(server: AddServerRequest | UpdateServerRequest) -> None:
     if server.type == "stdio":
+        if server.client_metadata_url:
+            raise HTTPException(status_code=400, detail="Client metadata is available only for HTTP servers")
         _validate_command(server.command)
         return
     if server.type != "http":
@@ -134,6 +140,11 @@ def _validate_definition(server: AddServerRequest | UpdateServerRequest) -> None
         _ = parsed.port
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid HTTP MCP server URL") from None
+    if server.client_metadata_url:
+        try:
+            validate_client_metadata_url(server.client_metadata_url)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid MCP client metadata URL") from None
 
 
 def _definition(server: AddServerRequest | UpdateServerRequest, old: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -150,6 +161,14 @@ def _definition(server: AddServerRequest | UpdateServerRequest, old: dict[str, A
     }
     target = server.url if server.type == "http" else server.command
     if server.type == "http":
+        metadata_url = (server.client_metadata_url if "client_metadata_url" in server.model_fields_set
+                        else (old or {}).get("client_metadata_url"))
+        if metadata_url:
+            try:
+                validate_client_metadata_url(metadata_url)
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid MCP client metadata URL") from None
+            result["client_metadata_url"] = metadata_url
         try:
             target, ref = protect_url_query(target, old)
             if ref is not None:

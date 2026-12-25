@@ -84,6 +84,22 @@ Local overrides global for the same server name.
 In App Settings, select **MCP** to manage servers. Agent Settings → **MCP
 Servers** shows and controls the selected agent's connections.
 
+To add a remote server, choose **Add Server**, select **Remote HTTP**, enter its
+name and server URL, and save it. In the agent's **MCP Servers** settings,
+choose **Connect**. If the server requires authorization, follow the sign-in
+prompt on the device running Kollab. Remote-device and phone sign-in are not
+yet generally available.
+
+Some authorization providers require a published OAuth client metadata
+document. If the provider supplies one for your client, open **Advanced
+sign-in** and enter its HTTPS address as **Client metadata URL**. This address
+is a public client identifier, including any query string: do not put secrets
+in it. Kollab uses the document when the provider advertises support and uses
+dynamic client registration when that is advertised instead. A private metadata
+host on a different origin from the MCP server is currently not supported.
+Changing the metadata URL selects a different client identity; a new sign-in may
+be required, and credentials belonging to the previous identity remain stored.
+
 For a connected server that advertises resources or prompts, expand
 **Browse server content** to list resources, templates, and prompts. Read a
 resource by selecting it or by entering a URI from a template; select a prompt,

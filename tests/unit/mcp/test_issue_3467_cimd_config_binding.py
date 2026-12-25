@@ -1,10 +1,15 @@
 """Changing a client metadata identifier cannot reuse another client's token."""
 
+import asyncio
+from unittest.mock import AsyncMock
+
 import pytest
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 import kollabor_agent.mcp_oauth_storage as storage_module
 import kollabor_ai.oauth.token_storage as token_storage
+from kollabor_agent import mcp_integration
+from kollabor_agent.mcp_oauth import MCPAuthorization
 
 
 @pytest.mark.asyncio
@@ -39,3 +44,63 @@ async def test_client_metadata_change_isolates_old_records_without_deleting_them
         assert await other.get_tokens() is None
     assert any("old-token" in value for value in vault.values())
     assert all(key in keys for key, value in vault.items() if "old-token" in value or "new-token" in value)
+
+
+@pytest.mark.asyncio
+async def test_authorization_rejects_storage_for_another_client_id(monkeypatch, tmp_path):
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
+    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
+    with pytest.raises(ValueError, match="storage"):
+        MCPAuthorization(
+            "https://resource.example/mcp",
+            "http://127.0.0.1:12345/callback",
+            store,
+            client_metadata_url="https://client.example/client.json",
+        )
+
+
+@pytest.mark.asyncio
+async def test_agent_authorization_uses_the_configured_metadata_identity(monkeypatch, tmp_path):
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
+    monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
+    captured = []
+    metadata_url = "https://client.example/client.json"
+
+    class Authorization:
+        def __init__(self, _url, _redirect, storage, **options):
+            captured.append((storage.client_metadata_url, options.get("client_metadata_url")))
+            self.provider = object()
+
+        async def challenge(self):
+            await asyncio.Event().wait()
+
+        def cancel(self):
+            pass
+
+    class Connection:
+        def __init__(self, *_args, **_kwargs):
+            self.initialized = True
+            self.close = AsyncMock()
+
+    monkeypatch.setattr(mcp_integration, "MCPAuthorization", Authorization)
+    monkeypatch.setattr(mcp_integration, "MCPHttpConnection", Connection)
+    integration = mcp_integration.MCPIntegration(workspace=tmp_path)
+    integration.mcp_servers["server"] = {
+        "type": "http",
+        "url": "https://resource.example/mcp",
+        "client_metadata_url": metadata_url,
+    }
+    integration._finish_authorized_server = AsyncMock()
+
+    async def connect(server, _url, connection_override=None):
+        integration.server_connections[server] = connection_override
+        integration._active_connections.add(connection_override)
+        return []
+
+    integration._connect_and_list_tools = connect
+    try:
+        result = await integration.begin_mcp_authorization("server", "http://127.0.0.1:12345/callback")
+        assert result["status"] == "connected"
+        assert captured == [(metadata_url, metadata_url)]
+    finally:
+        await integration.shutdown()
