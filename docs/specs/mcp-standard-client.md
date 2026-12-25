@@ -269,6 +269,35 @@ checked using a bounded matcher; compatibility with every ECMAScript pattern
 still needs investigation, and unsupported patterns must fail closed. No
 capability should ship until these remaining paths are handled.
 
+### Typed tool results
+
+MCP tool output can contain text, images, audio, resource links and embedded
+resources. Keep their order and type; do not flatten binary payloads into
+conversation text or logs. Preserve structured content alongside readable
+text. Embedded text is untrusted tool output, and resource links are not
+automatically fetched. Enforce per-item and per-session memory limits; invalid,
+unsupported or expired content must produce an explicit, safe explanation.
+
+Use the existing session-local media store for supported images and pass only
+opaque references through conversation history. Resolve bytes only when a
+compatible provider request is constructed. The
+[Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+and [Anthropic tool results](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
+support image parts inside a tool result. OpenAI Chat Completions accepts only
+text in a tool message; do not send an invalid image block or silently promote
+untrusted tool content to a user instruction. Other providers and models need
+their own verified capability handling. When a provider cannot consume a
+media type, tell the model and the user rather than claiming it saw the data.
+Audio, non-image binary resources, persistence across restart, and every
+provider's exact wire contract remain open until implemented and tested.
+The current implementation explicitly reports binary blocks as unavailable;
+it does not yet deliver their contents to a model.
+
+Verify mixed text/image order, embedded text and binary resources, invalid
+base64, resource limits, unsupported providers, model capability failures,
+history reload, cancellation and the absence of raw bytes in logs. Use a
+synthetic image and an offline provider fixture for end-to-end proof.
+
 ## Authentication and safety
 
 Use the SDK's OAuth authorization-code flow with PKCE, protected-resource and
@@ -281,6 +310,13 @@ valid token. The challenge and callback may carry the minimum OAuth values over
 their intended, authenticated or state-bound path. Tokens, authorization codes,
 secret headers and sensitive URLs must not enter logs, model context, unrelated
 API responses, screenshots or exports.
+
+The deployed DSK endpoint was probed anonymously on 2026-12-25. Its initialize
+request returned a Bearer challenge referencing protected-resource metadata;
+that metadata identifies an authorization server advertising PKCE S256 and
+dynamic client registration. This establishes the discovery path only: an
+authenticated registration, consent, tool call and refresh against DSK still
+need verification using the user's own authorization.
 
 ### Remote-device authorization contract
 
