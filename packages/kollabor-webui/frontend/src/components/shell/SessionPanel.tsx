@@ -819,6 +819,7 @@ export function SessionPanel({
           </DialogHeader>
           {mcpAuthorization.authorization ? <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
             <span>Waiting for sign-in to {mcpAuthorization.authorization.server}.</span>
+            {mcpAuthorization.authorization.scopes.length ? <span className="break-all">Requested access: {mcpAuthorization.authorization.scopes.join(", ")}.</span> : <span>Review requested access on the sign-in page.</span>}
             <a href={mcpAuthorization.authorization.url} target="_blank" rel="noreferrer" className="underline">Open Sign-In Page</a>
             <Button type="button" size="sm" variant="outline" onClick={() => void mcpAuthorization.cancel()}>Cancel</Button>
           </div> : null}

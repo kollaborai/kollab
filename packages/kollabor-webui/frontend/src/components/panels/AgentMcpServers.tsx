@@ -91,6 +91,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly 
     {error ? <p role="alert" className="text-destructive">{error}</p> : null}
     {auth.authorization ? <div role="status" className="flex flex-wrap items-center gap-2">
       <span>Waiting for sign-in to {auth.authorization.server}.</span>
+      {auth.authorization.scopes.length ? <span className="break-all">Requested access: {auth.authorization.scopes.join(", ")}.</span> : <span>Review requested access on the sign-in page.</span>}
       <a href={auth.authorization.url} target="_blank" rel="noreferrer" className="underline">Open Sign-In Page</a>
       <Button type="button" size="sm" variant="outline" onClick={() => void auth.cancel()}>Cancel</Button>
     </div> : null}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type EngineApi } from "@/api";
 
-type Authorization = { sessionId: string; server: string; attempt: string; url: string };
+type Authorization = { sessionId: string; server: string; attempt: string; url: string; scopes: string[] };
 
 /** One sign-in flow shared by the agent settings and session controls. */
 export function useMcpAuthorization(
@@ -74,15 +74,22 @@ export function useMcpAuthorization(
       return;
     }
     let validUrl = false;
+    let scopes: string[] = [];
     try {
       const url = new URL(auth.authorization_url);
       validUrl = !url.username && !url.password && (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)));
+      const scopeParameters = url.searchParams.getAll("scope");
+      const requested = scopeParameters.length === 1 ? scopeParameters[0] : "";
+      if (requested.length <= 160 && /^[\x20-\x7e]*$/.test(requested)) {
+        const values = requested.split(/\s+/).filter(Boolean);
+        if (values.length <= 8) scopes = values;
+      }
     } catch { /* Reject malformed authorization URLs. */ }
     if (!validUrl) {
       await api.cancelMcpAuthorization(id, server, auth.attempt_id);
       throw new Error("Invalid sign-in address");
     }
-    setAuthorization({ sessionId: id, server, attempt: auth.attempt_id, url: auth.authorization_url });
+    setAuthorization({ sessionId: id, server, attempt: auth.attempt_id, url: auth.authorization_url, scopes });
     window.open(auth.authorization_url, "_blank", "noopener,noreferrer");
   }, [api]);
 

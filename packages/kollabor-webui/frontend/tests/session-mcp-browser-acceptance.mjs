@@ -85,7 +85,7 @@ try {
       return route.fulfill({ status: 200, json: { status: "auth_required" } });
     }
     if (pathname === "/sessions/session-a/mcp/global-server/authorization") {
-      return route.fulfill({ status: 200, json: { status: "authorization_required", attempt_id: "attempt", authorization_url: "https://auth.example/authorize" } });
+      return route.fulfill({ status: 200, json: { status: "authorization_required", attempt_id: "attempt", authorization_url: "https://auth.example/authorize?scope=read%20write%20offline_access" } });
     }
     if (pathname === "/sessions/session-a/mcp/global-server/authorization/attempt") {
       return route.fulfill({ status: 200, json: { status: route.request().method() === "DELETE" ? "cancelled" : "pending" } });
@@ -142,7 +142,8 @@ try {
   await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await dialog.getByText("Waiting for sign-in to global-server.").waitFor();
   await dialog.getByText("Signing in…", { exact: true }).waitFor();
-  assert.equal(await dialog.getByRole("link", { name: "Open Sign-In Page" }).getAttribute("href"), "https://auth.example/authorize");
+  await dialog.getByText("Requested access: read, write, offline_access.").waitFor();
+  assert.equal(await dialog.getByRole("link", { name: "Open Sign-In Page" }).getAttribute("href"), "https://auth.example/authorize?scope=read%20write%20offline_access");
   assert.equal(await dialog.getByRole("button", { name: "Connect", exact: true }).isDisabled(), true);
   for (const theme of ["dark", "light"]) for (const width of [390, 820, 1440]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
