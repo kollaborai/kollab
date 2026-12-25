@@ -16,13 +16,14 @@ def base_url_host(value: str) -> Optional[str]:
         return None
     try:
         parts = urlsplit(value)
-        parts.port  # reading it raises for a port that is not one
-        host = (parts.hostname or "").removesuffix(".")
+        parts.port  # raises for a port that is not one
+        host = parts.hostname or ""
+        host.encode("idna")  # raises for a name with an empty or overlong part
     except ValueError:
         return None
     if parts.scheme not in ("http", "https") or not parts.netloc or "\\" in parts.netloc:
         return None
-    return None if "" in host.split(".") else host
+    return host.removesuffix(".") or None
 
 
 def is_local_base_url(value: str) -> bool:
