@@ -89,7 +89,9 @@ def test_nonmatching_provider_uses_base_text(tmp_path):
     assert "SECOND OPENAI" not in prompt
 
 
-def test_untyped_prompt_and_bundled_agent_are_unchanged(tmp_path):
+def test_untyped_prompt_and_bundled_agent_are_unchanged(tmp_path, monkeypatch):
+    # The prompt runs `git status` in the current folder. In a checkout, files of other tests change what it prints.
+    monkeypatch.chdir(tmp_path)
     bundled = get_bundled_agents_dir() / "default"
     original = Agent.from_directory(bundled, source="bundled").get_full_system_prompt()
     agent = Agent.from_directory(bundled, source="bundled")
