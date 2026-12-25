@@ -66,15 +66,21 @@ class MCPTokenStorage:
         # has explicitly started authorization for this server identity.
         return (get_config_directory() / "oauth" / f"{cls._identity(server_name, server_url)}.lock").exists()
 
-    def __init__(self, server_name: str, server_url: str, *, client_metadata_url: str | None = None):
+    def __init__(self, server_name: str, server_url: str, *, client_metadata_url: str | None = None,
+                 registration_key: str | None = None):
         self._prefix = self._identity(server_name, server_url)
         self._lock_store = OAuthTokenStorage()
         self._issuer_resolver: Callable[[str], str] | None = None
         self._client_metadata_url = client_metadata_url
+        self._registration_key = registration_key
 
     @property
     def client_metadata_url(self) -> str | None:
         return self._client_metadata_url
+
+    @property
+    def registration_key(self) -> str | None:
+        return self._registration_key
 
     def set_issuer_resolver(self, resolver: Callable[[str], str]) -> None:
         """Resolve the SDK's normalized issuer to the validated original spelling."""
@@ -193,6 +199,7 @@ class MCPTokenStorage:
                 issuer, generation = data["issuer"], data["generation"]
                 client_issuer = data.get("client_issuer", issuer)
                 stored_metadata_url = data.get("client_metadata_url")
+                stored_registration_key = data.get("registration_key")
                 if (
                     not isinstance(issuer, str)
                     or not issuer
@@ -201,12 +208,14 @@ class MCPTokenStorage:
                     or not client_issuer
                     or len(client_issuer) > 8192
                     or (stored_metadata_url is not None and not isinstance(stored_metadata_url, str))
+                    or (stored_registration_key is not None and not isinstance(stored_registration_key, str))
                     or not isinstance(generation, str)
                     or len(generation) != 32
                     or any(char not in "0123456789abcdef" for char in generation)
                 ):
                     raise ValueError
-                if stored_metadata_url != self._client_metadata_url:
+                if (stored_metadata_url != self._client_metadata_url
+                        or stored_registration_key != self._registration_key):
                     return None
                 prefix = self._issuer_prefix(issuer, generation)
                 raw_client = await self._get(f"{prefix}-client")
@@ -224,7 +233,7 @@ class MCPTokenStorage:
         old_client = await self._get(f"{self._prefix}-client")
         if old_client is None:
             return None
-        if self._client_metadata_url is not None:
+        if self._client_metadata_url is not None or self._registration_key is not None:
             return None
         try:
             client = OAuthClientInformationFull.model_validate_json(old_client)
@@ -309,5 +318,6 @@ class MCPTokenStorage:
             json.dumps({
                 "issuer": issuer, "client_issuer": client_issuer, "generation": generation,
                 "client_metadata_url": self._client_metadata_url,
+                "registration_key": self._registration_key,
             }),
         )

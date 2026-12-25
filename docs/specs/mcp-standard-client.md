@@ -635,6 +635,16 @@ metadata advertises neither an available document nor a registration endpoint,
 the draft stops instead of guessing a registration URL; user-entered
 pre-registration is still needed.
 
+An internal authorization path now accepts explicitly supplied, issuer-bound
+client information and prefers it over metadata documents and dynamic
+registration. It rejects a changed issuer, callback mismatch, expired client
+secret and a cached client that differs from the supplied registration; it also
+sanitizes token-response errors. Offline fixtures exercise public clients and
+the client-secret basic and post methods, but this is not a user-facing
+registration flow. Protected
+configuration, safe updates and removal, agent wiring, real issuers and the
+remaining client authentication methods still need implementation or proof.
+
 Stored credentials are associated with the configured client metadata URL as
 well as server and issuer. Changing the URL withholds the old client's token
 without deleting it; it remains in the server's protected inventory for the

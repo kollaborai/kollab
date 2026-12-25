@@ -24,10 +24,17 @@ from mcp.client.auth.utils import (
     validate_authorization_response_iss,
     validate_metadata_issuer,
 )
-from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata, OAuthMetadata, ProtectedResourceMetadata
+from mcp.shared.auth import (
+    AuthorizationCodeResult,
+    OAuthClientInformationFull,
+    OAuthClientMetadata,
+    OAuthMetadata,
+    OAuthToken,
+    ProtectedResourceMetadata,
+)
 from pydantic import AnyUrl, ValidationError
 
-from .mcp_client_metadata import validate_client_metadata_document
+from .mcp_client_metadata import _covers_callback, validate_client_metadata_document
 from .mcp_network import _BoundedResponseStream
 from .mcp_oauth_storage import MCPTokenStorage
 
@@ -120,9 +127,11 @@ def _validate_auth_url(url: str, server_url: str) -> None:
 class _StoredOAuthClientProvider(OAuthClientProvider):
     """Serialize refresh and rediscover a stored issuer before using its token."""
 
-    def __init__(self, *args, storage: MCPTokenStorage, interactive: bool = True, **kwargs):
+    def __init__(self, *args, storage: MCPTokenStorage, interactive: bool = True,
+                 client_registration: OAuthClientInformationFull | None = None, **kwargs):
         self._stored = storage
         self._interactive = interactive
+        self._client_registration = client_registration
         self.raw_advertised_issuer: str | None = None
         self.raw_metadata_issuer: str | None = None
         super().__init__(*args, storage=storage, **kwargs)
@@ -201,12 +210,24 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
         lease = self._stored.lease()
         await asyncio.wait_for(lease.__aenter__(), timeout=30)
         try:
+            if (self._client_registration is not None
+                    and self._client_registration.client_secret_expires_at not in (None, 0)
+                    and self._client_registration.client_secret_expires_at <= time.time()):
+                raise RuntimeError("MCP client registration expired")
             # A different process may have rotated this token since our last call.
             self._initialized = False
             expiry = await self._stored.get_expiry()
             self.context.token_expiry_time = expiry
             tokens = await self._stored.get_tokens()
             client = await self._stored.get_client_info()
+            if self._client_registration is not None and client is not None:
+                expected_client = self._client_registration
+                if (client.client_id != expected_client.client_id
+                        or client.client_secret != expected_client.client_secret
+                        or client.token_endpoint_auth_method != expected_client.token_endpoint_auth_method
+                        or client.issuer != expected_client.issuer
+                        or await self._stored.bound_issuer() != expected_client.issuer):
+                    raise RuntimeError("MCP client registration changed; sign in again")
             if (
                 expiry is not None
                 and expiry <= time.time()
@@ -280,7 +301,25 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                     outgoing = await inner.__anext__()
                     while True:
                         _validate_auth_url(str(outgoing.url), self.context.server_url)
+                        if (self._client_registration is not None and self.context.client_info is None
+                                and outgoing.method == "POST" and outgoing is not request):
+                            raise OAuthFlowError("MCP registered client issuer metadata is unavailable")
                         response = yield outgoing
+                        if (self._client_registration is not None and outgoing.method == "POST"
+                                and outgoing is not request):
+                            if response.status_code in (200, 201):
+                                try:
+                                    response.stream = _BoundedResponseStream(response.stream, 65536)
+                                    OAuthToken.model_validate_json(await response.aread())
+                                except (ValueError, httpx2.StreamError):
+                                    raise OAuthFlowError("MCP authorization token response is invalid") from None
+                            else:
+                                await response.aclose()
+                                response = httpx2.Response(
+                                    response.status_code, request=outgoing,
+                                    headers={"content-type": "application/json"},
+                                    content=b'{"error":"authorization_failed"}',
+                                )
                         if (not self._interactive and outgoing.url == httpx2.URL(self.context.server_url)
                                 and (response.status_code == 401 or (
                                     response.status_code == 403
@@ -293,6 +332,7 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                                 and extract_field_from_www_auth(response, "error") == "insufficient_scope"
                                 and cached_metadata is not None
                                 and cached_metadata.client_id_metadata_document_supported
+                                and self._client_registration is None
                                 and self.context.client_metadata_url and cached_client is not None
                                 and cached_client.client_id == self.context.client_metadata_url):
                             document_response = yield self._client_metadata_request()
@@ -340,7 +380,21 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                                     validate_metadata_issuer(metadata, expected)
                                 except (ValueError, OAuthFlowError):
                                     raise OAuthFlowError("MCP authorization metadata is invalid") from None
-                                use_document = bool(metadata_url and metadata.client_id_metadata_document_supported)
+                                if self._client_registration is not None and client is None:
+                                    registered_issuer = self._client_registration.issuer
+                                    if (self.raw_metadata_issuer != registered_issuer
+                                            or (self.raw_advertised_issuer is not None
+                                                and self.raw_advertised_issuer != registered_issuer)):
+                                        raise OAuthFlowError("MCP registered client issuer changed")
+                                    self.context.oauth_metadata = metadata
+                                    self.context.client_info = self._client_registration.model_copy(deep=True)
+                                    await self._stored.set_client_info(self.context.client_info)
+                                    client = self.context.client_info
+                                use_document = bool(
+                                    self._client_registration is None
+                                    and metadata_url and metadata.client_id_metadata_document_supported
+                                    and (client is None or client.client_id == metadata_url)
+                                )
                                 if client is None and not use_document and not metadata.registration_endpoint:
                                     raise OAuthFlowError("MCP client registration information is required")
                                 if use_document:
@@ -365,7 +419,8 @@ class MCPAuthorization:
 
     def __init__(
         self, server_url: str, redirect_uri: str, storage: TokenStorage, *, interactive: bool = True,
-        client_metadata_url: str | None = None,
+        client_metadata_url: str | None = None, client_registration: OAuthClientInformationFull | None = None,
+        registration_key: str | None = None,
     ):
         try:
             _validate_redirect_uri(server_url)
@@ -380,6 +435,43 @@ class MCPAuthorization:
             validate_client_metadata_url(client_metadata_url)
         if isinstance(storage, MCPTokenStorage) and storage.client_metadata_url != client_metadata_url:
             raise ValueError("MCP client metadata does not match protected storage")
+        if (client_registration is None) != (registration_key is None):
+            raise ValueError("MCP client registration is invalid")
+        if client_registration is not None:
+            if (not isinstance(storage, MCPTokenStorage) or storage.registration_key != registration_key
+                    or not isinstance(registration_key, str) or not registration_key or len(registration_key) > 256
+                    or not isinstance(client_registration, OAuthClientInformationFull)
+                    or not client_registration.client_id or len(client_registration.client_id) > 2048
+                    or any(ord(char) < 32 or ord(char) == 127 for char in client_registration.client_id)
+                    or not isinstance(client_registration.issuer, str)
+                    or not client_registration.issuer or len(client_registration.issuer) > 2048
+                    or any(ord(char) <= 32 or ord(char) >= 127 for char in client_registration.issuer)
+                    or client_registration.token_endpoint_auth_method not in (
+                        "none", "client_secret_basic", "client_secret_post"
+                    )
+                    or (client_registration.token_endpoint_auth_method == "none" and client_registration.client_secret)
+                    or (client_registration.token_endpoint_auth_method != "none"
+                        and not client_registration.client_secret)
+                    or (client_registration.client_secret is not None and len(client_registration.client_secret) > 8192)
+                    or (client_registration.client_secret_expires_at not in (None, 0)
+                        and client_registration.client_secret_expires_at <= time.time())):
+                raise ValueError("MCP client registration is invalid")
+            try:
+                issuer = urlsplit(client_registration.issuer)
+                if issuer.query or issuer.fragment:
+                    raise ValueError
+                _validate_auth_url(client_registration.issuer, server_url)
+                registered_redirects = client_registration.redirect_uris
+                if registered_redirects is not None:
+                    if not registered_redirects or len(registered_redirects) > 128:
+                        raise ValueError
+                    matches = [_covers_callback(str(uri), redirect_uri) for uri in registered_redirects]
+                    if not any(matches):
+                        raise ValueError
+            except ValueError:
+                raise ValueError("MCP client registration is invalid") from None
+        elif isinstance(storage, MCPTokenStorage) and storage.registration_key is not None:
+            raise ValueError("MCP client registration does not match protected storage")
         self._server_url = server_url
         self._interactive = interactive
         loop = asyncio.get_running_loop()
@@ -391,6 +483,8 @@ class MCPAuthorization:
             else OAuthClientProvider
         )
         provider_options = {"interactive": interactive} if provider_class is _StoredOAuthClientProvider else {}
+        if client_registration is not None:
+            provider_options["client_registration"] = client_registration.model_copy(deep=True)
         self.provider = provider_class(
             server_url=server_url,
             client_metadata=OAuthClientMetadata(
