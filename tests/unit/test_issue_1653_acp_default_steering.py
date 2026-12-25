@@ -255,3 +255,106 @@ async def test_plain_send_with_lost_receipt_does_not_hold_later_turns(tmp_path):
         drain.cancel()
         await asyncio.gather(drain, return_exceptions=True)
         await acp_service.close()
+
+
+@pytest.mark.asyncio
+async def test_queue_runtime_delivers_a_plain_message_while_the_turn_runs(
+    tmp_path, monkeypatch
+):
+    """The page's own path: add_input, then the supervisor. No Send Now, no direct worker call."""
+    from kollabor.state.web_message_queue_runtime import register_web_message_queue_runtime
+    from kollabor_rpc.context import (
+        RpcCallerContext,
+        _reset_rpc_caller_context,
+        _set_rpc_caller_context,
+    )
+
+    finish_active = asyncio.Event()
+    active_started = asyncio.Event()
+    connection = _Connection(on_cancel=finish_active)
+    state, _llm, _logger, acp_service, runner = await _integration_services(
+        tmp_path, connection
+    )
+    started = []
+
+    async def run_prompt(admission, generation):
+        runner._active_generation = generation
+        runner._active_turn_id = admission.turn_id
+        started.append(admission.request_id)
+        if admission.request_id == "active":
+            active_started.set()
+            await finish_active.wait()
+        return _acp_result(admission, generation)
+
+    runner._run_prompt = run_prompt
+    acp_service.admit("current work", request_id="active", source="web")
+    await asyncio.gather(*tuple(acp_service._history_tasks))
+    runtime = register_web_message_queue_runtime(MagicMock(), state)
+    drain = asyncio.create_task(runner._drain_queue())
+    announced = []
+    monkeypatch.setattr(
+        "kollabor.llm.acp_orchestrator.publish_semantic",
+        lambda _bus, kind, **fields: announced.append((kind, fields)),
+    )
+    steered = lambda: [call["prompt"][0]["text"] for call in connection.steering]  # noqa: E731
+    try:
+        await active_started.wait()
+        caller = _set_rpc_caller_context(RpcCallerContext.from_unix_peer(501))
+        try:
+            for request_id, text in (
+                ("plain", "turn left"),
+                ("command", "/status"),
+                ("later", "after the command"),
+            ):
+                added = await runtime.add_input({"id": request_id, "text": text})
+                assert added["accepted"] is True
+        finally:
+            _reset_rpc_caller_context(caller)
+        async with asyncio.timeout(5):
+            while not steered():
+                await asyncio.sleep(0.01)
+        # Let the supervisor finish its pass over the command behind it.
+        async with asyncio.timeout(5):
+            while runtime._active_workers or not runtime._changes.empty():
+                await asyncio.sleep(0.01)
+        # The command needs its own turn, and what was typed after it keeps its place.
+        assert steered() == ["turn left"]
+        # The page learns that the message joined this turn, so it stops showing it as queued.
+        joins = [
+            fields
+            for kind, fields in announced
+            if kind == "hub_message" and fields.get("input_source") == "steering"
+        ]
+        assert [
+            (f["message_id"], f["joined_request_id"], f["joined_turn_id"]) for f in joins
+        ] == [("plain", "active", runner._active_turn_id)]
+        assert started == ["active"]
+        assert connection.cancel_calls == 0
+    finally:
+        await runtime.close()
+        finish_active.set()
+        runner._closing = True
+        runner._queue_release.set()
+        runner._queue_changed.set()
+        drain.cancel()
+        await asyncio.gather(drain, return_exceptions=True)
+        await acp_service.close()
+
+
+@pytest.mark.asyncio
+async def test_refused_message_is_not_overtaken_by_the_next_one(tmp_path):
+    """After a refusal the message waits in the harness queue; later ones stay behind it."""
+    from kollabor.llm.acp_bridge import ACPAdmission
+
+    finish_active = asyncio.Event()
+    _state, llm, _logger, acp_service, runner = await _integration_services(
+        tmp_path, _Connection(on_cancel=finish_active)
+    )
+    try:
+        runner._active_context = MagicMock(spec=ACPAdmission)
+        assert llm.can_steer_active_turn() is True
+        acp_service.admit("refused earlier", request_id="refused", source="state_rpc")
+        assert llm.can_steer_active_turn() is False
+    finally:
+        runner._active_context = None
+        await acp_service.close()

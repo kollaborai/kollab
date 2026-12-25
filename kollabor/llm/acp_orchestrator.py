@@ -1738,6 +1738,8 @@ class ACPOrchestrator:
         *,
         queue_handoff: Any,
         operator_inputs: tuple[dict[str, str], ...] = (),
+        joined_request_id: str | None = None,
+        joined_turn_id: int | None = None,
     ) -> None:
         """Mirror an already durable queue row after its steer was confirmed."""
         self._record_user(
@@ -1750,6 +1752,17 @@ class ACPOrchestrator:
             durable_logged=True,
         )
         self._parents.pop(request_id, None)
+        if joined_request_id and joined_turn_id:
+            # The page shows the message as queued until it hears which turn it joined.
+            publish_semantic(
+                self.event_bus,
+                "hub_message",
+                message_id=request_id,
+                request_id=request_id,
+                input_source="steering",
+                joined_request_id=joined_request_id,
+                joined_turn_id=joined_turn_id,
+            )
 
     async def restore(self, conversation_id: str | None = None) -> None:
         profile = self._selected_profile

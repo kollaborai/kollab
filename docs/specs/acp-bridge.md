@@ -311,9 +311,12 @@ A confirmed steer settles that queue item without adding an ACP prompt. If the
 harness does not advertise steering, or explicitly refuses a Send Now steer,
 the current turn is stopped through the same cancellation path as the Stop
 button and the item starts as the next turn. A refused plain queue send stays
-in FIFO order for the next turn without stopping the current one. If a steering
+in FIFO order for the next turn without stopping the current one, and messages
+typed after it wait behind it. Room posts and goal replies always get their own
+turn. If a steering
 receipt is lost after the request may have been sent, the queue item is marked
-in doubt and is never automatically sent again.
+in doubt and is never automatically sent again. For a plain send the harness
+queue goes on with the next item.
 
 Requests and replies are told apart by `reply_to`, as the hub already tells a
 network request from a reply, and your messages by the hub's operator mark

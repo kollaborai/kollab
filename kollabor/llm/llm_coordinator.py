@@ -778,6 +778,10 @@ class LLMService:
             return False
         if message_text.lstrip().startswith("/"):
             return False
+        return self.can_steer_active_turn()
+
+    def can_steer_active_turn(self) -> bool:
+        """Whether a harness turn runs now that takes messages while it works."""
         acp = self._active_acp()
         runner = getattr(acp, "_runner", None)
         return bool(
@@ -785,6 +789,11 @@ class LLMService:
             and getattr(acp, "active", False) is True
             and getattr(runner, "supports_steering", False)
             and getattr(runner, "_active_context", None) is not None
+            # A message the harness refused waits here; nothing typed later may pass it.
+            and not any(
+                getattr(queued, "source", None) == UserInputSource.STATE_RPC.value
+                for queued in tuple(runner._queue._queue)
+            )
         )
 
     async def _submit_plain_queue_steering_input(
@@ -4949,6 +4958,16 @@ class LLMService:
                             thread_id,
                             queue_handoff=queue_handoff,
                             operator_inputs=operator_inputs,
+                            joined_request_id=(
+                                steered.get("joined_request_id")
+                                if isinstance(steered, dict)
+                                else None
+                            ),
+                            joined_turn_id=(
+                                steered.get("joined_turn_id")
+                                if isinstance(steered, dict)
+                                else None
+                            ),
                         )
                     except Exception as exc:
                         logger.error(
