@@ -27,4 +27,3 @@ def split_command(command: str) -> list[str]:
     if parts:
         parts[0] = shutil.which(parts[0]) or parts[0]
     return parts
-
