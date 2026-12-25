@@ -1304,18 +1304,18 @@ def _stamp_last_activity(rows: list[dict[str, Any]], offline: bool = False) -> N
         workspace = row.get("workspace")
         conversation_id = row.get("conversation_id")
         if not row.get("device") and workspace:
-            directory = Path(get_project_data_dir(Path(workspace))) / "conversations"
-            log = row.get("session_log")
-            if log:
-                candidate = Path(log).expanduser()
-                try:
+            try:
+                directory = Path(get_project_data_dir(Path(workspace))) / "conversations"
+                log = row.get("session_log")
+                if log:
+                    candidate = Path(log).expanduser()
                     if directory.resolve() in candidate.resolve().parents:
                         value = _last_activity(candidate)
-                except OSError:
-                    pass
-            elif (isinstance(conversation_id, str) and conversation_id
-                  and Path(conversation_id).name == conversation_id and conversation_id not in {".", ".."}):
-                value = _last_activity(_jsonl_path(directory, conversation_id))
+                elif (isinstance(conversation_id, str) and conversation_id
+                      and Path(conversation_id).name == conversation_id and conversation_id not in {".", ".."}):
+                    value = _last_activity(_jsonl_path(directory, conversation_id))
+            except (OSError, ValueError):
+                pass
         row["last_activity"] = value if value is not None else row.get("last_ran") if offline else None
 
 

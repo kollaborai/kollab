@@ -29,3 +29,48 @@ def test_last_activity_tracks_messages_and_tools_but_not_metadata(tmp_path):
     assert _last_activity(path) == epoch(second)
     add("system", third, subtype="tool_result", toolUseID="1", tool_result={})
     assert _last_activity(path) == epoch(third)
+
+
+async def test_list_sessions_stamps_local_discovered_and_offline(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from kollabor_engine.routes import sessions
+
+    from kollabor_config import config_utils
+
+    folder = tmp_path / "conversations"
+    folder.mkdir()
+    path = folder / "conversation.jsonl"
+    path.write_text(json.dumps({"type": "user", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
+    row = {"session_id": "local", "workspace": str(tmp_path), "conversation_id": "conversation"}
+    found = [{"session_id": "discovered", "workspace": str(tmp_path), "session_log": str(path)}]
+    registry = {"local": SimpleNamespace(session_id="local", to_dict=lambda: dict(row))}
+
+    async def nothing(*args, **kwargs):
+        return {}
+
+    monkeypatch.setattr(config_utils, "get_project_data_dir", lambda _: tmp_path)
+    monkeypatch.setattr(sessions, "_reap_dead_sessions", nothing)
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(sessions.HubBridge, "discover_sessions", lambda *a, **k: found)
+    monkeypatch.setattr(sessions, "get_daemon_pool", lambda: SimpleNamespace(owns=lambda row: False))
+    def stamp(rows, found):
+        for row in rows:
+            row["instance"] = row["session_id"]
+
+    monkeypatch.setattr(sessions.hidden_agents, "stamp_instances", stamp)
+    monkeypatch.setattr(sessions.hidden_agents, "visible", lambda instances: [])
+    monkeypatch.setattr(sessions, "plugin_names_by_pid", lambda path: {})
+    monkeypatch.setattr(
+        sessions.sidebar_order, "read_order_state", lambda: SimpleNamespace(order=[], revision=0, warning=None)
+    )
+    monkeypatch.setattr(sessions.sidebar_dock, "revision", lambda: 0)
+    monkeypatch.setattr(sessions, "_network_snapshot", nothing)
+    monkeypatch.setattr(sessions, "_network_view", lambda network: {})
+    monkeypatch.setattr(sessions, "merge_view_and_memberships", lambda network: network)
+    monkeypatch.setattr(sessions, "_mark_local_network_agents", lambda network, registry, pool: network)
+    monkeypatch.setattr(sessions, "_offline_agents", lambda found, registry: [{"identity": "away", "last_ran": 42}])
+    result = await sessions.list_sessions()
+    assert [r["last_activity"] for r in result["sessions"]] == [1767225600, 1767225600]
+    assert result["discovered"][0]["last_activity"] == 1767225600
+    assert result["offline"][0]["last_activity"] == 42

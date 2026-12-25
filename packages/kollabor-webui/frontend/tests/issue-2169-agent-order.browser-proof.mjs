@@ -15,6 +15,7 @@ const agents = ["Amber", "Beryl", "Coral", "Diamond", "Emerald", "Flint"].map((n
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || undefined });
 try {
   for (const width of [390, 1440]) for (const theme of ["light", "dark"]) {
+    agents[0].last_activity = now - 360;
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme });
     await context.addInitScript(() => {
       localStorage.setItem("kollab.setup-guide.v1", JSON.stringify({ step: "done", dismissed: true }));
@@ -36,15 +37,29 @@ try {
       }
       return url.origin === base ? route.continue() : route.abort();
     });
-    await page.goto(`${base}/relay/v1/phone/`);
+    await page.goto(`${base}/relay/v1/phone/`, { waitUntil: "commit" });
     if (width === 390) await page.getByRole("button", { name: /sidebar/i }).first().click();
     await page.getByText("Amber", { exact: true }).first().waitFor();
     const names = await page.locator(".dock-folder .dock-name").allTextContents();
     assert.deepEqual(names, ["Coral", "Beryl", "Amber", "Flint", "Emerald", "Diamond"]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    if (theme === "light") await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), theme === "dark");
     const image = `agent-order-${width}-${theme}.png`;
     await page.screenshot({ path: path.join(output, image) });
     console.log(`${width} ${theme}: ${names.length} agents; no horizontal overflow; ${image}`);
+    if (width === 390 && theme === "light") {
+      agents[0].last_activity = now - 60;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.waitForFunction(() => document.querySelector('[aria-label="Amber"] .dock-summary')?.textContent?.includes("1m Ago"));
+      assert.deepEqual(await page.locator(".dock-folder .dock-name").allTextContents(), names);
+      await page.keyboard.press("Escape");
+      await page.locator('[data-mobile="true"]').waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: /sidebar/i }).first().click();
+      await page.getByText("Amber", { exact: true }).first().waitFor();
+      assert.equal((await page.locator(".dock-folder .dock-name").allTextContents())[0], "Amber");
+      console.log("390 light: order stayed fixed while open and refreshed on reopening");
+    }
     await context.close();
   }
 } finally {
