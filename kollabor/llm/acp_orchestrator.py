@@ -45,6 +45,7 @@ from .agent_hud import AgentHudEntry, build_hub_note, format_agent_hud
 logger = logging.getLogger(__name__)
 
 spend_poll_sleep = asyncio.sleep
+SPEND_GRACE_SECONDS = 2
 
 _UNEXECUTED_HUB_TASK_TAG = re.compile(
     r"<task_(checkpoint|complete)\s+id=([\"'])(.*?)\2>(.*?)</task_\1\s*>",
@@ -143,6 +144,9 @@ class ACPOrchestrator:
         self.event_bus = event_bus
         self.reports_cost: bool | None = None
         self._counted_process_cost = 0.0
+        self._spend_cut_turn: tuple[object, int] | None = None
+        self._spend_grace_tasks: set[asyncio.Task] = set()
+        self._spend_notice_shown = False
         self.identity = identity
         self.hub_plugin = hub_plugin
         self.permission_decider = permission_decider
@@ -1959,15 +1963,20 @@ class ACPOrchestrator:
                 or (isinstance(exc, ACPError) and str(exc) == "ACP turn cancelled")
                 else "error"
             )
+            if stop_reason == "cancelled" and self._spend_cut_turn == (self._runner, admission.turn_id):
+                stop_reason = "spend_limit"
+                self._spend_cut_turn = None
             await self._persist_chat_stream_outcome(
-                admission,
-                "cancelled" if stop_reason == "cancelled" else "failed",
+                admission, outcome_for_stop_reason(stop_reason),
             )
             end_frame = {
                 "type": "turn_end", "generation": generation,
                 "turnId": admission.turn_id, "sessionId": session_id,
-                "stopReason": stop_reason, "error": str(exc) or type(exc).__name__,
-                "outcome": "failed",
+                "stopReason": stop_reason, "error": (
+                    self.event_bus.get_service("llm_service").spend_limit.pause_text
+                    if stop_reason == "spend_limit" else str(exc) or type(exc).__name__
+                ),
+                "outcome": "success" if stop_reason == "spend_limit" else "failed",
             }
             if dispatch is not None:
                 end_frame.update(
@@ -2036,7 +2045,7 @@ class ACPOrchestrator:
                 session_id=session_id, generation=generation,
                 turn_id=admission.turn_id, stop_reason=stop_reason,
                 input_source=admission.source, thread_id=admission.thread_id,
-                error=str(exc) or type(exc).__name__,
+                error=end_frame["error"],
                 code=error_code,
                 **(
                     {"dispatch_epoch": dispatch[0], "dispatch_order": dispatch[1]}
@@ -2053,7 +2062,7 @@ class ACPOrchestrator:
             await self._notify_hub_completion(
                 request_id=admission.request_id, turn_id=admission.turn_id,
                 thread_id=admission.thread_id, source=admission.source,
-                text="", end_frame=end_frame, failed=True,
+                text="", end_frame=end_frame, failed=stop_reason != "spend_limit",
             )
             self._requeue_observations(admission.request_id)
             self._flush_observations()
@@ -2228,6 +2237,7 @@ class ACPOrchestrator:
         # ponytail: the per-agent limit can change in another process, so poll only while paused.
         while self.spend_paused:
             await spend_poll_sleep(1)
+        self._spend_notice_shown = False
 
     def _count_spend_report(self, cost: Any) -> None:
         """Count cumulative USD reports once, even when a process restarts."""
@@ -2257,6 +2267,37 @@ class ACPOrchestrator:
         changed = self.reports_cost is not True
         self.reports_cost = True
         self._publish_spend(changed)
+        self._notice_spend_pause()
+        runner = self._runner
+        if self.spend_paused and runner is not None and getattr(runner, "_active_rpc_task", None):
+            task = asyncio.create_task(self._cut_after_spend_grace(
+                runner, runner.generation, runner._active_turn_id,
+            ))
+            self._spend_grace_tasks.add(task)
+            task.add_done_callback(self._spend_grace_tasks.discard)
+
+    def _notice_spend_pause(self) -> None:
+        paused = self.spend_paused
+        if paused and not self._spend_notice_shown:
+            llm = self.event_bus.get_service("llm_service")
+            display = getattr(llm, "message_display_service", None)
+            if display is not None:
+                display.display_system_message(llm.spend_limit.pause_text)
+        self._spend_notice_shown = paused
+
+    async def _cut_after_spend_grace(self, runner: ACPRunner, generation: int, turn_id: int) -> None:
+        await spend_poll_sleep(SPEND_GRACE_SECONDS)
+        active = getattr(runner, "_active_rpc_task", None)
+        if (self._runner is not runner or not self.spend_paused or runner.generation != generation
+                or runner._active_turn_id != turn_id or active is None
+                or (hasattr(active, "done") and active.done())):
+            return
+        llm = self.event_bus.get_service("llm_service")
+        self._spend_cut_turn = (runner, turn_id)
+        llm.session_stats["cut_by_spend_limit"] = 1
+        if not self.schedule_cancel(session_id=runner.session_id, generation=generation):
+            self._spend_cut_turn = None
+            llm.session_stats.pop("cut_by_spend_limit", None)
 
     def _publish_spend(self, known_changed: bool = False) -> None:
         llm = self.event_bus.get_service("llm_service")
@@ -2268,6 +2309,7 @@ class ACPOrchestrator:
         if self.reports_cost is not value:
             self.reports_cost = value
             self._publish_spend(True)
+            self._notice_spend_pause()
 
     def _on_runner_update(self, update: dict[str, Any]) -> Any:
         kind = "token" if update.get("kind") == "text" else str(update.get("kind", "update"))
