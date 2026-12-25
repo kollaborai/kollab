@@ -68,6 +68,11 @@ def test_a_program_that_cannot_run_says_why(start, tmp_path, mode, reason):
     assert start(str(program)) == reason
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows names the reason in its own way")
+def test_a_folder_in_place_of_a_program_is_named(start):
+    assert start("/") == "This computer does not let Kollab run the program /."
+
+
 @pytest.mark.parametrize("settings", [{}, {"args": ["one"]}])
 @pytest.mark.parametrize("command", ["my-server '--name", "my-server --name\\"])
 def test_a_command_that_is_cut_off_says_so(start, command, settings):
@@ -123,7 +128,10 @@ def test_a_silent_server_names_the_wait(start, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "settings",
-    [{"command": ""}, {"command": None}, {"command": "server", "args": "--stdio"}, {"type": "http"}, {"type": None}],
+    [
+        {"command": ""}, {"command": None}, {"command": "server", "args": "--stdio"}, {"type": "http"}, {"type": None},
+        {"command": "''"}, {"command": "'' --stdio"}, {"command": "' '"}, {"command": "''", "args": ["--stdio"]},
+    ],
 )
 def test_settings_without_a_program_to_start_say_so(start, settings):
     assert start("server", settings) == "Its settings do not name a program that Kollab can start."
