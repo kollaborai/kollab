@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import sys
@@ -295,6 +296,10 @@ async def client(workspace, home, profile=None, attach=None, permission_choice=N
     # Deliberately exclude the caller's credentials, config roots and profile overrides.
     env = {
         "HOME": str(home),
+        # A source checkout runs in the dev channel, whose config root is not HOME/.kollab;
+        # name the root the fixtures write to.
+        "KOLLAB_CONFIG_DIR": str(home / ".kollab"),
+        "KOLLAB_HUB_SOCKET_ROOT": str(hub_root(home)),
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "PYTHONPATH": str(ROOT),
         "KOLLAB_NO_KEYRING": "1",
@@ -473,15 +478,21 @@ def configure_acp(home, workspace, scenario="normal"):
     (directory / "config.json").write_text(json.dumps(config))
 
 
+def hub_root(home):
+    # One short socket root per test home: the channel default differs between a source
+    # checkout and an installed build, and a developer's own agents live there.
+    return Path("/tmp") / f"kollab-acp-it-{hashlib.sha256(os.fsencode(str(home))).hexdigest()[:8]}"
+
+
 def owned_daemons(home, workspace):
     if os.name == "nt":
         presence_paths = home.glob(".kollab/**/presence/*.json")
     else:
         # POSIX presence is colocated with the project-scoped socket runtime,
         # not stored under HOME.
-        from kollabor_config.hub_paths import hub_project_socket_key, hub_socket_root
+        from kollabor_config.hub_paths import hub_project_socket_key
 
-        presence_dir = hub_socket_root() / hub_project_socket_key(workspace)
+        presence_dir = hub_root(home) / hub_project_socket_key(workspace)
         presence_paths = presence_dir.glob("*.json")
 
     result = []
