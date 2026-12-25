@@ -269,6 +269,7 @@ export function SessionPanel({
   sheetOpen,
   onSheetOpenChange,
   knocks = null,
+  spendOpenSignal = 0,
 }: {
   api: EngineApi;
   session: Session;
@@ -296,6 +297,7 @@ export function SessionPanel({
   onSheetOpenChange: (open: boolean) => void;
   /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
   knocks?: { ringing: number; missed: number } | null;
+  spendOpenSignal?: number;
 }) {
   const isMobile = useIsMobile(SIDEBAR_BREAKPOINT);
   const hasFolder = Boolean(session.workspace);
@@ -311,6 +313,32 @@ export function SessionPanel({
     normalizeApprovalMode(session.approval_mode),
   );
   const [approvalOptionsOpen, setApprovalOptionsOpen] = useState(false);
+  const [spendOpen, setSpendOpen] = useState(false);
+  const [spendOther, setSpendOther] = useState(false);
+  const [spendInput, setSpendInput] = useState("");
+  const [spendBusy, setSpendBusy] = useState(false);
+  const [spendError, setSpendError] = useState(false);
+  const [spendValue, setSpendValue] = useState(session.spend_limit?.limit_usd ?? null);
+  useEffect(() => { setSpendValue(session.spend_limit?.limit_usd ?? null); }, [session.session_id, session.spend_limit?.limit_usd]);
+  useEffect(() => {
+    if (!spendOpenSignal) return;
+    setSpendOpen(true);
+    if (isMobile) onSheetOpenChange(true); else setOpen(true);
+  }, [spendOpenSignal]);
+  const changeSpend = async (next: number | null) => {
+    if (spendBusy) return;
+    const previous = spendValue;
+    setSpendValue(next); setSpendBusy(true); setSpendError(false);
+    try {
+      const result = await api.setSpendLimit(session.session_id, next);
+      setSpendValue(result.limit_usd);
+      onSessionUpdated({ ...session, spend_limit: result });
+      setSpendOpen(false); setSpendOther(false);
+    } catch {
+      setSpendValue(previous); setSpendError(true);
+    } finally { setSpendBusy(false); }
+  };
+
   const [contextCardHost, setContextCardHost] = useState<HTMLDivElement | null>(null);
   const [knocksCardHost, setKnocksCardHost] = useState<HTMLDivElement | null>(null);
   const [mcp, setMcp] = useState<SessionMcp | null>(null);
@@ -669,6 +697,24 @@ export function SessionPanel({
           ) : null}
         </div>
       </MenuHoverCard>
+      {session.spend_limit ? (() => {
+        const spend = session.spend_limit;
+        const label = !spend.price_known ? "No price known" : spendValue === null ? "Off" : `$${spend.used_usd.toFixed(2)} of $${spendValue}`;
+        const valid = /^[0-9]+$/.test(spendInput) && Number(spendInput) >= 1 && Number(spendInput) <= 1000;
+        const options = spend.price_known ? [null, 1, 5, 20] : [null];
+        return <MenuHoverCard card={{ title: "Spend Limit", description: "The most this agent may spend in one chat. It pauses there until you raise the limit.", icon: ShieldTickFilled, color: MENU_COLORS.session }} off={spendOpen}>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <Button type="button" variant="ghost" size="sm" className={cn(ROW, spendOpen && "bg-accent text-accent-foreground")} aria-label={`Spend Limit: ${label}`} aria-expanded={spendOpen} disabled={!spend.price_known && spendValue === null} onClick={() => setSpendOpen(!spendOpen)}><ShieldTickFilled className="size-3.5" /><span>Spend Limit</span><span className="text-muted-foreground ml-auto tabular-nums">{label}</span></Button>
+            {spendOpen && <div role="group" aria-label="Spend Limit" className="bg-foreground/[0.04] flex flex-col gap-0.5 rounded-lg p-1">
+              {options.map(value => <Button key={value ?? "off"} type="button" variant="ghost" size="sm" disabled={spendBusy} aria-pressed={spendValue === value} className={cn(ROW, "pl-7")} onClick={() => void changeSpend(value)}><span>{value === null ? "Off" : `$${value}`}</span>{spendValue === value && <span className="ml-auto"><TickCircleFilled className="text-highlight size-3.5" /></span>}</Button>)}
+              {spend.price_known && <><Button type="button" variant="ghost" size="sm" aria-pressed={spendValue !== null && ![1, 5, 20].includes(spendValue)} className={cn(ROW, "pl-7")} onClick={() => setSpendOther(true)}><span>Other…</span>{spendValue !== null && ![1, 5, 20].includes(spendValue) && <span className="ml-auto"><TickCircleFilled className="text-highlight size-3.5" /></span>}</Button>
+                {spendOther && <form className="flex gap-1" onSubmit={event => { event.preventDefault(); if (valid && !spendBusy) void changeSpend(Number(spendInput)); }}><Input aria-label="Whole dollars" type="number" inputMode="numeric" min={1} max={1000} step={1} value={spendInput} onChange={event => setSpendInput(event.target.value)} className="min-w-0 text-base" /><Button type="submit" size="sm" disabled={!valid || spendBusy}>Set</Button></form>}</>}
+              <p className="text-muted-foreground px-2 text-xs">Counted at API prices.</p>
+            </div>}
+            {spendError && <p role="alert" className="text-destructive text-xs">Couldn't change the limit. Try again.</p>}
+          </div>
+        </MenuHoverCard>;
+      })() : null}
       {[
         session.approval_mode_warning,
         session.persistence_warning,

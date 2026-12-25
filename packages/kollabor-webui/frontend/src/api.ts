@@ -14,7 +14,10 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
   ...(confirmationShown ? { "X-Kollab-Confirmation-Shown": "true" } : {}),
 });
 
+export type SpendLimit = { limit_usd: number | null; used_usd: number; price_known: boolean; paused: boolean };
+
 export type Session = {
+  spend_limit?: SpendLimit | null;
   /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
   /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
   pick_save_warning?: string;
@@ -2021,6 +2024,10 @@ export class EngineApi {
         body: JSON.stringify({ tool_id: toolId, permission_id: permissionId, decision, scope }),
       },
     );
+  }
+
+  setSpendLimit(sessionId: string, limitUsd: number | null) {
+    return this.json<SpendLimit>(`/sessions/${encodeURIComponent(sessionId)}/spend-limit`, { method: "PUT", body: JSON.stringify({ limit_usd: limitUsd }) });
   }
 
   setApprovalMode(sessionId: string, mode: string) {
