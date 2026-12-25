@@ -7,6 +7,7 @@ import Markdown from "react-markdown";
 import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import type { editor } from "monaco-editor";
+import type { DiffEditorProps } from "@monaco-editor/react";
 import { Button } from "@/components/ui/button";
 import { EmptyEditorState } from "./empty-editor-state";
 import { saveWorkspaceFile } from "@/components/code/file-save";
@@ -34,6 +35,21 @@ function loadMonaco(): Promise<MonacoReactModule> {
 
 const MonacoEditor = lazy(() => loadMonaco().then((mod) => ({ default: mod.default })));
 const MonacoDiffEditor = lazy(() => loadMonaco().then((mod) => ({ default: mod.DiffEditor })));
+
+/**
+ * A diff whose two texts are taken out of the editor before they go. The React wrapper throws them away while the
+ * editor still shows them, and Monaco reports that as an error (#3356).
+ */
+function DiffEditor(props: DiffEditorProps) {
+  const diff = useRef<editor.IStandaloneDiffEditor | null>(null);
+  useEffect(() => () => {
+    const texts = diff.current?.getModel();
+    diff.current?.setModel(null);
+    texts?.original.dispose();
+    texts?.modified.dispose();
+  }, []);
+  return <MonacoDiffEditor {...props} onMount={(mounted) => { diff.current = mounted; }} />;
+}
 
 function PaneSpinner() {
   return (
@@ -455,7 +471,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
         ) : (
           <Suspense fallback={<PaneSpinner />}>
             {isDiffTab(file) ? (
-              <MonacoDiffEditor
+              <DiffEditor
                 height="100%"
                 language={language}
                 original={file.headContent ?? ""}

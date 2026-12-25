@@ -27,7 +27,7 @@ spent, and nothing reaches the internet.
 | `logout keeps the next login out`, `a login there takes part again`, `leave drops the copy`, `the mac keeps the login` | logout and leave |
 | `no token or code anywhere` | every token handed out and every join code, searched for in all files, logs, conversations and panes of every machine and the relay |
 
-Exit 0 only when every row passes. `--keep` leaves the containers up, `--no-build` uses the last image. The last line
+Exit 0 only when every row passes. `--keep` leaves the containers up (each stops by itself after four hours), `--no-build` uses the last image. The last line
 names the evidence folder. It holds the machines' files; delete it when you are done.
 
 ## Not covered
