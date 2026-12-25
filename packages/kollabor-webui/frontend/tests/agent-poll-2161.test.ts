@@ -1,0 +1,43 @@
+// #2161: the background poll asks for the engine's own cached agent lists. Only what a person does makes the computer
+// build new ones.
+import { readFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
+import { EngineApi } from "../src/api";
+
+const asked: string[] = [];
+const api = () => {
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (String(url) === "/api/config") return Response.json({ token: "t" });
+    asked.push(String(url));
+    return Response.json({ agents: [], live: [] });
+  });
+  return new EngineApi("http://engine.test");
+};
+afterEach(() => {
+  asked.length = 0;
+  vi.unstubAllGlobals();
+});
+
+it("asks for no new list in the background", async () => {
+  const [pool, launch] = await api().pollAgents("/work", new AbortController().signal);
+
+  expect(asked).toEqual(["http://engine.test/agents?scope=computer", "http://engine.test/agents?workspace=%2Fwork"]);
+  expect([pool.agents, launch.agents]).toEqual([[], []]);
+});
+
+it("asks for new lists when a person does something", async () => {
+  await Promise.all([api().listAgentPool(true), api().listLaunchPool("/work")]);
+
+  expect(asked).toEqual([
+    "http://engine.test/agents?scope=computer&refresh=true",
+    "http://engine.test/agents?refresh=true&workspace=%2Fwork",
+  ]);
+});
+
+it("polls with the background request", () => {
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const poll = app.slice(app.indexOf("const poll = async () => {"), app.indexOf("void poll();"));
+
+  expect(poll).toContain("await api.pollAgents(workspacePathRef.current.trim(), controller.signal)");
+  expect(poll).not.toMatch(/listAgentPool|listLaunchPool/);
+});
