@@ -46,7 +46,8 @@ and effort are estimates, not measured adoption or a delivery commitment.
 
 ## Standards and compatibility contract
 
-References: [2026 transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http),
+References: [2026 HTTP transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http),
+[2026 stdio transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio),
 [versioning](https://modelcontextprotocol.io/docs/2026-07-28/learn/versioning),
 [changes since 2025-11-25](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/changelog.mdx),
 [SDK transports](https://py.sdk.modelcontextprotocol.io/client/transports/), and
@@ -55,6 +56,11 @@ Pin the supported SDK line and record actual tested versions in the PR.
 
 - Implement stdio and Streamable HTTP. HTTP supports JSON and request-scoped
   SSE responses, protocol headers, cancellation and timeouts as specified.
+  The SDK's supplied stdio transport escalates shutdown to a forced process-tree
+  termination. Kollab must instead use an owned-process transport that follows
+  the requested no-force policy, bounds messages and diagnostic handling, and
+  reports a child that does not exit. Test both protocol eras, cancellation,
+  concurrent calls, startup failure, and cleanup on every supported platform.
 - For 2026-07-28, negotiate discovery and per-request metadata; support
   server-initiated input through the current multi-round request mechanism and
   opted-in subscription notifications. The new protocol has no HTTP protocol
