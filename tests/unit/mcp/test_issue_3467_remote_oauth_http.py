@@ -21,6 +21,7 @@ from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
 from kollabor_agent import mcp_integration
 from kollabor_agent.mcp_http import MCPHttpConnection
+from kollabor_rpc import RpcCallerContext, RpcServer
 
 
 @pytest.mark.asyncio
@@ -86,12 +87,17 @@ async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypat
     integration.mcp_servers["fixture"] = {"type": "http", "url": "https://fixture.test/mcp"}
     local = LocalStateService.__new__(LocalStateService)
     local._llm_service = SimpleNamespace(mcp_integration=integration)
-    handlers = {}
-    register_state_handlers(SimpleNamespace(register=handlers.__setitem__), local)
+    server = RpcServer()
+    register_state_handlers(server, local)
 
     class Bridge:
         async def call(self, name, params, timeout=None):
-            return await handlers[name](params)
+            response = await server.handle_wire(
+                {"action": "rpc_request", "request_id": "fixture", "method": name, "params": params},
+                caller_context=RpcCallerContext.from_unix_peer(501),
+            )
+            assert response["error"] is None
+            return response["result"]
 
     remote = RemoteStateService(Bridge())
     async with manager.run():

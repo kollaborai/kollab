@@ -142,20 +142,47 @@ async def test_remote_callback_cannot_consume_a_local_attempt(integration):
 async def test_remote_callback_rpc_remains_internal_and_preserves_values():
     from kollabor.state.handlers import register_state_handlers
     from kollabor.state.remote import RemoteStateService
+    from kollabor_rpc import RpcCallerContext, RpcServer
 
-    handlers = {}
+    server = RpcServer()
     begin = AsyncMock(return_value={"status": "authorization_required"})
     complete = AsyncMock(return_value={"status": "connected"})
-    register_state_handlers(SimpleNamespace(register=handlers.__setitem__), SimpleNamespace(
+    register_state_handlers(server, SimpleNamespace(
         begin_remote_mcp_authorization=begin, complete_remote_mcp_authorization=complete,
     ))
 
     class Bridge:
         async def call(self, name, params, timeout=None):
-            return await handlers[name](params)
+            response = await server.handle_wire(
+                {"action": "rpc_request", "request_id": "fixture", "method": name, "params": params},
+                caller_context=RpcCallerContext.from_unix_peer(501),
+            )
+            assert response["error"] is None
+            return response["result"]
 
     remote = RemoteStateService(Bridge())
     await remote.begin_remote_mcp_authorization("fixture")
     await remote.complete_remote_mcp_authorization("fixture", "attempt", "state", "https://issuer.example", "code", None)
     begin.assert_awaited_once_with("fixture")
     complete.assert_awaited_once_with("fixture", "attempt", "state", "https://issuer.example", "code", None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["state.begin_remote_mcp_authorization", "state.complete_remote_mcp_authorization"])
+async def test_remote_callback_rpc_rejects_untrusted_caller_context(method):
+    from kollabor.state.handlers import register_state_handlers
+    from kollabor_rpc import RpcServer
+
+    server = RpcServer()
+    begin, complete = AsyncMock(), AsyncMock()
+    register_state_handlers(server, SimpleNamespace(
+        begin_remote_mcp_authorization=begin, complete_remote_mcp_authorization=complete,
+    ))
+    response = await server.handle_wire({
+        "action": "rpc_request", "request_id": "fixture", "method": method,
+        "params": {"name": "fixture", "attempt_id": "attempt", "state": "state", "code": "code",
+                   "principal_id": "uid:501"},
+    })
+    assert response["result"]["error"]
+    begin.assert_not_awaited()
+    complete.assert_not_awaited()
