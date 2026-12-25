@@ -26,7 +26,8 @@ def proof(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "run", lambda *args, **_: module.calls.append(args) or "")
     monkeypatch.setattr(module, "until", lambda *_, **__: True)
     monkeypatch.setattr(module, "leaks", lambda: None)
-    kept = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGALRM)
+    kept = {number: signal.getsignal(number) for number in numbers}
     yield module
     for number, handler in kept.items():
         signal.signal(number, handler)

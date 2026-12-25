@@ -24,7 +24,16 @@ class Finalizer:
         signal.raise_signal(int(sys.argv[1]))
 
 
+def late(handler, real=proof.on_signals):
+    proof.on_signals = real
+    signal.raise_signal(int(sys.argv[1]))  # just before the proof stops listening
+    real(handler)
+
+
 def prove():
+    if sys.argv[2:] == ["late"]:
+        proof.on_signals = late
+        return
     Finalizer()
     print("went on", flush=True)
     threading.Event().wait(30)  # only ends a hang
@@ -42,15 +51,26 @@ sys.exit(proof.main())
 """
 
 
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
-def test_a_signal_that_python_drops_still_ends_the_proof(tmp_path, number):
-    done = subprocess.run(
-        [sys.executable, "-c", RUN, str(int(number))],
-        env={"HOME": str(tmp_path)},
+def run(home: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-c", RUN, *args],
+        env={"HOME": str(home)},
         capture_output=True,
         text=True,
         timeout=120,
     )
 
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_a_signal_that_python_drops_still_ends_the_proof(tmp_path, number):
+    done = run(tmp_path, str(int(number)))
+
     assert done.stdout.splitlines() == ["went on", "cleaned up"], done.stderr
     assert done.returncode == 128 + number
+
+
+def test_a_signal_just_before_the_cleanup_does_not_cut_it_short(tmp_path):
+    done = run(tmp_path, str(int(signal.SIGTERM)), "late")
+
+    assert done.stdout.splitlines() == ["cleaned up"], done.stderr
+    assert done.returncode == 128 + signal.SIGTERM
