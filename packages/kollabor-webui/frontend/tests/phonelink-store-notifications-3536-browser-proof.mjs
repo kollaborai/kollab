@@ -74,11 +74,22 @@ try {
     await composer.waitFor();
     assert.equal(await records.isVisible(), false, "the tap did not open the chat");
 
-    // After a no the page says where to change it.
+    // The person sees the chat then: the agent list and the settings do not stay on top of it.
     const settings = page.getByRole("button", { name: "Settings", exact: true }).first();
-    if (!(await settings.isVisible())) await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
-    await settings.click();
     const dialog = page.getByRole("dialog", { name: "Settings" });
+    await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
+    await settings.waitFor();
+    await page.evaluate(() => window.__tap("demo-session"));
+    await settings.waitFor({ state: "hidden", timeout: 15_000 });
+    await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
+    await settings.click();
+    await dialog.waitFor();
+    await page.evaluate(() => window.__tap("demo-session"));
+    await dialog.waitFor({ state: "hidden", timeout: 15_000 });
+
+    // After a no the page says where to change it.
+    await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
+    await settings.click();
     const row = dialog.getByRole("navigation").getByRole("button", { name: "Notifications", exact: true });
     if (platform === "android") { // a phone without Google's services never answers with yes, and shows no row
       await dialog.getByRole("navigation").getByRole("button", { name: "Security", exact: true }).waitFor();

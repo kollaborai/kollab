@@ -681,17 +681,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [agentSettingsTarget, setAgentSettingsTarget] = useState<Session | null>(null);
   const [appSettingsTarget, setAppSettingsTarget] = useState<Session | null>(null);
 
+  /** Close the pages that lie on top of the chat. */
+  const closePages = useCallback(() => {
+    setStudioOpen(false);
+    setAppsOpen(false);
+    setAgentsOpen(false);
+    setSetupGuideOpen(false);
+    setSettingsOpen(false);
+  }, []);
   useEffect(() => {
     const syncPageRoute = () => {
       const nextRoute = readMainPageRoute(window.location);
       setPageRoute(nextRoute);
-      if (nextRoute.kind !== "chat") {
-        setStudioOpen(false);
-        setAppsOpen(false);
-        setAgentsOpen(false);
-        setSetupGuideOpen(false);
-        setSettingsOpen(false);
-      }
+      if (nextRoute.kind !== "chat") closePages();
     };
     window.addEventListener("popstate", syncPageRoute);
     return () => window.removeEventListener("popstate", syncPageRoute);
@@ -1860,6 +1862,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const queue = notificationTapQueue((sessionId) => {
       if (disposed) return;
       pluginHostActions.current.returnToChat();
+      closePages();
+      window.dispatchEvent(new Event("kollab:close-drawers"));
       setSessionView("chat");
       void pluginHostActions.current.selectSession(sessionId);
     });
