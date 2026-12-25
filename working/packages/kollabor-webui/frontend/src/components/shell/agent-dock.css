@@ -1,0 +1,363 @@
+/* Keep the full resize hit area. Only the grip lights up. */
+.dock-rail[data-sidebar="rail"]::after {
+  inset-block: calc(50% - 1.6rem);
+  border-radius: 3px;
+  opacity: .6;
+}
+.dock-scroll, .dock-shelf {
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none !important;
+}
+.dock-scroll::-webkit-scrollbar, .dock-shelf::-webkit-scrollbar { display: none; width: 0; }
+/* The last row clears the fade when scrolled all the way down. */
+.dock-scroll, .dock-shelf {
+  mask-image: linear-gradient(black calc(100% - .85rem), transparent);
+  padding-bottom: .85rem;
+}
+.dock-heading {
+  font-size: .875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.dock-heading > svg { color: var(--muted-foreground); }
+.dock-shelf .dock-heading, .dock-scroll [data-sidebar=group-label] {
+  font-weight: 620;
+  color: var(--sidebar-foreground);
+}
+.dock-count {
+  flex: none;
+  font-size: .8125rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.dock-stack { display: inline-flex; flex: none; align-items: center; gap: .45rem; }
+.dock-stack [data-current] { position: relative; z-index: 1; }
+.dock-stack [data-current]::before {
+  content: "";
+  position: absolute;
+  inset: 18% 8% 4%;
+  border-radius: 50%;
+  box-shadow: 0 2px 9px var(--highlight);
+}
+.dock-stack [data-mascot-spot] { vertical-align: middle; }
+.dock-scroll { container-type: inline-size; scroll-padding-block: 2.5rem 1.5rem; }
+.dock-device-label::before { content: "· "; }
+/* Leave the device name and attention signal readable in narrow sidebars. */
+@container (width < 282px) {
+  .dock-group-name { flex-direction: column; align-items: stretch; line-height: 1.25; }
+  .dock-group-name > span + span { font-size: .78rem; }
+  .dock-device-label::before { content: none; }
+  .dock-scroll [data-sidebar=group-label] { height: auto; min-height: 2.75rem; }
+  .dock-scroll [data-sidebar=group-label] .dock-thumbnails > span:not(:first-child) { display: none; }
+}
+@container (width < 242px) {
+  .dock-scroll [data-sidebar=group-label] .dock-thumbnails,
+  .dock-scroll [data-sidebar=group-label] .dock-stack:not(:has(.dock-signal)) { display: none; }
+}
+.dock-scroll .dock-folder + .dock-folder { margin-top: .35rem; }
+.dock-shelf {
+  position: relative;
+  container-type: inline-size;
+  max-height: min(42dvh, 27rem);
+  flex: none;
+  overflow-y: auto;
+  scroll-padding-top: 3.25rem;
+}
+/* Keep portrait overhang inside the gutter so dragging to hide can't
+   auto-scroll the shelf sideways. Vertical scrolling stays on the shelf. */
+.dock-shelf > .dock-folder {
+  padding-inline: .5rem;
+  overflow-x: clip;
+}
+.dock-folder > .dock-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sidebar);
+}
+.dock-scroll .dock-heading:has([data-current]), .dock-shelf .dock-heading:has([data-current]) { color: var(--highlight); }
+.dock-scroll .dock-folder > .dock-heading {
+  background: color-mix(in srgb, var(--sidebar) 88%, transparent);
+  backdrop-filter: blur(6px);
+}
+.dock-scroll .dock-folder > .dock-heading:hover { background: var(--sidebar-accent); }
+.dock-grid {
+  display: grid;
+  /* Twelve tracks fit one, two, three or four portraits on each row. */
+  grid-template-columns: repeat(12,minmax(0,1fr));
+  gap: .86rem .15rem;
+  /* Leave room for the first row's hats to lift below the sticky heading. */
+  padding-top: 1rem;
+}
+/* A two-column tile can fit the mark beside the name even on a narrow
+   shelf. Only move it up to the portrait when the tile itself is narrow. */
+@container (width < 80px) {
+  .dock-grid .dock-pin .dock-copy { position: relative; }
+  .dock-grid .dock-pin .dock-identity:has(.dock-provider)::before {
+    content: "";
+    position: absolute;
+    left: -.07rem;
+    bottom: calc(100% + .3rem);
+    width: 1.3rem;
+    height: 1.3rem;
+    background: var(--sidebar);
+    border-radius: 44%;
+  }
+  .dock-grid .dock-pin .dock-provider {
+    position: absolute;
+    left: .08rem;
+    bottom: calc(100% + .45rem);
+  }
+  .dock-grid .dock-pin .dock-name { font-size: .81rem; }
+}
+@container (width < 80px) {
+  .dock-grid .dock-pin .dock-portrait { --pin-scale: .87; }
+}
+@container (width < 69px) {
+  .dock-grid .dock-pin .dock-portrait { --pin-scale: .76; }
+}
+@container (width < 60px) {
+  .dock-grid .dock-pin .dock-portrait { --pin-scale: .65; }
+}
+@container (width < 51px) {
+  .dock-grid .dock-pin .dock-portrait { --pin-scale: .55; }
+}
+.dock-grid > li {
+  container-type: inline-size;
+  min-width: 0;
+  transform: none !important;
+  grid-column: span var(--preview-span, var(--pin-span, 12));
+}
+.dock-grid > [data-rfd-placeholder-context-id] {
+  --pin-span: var(--lifted-span);
+  order: var(--lifted-slot);
+}
+/* Use the actual pinned layout in the gap. A floating full-width folder
+   row would cover the two neighbours the user is trying to separate. */
+.dock-grid > [data-pin-slot],
+.dock-grid[data-pin-gap] > [data-rfd-placeholder-context-id] { display: none !important; }
+.dock-grid[data-pin-gap] > [data-pin-slot] {
+  display: flex !important;
+  align-items: center;
+  --pin-span: var(--slot-span);
+  order: var(--pin-gap-order);
+  pointer-events: none;
+  visibility: hidden;
+}
+.dock-grid[data-dock-drop=pin] > [data-pin-slot] {
+  visibility: visible;
+  color: var(--highlight);
+}
+body:has(.dock-grid[data-pin-gap][data-dock-drop=pin]) [data-sidebar-agent-row][data-dragging] { opacity: 0; }
+body:has([data-dock-drop=room]) [data-sidebar-agent-row][data-dragging] {
+  opacity: .65;
+  background: transparent;
+  box-shadow: none;
+}
+body:has([data-dock-drop=room]) [data-dragging] :is(.dock-copy, [data-sidebar=menu-action]) { visibility: hidden; }
+.dock-button {
+  --glow: color-mix(in srgb, var(--highlight) 20%, transparent);
+  position: relative;
+  isolation: isolate;
+  height: auto;
+  width: 100%;
+  gap: .9rem;
+  padding: .86rem .5rem .59rem;
+  overflow: visible;
+  border-radius: .9rem;
+  transition: background-color .2s ease;
+}
+.dock-button[data-active=true] {
+  background: color-mix(in srgb, var(--highlight) 10%, transparent);
+}
+.dock-button[data-active=true] .dock-name { color: var(--highlight); }
+.dock-portrait {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  transform-origin: 50% 75%;
+  perspective: 300px;
+}
+.dock-portrait [data-mascot-spot] {
+  transform-origin: 50% 80%;
+  transform: translateY(-6%);
+}
+.dock-portrait::before {
+  content: "";
+  position: absolute;
+  inset: 80% 10% 0;
+  background: radial-gradient(ellipse, rgb(0 0 0 / .16), transparent 70%);
+  pointer-events: none;
+}
+.dock-button:is(:hover, [data-active=true]) .dock-portrait::before {
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--highlight) 40%, transparent), transparent 70%);
+}
+.dock-button .dock-copy {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .14rem;
+  white-space: normal;
+  overflow: visible;
+}
+.dock-identity { display: flex; align-items: center; gap: .38rem; min-width: 0; }
+.dock-identity:empty, .dock-copy:has(> .dock-identity:only-child:empty) { display: none; }
+.dock-name, .dock-summary {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+.dock-name { font-size: .925rem; font-weight: 550; }
+.dock-summary { color: var(--muted-foreground); font-size: .81rem; }
+.dock-provider { flex-shrink: 0; width: 1.06rem; height: 1.06rem; }
+.dock-button.dock-pin {
+  padding: .66rem .1rem .25rem !important;
+  gap: .92rem;
+  flex-direction: column;
+  justify-content: flex-start;
+  height: 100%;
+  text-align: center;
+}
+.dock-pin .dock-copy { width: 100%; flex: 1 1 auto; gap: .24rem; }
+.dock-pin .dock-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: .86rem;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: normal;
+  text-wrap: balance;
+  text-overflow: ellipsis;
+  line-height: 1.26;
+}
+.dock-pin .dock-identity { justify-content: center; gap: .28rem; }
+.dock-pin .dock-provider { width: 1rem; height: 1rem; }
+.dock-pin .dock-portrait { max-width: 100%; }
+.dock-pin .dock-portrait > [data-mascot-spot] { zoom: var(--pin-scale, 1); }
+.dock-pin:is(:hover,:focus-visible) {
+  background: radial-gradient(ellipse at 50% 54%, var(--glow), transparent 70%);
+}
+.dock-pin[data-active=true] {
+  background: radial-gradient(ellipse 69% 55% at 50% 62%, color-mix(in srgb, var(--highlight) 28%, transparent), transparent 80%);
+}
+.dock-pin .dock-portrait::before {
+  inset: 89% 8% -8%;
+  border-radius: 50%;
+  box-shadow: inset 0 2px 4px #0002, 0 1px 0 #fff2;
+  background-color: color-mix(in srgb,var(--foreground) 4%,transparent);
+}
+.dock-pin:is(:hover, :focus-visible) .dock-portrait::before {
+  box-shadow: inset 0 -1px 0 var(--highlight), 0 2px 10px var(--glow);
+}
+.dock-pin[data-active=true] .dock-portrait::before {
+  inset: 87% 1% -10%;
+  background:
+    radial-gradient(ellipse at 50% 80%, color-mix(in srgb,var(--highlight) 64%,transparent), transparent 65%),
+    linear-gradient(0deg, var(--glow), transparent 80%);
+  box-shadow: inset 0 -2px 1px var(--highlight), 0 4px 13px var(--glow);
+}
+.dock-star, .dock-portrait > .dock-signal { position: absolute; z-index: 1; pointer-events: none; }
+.dock-star { width: 1.05rem; height: 1.05rem; top: 0; left: 0; color: #e4a11b; filter: drop-shadow(0 1px 2px #0005); }
+.dock-signal { flex: none; width: .6rem; height: .6rem; border-radius: 50%; background: #3499ff; }
+.dock-portrait > .dock-signal { top: .3rem; right: 0; box-shadow: 0 0 0 2px var(--sidebar); }
+.dock-signal.waiting { background: #ed9b23; }
+:is(.dock-button, .dock-room) + .dock-row-action { top: 50%; transform: translateY(-50%); }
+.dock-room + .dock-row-action:not(:hover, :focus-visible, [data-state=open]) { color: var(--muted-foreground); }
+/* Keep the action clear of the name and logo, including on touch screens. */
+.dock-button + .dock-pin-action { right: 0; top: 0; color: var(--muted-foreground); }
+.dock-pin .dock-signal { top: auto; bottom: .08rem; right: .1rem; }
+@media (pointer: coarse) {
+  .dock-shelf { max-height: min(45dvh, 27rem); scroll-padding-top: 4rem; }
+  .dock-pin-action, .dock-row-action { color: var(--muted-foreground); }
+  .dock-scroll { scroll-padding-top: 3rem; }
+}
+.dock-tag { border-radius: .95rem; box-shadow: 0 8px 26px #0002; padding: .85rem 1rem; }
+.dock-tag:not(.dock-pop), .dock-tag[data-state=instant-open], .dock-tag[data-state=closed] { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .dock-tag[data-state], .dock-heading > svg { animation: none; transition: none; }
+}
+.dock-tooltip { overflow-wrap: anywhere; font-size: .875rem; line-height: 1.4; text-wrap: pretty; }
+.dock-tooltip strong { font-size: .96rem; }
+.dock-type { font-size: .875rem; }
+.dock-model { flex-basis: 100%; min-width: 0; font-size: .6875rem; font-weight: 700; opacity: .8; }
+body:has([data-agent-drag]) .dock-tag { visibility: hidden; }
+[data-agent-drag] [data-sidebar=header] { position: relative; }
+[data-agent-drag] [data-sidebar=header]::after,
+[data-dock-drop=room]::after {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inset: .15rem .4rem;
+  border-radius: .85rem;
+  color: var(--highlight);
+  background: var(--sidebar-accent);
+  font-size: .88rem;
+  font-weight: 550;
+  pointer-events: none;
+  content: "Drop to Make Primary";
+}
+[data-dock-drop=room]::after { content: "New Room"; inset: .3rem .2rem .3rem 38%; text-align: center; }
+.dock-pin[data-dock-drop=room]::after { inset: auto 0 0; min-height: 2rem; }
+[data-dock-drop]:not(.dock-grid) { background-color: color-mix(in srgb, var(--highlight) 16%, transparent) !important; }
+@media (height < 760px) {
+  .dock-pin .dock-portrait > [data-mascot-spot] { zoom: min(.85, var(--pin-scale, 1)); }
+  .dock-grid { row-gap: .3rem; }
+  .dock-button.dock-pin { padding-bottom: .1rem !important; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-dock-motion=true] .dock-thumbnails > span { transition: transform .25s cubic-bezier(.2,1.5,.36,1); }
+  [data-dock-motion=true] .dock-heading:is(:hover,:focus-visible) .dock-thumbnails > span { transform: translateY(-2px); }
+  [data-dock-motion=true] .dock-heading:is(:hover,:focus-visible) .dock-thumbnails > span:first-child:not(:only-child) { transform: translate(-4px,-2px) rotate(-7deg); }
+  [data-dock-motion=true] .dock-heading:is(:hover,:focus-visible) .dock-thumbnails > span:last-child:not(:only-child) { transform: translate(3px,-2px) rotate(7deg); }
+  [data-dock-motion=true] .dock-portrait::before { transition: transform .25s ease, box-shadow .25s ease; }
+  [data-dock-motion=true].dock-button:hover .dock-portrait::before { transform: scale(.84,.76); }
+  [data-dock-motion=true] .dock-portrait > [data-mascot-spot] { transition: transform .32s cubic-bezier(.23,1.65,.4,1); }
+  [data-dock-motion=true].dock-button:is(:hover,:focus-visible) [data-mascot-spot] { transform: translateY(-12%) rotateX(-8deg) rotateZ(var(--dock-tilt,-4deg)) scale(1.09); }
+  [data-dock-motion=true].dock-button:active [data-mascot-spot] { transform: translateY(-3%) scale(1.04,.87); }
+  .dock-grid [data-dock-motion=true].dock-pin { animation: dock-arrive .38s cubic-bezier(.21,1.5,.35,1); }
+  [data-dock-motion=true].dock-pin[data-active=true] .dock-portrait::after {
+    content: "";
+    position: absolute;
+    inset: 87% 1% -10%;
+    border-radius: 50%;
+    box-shadow: 0 1px 1px var(--highlight);
+    pointer-events: none;
+    animation: dock-ripple .46s ease-out both;
+  }
+  .dock-pop[data-state=delayed-open] { animation: dock-tag .24s cubic-bezier(.21,1.5,.35,1); }
+}
+@keyframes dock-ripple { from { transform: scale(.65); } to { opacity: 0; transform: scale(1.45,1.65); } }
+@keyframes dock-arrive { from { opacity: .2; transform: translateY(-9px) scale(.74); } }
+@keyframes dock-tag { from { opacity: 0; transform: translateX(-6px) rotate(-2deg) scale(.94); } }
+
+.dock-jump {
+  position: fixed;
+  display: flex;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 90;
+  opacity: 0;
+  filter: drop-shadow(0 12px 10px rgb(0 0 0 / .2));
+}
+.dock-jump[data-jumping] { opacity: 1; }
+/* Hide the destination from its first paint, including the frames spent
+   measuring it. Removing the portal also reveals it on cancel. */
+body:has(> .dock-jump) [data-thread-ready] :is([data-mascot-spot=greeting], [data-mascot-spot=composer]) {
+  opacity: 0;
+}
+.dock-jump[data-jumping]::before {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--highlight) 17%, transparent), transparent 65%);
+}
