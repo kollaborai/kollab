@@ -149,6 +149,7 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
 _PART_OF = {"node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "uvx": "uv"}
 _NO_PROGRAM = "Its settings do not name a program that Kollab can start."
 _CANCELLED = "The start was cancelled."
+_STOPPED = "It started, but then it stopped."
 
 
 class MCPServerConnection:
@@ -1194,7 +1195,8 @@ class MCPIntegration:
             "reconnected": len(reconnected),
             "failed": len(failed_servers),
             "failed_servers": failed_servers,
-            "failed_reasons": {name: self.start_errors.get(name, _CANCELLED) for name in failed_servers},
+            # Without an error of its own it connected and stopped since, for example while the next one started.
+            "failed_reasons": {name: self.start_errors.get(name, _CANCELLED) or _STOPPED for name in failed_servers},
             "cancelled": cancelled,
         }
 
@@ -1471,16 +1473,19 @@ class MCPIntegration:
         # connection has already been closed, and one whose answer holds no list
         # of tools ends here. Neither must be registered as successfully
         # reconnected just because it returned an empty list.
-        if not connection.initialized:
-            self.start_errors[server_name] = "It started, but did not list its tools."
+        async def ended(reason: str) -> None:
+            self.start_errors[server_name] = reason
             await connection.close()
             self._active_connections.discard(connection)
             if self.event_bus:
                 await self.event_bus.emit_with_hooks(
                     EventType.MCP_SERVER_ERROR,
-                    {"server_name": server_name, "error": "Listing tools failed"},
+                    {"server_name": server_name, "error": reason},
                     source="mcp_integration",
                 )
+
+        if not connection.initialized:
+            await ended("It started, but did not list its tools.")
             return []
 
         # Emit server connected event
@@ -1490,6 +1495,9 @@ class MCPIntegration:
                 {"server_name": server_name, "command": command},
                 source="mcp_integration",
             )
+            if not connection.initialized:  # it stopped while the hooks ran
+                await ended(_STOPPED)
+                return []
 
         # Register tools
         valid_tools: List[Dict[str, Any]] = []
