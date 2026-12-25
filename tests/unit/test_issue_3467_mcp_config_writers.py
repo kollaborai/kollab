@@ -142,7 +142,8 @@ def test_stale_server_actions_do_not_change_a_replaced_definition(tmp_path):
     assert saved["url"] == "https://new.example/mcp" and saved["enabled"] is False
 
 
-def test_apps_add_does_not_replace_a_server_added_after_its_preview(monkeypatch, tmp_path):
+@pytest.mark.asyncio
+async def test_apps_add_does_not_replace_a_server_added_after_its_preview(monkeypatch, tmp_path):
     manager = MCPManager(mcp_dir=tmp_path / "mcp")
     service = AppsService(catalog={}, mcp_manager=manager, home=tmp_path, workspace=tmp_path)
     original = manager.upsert_server
@@ -152,7 +153,7 @@ def test_apps_add_does_not_replace_a_server_added_after_its_preview(monkeypatch,
         return original(name, definition, only_if_absent=only_if_absent)
 
     monkeypatch.setattr(manager, "upsert_server", competing_write)
-    result = service._add_mcp(
+    result = await service._add_mcp(
         {
             "id": "server",
             "name": "Server",

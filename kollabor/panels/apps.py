@@ -115,17 +115,12 @@ def _install_form(service: AppsService, row: dict[str, Any], app: dict[str, Any]
     inputs = _inputs(row, app)
     if not inputs and not _from_registry(row):
         raise PanelError(f"{row['label']} has no inputs to fill in", status=404)
-    sections: list[dict[str, Any]] = []
     context: dict[str, Any] = {"id": row["id"]}
+    help_text = row["note"] if row["state"] == "available" else ""  # "Installs Node.js first", or nothing
     if _from_registry(row):
         if app is None:
             raise PanelError(f"{row['label']} is already {row['state']}", status=404)
-        # The connection or command is shown before Add saves it; the fingerprint
-        # binds confirmation to the same registry definition.
-        help_text = f"{NOT_REVIEWED} Add saves it and starts it in this session."
-        remote = app["mcp"].get("type") == "http"
-        runs = make_field("_runs", "label", "Connects to" if remote else "Runs", help=help_text, value=row["preview"])
-        sections.append({"id": "command", "title": "Connection" if remote else "Command", "fields": [runs]})
+        help_text = f"{help_text or NOT_REVIEWED} Add saves it and starts it in this session."
         context["fingerprint"] = fingerprint(app)
     fields = [
         make_field(
@@ -138,13 +133,16 @@ def _install_form(service: AppsService, row: dict[str, Any], app: dict[str, Any]
         )
         for inp in inputs
     ]
-    if fields:
-        sections.append({"id": "s0", "title": "Settings", "fields": fields})
+    if help_text:
+        remote = app is not None and app["mcp"].get("type") == "http"
+        fields.insert(
+            0, make_field("_runs", "label", "Connects to" if remote else "Runs", help=help_text, value=row["preview"])
+        )
     return {
         "panel": "apps-install",
         "kind": "form",
         "title": f"Add {row['label']}",
-        "sections": sections,
+        "sections": [{"id": "s0", "title": "Settings", "fields": fields}],  # one: with more there is a search box
         "actions": [{"id": "install", "label": "Add"}],
         "context": context,
     }
@@ -247,7 +245,7 @@ class AppsInstallPanel:
         confirm = str(context.get("fingerprint") or "") or None
         if _from_registry(row) and confirm != form["context"]["fingerprint"]:
             return error_result(
-                "This server changed in the MCP Registry. Check the command again, then Add.", panel=form
+                "What Add runs for this server has changed. Check the command again, then Add.", panel=form
             )
         inputs = _inputs(row, app)
         names = {inp["name"] for inp in inputs}

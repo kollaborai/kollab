@@ -625,11 +625,13 @@ def _remote(remote: Any) -> dict[str, Any]:
     return {"command": "npx", "args": args, "inputs": inputs}
 
 
-def to_app(server: dict[str, Any], on_path: Callable[[str], bool]) -> dict[str, Any]:
+def to_app(
+    server: dict[str, Any], on_path: Callable[[str], bool], can_install: Callable[[str], bool] = lambda exe: False
+) -> dict[str, Any]:
     """An Apps MCP entry for a registry server. ``unsupported`` says why Apps can't add it.
 
-    A hosted server comes first. Native HTTP needs no local runner; other ways
-    use the first available runner or report what is missing.
+    Native HTTP needs no local runner. Other ways use the first available runner,
+    then the first runner Kollab can install, or report what is missing.
     """
     name = server["name"]
     ways: list[dict[str, Any]] = []
@@ -641,7 +643,10 @@ def to_app(server: dict[str, Any], on_path: Callable[[str], bool]) -> dict[str, 
             ways.append(build(spec))
         except _Unsupported as exc:
             reasons.append(str(exc))
-    way = next((way for way in ways if way.get("type") == "http" or on_path(way["command"])), ways[0] if ways else None)
+    way = next(
+        (way for ready in (on_path, can_install) for way in ways
+         if way.get("type") == "http" or ready(way["command"])), ways[0] if ways else None
+    )
     repository = server.get("repository")
     homepage = _https(repository.get("url") if isinstance(repository, dict) else None) or _https(
         server.get("websiteUrl")
@@ -663,10 +668,11 @@ def to_app(server: dict[str, Any], on_path: Callable[[str], bool]) -> dict[str, 
 
 
 def fingerprint(app: dict[str, Any]) -> str:
-    """Bind confirmation to exactly the command or endpoint Add would save."""
+    """Bind confirmation to the connection and any command Add installs first."""
     mcp = app["mcp"]
     blob = json.dumps(
-        [app["registry"], mcp.get("type"), mcp.get("url"), mcp["command"], mcp["args"], mcp["inputs"]],
+        [app["registry"], mcp.get("type"), mcp.get("url"), mcp["command"], mcp["args"],
+         mcp["inputs"], app.get("first", "")],
         sort_keys=True,
     )
     return hashlib.sha256(blob.encode()).hexdigest()[:16]

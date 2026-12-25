@@ -408,7 +408,7 @@ bind attempts to the server-owned PhoneLink context and live agent session;
 they require both the configured callback URI and
 `KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL=1`. Offline fixtures cover registration,
 PKCE, token exchange, ownership, revocation, rejection and cleanup. There is no
-deployed callback service or end-user browser handoff yet. The routes have not
+deployed callback service or production-ready end-user browser handoff yet. The routes have not
 been tested through a real relay or an installed device, and the existing phone
 route must not be used as a public callback substitute. Off-computer agent RPC
 also needs an authenticated caller model.
@@ -483,6 +483,9 @@ callback, and a scoped credential reference in protected storage. The protected
 record binds its service credential to the exact normalized callback URI; a
 different configured endpoint cannot use that credential. There is no
 user-facing setup for that service credential, and the service is not deployed.
+The agent daemon independently reads the callback URI from its own environment;
+an already-running daemon may not have the engine's setting. Startup and
+configuration propagation need an installed-runtime solution and test.
 The engine's internal reference is `KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF` and
 must use the `mcp-callback-service-` namespace followed by 32 lowercase hex
 digits. The protected record holds only `callback_uri` and `secret`. The runner

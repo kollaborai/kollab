@@ -121,7 +121,7 @@ class _MemoryMcpManager:
         self.current_config["servers"][name]["enabled"] = True
         return {"success": True}
 
-    def upsert_server(self, name, entry, *, only_if_absent=False):
+    def upsert_server(self, name, entry, **_options):
         self.current_config.setdefault("servers", {})[name] = deepcopy(entry)
 
     def insert_server_if_absent(self, name, entry):

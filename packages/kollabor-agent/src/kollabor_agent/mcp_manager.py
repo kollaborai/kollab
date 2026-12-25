@@ -241,13 +241,15 @@ class MCPManager:
     def upsert_server(self, name: str, definition: Dict[str, Any], *, only_if_absent: bool = False) -> Dict[str, Any]:
         """Add or replace servers.<name>. The one writer Apps uses.
 
-        Validates with MCPIntegration's rules and keeps every other key.
+        Validates with MCPIntegration's rules and keeps every other key. ``only_if_absent`` refuses a name already
+        in the file: another window may have saved a server under it since the caller looked.
 
         Returns:
             The saved entry with env values masked
 
         Raises:
-            ValueError: definition breaks the rules, or the settings file is not valid JSON
+            ValueError: definition breaks the rules, the name is taken (``new``), or the settings file is not
+                valid JSON
         """
         # ponytail: the validator is an instance method that never reads self, so borrow
         # it without building an MCPIntegration. Make it a module function next time
@@ -261,7 +263,7 @@ class MCPManager:
             entry.pop("url_requires_reentry", None)
             entry.pop("url_query_secret", None)
             if only_if_absent and name in config.get("servers", {}):
-                raise ValueError(f"MCP server '{name}' was added elsewhere; reload and try again")
+                raise ValueError(f"An MCP server named {name} is already set up.")
             previous = config.get("servers", {}).get(name, {})
             previous = previous if isinstance(previous, dict) else {}
             _guard_definition_change(guards, name, previous, entry)

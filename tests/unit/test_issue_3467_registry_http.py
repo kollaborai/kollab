@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from kollabor.apps import registry
 from kollabor.apps.service import AppsService
 from kollabor.panels.apps import _install_form
@@ -19,7 +21,8 @@ def _hosted(url):
     }
 
 
-def test_registry_http_adds_directly_without_a_runner_and_masks_preview(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+async def test_registry_http_adds_directly_without_a_runner_and_masks_preview(tmp_path, monkeypatch):
     secrets = {}
     monkeypatch.setattr(profile_manager, "_keyring_set", lambda key, value: secrets.__setitem__(key, value) or True)
     monkeypatch.setattr(profile_manager, "_keyring_get", secrets.get)
@@ -39,9 +42,9 @@ def test_registry_http_adds_directly_without_a_runner_and_masks_preview(tmp_path
     assert row["state"] == "available"
     assert row["preview"] == "https://example.com/mcp?••••••••"
     form = _install_form(service, row, app)
-    assert form["sections"][0]["title"] == "Connection"
+    assert form["sections"][0]["fields"][0]["label"] == "Connects to"
     assert "fixture-query-secret" not in json.dumps(form)
-    assert service._add_mcp(app, {})["ok"]
+    assert (await service._add_mcp(app, {}))["ok"]
     saved = json.loads(manager.config_path.read_text())["servers"][app["id"]]
     assert saved["type"] == "http" and resolve_url_query(saved)["url"] == url
     assert "fixture-query-secret" not in manager.config_path.read_text()
@@ -50,12 +53,13 @@ def test_registry_http_adds_directly_without_a_runner_and_masks_preview(tmp_path
     assert registry.fingerprint(app) != registry.fingerprint(changed)
 
 
-def test_registry_fills_declared_address_variables_without_local_command(tmp_path):
+@pytest.mark.asyncio
+async def test_registry_fills_declared_address_variables_without_local_command(tmp_path):
     server = _hosted("https://{tenant}.example.com/mcp")
     server["remotes"][0]["variables"] = {"tenant": {"isRequired": True}}
     app = registry.to_app(server, lambda _: False)
     manager = MCPManager(mcp_dir=tmp_path / "mcp")
     service = AppsService(catalog={"apps": []}, mcp_manager=manager, home=tmp_path, workspace=tmp_path)
-    assert service._add_mcp(app, {"TENANT": "docs"})["ok"]
+    assert (await service._add_mcp(app, {"TENANT": "docs"}))["ok"]
     saved = json.loads(manager.config_path.read_text())["servers"][app["id"]]
     assert saved["url"] == "https://docs.example.com/mcp"
