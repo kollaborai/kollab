@@ -7,6 +7,7 @@ See README.md for the rows. Exit 0 only when every row passes.
 
 import json
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ HARNESS = REPO / "tests/docker/kill_switch"
 IMAGE, NET, SUBNET, DOMAIN = "kollab-m5:dev", "m5-net", "10.231.85.0/24", "relay.m5.test"
 IPS = {"relay": 10, "openai": 11, "mac": 21, "server": 22, "third": 23}
 MACHINES = ("mac", "server", "third")
+LIMIT = 4 * 3600  # seconds after which a container stops by itself: SIGKILL and --keep leave it behind
 LIFE, AGE = 600, 300  # W is 60 s; it begins 240 s after a token is made, and the login expires after 300 s
 WORK = Path(tempfile.mkdtemp(prefix="m5.", dir=Path.home()))
 ROWS: list[tuple[str, bool, str]] = []
@@ -123,7 +125,7 @@ def start() -> None:
         variables = [part for item in env for part in ("-e", item)]
         run(
             "docker", "run", "-d", "--init", "--name", f"m5-{name}", "--hostname", name, "--network", NET,
-            "--ip", ip(name), *dns(), *aliases, *variables, *mounts, IMAGE, *args,
+            "--ip", ip(name), *dns(), *aliases, *variables, *mounts, IMAGE, "timeout", str(LIMIT), *args,
         )
 
     container(
@@ -326,17 +328,21 @@ def down() -> None:
 
 
 def main() -> int:
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda ended, _: sys.exit(128 + ended))  # as Ctrl-C does: through the finally below
     try:
-        start()
-        scenario()
-    except Exception as exc:  # noqa: BLE001 - a broken step is a failed proof, with its evidence kept
-        row("the proof ran to the end", False, f"{type(exc).__name__}: {exc}")
-    try:
-        leaks()
-    except Exception as exc:  # noqa: BLE001
-        row("no token or code anywhere", False, f"{type(exc).__name__}: {exc}")
-    if "--keep" not in sys.argv:
-        down()
+        try:
+            start()
+            scenario()
+        except Exception as exc:  # noqa: BLE001 - a broken step is a failed proof, with its evidence kept
+            row("the proof ran to the end", False, f"{type(exc).__name__}: {exc}")
+        try:
+            leaks()
+        except Exception as exc:  # noqa: BLE001
+            row("no token or code anywhere", False, f"{type(exc).__name__}: {exc}")
+    finally:
+        if "--keep" not in sys.argv:
+            down()
     failed = [name for name, passed, _ in ROWS if not passed]
     say(f"{len(ROWS) - len(failed)}/{len(ROWS)} rows pass. Evidence: {WORK}")
     return 1 if failed else 0
