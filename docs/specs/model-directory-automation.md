@@ -49,13 +49,15 @@ does not write the registry.
   valid context window.
 - OpenRouter IDs that differ only by a `:free`, `:nitro` or `:tee` style tag
   share one registry key. The untagged row keeps its own `context_window` and
-  `max_output` (one that its row leaves out stays as the registry has it), and
-  other variants fill missing fields. A tagged ID whose row states another
-  window or cap gets its own entry under its full ID, so the lookup reports its
-  own limits (an exact entry is found before the untagged prefix). That entry
-  starts as a copy of the untagged one, and a refresh changes in it only what
-  its own row states. A key with no untagged row takes the lowest positive
-  value any variant reports. The result does not depend on row order.
+  `max_output`: one that its row leaves out stays as the registry has it, and a
+  `max_output` that neither has stays unknown. Other variants fill other missing
+  fields, and the window of a new entry, which cannot be without one. A tagged
+  ID whose row states another window or cap gets its own entry under its full
+  ID, so the lookup reports its own limits (an exact entry is found before the
+  untagged prefix). That entry starts as a copy of the untagged one, and a
+  refresh changes in it only what its own row states. A key with no untagged row
+  takes the lowest positive value any variant reports. The result does not
+  depend on row order.
 - `OPENROUTER_MAX_OUTPUT_OVERRIDES` in the generator holds output caps the
   source comments tie to the providers' own model specs (DeepSeek V4.1 Flash,
   GLM 5.2 to 5.4). An override applies to a model or to the alias target it points at,

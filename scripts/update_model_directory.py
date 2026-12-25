@@ -315,30 +315,26 @@ def _merge_openrouter_variants(
         entry = known.get(name)
         return entry if isinstance(entry, dict) else {}
 
-    # The untagged ID keeps its own limits: what its row reports, or else what
-    # the registry holds. A key without either takes the lowest positive limit
-    # any variant reports.
-    for field in LIMIT_FIELDS:
-        own = [row.get(field) for row in (mapped_entries[0], saved(registry_key))]
-        limit = next(filter(_is_positive_int, own), None)
-        if has_untagged and limit is not None:
-            merged[field] = limit
-            continue
-        limits = [
-            mapped[field]
-            for mapped in mapped_entries
-            if _is_positive_int(mapped.get(field))
-        ]
-        if limits:
-            merged[field] = min(limits)
-        else:
-            merged.pop(field, None)
-
     # Prefer the untagged row; stable variants fill omitted or unknown fields.
     for mapped in mapped_entries[1:]:
         for field, value in mapped.items():
             if field not in merged or (merged[field] is None and value is not None):
                 merged[field] = value
+
+    # The untagged ID has its own limits: what its row states, or else what the
+    # registry holds. The lowest one of the variants counts where there is no
+    # untagged row, and for a window that nobody knows, which an entry needs. A
+    # cap that nobody knows stays unknown.
+    for field in LIMIT_FIELDS:
+        limits = sorted(filter(_is_positive_int, (row.get(field) for row in mapped_entries)))
+        if has_untagged:
+            own = [mapped_entries[0].get(field), saved(registry_key).get(field)]
+            limits = own + (limits if field == "context_window" else [])
+        limit = next(filter(_is_positive_int, limits), None)
+        if limit is None:
+            merged.pop(field, None)
+        else:
+            merged[field] = limit
 
     variants = {registry_key: merged}
     untagged = {**saved(registry_key), **merged}  # the key's entry after this refresh
