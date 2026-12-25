@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { FaceFrame } from "../src/components/gems/gem-face";
+import { EYE_STYLES, HAT_STYLES, SEASONS, type Activity, type FaceFrame } from "../src/components/gems/gem-face";
 import { drawKeyHands } from "../src/components/gems/gem-props";
 import { ACTIVITY_OF, ROUTINES, ROUTINE_MODES, pickRoutine } from "../src/components/gems/gem-routines";
+import type { RoutineClock } from "../src/components/gems/routines/kit";
 
 /** What the functions that draw a hand paint, step by step, with the arguments and in the frames that they get here. */
 const own = vi.hoisted(() => {
@@ -56,46 +57,61 @@ function countingCanvas(count: Hands) {
   }) as unknown as CanvasRenderingContext2D;
 }
 
-function frame(seed: number, count: Hands, keyHands?: boolean, activity: FaceFrame["activity"] = "idle") {
+/** The same numbers in every run, in [0, 1). */
+function numbers(state: number) {
+  return () => (state = (state * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32;
+}
+
+/** A gem in the middle of a routine. What a drawing may look at besides is anywhere in the whole range that the engine gives it. */
+function frame(c: RoutineClock, activity: Activity, keyHands: boolean | undefined, count: Hands, random: () => number): FaceFrame {
+  const pick = <T,>(of: readonly T[]) => of[Math.floor(random() * of.length)];
+  const share = () => pick([0, 1, random()]); // both ends, and everything between them
+  const side = () => 2 * share() - 1;
+  const s = 16 + 200 * random();
   return {
     ctx: countingCanvas(count),
-    t: 0,
-    since: 0,
-    prev: "idle",
-    box: { x: 0, y: 0, s: 120 },
-    anchor: { x: 60, y: 60, gap: 20, view: { x0: 0, x1: 120, y0: 0, y1: 120 } },
-    shift: { x: 0, y: 0 },
-    look: { x: 0, y: 0 },
-    blink: 1,
+    t: c.t,
+    since: c.u + 30 * share(),
+    prev: pick(Object.values(ACTIVITY_OF)),
+    box: { x: 50 * random(), y: 50 * random(), s },
+    anchor: { x: 0.5, y: 0.5, gap: 1.15, view: { x0: -0.2, x1: 1.2, y0: -0.3, y1: 1.1 } },
+    shift: { x: side(), y: side() },
+    look: { x: side(), y: side() },
+    blink: share(),
     activity,
-    style: "pill",
-    hat: "none",
-    season: "none",
-    rgb: [120, 80, 200],
-    dark: true,
-    talk: 0,
-    desk: 1,
-    atDesk: false,
-    bubble: 0,
-    big: true,
-    seed,
-    still: false,
-    deskSide: 1,
-    dual: 0,
+    style: pick(EYE_STYLES).id,
+    hat: pick(HAT_STYLES).id,
+    season: pick(SEASONS).id,
+    rgb: [255 * random(), 255 * random(), 255 * random()],
+    dark: pick([true, false]),
+    talk: share(),
+    desk: c.desk,
+    atDesk: pick([true, false]),
+    bubble: share(),
+    big: s >= 96,
+    seed: c.seed,
+    still: pick([false, false, true]),
+    lid: share(),
+    mouthOpen: share(),
+    leave: share(),
+    deskSide: side(),
+    laptopSide: pick([-1, 1]),
+    dual: share(),
     hands: { drawn: 0 },
     keyHands,
-  } as FaceFrame;
+  };
 }
 
 /** Plays a routine for 20 seconds on three gems, each frame drawn in the engine's order, and says whether any frame drew its hands. */
 function drawsHands(mode: (typeof ROUTINE_MODES)[number], index: number) {
   const r = ROUTINES[mode][index];
+  const random = numbers(index);
   let found = false;
   for (const seed of [0.4, 2.1, 4.7]) {
     for (let u = 0; u <= 20; u += 0.05) {
-      const c = { u, t: 100 + u, seed, desk: 1 };
+      const c = { u, t: 100 + u, seed, desk: random() < 0.5 ? 1 : random() };
       const count = new Hands();
-      const f = { ...frame(seed, count, r.keyHands, ACTIVITY_OF[mode]), t: c.t, since: u };
+      const f = frame(c, ACTIVITY_OF[mode], r.keyHands, count, random);
       r.held?.(f, c);
       r.fx?.(f, c);
       found ||= count.hands > 0;
