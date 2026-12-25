@@ -411,6 +411,10 @@ class ConversationManager:
     and session management for LLM interactions.
     """
 
+    # Bound by LLMService after its live stats dictionary is initialized.
+    # Keeping the same mutable mapping lets loads restore counters in place.
+    _session_stats: Optional[Dict[str, Any]] = None
+
     def __init__(self, config, conversation_logger=None):
         """Initialize conversation manager.
 
@@ -465,10 +469,6 @@ class ConversationManager:
             "topics": [],
             "model_used": None,
         }
-
-        # Bound by LLMService after its live stats dictionary is initialized.
-        # Keeping the same mutable mapping lets loads restore counters in place.
-        self._session_stats: Optional[Dict[str, Any]] = None
 
         logger.info(
             f"Conversation manager initialized with session: {self.current_session_id}"

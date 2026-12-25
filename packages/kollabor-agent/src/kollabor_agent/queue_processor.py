@@ -683,6 +683,10 @@ class QueueProcessor:
     - All queue state owned by this class (accessed via properties on LLMService)
     """
 
+    # This agent's spend limit (#2168), set by the app. None: nothing limits it.
+    spend_limit: SpendLimit | None = None
+    on_spend_pause: Callable[[], None] | None = None  # work waits for the limit
+
     def __init__(
         self,
         conversation_history: List[ConversationMessage],
@@ -810,9 +814,6 @@ class QueueProcessor:
         self.pipe_turn_limit: int | None = None
         self.pipe_turn_count = 0
         self.pipe_turn_limit_reached = False
-        # This agent's spend limit (#2168), set by the app. None: nothing limits it.
-        self.spend_limit: SpendLimit | None = None
-        self.on_spend_pause: Callable[[], None] | None = None  # work waits for the limit
         # Stop-hook block state (#357): `stop_hook_active` marks a Stop event
         # fired on a continuation the hook itself requested (Claude Code
         # parity, hooks read it on stdin), the counter caps blocks per turn.
@@ -867,7 +868,7 @@ class QueueProcessor:
     @property
     def _cut_by_limit(self) -> bool:
         """The limit ended a turn that still owed the model a call. Kept with the chat's counters."""
-        return bool(self.session_stats.get("cut_by_spend_limit"))
+        return self.spend_limit is not None and bool(self.session_stats.get("cut_by_spend_limit"))
 
     def _wait_for_limit(self) -> None:
         if self.on_spend_pause is not None:
@@ -3006,7 +3007,8 @@ class QueueProcessor:
             if self.spend_paused:
                 await self._end_turn_at_limit()
                 return current_parent_uuid
-            self.session_stats.pop("cut_by_spend_limit", None)
+            if self._cut_by_limit:
+                del self.session_stats["cut_by_spend_limit"]
             if not user_message_provided:
                 publish_semantic(
                     getattr(self, "renderer", None), "reply_segment_start"
