@@ -243,7 +243,7 @@ class MCPServerConnection:
         try:
             async with self._timeout_factory(self.request_timeout if timeout is None else timeout):
                 result = await self._client.call_tool(name, arguments)
-            return result.model_dump(by_alias=True, exclude_none=True)
+            return result.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)
         except TimeoutError:
             shutdown_failed = False
             try:

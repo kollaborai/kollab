@@ -183,7 +183,7 @@ class MCPHttpConnection:
                 result = await self._client.call_tool(
                     tool_name, arguments, read_timeout_seconds=timeout
                 )
-            return result.model_dump(by_alias=True, exclude_none=True)
+            return result.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)
         finally:
             if task is not None:
                 self._pending_requests.discard(task)
