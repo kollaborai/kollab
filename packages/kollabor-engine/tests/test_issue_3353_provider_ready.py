@@ -264,8 +264,8 @@ def test_a_harness_is_ready_when_its_start_finds_the_program(monkeypatch, tmp_pa
     settings = {"command": ("codex-acp",), **fields}
     profile = LLMProfile(name="p", provider="acp", **{key: filled(value) for key, value in settings.items()})
     assert routes._redacted_profile_dict(profile)["ready"] is ready
-    # A login shell can take seconds, and every list asks: with Node here, only a program in no other place needs it.
-    if node in ("found", "function") and files and IN_SHELL not in files:
+    # A login shell can take seconds, and every list of providers asks: in the usual places it is not needed.
+    if node in ("found", "function") and {ON_PATH, EARLIER, NEW} & set(files):
         assert not asked.exists()
 
     try:
