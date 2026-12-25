@@ -309,9 +309,27 @@ async def test_a_default_profile_with_a_value_of_a_wrong_kind_gives_way(agent, w
 
 
 @pytest.mark.asyncio
-async def test_a_provider_that_came_with_a_network_is_not_taken_for_a_deleted_one(agent):
-    # Those are saved in a file of their own, and that one cannot be read now.
-    _save(agent.home, other="key")
+async def test_a_default_profile_whose_provider_has_a_broken_model_gives_way(agent):
+    _save(agent.home, work="", other="key")
+    path = agent.home / ".kollab" / "config.json"
+    saved = json.loads(path.read_text())
+    saved["kollabor"]["llm"]["profiles"]["broken"] = {"provider": "anthropic", "api_key": "key", "model": {"bad": 1}}
+    path.write_text(json.dumps(saved))
+    _save_default(agent.home, "broken", SONNET)
+    agent.profiles.config = _Config(agent.home)
+
+    await _send(agent)
+    with contextlib.suppress(Exception):  # the message goes out all the same
+        await _send(agent)
+
+    assert _runs_on(agent)[0] == "other"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("keys", "runs_on"), [({"other": "key"}, "other"), ({"work": "key"}, "work")])
+async def test_a_provider_that_came_with_a_network_is_not_taken_for_a_deleted_one(agent, keys, runs_on):
+    # Those are saved in a file of their own. While that one cannot be read, nobody knows which provider is meant.
+    _save(agent.home, **keys)
     own_file = default_provisioned_state_path()
     own_file.parent.mkdir(mode=0o700, exist_ok=True)
     own_file.write_text("{")
@@ -319,11 +337,13 @@ async def test_a_provider_that_came_with_a_network_is_not_taken_for_a_deleted_on
 
     await _send(agent)
     await _send(agent)
+    assert not agent.api.available
     assert _runs_on(agent) == ("work", "picked")
 
     own_file.unlink()
     await _send(agent)
-    assert _runs_on(agent)[0] == "other"
+    assert agent.api.available
+    assert _runs_on(agent)[0] == runs_on
 
 
 @pytest.mark.asyncio
