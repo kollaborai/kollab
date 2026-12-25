@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 
 from kollabor.llm.llm_coordinator import LLMService
 from kollabor.state.handlers import register_state_handlers
@@ -26,7 +27,7 @@ class Rpc:
         return await self.handlers[name](params or {})
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def app(tmp_path, monkeypatch):
     monkeypatch.setattr("kollabor.llm.llm_coordinator.get_project_data_dir", lambda: tmp_path)
     config = MagicMock()
@@ -36,10 +37,7 @@ async def app(tmp_path, monkeypatch):
     hub = SimpleNamespace(_identity=SimpleNamespace(identity="lapis"))
     bus.get_service.side_effect = lambda name: hub if name == "hub_plugin" else None
     llm = LLMService(config=config, event_bus=bus, renderer=MagicMock())
-    model = {"next": KNOWN}
-    llm.api_service = SimpleNamespace(
-        effective_provider_type=property(lambda _: model["next"][0]), current_request_task=None, _provider=None,
-    )
+    llm.api_service = SimpleNamespace(current_request_task=None, _provider=None)
     use = lambda name: llm.api_service.__dict__.update(effective_provider_type=name[0], effective_model=name[1])  # noqa: E731
     use(KNOWN)
     calls = []
@@ -52,7 +50,7 @@ async def app(tmp_path, monkeypatch):
     llm._queue_processor._execute_llm_turn_inner = model_call
     events = []
     monkeypatch.setattr(
-        "kollabor.state.local.publish_semantic", lambda _bus, name, **fields: events.append((name, fields)), raising=False
+        "kollabor_tui.display_tap.publish_semantic", lambda _bus, name, **fields: events.append((name, fields)),
     )
     state = LocalStateService(llm, None, event_bus=bus)
     yield SimpleNamespace(llm=llm, hub=hub, use=use, calls=calls, events=events, state=state, folder=tmp_path)
@@ -133,6 +131,18 @@ async def test_another_model_goes_on_too(app):
     assert app.calls == []
     app.use(KNOWN)
     await until(lambda: app.calls)
+
+
+@pytest.mark.asyncio
+async def test_a_new_chat_starts_at_zero_and_keeps_the_limit(app):
+    await cut_turn(app)
+    app.llm.session_stats["total_estimated_cost_usd"] = 0.4
+    await app.state.restart_session()
+    assert app.events[-1] == (
+        "spend_limit", {"state": {"limit_usd": 1, "used_usd": 0.0, "price_known": True, "paused": False}},
+    )
+    await asyncio.sleep(1.2)
+    assert app.calls == [], "the old turn does not go on in the new chat"
 
 
 @pytest.mark.asyncio

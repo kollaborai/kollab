@@ -351,6 +351,18 @@ class StateService(Protocol):
         """
         ...
 
+    async def get_spend_limit(self) -> dict[str, Any]:
+        """This agent's spend limit (#2168): ``limit_usd`` (None: off), ``used_usd``, ``price_known`` and ``paused``."""
+        ...
+
+    async def set_spend_limit(self, limit_usd: int | None) -> dict[str, Any]:
+        """Set the limit in whole dollars from 1 to 1000, or None for no limit. Answers like get_spend_limit.
+
+        Raises:
+            ValueError: for any other value.
+        """
+        ...
+
     # === Agents (phase 4.5) ===
 
     async def get_active_agent(self) -> AgentSnapshot:

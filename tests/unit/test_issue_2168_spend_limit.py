@@ -46,8 +46,8 @@ def test_conversation_snapshot_restores_both_costs():
     manager._session_stats = {
         "total_cost_usd": 1.25,
         "total_estimated_cost_usd": 0.75,
+        "cut_by_spend_limit": 1,
     }
-    manager._session_stats["cut_by_spend_limit"] = 1
     snapshot = manager._session_stats_snapshot()
     manager._session_stats.clear()
     manager._restore_session_stats(snapshot)
@@ -65,5 +65,4 @@ def test_conversation_snapshot_discards_invalid_costs():
         "total_cost_usd": float("nan"),
         "total_estimated_cost_usd": -1,
     })
-    assert manager._session_stats["total_cost_usd"] == 0
-    assert manager._session_stats["total_estimated_cost_usd"] == 0
+    assert not {"total_cost_usd", "total_estimated_cost_usd"} & manager._session_stats.keys()

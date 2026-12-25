@@ -14,7 +14,7 @@ from tests.unit.llm import test_queue_processor as queue_fixtures
 
 
 class Agent:
-    """A real queue whose model costs $1 a call. `answers` is its script: "tool" calls a tool, anything else ends the turn."""
+    """A real queue whose model costs $1 a call. In its script "tool" calls a tool, anything else ends the turn."""
 
     def __init__(self, folder, answers):
         self.fixture = queue_fixtures.TestQueueProcessor()
@@ -78,18 +78,31 @@ def agent(tmp_path):
 
 
 @pytest.fixture
-def ends(monkeypatch):
-    """The stop reason of every turn that ended."""
+def published(monkeypatch):
     seen = []
-    real = queue_module.publish_semantic
-
-    def publish(renderer, event, **fields):
-        if event == "turn_complete":
-            seen.append(fields["stop_reason"])
-        return real(renderer, event, **fields)
-
-    monkeypatch.setattr(queue_module, "publish_semantic", publish)
+    monkeypatch.setattr(
+        queue_module, "publish_semantic", lambda _renderer, event, **fields: seen.append((event, fields))
+    )
     return seen
+
+
+@pytest.fixture
+def ends(published):
+    """The stop reason of every turn that ended."""
+
+    class Ends:
+        def __eq__(self, expected):
+            return [fields["stop_reason"] for event, fields in published if event == "turn_complete"] == expected
+
+    return Ends()
+
+
+def test_windows_hear_what_each_call_used(agent, published):
+    lapis = agent("tool", "tool", "done")
+    lapis.limit.set(2)
+    lapis.run(lapis.send("fix it"))
+    assert [fields["state"]["used_usd"] for event, fields in published if event == "spend_limit"] == [1, 2, 2]
+    assert published[-2][1]["state"]["paused"] and published[-1][0] == "turn_complete"
 
 
 def test_a_turn_stops_between_two_calls_and_goes_on_there(agent, ends):
@@ -101,8 +114,9 @@ def test_a_turn_stops_between_two_calls_and_goes_on_there(agent, ends):
     assert len(lapis.calls) == 2, "a third call was made over the limit"
     assert lapis.rows()[-1] == ("tool", "the tool's result"), "every tool call has its result"
     assert ends == ["spend_limit"]
-    lapis.fixture.message_display_service.display_system_message.assert_called_once_with("Paused at the $2 spend limit.")
-    lapis.fixture.message_display_service.display_error_message.assert_not_called()
+    shown = lapis.fixture.message_display_service
+    shown.display_system_message.assert_called_once_with("Paused at the $2 spend limit.")
+    shown.display_error_message.assert_not_called()
 
     lapis.limit.set(5)
     lapis.run(lapis.go_on())
@@ -301,10 +315,11 @@ def test_a_goal_waits_with_the_reason(agent):
     )
 
 
-def test_without_a_limit_nothing_changes(agent, ends):
-    lapis = agent("tool", "tool", "done")
+def test_without_a_limit_nothing_changes(agent, ends, published):
+    lapis = agent("tool", "tool", "done", "done")
     lapis.run(lapis.send("fix it"))
-    assert len(lapis.calls) == 3
     lapis.queue.spend_limit = None
-    assert not lapis.queue.spend_paused
+    lapis.run(lapis.send("and that"))
+    assert len(lapis.calls) == 4
     assert ends == []
+    assert "spend_limit" not in [event for event, _ in published]

@@ -82,7 +82,7 @@ class HubStateClient:
     caller code is identical to calling your own state_service.
 
     Phase 6 exposes only read methods. Write methods (set_active_profile,
-    set_approval_mode) are intentionally omitted -- letting one agent
+    set_approval_mode, set_spend_limit) are intentionally omitted -- letting one agent
     mutate another agent's state without auth is too big a hole. A
     follow-up phase can add opt-in write permissions.
     """

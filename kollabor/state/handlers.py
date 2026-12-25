@@ -85,6 +85,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.open_generated_artifact
         state.set_active_profile      (phase 4 write)
         state.set_approval_mode       (phase 4 write)
+        state.get_spend_limit
+        state.set_spend_limit         (#2168)
         state.get_active_agent        (phase 4.5 read)
         state.list_agents             (phase 4.5 read)
         state.set_agent               (phase 4.5 write)
@@ -323,6 +325,20 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         except ValueError as e:
             return {"error": str(e)}
         return snapshot.to_dict()
+
+    async def _get_spend_limit(_params: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await state_service.get_spend_limit()
+        except ValueError as e:
+            return {"error": str(e)}
+
+    async def _set_spend_limit(params: dict[str, Any]) -> dict[str, Any]:
+        if "limit_usd" not in params:
+            return {"error": "limit_usd is required"}
+        try:
+            return await state_service.set_spend_limit(params["limit_usd"])
+        except ValueError as e:
+            return {"error": str(e)}
 
     # === Phase 4.5: agents / skills / system prompt ===
 
@@ -983,6 +999,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.open_generated_artifact": _open_generated_artifact,
         "state.set_active_profile": _set_active_profile,
         "state.set_approval_mode": _set_approval_mode,
+        "state.get_spend_limit": _get_spend_limit,
+        "state.set_spend_limit": _set_spend_limit,
         # Phase 4.5: agents / skills / system prompt
         "state.get_active_agent": _get_active_agent,
         "state.list_agents": _list_agents,

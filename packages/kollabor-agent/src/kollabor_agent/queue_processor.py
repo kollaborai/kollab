@@ -813,7 +813,6 @@ class QueueProcessor:
         # This agent's spend limit (#2168), set by the app. None: nothing limits it.
         self.spend_limit: SpendLimit | None = None
         self.on_spend_pause: Callable[[], None] | None = None  # work waits for the limit
-        self._cut_by_limit = False  # the limit ended a turn that still owed the model a call
         # Stop-hook block state (#357): `stop_hook_active` marks a Stop event
         # fired on a continuation the hook itself requested (Claude Code
         # parity, hooks read it on stdin), the counter caps blocks per turn.
@@ -865,19 +864,23 @@ class QueueProcessor:
         """At its spend limit the agent makes no model call, and new messages wait in the queue (#2168)."""
         return self.spend_limit is not None and self.spend_limit.paused
 
+    @property
+    def _cut_by_limit(self) -> bool:
+        """The limit ended a turn that still owed the model a call. Kept with the chat's counters: a new chat has none."""
+        return bool(self.session_stats.get("cut_by_spend_limit"))
+
     def _wait_for_limit(self) -> None:
         if self.on_spend_pause is not None:
             self.on_spend_pause()
 
-    def take_up_after_limit(self) -> bool:
-        """True when a drain has work that waited for the limit. A cut turn is open again, so the drain finishes it.
+    def _publish_spend(self) -> None:
+        """Windows show how much of its limit the agent used."""
+        if self.spend_limit is not None and self.spend_limit.limit_usd is not None:
+            publish_semantic(self.renderer, "spend_limit", state=self.spend_limit.state())
 
-        Its history says what is missing: a tool's result or a message that no model has read. After a restart
-        the history is all there is. A new chat has neither.
-        """
-        role = getattr(self.conversation_history[-1], "role", "") if self.conversation_history else ""
-        cut = role == "tool" or (self._cut_by_limit and role == "user")
-        self._cut_by_limit = False
+    def take_up_after_limit(self) -> bool:
+        """True when a drain has work that waited for the limit. A cut turn is open again, so the drain finishes it."""
+        cut = bool(self.session_stats.pop("cut_by_spend_limit", 0))
         if cut:
             self.turn_completed = False
         return cut or not self.processing_queue.empty()
@@ -886,12 +889,13 @@ class QueueProcessor:
         """End the turn instead of calling the model. The tool calls before it have their results already."""
         if not self._cut_by_limit:
             self.message_display_service.display_system_message(self.spend_limit.pause_text)
-        self._cut_by_limit = True
+        self.session_stats["cut_by_spend_limit"] = 1
         self.turn_completed = True
         self.active_voice = None
         revoke_voice_admission_context(self.active_origin_context)
         self.active_origin_context = None
         await self._persist_native_input_outcomes(self.active_request_ids, "spend_limit")
+        self._publish_spend()
         publish_semantic(self.renderer, "turn_complete", stop_reason="spend_limit")
         self.active_request_ids = ()
         self._stamp_turn(None)
@@ -3002,7 +3006,7 @@ class QueueProcessor:
             if self.spend_paused:
                 await self._end_turn_at_limit()
                 return current_parent_uuid
-            self._cut_by_limit = False
+            self.session_stats.pop("cut_by_spend_limit", None)
             if not user_message_provided:
                 publish_semantic(
                     getattr(self, "renderer", None), "reply_segment_start"
@@ -3052,6 +3056,7 @@ class QueueProcessor:
                 if self._after_turn:  # queued while this round ran: lands once the lock is free
                     self._after_turn_flush = asyncio.create_task(self._flush_after_turn())
                 raise
+            self._publish_spend()
             if (
                 getattr(self, "turn_completed", False)
                 and not getattr(self, "cancel_processing", False)

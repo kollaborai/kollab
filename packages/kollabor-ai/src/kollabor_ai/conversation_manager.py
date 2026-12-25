@@ -64,7 +64,8 @@ SESSION_STAT_KEYS = (
 )
 
 
-SESSION_COST_KEYS = ("total_cost_usd", "total_estimated_cost_usd")
+# What the agent's spend limit (#2168) counts and knows about this chat. Saved only when set.
+SESSION_SPEND_KEYS = ("total_cost_usd", "total_estimated_cost_usd", "cut_by_spend_limit")
 
 
 def _chat_stream_input_metadata(value: Any) -> Dict[str, Any]:
@@ -640,7 +641,10 @@ class ConversationManager:
     def _session_stats_snapshot(self) -> Dict[str, Any]:
         """Return the stable persisted subset of the live session statistics."""
         source = self._session_stats or {}
-        return {key: source.get(key, 0) for key in (*SESSION_STAT_KEYS, *SESSION_COST_KEYS)}
+        return {
+            **{key: source.get(key, 0) for key in SESSION_STAT_KEYS},
+            **{key: source[key] for key in SESSION_SPEND_KEYS if source.get(key)},
+        }
 
     def _restore_session_stats(self, saved_stats: Optional[Dict[str, Any]]) -> None:
         """Restore valid known counters, defaulting unsafe values to zero."""
@@ -653,7 +657,8 @@ class ConversationManager:
                 logger.warning("Ignoring invalid persisted session counter: %s", key)
                 value = 0
             self._session_stats[key] = value
-        for key in SESSION_COST_KEYS:
+        for key in SESSION_SPEND_KEYS:
+            self._session_stats.pop(key, None)
             value = source.get(key, 0)
             if (
                 isinstance(value, bool)
@@ -663,8 +668,8 @@ class ConversationManager:
                 or not math.isfinite(value)
             ):
                 logger.warning("Ignoring invalid persisted session cost: %s", key)
-                value = 0
-            self._session_stats[key] = value
+            elif value:
+                self._session_stats[key] = value
 
     def add_message(
         self,
@@ -2344,6 +2349,8 @@ class ConversationManager:
             "topics": [],
             "model_used": None,
         }
+        for key in self._session_stats or ():
+            self._session_stats[key] = False if key == "input_tokens_estimated" else 0
         logger.info(f"Manager reset for new session: {new_session_id}")
 
     def clear_conversation(self):

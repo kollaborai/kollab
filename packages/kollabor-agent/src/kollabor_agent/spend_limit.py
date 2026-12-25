@@ -41,12 +41,15 @@ class SpendLimit:
 
     @property
     def limit_usd(self) -> int | None:
-        value = self._read().get(self._agent_name())
+        name = self._agent_name()
+        value = self._read().get(name) if name else None
         return value if type(value) is int and 1 <= value <= 1000 else None
 
     def set(self, usd: int | None) -> None:
         if usd is not None and (type(usd) is not int or not 1 <= usd <= 1000):
             raise ValueError("limit must be a whole number from 1 to 1000 or None")
+        if not self._agent_name():
+            raise ValueError("this agent has no name yet, so it cannot have a spend limit")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with locked_file(self.path.with_name(self.path.name + ".lock"), private=True):
             limits = self._read()
