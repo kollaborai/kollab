@@ -434,7 +434,7 @@ function RuntimeShell({
   );
   // The agent's latest todo list, for the card under the session panel: the last block of the agent's own text.
   const todo = useMemo(() => latestTodoBlock(store.rows), [store.rows]);
-  const { status: commandCatalogStatus, commands, retry: retryCommands } = useCommandCatalog(api, session.session_id);
+  const { status: commandCatalogStatus, commands, retry: retryCommands } = useCommandCatalog(api, session.session_id, store.connection);
   const activity = threadActivityOf(store.rows, store.inputs, store.running, store.connection === "failed") ?? eventActivity;
   const usageLabel = session.harness && session.acp_usage?.size !== undefined
     ? `${formatContextTokens(session.acp_usage.used ?? 0)}/${formatContextTokens(session.acp_usage.size)} Tokens${session.acp_usage.cost?.amount !== undefined ? ` · ${formatCost(session.acp_usage.cost)}` : ""}`
