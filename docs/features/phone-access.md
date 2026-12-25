@@ -308,9 +308,16 @@ continues to work.
 
 **Settings > Notifications** in the phone app asks the paired computer to tell
 this phone what its agents do while Kollab is closed (#3534). Only an app version
-that can receive notifications shows the page. No released version can yet: the
-iPhone part is #3536, the Android part is #3537. The relay must be able to reach
+that can receive notifications shows the page. The iPhone app asks for permission
+and opens iPhone settings when permission is denied. A tap opens the chat; the
+app lock remains in front when enabled. While the app is in front it does not
+show the notification. The Android part is #3537. The relay must be able to reach
 Apple or Google (#3535); with any other relay the page says so.
+
+On iPhone the notification service opens the sealed content using a key shared
+through the device keychain. If it cannot open the content, the notification
+keeps the generic text. Unpairing or erasing phone data asks the app to delete
+the key; erasure continues if that request fails.
 
 A notification comes in two cases:
 
