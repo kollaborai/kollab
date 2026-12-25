@@ -45,12 +45,13 @@ def parse_json_int(text: str) -> int | float:
 def apply_overrides(current: Dict[str, Any], overrides: Dict[str, Any]) -> None:
     """Put a person's entries on top of the bundled ones.
 
-    Their entry for a model counts for its tagged ids (":tee") too: the lookup
-    falls back to it, so a bundled entry of a tagged id must not answer first.
+    Their entry for a model counts for its tagged ids (":tee") and in any
+    spelling too: the lookup finds it for both, so a bundled entry for one of
+    these must not answer first.
     """
     own = {name.lower() for name in overrides}
     for name in list(current):
-        if name not in own and name.rsplit(":", 1)[0] in own:
+        if name not in overrides and own & {name.lower(), name.lower().rsplit(":", 1)[0]}:
             del current[name]
     current.update(overrides)
 
