@@ -16,6 +16,7 @@ dependencies = [
     # raises a TypeError on every request (#1954). Lift when FastAPI supports it.
     "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.32.0",
+    "websockets>=15.0",
     "psutil>=5.9.0",
 ]
 
