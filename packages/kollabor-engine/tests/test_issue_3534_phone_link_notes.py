@@ -133,6 +133,36 @@ def test_the_computer_and_a_removed_phone_get_no_entry(link):
     assert link.records[ONE]["notify"] == entry()
 
 
+@pytest.mark.parametrize(("says", "platforms"), [
+    ({"push": ["ios"]}, ["ios"]),
+    ({}, []),  # a relay from before #3535
+    ({"push": "ios"}, []),
+])
+def test_the_relays_own_status_says_which_phones_it_reaches(link, monkeypatch, says, platforms):
+    class Status:
+        status = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def read(self, _limit):
+            return json.dumps({"protocol": phone_link_module.PHONE_PROTOCOL, "ready": True, **says}).encode()
+
+        content = property(lambda self: self)
+
+    async def discover(origin):
+        return SimpleNamespace(manifest={"endpoints": {"control": origin + "/relay/v1"}})
+
+    monkeypatch.setattr(phone_link_module, "discover", discover)
+    monkeypatch.setattr(phone_link_module, "DiscoveryStore", lambda _: SimpleNamespace(accept=lambda _: None))
+    link._get_http_client = lambda: SimpleNamespace(get=lambda *_, **__: Status())
+    del link.directory_ready
+    assert as_phone(link, ONE).get("/phonelink/notifications").json()["platforms"] == platforms
+
+
 @pytest.mark.parametrize("change", [
     {"platform": "windows"}, {"platform": ["ios"]}, {"token": "A" * 64}, {"token": "a" * 63}, {"token": 7},
     {"platform": "android", "token": "a" * 1025}, {"platform": "android", "token": "space in the token 123"},
