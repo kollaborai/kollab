@@ -19,6 +19,7 @@ import shlex
 import shutil
 import subprocess
 import unicodedata
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -121,6 +122,11 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
     return schema
 
 
+_NO_PROGRAM = "Its settings do not name a program that Kollab can start."
+_CANCELLED = "The start was cancelled."
+_STOPPED = "It started, but then it stopped."
+
+
 class MCPIntegration:
     """MCP server and tool integration.
 
@@ -148,6 +154,7 @@ class MCPIntegration:
             agent_manager: Optional agent manager for bundle-scoped built-in tools
         """
         self.mcp_servers: Dict[str, Dict[str, Any]] = {}
+        # What this session decided, on top of the configuration: a server is on or off, or a client brought it.
         self.session_servers: Dict[str, Dict[str, Any]] = {}
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
         self.server_connections: Dict[str, MCPServerConnection | MCPHttpConnection] = {}
@@ -160,6 +167,7 @@ class MCPIntegration:
         self._oauth_callbacks: Dict[str, MCPLoopbackCallback] = {}
         self._oauth_results: Dict[str, tuple[str, str]] = {}
         self.elicitation_broker = MCPElicitationBroker()
+        self.start_errors: Dict[str, str] = {}
         # Connections are tracked while they are being established as well as
         # after they are registered.  ESC cancellation must be able to close a
         # server that is still blocked in initialize/tools-list.
@@ -216,6 +224,35 @@ class MCPIntegration:
             self._load_config_from_dir(mcp_dir, "local")
 
         logger.info(f"Loaded {len(self.mcp_servers)} total MCP server configurations")
+
+    def configured_server(self, name: str) -> Optional[Dict[str, Any]]:
+        """A server as the configuration files hold it now.
+
+        One that _load_mcp_config leaves out counts too, so that its start can say what is wrong.
+        """
+        server = None
+        for mcp_dir in [*self.global_mcp_dirs, *self.local_mcp_dirs]:  # the project's own comes last and wins
+            found = None
+            present = False
+            with suppress(OSError, ValueError, AttributeError):
+                servers = json.loads((mcp_dir / "mcp_settings.json").read_text()).get("servers", {})
+                if isinstance(servers, dict) and name in servers:
+                    present = True
+                    found = servers[name]
+            if present and not isinstance(found, dict):
+                server = {}
+            if isinstance(found, dict):
+                try:
+                    server = resolve_url_query(found)
+                except MCPQueryStorageUnavailable:
+                    self.server_errors[name] = "secure_url_query_unavailable"
+                    raise
+        return server
+
+    def apply_session_servers(self) -> None:
+        """Put what this session decided on top of the configuration."""
+        for name, own in self.session_servers.items():
+            self.mcp_servers[name] = {**(self.mcp_servers.get(name) or self.configured_server(name) or {}), **own}
 
     def _validate_server_config(
         self, server_name: str, config: Dict[str, Any]
@@ -300,6 +337,41 @@ class MCPIntegration:
         return errors
 
     @staticmethod
+    def _settings_error(config: Dict[str, Any]) -> str:
+        """Why Kollab does not start a server with these settings, for a person. Empty when it does."""
+        if config.get("type") == "http":
+            url = config.get("url")
+            try:
+                parsed = urlsplit(url) if isinstance(url, str) else None
+                if (not parsed or parsed.scheme not in ("http", "https") or not parsed.hostname
+                        or parsed.username or parsed.password or parsed.fragment):
+                    raise ValueError
+                _ = parsed.port
+                metadata_url = config.get("client_metadata_url")
+                if metadata_url is not None:
+                    try:
+                        validate_client_metadata_url(metadata_url)
+                    except ValueError:
+                        return "Its client metadata URL is invalid."
+                return ""
+            except ValueError:
+                return "Its settings do not name a valid server URL."
+        command, args = config.get("command"), config.get("args", [])
+        if config.get("type") != "stdio" or not isinstance(command, str) or not command.strip():
+            return _NO_PROGRAM
+        if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
+            return "Its arguments are not a list of texts."
+        if not isinstance(config.get("env", {}), dict):
+            return "Its environment variables are not names with values."
+        try:
+            parts = split_command(command)
+            if not parts or not parts[0].strip():
+                return _NO_PROGRAM
+        except ValueError:
+            pass  # The connection reports a cut-off command.
+        return ""
+
+    @staticmethod
     def _command_from_config(config: Dict[str, Any]) -> Optional[str]:
         """Build the command line used to launch a configured MCP server.
 
@@ -322,7 +394,7 @@ class MCPIntegration:
         try:
             command_parts = split_command(command)
         except ValueError:
-            return None
+            return command  # the start fails on it and says why
         # Windows quotes for split_command's Windows mode (#428); POSIX keeps shlex.
         join = subprocess.list2cmdline if os.name == "nt" else shlex.join
         return join([*command_parts, *args])
@@ -350,6 +422,7 @@ class MCPIntegration:
                             logger.warning("MCP config contains an unsafe server name; server skipped")
                             continue
                         if not isinstance(server_config, dict):
+                            self.mcp_servers.pop(server_name, None)
                             validation_errors.append("MCP server definition is invalid")
                             logger.warning("MCP server %s has an invalid definition; server skipped", server_name)
                             continue
@@ -366,6 +439,7 @@ class MCPIntegration:
                             server_name, server_config
                         )
                         if errors:
+                            self.mcp_servers.pop(server_name, None)
                             validation_errors.extend(errors)
                             for error in errors:
                                 logger.warning(f"MCP config error: {error}")
@@ -480,12 +554,16 @@ class MCPIntegration:
                 break
             if self.mcp_servers.get(server_name) != server_config:
                 continue
-            effective = getattr(self, "session_servers", {}).get(server_name, server_config)
+            effective = {**server_config, **getattr(self, "session_servers", {}).get(server_name, {})}
             if not effective.get("enabled", True):
                 logger.debug(f"Skipping disabled MCP server: {server_name}")
                 continue
             server_config = effective
             self.mcp_servers[server_name] = effective
+
+            self.start_errors[server_name] = self._settings_error(server_config)
+            if self.start_errors[server_name]:
+                continue
 
             if server_config.get("type") in ("stdio", "http"):
                 command = (
@@ -505,6 +583,8 @@ class MCPIntegration:
                             ]
                         else:
                             tools = await self._connect_and_list_tools_unlocked(server_name, command)
+                    if self._cancel_requested:
+                        self.start_errors[server_name] = _CANCELLED
                     connection = self.server_connections.get(server_name)
                     active = bool(connection and connection.initialized)
                     discovered[server_name] = {
@@ -564,9 +644,10 @@ class MCPIntegration:
             }
 
         await self.shutdown()
+        self.start_errors = {}
         self.mcp_servers.clear()
         self._load_mcp_config()
-        self.mcp_servers.update(self.session_servers)
+        self.apply_session_servers()
         try:
             discovered = await self.discover_mcp_servers()
         finally:
@@ -599,6 +680,11 @@ class MCPIntegration:
             "reconnected": len(reconnected),
             "failed": len(failed_servers),
             "failed_servers": failed_servers,
+            # Without an error of its own it connected and stopped since, for example while the next one started.
+            "failed_reasons": {
+                name: self.start_errors.get(name) or (_CANCELLED if cancelled else _STOPPED)
+                for name in failed_servers
+            },
             "cancelled": cancelled,
         }
 
@@ -611,7 +697,10 @@ class MCPIntegration:
     async def connect_mcp_server(self, server_name: str) -> None:
         """Connect only this server, leaving other server connections alone."""
         if not self._mcp_enabled():
-            raise ValueError("MCP is disabled for this process")
+            self.start_errors[server_name] = (
+                "MCP is switched off for this agent. Its switch is in Settings > Plugins > MCP."
+            )
+            return
         async with self._mcp_reload_lock():
             override = self.session_servers.get(server_name)
             if isinstance(override, dict) and override.get("enabled") is False:
@@ -620,13 +709,19 @@ class MCPIntegration:
 
     async def _connect_mcp_server_without_reload(self, server_name: str) -> None:
         async with self._server_connection_lock(server_name):
-            config = self.session_servers.get(server_name) or self.mcp_servers.get(server_name)
+            saved = self.configured_server(server_name)
+            base = saved if saved is not None else self.mcp_servers.get(server_name) or {}
+            config = {**base,
+                      **self.session_servers.get(server_name, {})}
             if not isinstance(config, dict) or not config.get("enabled", True):
                 raise ValueError(f"MCP server {server_name!r} is not enabled")
             connection = self.server_connections.get(server_name)
             if connection and connection.initialized:
                 return
             self.mcp_servers[server_name] = config
+            self.start_errors[server_name] = self._settings_error(config)
+            if self.start_errors[server_name]:
+                return
             command = config.get("url") if config.get("type") == "http" else self._command_from_config(config)
             if not isinstance(command, str) or not command:
                 raise ValueError(f"MCP server {server_name!r} has an invalid connection")
@@ -699,10 +794,7 @@ class MCPIntegration:
                 if server_config is None:
                     self.session_servers.pop(server_name, None)
                 else:
-                    self.session_servers[server_name] = {
-                        **server_config,
-                        "enabled": False,
-                    }
+                    self.session_servers[server_name] = {**self.session_servers.get(server_name, {}), "enabled": False}
                 self._mark_oauth_disconnected(server_name)
                 await self._revoke_mcp_session_grants(server_name)
                 self.tool_registry = {
@@ -1231,6 +1323,7 @@ class MCPIntegration:
         if not await self._reconcile_mcp_cleanup(server_name):
             return []
         errors.pop(server_name, None)
+        self.start_errors.pop(server_name, None)
         if server_name in getattr(self, "_pending_mcp_revocations", set()):
             if not await self._revoke_mcp_session_grants(server_name):
                 errors[server_name] = "scope_revoke_pending"
@@ -1349,6 +1442,7 @@ class MCPIntegration:
             raise
         except Exception:
             errors[server_name] = "connection_failed"
+            self.start_errors[server_name] = "Its program could not be started." if not remote else "Could not connect."
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             logger.warning("MCP server connection failed")
@@ -1357,6 +1451,7 @@ class MCPIntegration:
             return []
         if not connected:
             errors[server_name] = getattr(connection, "error_kind", None) or "connection_failed"
+            self.start_errors[server_name] = getattr(connection, "start_error", "") or "Could not connect."
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             logger.warning(f"Failed to connect to MCP server: {server_name}")
@@ -1379,6 +1474,7 @@ class MCPIntegration:
             raise
         except Exception:
             errors[server_name] = "connection_failed"
+            self.start_errors[server_name] = "It could not finish starting."
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             logger.warning("MCP server initialization failed")
@@ -1387,6 +1483,7 @@ class MCPIntegration:
             return []
         if not initialized:
             errors[server_name] = "connection_failed"
+            self.start_errors[server_name] = getattr(connection, "start_error", "") or "It could not finish starting."
             logger.warning(f"Failed to initialize MCP server: {server_name}")
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
@@ -1413,9 +1510,16 @@ class MCPIntegration:
             raise
         except Exception:
             errors[server_name] = "discovery_failed"
+            self.start_errors[server_name] = "It started, but did not list its tools."
             logger.warning("MCP tool discovery failed for %s", server_name)
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_ERROR,
+                    {"server_name": server_name, "error": self.start_errors[server_name]},
+                    source="mcp_integration",
+                )
             return []
 
         if await superseded():
@@ -1425,8 +1529,15 @@ class MCPIntegration:
         # connection has already been closed and must not be registered as
         # successfully reconnected just because it returned an empty list.
         if not connection.initialized:
+            self.start_errors[server_name] = "It started, but did not list its tools."
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_ERROR,
+                    {"server_name": server_name, "error": self.start_errors[server_name]},
+                    source="mcp_integration",
+                )
             return []
 
         return await self._publish_mcp_tools(server_name, command, connection, tools, generation, remote)
@@ -1766,6 +1877,17 @@ class MCPIntegration:
                 rollback()
                 if connected_event_started:
                     await notify_disconnect()
+                return []
+            if not connection.initialized:
+                rollback()
+                self.start_errors[server_name] = _STOPPED
+                await self._close_mcp_connection(server_name, connection)
+                if self.event_bus:
+                    await self.event_bus.emit_with_hooks(
+                        EventType.MCP_SERVER_ERROR,
+                        {"server_name": server_name, "error": _STOPPED},
+                        source="mcp_integration",
+                    )
                 return []
             if _tool_monitor_lost(connection):
                 await report_subscription_loss()

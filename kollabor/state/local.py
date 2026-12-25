@@ -1400,7 +1400,9 @@ class LocalStateService(StateService):
 
     async def get_mcp_server_details(self) -> dict[str, Any]:
         snapshot = await self.get_mcp_state()
-        return {
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        start_errors = getattr(integration, "start_errors", {})
+        details = {
             server.name: {
                 "connected": server.connected,
                 "tool_ids": server.tools,
@@ -1411,9 +1413,13 @@ class LocalStateService(StateService):
                 "content_revision": server.content_revision,
                 "content_notifications_available": server.content_notifications_available,
                 "resource_notifications_available": server.resource_notifications_available,
+                "start_error": start_errors.get(server.name, ""),
             }
             for server in snapshot.servers
         }
+        for name, reason in start_errors.items():
+            details.setdefault(name, {"connected": False, "tool_ids": [], "start_error": reason})
+        return details
 
     async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
         if len(names) > 128 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names):
@@ -3501,17 +3507,20 @@ class LocalStateService(StateService):
             integration = getattr(self._llm_service, "mcp_integration", None)
             if integration is None:
                 raise ValueError("MCP integration is not available")
-            # Definitions may have been added since this daemon started. Refresh
-            # config before resolving a per-session connection request, while
-            # retaining the session's explicit overrides.
             load_config = getattr(integration, "_load_mcp_config", None)
             if callable(load_config):
                 load_config()
-            integration.mcp_servers.update(integration.session_servers)
-            server = getattr(integration, "mcp_servers", {}).get(name)
-            if not isinstance(server, dict):
+            apply_overrides = getattr(integration, "apply_session_servers", None)
+            if callable(apply_overrides):
+                apply_overrides()
+            # The agent can have left it out when it read its servers: its program was
+            # missing, or it was added since. Starting it says what is wrong.
+            known = name in integration.mcp_servers
+            configured = getattr(integration, "configured_server", None)
+            if not known and not (callable(configured) and configured(name) is not None):
                 raise ValueError(f"MCP server {name!r} is not configured")
-            integration.session_servers[name] = {**server, "enabled": True}
+            # Only that it is on: what it runs is read again at each start, since it can be edited meanwhile.
+            integration.session_servers[name] = {**integration.session_servers.get(name, {}), "enabled": True}
         logger.info("MCP server %r enabled via state_service (persist=%s)", name, persist)
         return await self.get_mcp_state()
 
@@ -3543,6 +3552,13 @@ class LocalStateService(StateService):
         if integration is None:
             raise ValueError("MCP integration is not available")
         await self.enable_mcp_server(name, persist=False)
+        if not self._mcp_enabled():
+            if not hasattr(integration, "start_errors"):
+                integration.start_errors = {}
+            integration.start_errors[name] = (
+                "MCP is switched off for this agent. Its switch is in Settings > Plugins > MCP."
+            )
+            return await self.get_mcp_state()
         await integration.connect_mcp_server(name)
         return await self.get_mcp_state()
 
@@ -4140,7 +4156,7 @@ class LocalStateService(StateService):
                 env = {item["name"]: item["value"] for item in env}
             integration.session_servers[name] = {"type": "stdio", "command": command,
                 "args": list(server.get("args") or []), "env": dict(env), "enabled": True}
-        integration.mcp_servers.update(integration.session_servers)
+        integration.apply_session_servers()
         config = getattr(self._event_bus, "config", None)
         if isinstance(config, dict):
             config.setdefault("plugins", {}).setdefault("mcp", {})["enabled"] = True

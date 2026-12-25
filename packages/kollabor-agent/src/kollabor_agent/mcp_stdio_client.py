@@ -19,6 +19,18 @@ from .mcp_stdio_transport import WRITE_STATE, MCPStdioTransport, MCPWriteState
 
 logger = logging.getLogger(__name__)
 
+_PART_OF = {"node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "uvx": "uv"}
+_NO_PROGRAM = "Its settings do not name a program that Kollab can start."
+
+
+def _contains_mcp_error(error: BaseException) -> bool:
+    if isinstance(error, MCPError):
+        # The SDK uses -32000 when the transport closes without a reply.
+        return error.code != -32000
+    if isinstance(error, BaseExceptionGroup):
+        return any(_contains_mcp_error(item) for item in error.exceptions)
+    return False
+
 
 class MCPServerConnection(MCPToolChangeNotifier):
     """Connect one local process without forced termination or request replay."""
@@ -49,6 +61,8 @@ class MCPServerConnection(MCPToolChangeNotifier):
         self.capabilities: list[str] = []
         self.protocol_version: str | None = None
         self.error_kind: str | None = None
+        self.start_error = ""
+        self._program = ""
         self._client: Client | None = None
         self._transport: MCPStdioTransport | None = None
         self._task: asyncio.Task | None = None
@@ -70,9 +84,12 @@ class MCPServerConnection(MCPToolChangeNotifier):
         try:
             command = split_command(self.command)
         except ValueError:
+            self.start_error = "Its command is cut off: a quote is not closed, or it ends with a backslash."
             return False
-        if not command:
+        if not command or not command[0].strip():
+            self.start_error = _NO_PROGRAM
             return False
+        self._program = command[0]
         self._transport = MCPStdioTransport(
             command, cwd=self.cwd, env={**os.environ, **self.extra_env}, max_message_bytes=self.MAX_MESSAGE_BYTES
         )
@@ -83,6 +100,9 @@ class MCPServerConnection(MCPToolChangeNotifier):
             return await asyncio.wait_for(asyncio.shield(self._started), self.startup_timeout)
         except TimeoutError:
             self.error_kind = "startup_timeout"
+            self.start_error = (
+                f"It gave no answer when it started. Kollab waits up to {self.startup_timeout:g} seconds."
+            )
             await self.close()
             return False
         except asyncio.CancelledError:
@@ -92,10 +112,28 @@ class MCPServerConnection(MCPToolChangeNotifier):
     @asynccontextmanager
     async def _streams(self) -> AsyncIterator[tuple[Any, Any]]:
         assert self._transport and self._started
-        async with self._transport.streams() as streams:
+        try:
+            async with self._transport.streams() as streams:
+                if not self._started.done():
+                    self._started.set_result(True)
+                yield streams
+        except Exception as error:
             if not self._started.done():
-                self._started.set_result(True)
-            yield streams
+                self.start_error = self._start_failure(error)
+            raise
+
+    def _start_failure(self, error: Exception) -> str:
+        if not isinstance(error, OSError):
+            return "Its program could not be started."
+        if self.cwd and error.filename == str(self.cwd):
+            return "The folder it starts in is missing or cannot be opened."
+        name = Path(self._program).name or self._program
+        if isinstance(error, FileNotFoundError):
+            part_of = f" {name} is part of {_PART_OF[name]}." if name in _PART_OF else ""
+            return f"This computer is missing {name} or a program that it needs.{part_of}"
+        if isinstance(error, PermissionError):
+            return f"This computer does not let Kollab run the program {name}."
+        return f"Its program could not be started: {(error.strerror or type(error).__name__).rstrip('.')}."
 
     async def _run(self) -> None:
         with protected_mcp_diagnostics():
@@ -132,9 +170,20 @@ class MCPServerConnection(MCPToolChangeNotifier):
                     await self._close_resource_subscriptions()
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as error:
             # Server messages and process diagnostics can contain secrets.
             self.error_kind = "connection_failed"
+            if not self.start_error:
+                process = self.process
+                code = process.poll() if process else None
+                if _contains_mcp_error(error):
+                    self.start_error = "It answered the start with an error."
+                elif code is not None:
+                    self.start_error = f"It stopped while it was starting (exit code {code})."
+                    if code == 127:
+                        self.start_error += " Mostly that means that a program it needs is missing."
+                else:
+                    self.start_error = "It gave an answer that Kollab cannot read."
             logger.warning("MCP stdio connection failed")
         finally:
             self.initialized = False
@@ -154,6 +203,9 @@ class MCPServerConnection(MCPToolChangeNotifier):
             return initialized
         except TimeoutError:
             self.error_kind = "initialization_timeout"
+            self.start_error = (
+                f"It gave no answer when it started. Kollab waits up to {self.startup_timeout:g} seconds."
+            )
             await self.close()
             return False
         except asyncio.CancelledError:
@@ -175,8 +227,13 @@ class MCPServerConnection(MCPToolChangeNotifier):
             seen: set[str] = set()
             cursor = None
             while True:
-                async with asyncio.timeout(self.startup_timeout):
-                    result = await getattr(self._client, method)(cursor=cursor)
+                try:
+                    async with asyncio.timeout(self.startup_timeout):
+                        result = await getattr(self._client, method)(cursor=cursor)
+                except MCPError as error:
+                    if method == "list_tools" and error.error.code == -32601:
+                        return []
+                    raise
                 values.extend(item.model_dump(by_alias=True, exclude_none=True) for item in getattr(result, field))
                 if len(values) > 10000:
                     raise ValueError("MCP server returned too many entries")

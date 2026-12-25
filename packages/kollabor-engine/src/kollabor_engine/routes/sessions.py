@@ -2311,7 +2311,7 @@ async def connect_server(session_id: str, server_name: str):
         updated = await _mcp_snapshot(session)
         server = _find_server(updated, server_name)
         details = await _mcp_server_details(session)
-        extra = _matching_mcp_details(server, details) if server else {}
+        extra = _matching_mcp_details(server, details) if server else details.get(server_name, {})
 
         return {
             "ok": True,
@@ -2319,6 +2319,7 @@ async def connect_server(session_id: str, server_name: str):
             "status": "connected" if server and server.connected else (
                 "auth_required" if extra.get("error_code") == "auth_required" else "enabled"
             ),
+            "error": extra.get("start_error", ""),
             "tool_count": server.tool_count if server else 0,
             "tools": server.tools if server else [],
             "session_id": session_id,
