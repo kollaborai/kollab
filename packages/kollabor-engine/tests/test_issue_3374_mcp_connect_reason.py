@@ -6,7 +6,10 @@ from types import SimpleNamespace
 import pytest
 from kollabor_engine.routes import sessions
 
+from kollabor.state.remote import RemoteStateService
 from kollabor.state.snapshots import McpServerInfo, McpSnapshot
+from kollabor_agent.mcp_integration import MCPServerConnection
+from kollabor_rpc import RpcTimeoutError
 
 
 @pytest.mark.asyncio
@@ -72,3 +75,27 @@ async def test_the_agent_decides_whether_a_server_exists(monkeypatch, known):
         return
     answer = await sessions.connect_server("s1", "notes")
     assert (answer["status"], answer["error"]) == ("enabled", "It stopped while it was starting (exit code 3).")
+
+
+@pytest.mark.asyncio
+async def test_the_call_to_the_agent_lasts_as_long_as_servers_that_do_not_answer(monkeypatch):
+    """The agent starts its servers one by one, and waits longer for each than an ordinary call may take."""
+    silent = ["memory", "notes", "files"]
+
+    class Agent:
+        """The other end of the connection; it adds up the waits instead of waiting."""
+
+        async def call(self, method, params, timeout):
+            if method != "state.reload_mcp_servers":
+                return McpSnapshot(servers=[McpServerInfo(name=name, enabled=True) for name in silent]).to_dict()
+            if timeout < len(silent) * MCPServerConnection.DEFAULT_STARTUP_TIMEOUT:
+                raise RpcTimeoutError(method)
+            return {"failed_reasons": dict.fromkeys(silent, "It gave no answer when it started.")}
+
+    state = RemoteStateService(Agent())
+    session = SimpleNamespace(session_id="s1", state=state, _mcp_lock=asyncio.Lock(), mcp_server_names=[])
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: {"s1": session})
+
+    answer = await sessions.connect_server("s1", "memory")
+
+    assert (answer["status"], answer["error"]) == ("enabled", "It gave no answer when it started.")
