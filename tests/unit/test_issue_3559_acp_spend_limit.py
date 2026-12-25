@@ -42,3 +42,33 @@ def test_other_currency_is_unknown(harness):
     acp._count_spend_report({"amount": 2, "currency": "EUR"})
     assert llm.session_stats["total_cost_usd"] == 0
     assert acp.reports_cost is False
+
+
+@pytest.mark.asyncio
+async def test_runner_calls_prompt_gate_before_dequeue():
+    import asyncio
+
+    from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
+
+    runner = ACPRunner(ACPProfile("fake", ("fake",)))
+    runner.session_id = "fake"
+    runner._connection = object()
+    order = []
+
+    async def gate():
+        order.append("gate")
+
+    async def prompt(admission, generation):
+        order.append(admission.text)
+        return None
+
+    runner.before_prompt = gate
+    runner._run_prompt = prompt
+    admission = runner.admit("hello", request_id="one", source="user")
+    worker = asyncio.create_task(runner._drain_queue())
+    try:
+        await admission.future
+        assert order == ["gate", "hello"]
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
