@@ -1457,6 +1457,8 @@ async def async_main() -> None:
     if args.attach:
         from kollabor.attach_remote import RemoteAttachError, open_attach_target
 
+        # Set by a plain `kollab` for its own window only; the next line takes it out.
+        default_launch = bool(os.environ.get("KOLLAB_ATTACH_SOCKET"))
         try:
             attach_identity, attach_socket = open_attach_target(args.attach)
         except RemoteAttachError as e:
@@ -1581,6 +1583,7 @@ async def async_main() -> None:
             plugin_registry=plugin_registry,
             attach_to=_attach_to,
             attach_socket=_attach_socket,
+            default_launch=locals().get("default_launch", False),
             context_name=getattr(args, "context", None),
         )
         logger.info("Starting application...")
