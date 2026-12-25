@@ -19,6 +19,7 @@ def _public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> b
         and not address.is_multicast
         and not address.is_unspecified
         and not address.is_reserved
+        and not (isinstance(address, ipaddress.IPv6Address) and address.is_site_local)
     )
 
 

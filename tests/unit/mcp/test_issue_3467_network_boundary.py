@@ -223,7 +223,7 @@ def test_public_address_rejects_special_and_multicast():
 
     for value in (
         '127.0.0.1', '10.0.0.1', '169.254.169.254', '224.0.0.1',
-        '::1', '::ffff:127.0.0.1', '64:ff9b::7f00:1',
+        '::1', '::ffff:127.0.0.1', '64:ff9b::7f00:1', 'fec0::1',
     ):
         assert not _public_address(ipaddress.ip_address(value))
     assert _public_address(ipaddress.ip_address('8.8.8.8'))
