@@ -1455,8 +1455,8 @@ class ProfileManager:
         self._local_folder = local_folder
         self._profiles: Dict[str, LLMProfile] = {}
         self._invalid_profile_errors: Dict[str, str] = {}
-        # What a save put into the project's config beside the global one.
-        self._project_copies: Dict[str, dict] = {}
+        # What the last save of a profile put into the global and the project's config.
+        self._written: Dict[str, Dict[str, dict]] = {}
         self._active_profile_name: str = "default"
         # Treat a CLI --llm selection as "explicitly set" so the
         # oauth auto-activation path below won't override it. The actual
@@ -2796,14 +2796,14 @@ class ProfileManager:
                         json.dumps(config_data, indent=2, ensure_ascii=False),
                     )
 
-                if location == "local":
-                    self._project_copies[profile.name] = entry
+                self._written.setdefault(profile.name, {})[location] = entry
                 logger.info(
                     f"Saved profile '{profile.name}' to {location} config: {config_path}"
                 )
                 return True
 
             global_path = get_global_config_path()
+            self._written.pop(profile.name, None)
             _write_profile_config(global_path, "global", profile.name)
 
             # Also update local config if it already has LLM profiles
@@ -3556,8 +3556,8 @@ class ProfileManager:
 
         Args:
             name: Profile name to delete
-            just_added: Take a new profile back: also the copy that saving it
-                put into the project's config, unless that was changed since.
+            just_added: Take a new profile back: only what saving it wrote,
+                also into the project's config. An entry changed since stays.
 
         Returns:
             True if deleted successfully, False otherwise
@@ -3590,11 +3590,11 @@ class ProfileManager:
 
     def _delete_profile_from_config(self, name: str, just_added: bool) -> bool:
         """
-        Delete a profile from the global config.json, and the project's copy of a new one.
+        Delete a profile from the global config.json.
 
         Args:
             name: Profile name to delete
-            just_added: Also delete the copy that saving it put into the project's config.json
+            just_added: Delete exactly what saving it wrote, also in the project's config.json
 
         Returns:
             True if deleted successfully from config
@@ -3607,11 +3607,16 @@ class ProfileManager:
             (path for path in get_local_config_path_candidates() if path.exists()),
             None,
         )
+        written = self._written.pop(name, {})
         try:
-            self._remove_saved_profile(global_path, name)
-            copy = self._project_copies.pop(name, None)
-            if just_added and copy and project_path:
-                self._remove_saved_profile(project_path, name, copy)
+            if just_added:
+                if project_path and "local" in written:
+                    self._remove_saved_profile(project_path, name, written["local"])
+                if not self._remove_saved_profile(global_path, name, written.get("global")):
+                    logger.info(f"Profile '{name}' was changed since it was added: kept")
+                    return False
+            else:
+                self._remove_saved_profile(global_path, name)
             logger.info(f"Deleted profile from config: {name}")
             return True
 
@@ -3622,20 +3627,23 @@ class ProfileManager:
     @staticmethod
     def _remove_saved_profile(
         config_path: Path, name: str, only: Optional[dict] = None
-    ) -> None:
-        """Take a profile out of one config.json; with ``only``, just that version of it."""
+    ) -> bool:
+        """Take a profile out of one config.json. False: it is not ``only`` anymore, and stays."""
         lock_path = config_path.with_name(f"{config_path.name}.lock")
         with locked_file(lock_path, private=True):
             if not config_path.exists():
-                return
+                return True
             data = json.loads(config_path.read_text(encoding="utf-8"))
             profiles = data.get("kollabor", {}).get("llm", {}).get("profiles") or {}
-            if name not in profiles or (only and profiles[name] != only):
-                return
+            if name not in profiles:
+                return True
+            if only and profiles[name] != only:
+                return False
             del profiles[name]
             write_text_atomic(
                 config_path, json.dumps(data, indent=2, ensure_ascii=False)
             )
+        return True
 
     def is_active(self, name: str) -> bool:
         """
