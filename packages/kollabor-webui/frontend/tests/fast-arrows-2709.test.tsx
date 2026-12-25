@@ -7,6 +7,7 @@ import type { EngineApi } from "@/api";
 import { AvatarImageProvider } from "@/components/agents/Avatar";
 import { GemStudio } from "@/components/gems/GemStudio";
 import { GemAppearanceProvider } from "@/components/gems/gem-appearance";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 vi.mock("@/components/gems/GemAvatar", () => ({ GemAvatar: () => <span /> }));
@@ -56,5 +57,34 @@ it.each([
     await act(async () => root.unmount());
     element.remove();
     vi.unstubAllGlobals();
+  }
+});
+
+// Plugins use these tabs too, with Radix's own settings.
+it.each([
+  ["from right to left", { dir: "rtl" as const }, {}, "ArrowRight", 2],
+  ["from right to left, the other way", { dir: "rtl" as const }, {}, "ArrowLeft", 1],
+  ["in a column", { orientation: "vertical" as const }, {}, "ArrowRight", 0],
+  ["in a column, down", { orientation: "vertical" as const }, {}, "ArrowDown", 1],
+  ["with an end", {}, { loop: false }, "ArrowLeft", 0],
+  ["around the end", {}, {}, "ArrowLeft", 2],
+])("tabs %s keep Radix's keys", async (_name, tabs, list, key, index) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const element = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(
+      <Tabs defaultValue="0" {...tabs}><TabsList {...list}>{["0", "1", "2"].map((n) => <TabsTrigger key={n} value={n}>{n}</TabsTrigger>)}</TabsList></Tabs>,
+    ));
+    const items = [...element.querySelectorAll<HTMLElement>('[role="tab"]')];
+    await act(async () => items[0].focus());
+    await act(async () => {
+      items[0].dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      await new Promise((done) => setTimeout(done)); // Radix moves the focus in a timer
+    });
+    expect(items.indexOf(document.activeElement as HTMLElement)).toBe(index);
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
   }
 });

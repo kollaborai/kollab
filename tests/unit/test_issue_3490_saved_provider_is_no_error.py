@@ -51,6 +51,31 @@ async def test_a_provider_that_was_saved_ends_the_form(busy_agent, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_chatgpt_sign_in_that_was_saved_ends_the_form(busy_agent, monkeypatch):
+    stored = []
+
+    class Storage:
+        async def store_tokens(self, provider, _tokens):
+            stored.append(provider)
+
+    monkeypatch.setattr("kollabor_ai.oauth.OAuthTokenStorage", Storage)
+    panel = setup.SetupPanel()
+    tokens = SimpleNamespace(access_token="access-secret", account_id="account")
+    panel._oauth_flows["flow"] = {"status": "signed_in", "tokens": tokens}
+    values = {"provider": "openai-chatgpt", "oauth_model": "gpt-6-luna"}
+
+    result = await panel.act(busy_agent, "finish", {"values": values, "oauth_flow_id": "flow"})
+
+    assert stored == ["openai"]
+    assert result["ok"] is True
+    assert result["message"] == (
+        "Provider 'openai-oauth' is saved. Could not activate 'openai-oauth': the previous profile remains active. "
+        "Check which model is shown before you send a message."
+    )
+    assert panel._oauth_flows == {}  # done: the fresh form starts a new sign-in
+
+
+@pytest.mark.asyncio
 async def test_a_provider_that_was_not_saved_stays_an_error(busy_agent, tmp_path, monkeypatch):
     def full_disk(**_kwargs):
         raise OSError("no space left on the disk")
