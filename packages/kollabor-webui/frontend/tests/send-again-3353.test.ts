@@ -102,10 +102,9 @@ describe("a message sent again", () => {
     const { store, calls, sent } = await chat(failed, () => new Promise<void>((resolve) => { moved.push(resolve); }));
     const both = [store.send({ id: "in-2", text: "first" }), store.send({ id: "in-3", text: "second" })];
     await vi.waitFor(() => expect(moved.length).toBeGreaterThan(0), inTime);
-    for (const done of moved.reverse()) {
-      done();
-      await new Promise((resolve) => setTimeout(resolve)); // so that a wait of its own would send right now
-    }
+    moved.at(-1)!(); // the last wait ends first: if it were the second message's own, that one would overtake
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0), inTime);
+    for (const done of moved) done();
     await Promise.all(both);
     expect(sent).toEqual(["in-2", "in-3"]);
     expect(calls).toEqual(["beforeResend", "/sessions/s1/inputs", "/sessions/s1/inputs"]);
