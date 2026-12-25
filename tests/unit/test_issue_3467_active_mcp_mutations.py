@@ -1,0 +1,53 @@
+"""A live HTTP session must not lose its credential-owning configuration."""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from kollabor_engine.routes import mcp
+
+from kollabor_agent.mcp_connection_lease import MCPConnectionRegistry
+from kollabor_config.managed_config import ManagedConfig
+from plugins.hub import config_sync as cs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["change", "delete"])
+async def test_engine_preserves_server_while_other_session_is_live(monkeypatch, tmp_path, operation):
+    monkeypatch.setattr(mcp, "GLOBAL_MCP_DIR", tmp_path / "mcp")
+    monkeypatch.setattr(mcp, "GLOBAL_MCP_CONFIG", tmp_path / "mcp" / "mcp_settings.json")
+    monkeypatch.setattr(mcp, "get_config_directory", lambda: tmp_path)
+    endpoint = "https://server.example/mcp"
+    app = FastAPI()
+    app.include_router(mcp.router)
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", endpoint)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
+        assert (await client.post("/mcp/servers", json={"name": "fixture", "type": "http", "url": endpoint})).status_code == 201
+        async with registry.connection():
+            result = (await client.delete("/mcp/servers/fixture") if operation == "delete" else
+                      await client.put("/mcp/servers/fixture", json={"type": "http", "url": "https://other.example/mcp"}))
+        assert result.status_code == 409
+        assert (await client.get("/mcp/servers")).json()["servers"]["fixture"]["url"] == endpoint
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["change", "delete"])
+async def test_sync_preserves_server_while_other_session_is_live(tmp_path, operation):
+    root = tmp_path / "secondary"
+    (root / "mcp").mkdir(parents=True)
+    (root / "config.json").write_text("{}")
+    original = {"type": "http", "url": "https://server.example/mcp", "enabled": True}
+    settings = root / "mcp" / "mcp_settings.json"
+    settings.write_text(json.dumps({"servers": {"fixture": original}}))
+    incoming = ({"fixture": {"type": "http", "url": "https://other.example/mcp"}}
+                if operation == "change" else {})
+    record = ManagedConfig(primary_key="a" * 64, primary_name="primary", mcp_servers=("fixture",))
+    receiver = cs.Receiver(None, root=root)
+    registry = MCPConnectionRegistry(root / "oauth", "fixture", original["url"])
+    async with registry.connection():
+        result = await asyncio.to_thread(receiver._apply_core, {"config": {}, "mcp": incoming, "keep": []},
+                                         record, "a" * 64, "primary", 1, "b" * 64)
+    assert json.loads(settings.read_text())["servers"]["fixture"] == original
+    assert result.local_credentials_mcp == ("fixture",)
