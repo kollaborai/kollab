@@ -41,6 +41,15 @@ async def test_remote_start_uses_daemon_callback_configuration(integration, monk
     integration.begin_mcp_authorization.assert_awaited_once_with("fixture", "https://callback.example/mcp/return")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("uri", ["https://callback.example", "https://[::1]:8443/return"])
+async def test_remote_start_accepts_valid_https_origins(integration, monkeypatch, uri):
+    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", uri)
+    integration.begin_mcp_authorization = AsyncMock(return_value={"status": "connected"})
+    assert (await integration.begin_remote_mcp_authorization("fixture"))["status"] == "connected"
+    integration.begin_mcp_authorization.assert_awaited_once_with("fixture", uri)
+
+
 def active_attempt(integration):
     auth = MCPAuthorization("https://server.example/mcp", "https://callback.example/mcp/return", object())
     auth.provider.context.oauth_metadata = OAuthMetadata(
@@ -61,6 +70,8 @@ def active_attempt(integration):
     ("fixture", "wrong-state", "https://issuer.example/auth", "fixture-code", None),
     ("fixture", "fixture-state", None, "fixture-code", None),
     ("fixture", "fixture-state", "https://wrong.example/auth", "fixture-code", None),
+    ("fixture", "fixture-state", None, None, "access_denied"),
+    ("fixture", "fixture-state", "https://wrong.example/auth", None, "access_denied"),
     ("fixture", "fixture-state", "https://issuer.example/auth", "fixture-code", "access_denied"),
     ("fixture", "fixture-state", "https://issuer.example/auth", None, None),
 ])
