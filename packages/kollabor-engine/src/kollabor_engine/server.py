@@ -1,8 +1,10 @@
 """FastAPI application and session registry."""
 
 import asyncio
+import json
 import logging
 import os
+import re
 import time
 import traceback
 from contextlib import asynccontextmanager
@@ -370,6 +372,12 @@ async def _engine_lifespan(app: FastAPI):
                 await remote_mcp.close()
             except Exception:
                 logger.warning("Remote MCP authorization cleanup failed")
+        callback_mailbox = getattr(app.state, "mcp_callback_mailbox", None)
+        if callback_mailbox is not None:
+            try:
+                await callback_mailbox.aclose()
+            except Exception:
+                logger.warning("Remote MCP callback service close failed")
         voice = getattr(app.state, "voice", None)
         if voice is not None:
             try:
@@ -426,15 +434,37 @@ def create_app(port: Optional[int] = None) -> FastAPI:
         lifespan=_engine_lifespan,
     )
     app.state.mcp_remote_authorization = None
+    app.state.mcp_callback_mailbox = None
     callback_uri = os.environ.get("KOLLAB_MCP_REMOTE_CALLBACK_URI", "")
     if callback_uri and os.environ.get("KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL") == "1":
         from .mcp_remote_authorization import RemoteMCPAuthorizationBroker
 
         try:
+            mailbox = None
+            reference = os.environ.get("KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF", "")
+            if reference:
+                if not re.fullmatch(r"mcp-callback-service-[0-9a-f]{32}", reference):
+                    raise ValueError
+                from kollabor_agent.mcp_oauth import validate_remote_callback_uri
+                from kollabor_ai import profile_manager
+
+                from .mcp_callback_mailbox import _unique_pairs
+                from .mcp_callback_mailbox_client import CallbackMailboxClient
+
+                raw = profile_manager._keyring_get(reference)
+                if not isinstance(raw, str) or len(raw) > 4096:
+                    raise ValueError
+                record = json.loads(raw, object_pairs_hook=_unique_pairs)
+                if (not isinstance(record, dict) or set(record) != {"callback_uri", "secret"}
+                        or record["callback_uri"] != validate_remote_callback_uri(callback_uri)
+                        or not isinstance(record["secret"], str)):
+                    raise ValueError
+                mailbox = CallbackMailboxClient(callback_uri, record["secret"])
             app.state.mcp_remote_authorization = RemoteMCPAuthorizationBroker(
-                callback_uri, lambda session_id: get_session_registry().get(session_id)
+                callback_uri, lambda session_id: get_session_registry().get(session_id), mailbox=mailbox
             )
-        except ValueError:
+            app.state.mcp_callback_mailbox = mailbox
+        except Exception:
             logger.warning("Remote MCP callback configuration is invalid")
     from .routes.plugins import PluginDispatcher, PluginEventHub, PluginServiceControls, PluginTokenStore
 

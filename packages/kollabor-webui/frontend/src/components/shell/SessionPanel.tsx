@@ -887,7 +887,7 @@ export function SessionPanel({
                   const toolSummary = [
                     `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`,
                     toolNameList,
-                    failure ? "" : info?.error,
+                    failure || signingIn ? "" : info?.error,
                   ]
                     .filter(Boolean)
                     .join(" · ");

@@ -38,6 +38,7 @@ try {
     args: process.platform === "linux" ? ["--no-sandbox"] : [],
   });
   const page = await browser.newPage({ viewport: { width: widths[0], height: 844 } });
+  await page.addInitScript(() => { window.open = () => null; });
   page.on("pageerror", (error) => browserErrors.push(error.message));
   page.on("console", (message) => {
     if (message.type() === "error") browserErrors.push(message.text());
@@ -100,6 +101,21 @@ try {
           fullPage: true,
         });
       }
+      await pane.getByRole("button", { name: "Connect", exact: true }).click();
+      await pane.getByText("Waiting for sign-in to local-index.", { exact: true }).waitFor({ state: "visible" });
+      await pane.getByText("Requested access: read.", { exact: true }).waitFor({ state: "visible" });
+      assert.equal(await pane.getByText("Kollab could not access local connection storage. Check permissions and try again.", { exact: true }).count(), 0);
+      await page.waitForFunction(() => window.__remoteMcpPolls > 0);
+      if (outputDir) {
+        await page.screenshot({
+          path: path.join(path.resolve(outputDir), `agent-settings-mcp-remote-${theme}-${width}.png`),
+          animations: "disabled",
+          fullPage: true,
+        });
+      }
+      await pane.getByRole("button", { name: "Cancel", exact: true }).click();
+      await pane.getByText("Sign-in was cancelled.", { exact: true }).waitFor({ state: "visible" });
+      assert.equal(await page.evaluate(() => window.__remoteMcpCancels), 1);
     }
   }
 

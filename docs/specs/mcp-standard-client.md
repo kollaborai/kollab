@@ -408,8 +408,8 @@ bind attempts to the server-owned PhoneLink context and live agent session;
 they require both the configured callback URI and
 `KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL=1`. Offline fixtures cover registration,
 PKCE, token exchange, ownership, revocation, rejection and cleanup. There is no
-public callback service or browser handoff yet. The routes have not been tested
-through a real relay or an installed device, and the existing phone
+deployed callback service or end-user browser handoff yet. The routes have not
+been tested through a real relay or an installed device, and the existing phone
 route must not be used as a public callback substitute. Off-computer agent RPC
 also needs an authenticated caller model.
 
@@ -469,15 +469,37 @@ high-entropy service credential and is single-operator, not a multi-tenant
 service. Initial deployment is one process until shared storage has an explicit
 atomic, isolated design; multiple workers would route callbacks to different
 memories.
-All wiring stays disabled until the service, authenticated engine polling,
-initiating-device status and cancellation, deployment configuration, and actual
-proxy log behavior have been tested together.
+The wiring is experimental and disabled by default. Do not enable it for real
+use until the service, authenticated engine polling, initiating-device status
+and cancellation, deployment configuration, and actual proxy log behavior have
+been tested together.
 
-The draft contains a standalone single-process mailbox application and a
-bounded engine HTTP client. Neither is mounted or configured by Kollab; the
-broker and UI do not call them. Offline tests cover authentication, one-time
-delivery, expiry, cancellation, malformed input, response limits and redirects.
-Those tests do not prove a deployed service or real proxy privacy.
+The draft contains a standalone single-process mailbox application, a bounded
+engine HTTP client, a loopback-only POSIX service runner, and optional broker and
+UI paths. The runner reads an owned private credential file and disables its own
+access log; it does not configure TLS, proxies, or their logs. Engine startup
+can create the client only with the experimental flag, an explicitly configured HTTPS
+callback, and a scoped credential reference in protected storage. The protected
+record binds its service credential to the exact normalized callback URI; a
+different configured endpoint cannot use that credential. There is no
+user-facing setup for that service credential, and the service is not deployed.
+The engine's internal reference is `KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF` and
+must use the `mcp-callback-service-` namespace followed by 32 lowercase hex
+digits. The protected record holds only `callback_uri` and `secret`. The runner
+reads its credential from the private file named by
+`KOLLAB_MCP_CALLBACK_SERVICE_SECRET_FILE` and requires an explicit loopback
+port in `KOLLAB_MCP_CALLBACK_PORT`; neither setting is an end-user setup flow.
+An offline fixture carries the phone request
+through the mailbox, SDK OAuth exchange, and agent tool registry without
+sending the synthetic code or retrieval secret over the phone request path.
+It runs against both an in-process mailbox and a loopback TLS mailbox using a
+test-only certificate; DNS is restricted to that loopback listener. This does
+not verify an installed device, public callback host, or reverse proxy.
+Other offline tests cover authentication, one-time delivery, expiry,
+cancellation, malformed input, response limits and redirects. Those tests do
+not prove a deployed service, installed device, or real proxy privacy. Failed
+mailbox or daemon cleanup remains retryable in the running broker; recovery
+after an engine restart and cleanup-secret retention still need a durable policy.
 
 The installed Python SDK 2.3.0 loads a stored token and client record without
 reconstructing `token_expiry_time` or discovered authorization-server metadata.

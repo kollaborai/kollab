@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type EngineApi } from "@/api";
 
-type Authorization = { sessionId: string; server: string; attempt: string; url: string; scopes: string[] };
+type Authorization = { sessionId: string; server: string; attempt: string; url: string; scopes: string[]; remote: boolean };
 
 /** One sign-in flow shared by the agent settings and session controls. */
 export function useMcpAuthorization(
@@ -20,21 +20,25 @@ export function useMcpAuthorization(
   pending.current = authorization;
   callbacks.current = { onConnected, onError };
 
+  const cancelAttempt = useCallback((id: string, server: string, attempt: string, remote: boolean) => remote
+    ? api.cancelRemoteMcpAuthorization(id, server, attempt)
+    : api.cancelMcpAuthorization(id, server, attempt), [api]);
+
   useEffect(() => {
     if (authorization && authorization.sessionId !== sessionId) {
-      void api.cancelMcpAuthorization(authorization.sessionId, authorization.server, authorization.attempt).catch(() => undefined);
+      void cancelAttempt(authorization.sessionId, authorization.server, authorization.attempt, authorization.remote).catch(() => undefined);
       setAuthorization(null);
     }
-  }, [api, authorization, sessionId]);
+  }, [cancelAttempt, authorization, sessionId]);
 
   useEffect(() => {
     generation.current += 1;
     return () => {
       generation.current += 1;
       const attempt = pending.current;
-      if (attempt) void api.cancelMcpAuthorization(attempt.sessionId, attempt.server, attempt.attempt).catch(() => undefined);
+      if (attempt) void cancelAttempt(attempt.sessionId, attempt.server, attempt.attempt, attempt.remote).catch(() => undefined);
     };
-  }, [api]);
+  }, [cancelAttempt]);
 
   useEffect(() => {
     if (!active || !authorization || authorization.sessionId !== sessionId) return;
@@ -44,14 +48,19 @@ export function useMcpAuthorization(
       if (!current || running || document.visibilityState === "hidden") return;
       running = true;
       try {
-        const result = await api.mcpAuthorizationStatus(authorization.sessionId, authorization.server, authorization.attempt);
+        const result = authorization.remote
+          ? await api.mcpRemoteAuthorizationStatus(authorization.sessionId, authorization.server, authorization.attempt)
+          : await api.mcpAuthorizationStatus(authorization.sessionId, authorization.server, authorization.attempt);
         if (!current || activeSession.current !== authorization.sessionId || result.status === "pending") return;
         setAuthorization(null);
         if (result.status === "connected") await callbacks.current.onConnected(authorization.sessionId);
         else if (result.status === "disconnected") callbacks.current.onError("Server disconnected after sign-in.");
         else callbacks.current.onError(`Sign-in for ${authorization.server} was not completed.`);
-      } catch {
-        if (current) callbacks.current.onError("MCP sign-in status is unavailable. Try again.");
+      } catch (error) {
+        if (current && authorization.remote && error instanceof ApiError && error.status === 409) {
+          setAuthorization(null);
+          callbacks.current.onError(`Sign-in for ${authorization.server} is no longer pending. Try again.`);
+        } else if (current) callbacks.current.onError("MCP sign-in status is unavailable. Try again.");
       } finally { running = false; }
     };
     const timer = window.setInterval(() => void check(), 2000);
@@ -70,15 +79,16 @@ export function useMcpAuthorization(
       return;
     }
     if (!auth.attempt_id || !auth.authorization_url) throw new Error("Sign-in unavailable");
+    const remote = auth.transport === "remote";
     if (activeSession.current !== id || started !== generation.current) {
-      await api.cancelMcpAuthorization(id, server, auth.attempt_id);
+      await cancelAttempt(id, server, auth.attempt_id, remote);
       return;
     }
     let validUrl = false;
     let scopes: string[] = [];
     try {
       const url = new URL(auth.authorization_url);
-      validUrl = !url.username && !url.password && (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)));
+      validUrl = !url.username && !url.password && (url.protocol === "https:" || (!remote && url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)));
       const scopeParameters = url.searchParams.getAll("scope");
       const requested = scopeParameters.length === 1 ? scopeParameters[0] : "";
       if (requested.length <= 160 && /^[\x20-\x7e]*$/.test(requested)) {
@@ -87,17 +97,17 @@ export function useMcpAuthorization(
       }
     } catch { /* Reject malformed authorization URLs. */ }
     if (!validUrl) {
-      await api.cancelMcpAuthorization(id, server, auth.attempt_id);
+      await cancelAttempt(id, server, auth.attempt_id, remote);
       throw new Error("Invalid sign-in address");
     }
-    setAuthorization({ sessionId: id, server, attempt: auth.attempt_id, url: auth.authorization_url, scopes });
+    setAuthorization({ sessionId: id, server, attempt: auth.attempt_id, url: auth.authorization_url, scopes, remote });
     window.open(auth.authorization_url, "_blank", "noopener,noreferrer");
-  }, [api]);
+  }, [api, cancelAttempt]);
 
   const cancel = useCallback(async () => {
     if (!authorization) return;
     try {
-      await api.cancelMcpAuthorization(authorization.sessionId, authorization.server, authorization.attempt);
+      await cancelAttempt(authorization.sessionId, authorization.server, authorization.attempt, authorization.remote);
       if (activeSession.current === authorization.sessionId) {
         setAuthorization(null);
         callbacks.current.onError("Sign-in was cancelled.");
@@ -105,7 +115,7 @@ export function useMcpAuthorization(
     } catch {
       if (activeSession.current === authorization.sessionId) callbacks.current.onError("Sign-in could not be cancelled.");
     }
-  }, [api, authorization]);
+  }, [cancelAttempt, authorization]);
 
   const errorMessage = (error: unknown, fallback: string) => error instanceof ApiError && error.status === 403
     ? "Start this sign-in on the computer running the agent."

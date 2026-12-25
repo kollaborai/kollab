@@ -13,11 +13,14 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(here, "..");
-const screenshotDir = path.join(os.tmpdir(), "kollab-session-mcp");
+const screenshotDir = process.env.KOLLAB_BROWSER_ARTIFACT_DIR || path.join(os.tmpdir(), "kollab-session-mcp");
 await mkdir(screenshotDir, { recursive: true });
 const sessionServer = (name) => ({
   session_id: name,
-  servers: { "session-only": { status: "connected", tools: ["search"] } },
+  servers: {
+    "session-only": { status: "connected", tools: ["search"] },
+    "global-server": { status: "disconnected", error: "Previous connection error" },
+  },
 });
 const sessionStates = {
   "session-a": sessionServer("session-a"),
@@ -85,9 +88,9 @@ try {
       return route.fulfill({ status: 200, json: { status: "auth_required" } });
     }
     if (pathname === "/sessions/session-a/mcp/global-server/authorization") {
-      return route.fulfill({ status: 200, json: { status: "authorization_required", attempt_id: "attempt", authorization_url: "https://auth.example/authorize?scope=read%20write%20offline_access" } });
+      return route.fulfill({ status: 200, json: { status: "authorization_required", transport: "remote", attempt_id: "attempt", authorization_url: "https://auth.example/authorize?scope=read%20write%20offline_access" } });
     }
-    if (pathname === "/sessions/session-a/mcp/global-server/authorization/attempt") {
+    if (pathname === "/sessions/session-a/mcp/global-server/authorization/remote/attempt/poll" || pathname === "/sessions/session-a/mcp/global-server/authorization/remote/attempt") {
       return route.fulfill({ status: 200, json: { status: route.request().method() === "DELETE" ? "cancelled" : "pending" } });
     }
     return route.fulfill({ status: 200, json: {} });
@@ -139,10 +142,12 @@ try {
 
   // The session control uses the same authorization flow as agent settings.
   await page.evaluate(() => { window.open = () => null; });
+  await dialog.getByText("Previous connection error", { exact: false }).waitFor();
   await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await dialog.getByText("Waiting for sign-in to global-server.").waitFor();
   await dialog.getByText("Signing in…", { exact: true }).waitFor();
   await dialog.getByText("Requested access: read, write, offline_access.").waitFor();
+  assert.equal(await dialog.getByText("Previous connection error", { exact: false }).count(), 0);
   assert.equal(await dialog.getByRole("link", { name: "Open Sign-In Page" }).getAttribute("href"), "https://auth.example/authorize?scope=read%20write%20offline_access");
   assert.equal(await dialog.getByRole("button", { name: "Connect", exact: true }).isDisabled(), true);
   for (const theme of ["dark", "light"]) for (const width of [390, 820, 1440]) {
@@ -157,7 +162,8 @@ try {
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.getByText("Waiting for sign-in to global-server.").waitFor({ state: "hidden" });
-  assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/attempt"));
+  assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/remote/attempt/poll"));
+  assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/remote/attempt"));
 
   // A screenshot taken right after a resize and a theme change must show the
   // settled page, not a frame halfway between two colors or two widths.

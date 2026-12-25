@@ -67,7 +67,11 @@ class CallbackMailboxClient:
         return self
 
     async def __aexit__(self, _type: Any, _value: Any, _traceback: Any) -> None:
-        await self._http.__aexit__(_type, _value, _traceback)
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        with protected_mcp_diagnostics():
+            await self._http.aclose()
 
     async def _post(self, operation: str, state: str, secret: str) -> tuple[int, dict[str, Any]]:
         if (

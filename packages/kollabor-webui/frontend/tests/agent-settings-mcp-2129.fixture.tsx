@@ -13,6 +13,10 @@ const session: Session = {
   workspace: "/fixture/workspace",
 };
 
+const counters = globalThis as typeof globalThis & { __remoteMcpPolls: number; __remoteMcpCancels: number };
+counters.__remoteMcpPolls = 0;
+counters.__remoteMcpCancels = 0;
+
 const fixtureApi = {
   listMcpServers: async () => ({ servers: {} }),
   getSessionMcp: async (sessionId: string) => {
@@ -33,6 +37,13 @@ const fixtureApi = {
       },
     };
   },
+  connectMcp: async () => ({ status: "auth_required" }),
+  beginMcpAuthorization: async () => ({
+    status: "authorization_required", transport: "remote", attempt_id: "fixture-attempt",
+    authorization_url: "https://auth.example/authorize?scope=read",
+  }),
+  mcpRemoteAuthorizationStatus: async () => { counters.__remoteMcpPolls += 1; return { status: "pending" }; },
+  cancelRemoteMcpAuthorization: async () => { counters.__remoteMcpCancels += 1; return { status: "cancelled" }; },
   listAgentTypes: async () => ({ types: [], count: 0 }),
   loadConfig: async () => ({}),
 } as unknown as EngineApi;

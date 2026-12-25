@@ -131,6 +131,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                 const tools = Array.isArray(server?.tool_details) ? server.tool_details.filter((tool) => isRecord(tool) && typeof tool.name === "string" && typeof tool.display_name === "string") : [];
                 return <div key={name} className="flex items-start justify-between gap-4 px-3 py-2.5">
                   <div className="min-w-0 flex-1"><div className="break-words">{name}</div><div className="text-muted-foreground">{signingIn ? "Signing in…" : connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div>
+                    {!signingIn ? <>
                     {server?.error_code === "tool_identity_collision" ? <p role="alert" className="text-destructive">The server returned conflicting tool identities. Contact its owner before retrying.</p> : null}
                     {server?.error_code === "identity_check_unavailable" ? <p role="alert" className="text-destructive">Kollab could not check tool identities. Restart the agent and retry.</p> : null}
                     {server?.error_code === "secure_url_query_unavailable" ? <p role="alert" className="text-destructive">The saved server URL is locked. Unlock credential storage or re-enter the URL in Manage Servers.</p> : null}
@@ -142,6 +143,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                     {server?.error_code === "tool_refresh_failed" ? <p role="alert" className="text-destructive">Could not refresh the server&apos;s tools. Reconnect and try again.</p> : null}
                     {server?.error_code === "scope_revoke_pending" ? <p role="alert" className="text-destructive">Tool changes are waiting for permission cleanup. Disconnect and reconnect to retry.</p> : null}
                     {server?.error_code === "change_notifications_recovering" ? <p role="status" className="text-muted-foreground">Reconnecting to tool updates…</p> : null}
+                    </> : null}
                     {connected && server?.content_notifications_available === false ? <p role="status" className="text-muted-foreground">Server content updates are unavailable. Refresh lists before using them.</p> : null}
                     {connected && server?.resource_notifications_available === false ? <p role="status" className="text-muted-foreground">Resource updates are unavailable. Read the resource again before using it.</p> : null}
                     {connected && available.length && !readOnly ? <McpPrimitiveBrowser key={JSON.stringify([device, sessionId, name])} api={api} sessionId={sessionId} device={device} server={name} capabilities={available} contentRevision={server?.content_revision} /> : null}

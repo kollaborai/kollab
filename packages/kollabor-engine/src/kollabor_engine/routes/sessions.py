@@ -2359,6 +2359,13 @@ async def begin_mcp_authorization(session_id: str, server_name: str, request: Re
     session = get_session_registry().get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    scope_state = request.scope.get("state", {})
+    owner = scope_state.get(SESSION_READ_CONTEXT_SCOPE_KEY) if isinstance(scope_state, dict) else None
+    if isinstance(owner, SessionReadContext):
+        broker = getattr(request.app.state, "mcp_remote_authorization", None)
+        if not owner.revoked and broker is not None and broker.mailbox_enabled:
+            return await begin_remote_mcp_authorization(session_id, server_name, request)
+        raise HTTPException(status_code=403, detail="Start this sign-in on the computer running the agent")
     if getattr(session, "device", None) or request.headers.get("x-kollab-plugin-remote") == "1":
         raise HTTPException(status_code=403, detail="Start this sign-in on the computer running the agent")
     try:
@@ -2428,6 +2435,22 @@ async def begin_remote_mcp_authorization(session_id: str, server_name: str, requ
         result = await broker.start(session_id, server_name, owner)
     except ValueError:
         raise _remote_mcp_http_error(409, "Remote MCP sign-in could not start") from None
+    except Exception:
+        raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
+    if broker.mailbox_enabled and result.get("status") == "authorization_required":
+        result = {**result, "transport": "remote"}
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{session_id}/mcp/{server_name}/authorization/remote/{attempt_id}/poll")
+async def remote_mcp_authorization_status(session_id: str, server_name: str, attempt_id: str, request: Request):
+    broker, owner = _remote_mcp_authorization_context(request)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise _remote_mcp_http_error(400, "Invalid remote MCP authorization attempt")
+    try:
+        result = await broker.status(session_id, server_name, attempt_id, owner)
+    except ValueError:
+        raise _remote_mcp_http_error(409, "Remote MCP sign-in is no longer pending") from None
     except Exception:
         raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
     return JSONResponse(result, headers={"Cache-Control": "no-store"})

@@ -2444,7 +2444,7 @@ export class EngineApi {
   }
 
   beginMcpAuthorization(sessionId: string, serverName: string) {
-    return this.json<{ status: string; attempt_id?: string; authorization_url?: string }>(
+    return this.json<{ status: string; attempt_id?: string; authorization_url?: string; transport?: "remote" }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization`,
       { method: "POST" },
     );
@@ -2456,9 +2456,23 @@ export class EngineApi {
     );
   }
 
+  mcpRemoteAuthorizationStatus(sessionId: string, serverName: string, attemptId: string) {
+    return this.json<{ status: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/remote/${encodeURIComponent(attemptId)}/poll`,
+      { method: "POST" },
+    );
+  }
+
   cancelMcpAuthorization(sessionId: string, serverName: string, attemptId: string) {
     return this.json<{ status: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/${encodeURIComponent(attemptId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  cancelRemoteMcpAuthorization(sessionId: string, serverName: string, attemptId: string) {
+    return this.json<{ status: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/remote/${encodeURIComponent(attemptId)}`,
       { method: "DELETE" },
     );
   }
