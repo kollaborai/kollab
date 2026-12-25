@@ -48,7 +48,6 @@ class Chat:
             return {"cancelled": True, "admitted": True, "ok": self.accepts}
 
         self.session = EngineSession(session_id=name, profile=None)
-        self.session.phone_notifier = notifier
         self.session.daemon = SimpleNamespace(
             alive=True, identity="lapis", agent_name="lapis", pid=0,
             state=SimpleNamespace(
@@ -85,9 +84,10 @@ class Chat:
 
 
 @pytest_asyncio.fixture
-async def world():
+async def world(monkeypatch):
     now = [1_000_000.0]
     notifier = PhoneNotifier(clock=lambda: now[0])
+    monkeypatch.setattr(EngineSession, "phone_notifier", notifier)
     chats = []
 
     def chat(name="chat"):
