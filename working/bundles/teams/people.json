@@ -1,0 +1,29 @@
+{
+  "name": "people",
+  "description": "People team: head of people, recruiter, sourcer, onboarding coordinator and people-operations partner. Writes job posts, screens fairly, coordinates interviews and onboarding, and drafts policies; candidates and employees are contacted only on approval.",
+  "roster": "people-crew",
+  "lead": "head-of-people",
+  "members": [
+    {
+      "persona": "head-of-people",
+      "agent": "team-lead",
+      "reports_to": null
+    },
+    {
+      "persona": "recruiter",
+      "reports_to": "head-of-people"
+    },
+    {
+      "persona": "talent-sourcer",
+      "reports_to": "recruiter"
+    },
+    {
+      "persona": "onboarding-coordinator",
+      "reports_to": "head-of-people"
+    },
+    {
+      "persona": "people-operations-partner",
+      "reports_to": "head-of-people"
+    }
+  ]
+}
