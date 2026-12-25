@@ -20,6 +20,7 @@ class _Pending:
     view: dict[str, Any]
     schema: dict[str, Any] | None
     future: asyncio.Future
+    operation: asyncio.Task | None
 
 
 def _bounded_json(value: Any, limit: int) -> None:
@@ -166,7 +167,7 @@ class MCPElicitationBroker:
             if operation.done():
                 return types.ElicitResult(action="cancel")
             operation.add_done_callback(operation_ended)
-        self._pending[request_id] = _Pending(owner, view, schema, future)
+        self._pending[request_id] = _Pending(owner, view, schema, future, operation)
         self.changed.set()
         try:
             async with asyncio.timeout(self.timeout):
@@ -183,11 +184,13 @@ class MCPElicitationBroker:
         return [
             copy.deepcopy(item.view) for item in self._pending.values()
             if item.owner is owner and not item.future.done()
+            and (item.operation is None or not item.operation.done())
         ]
 
     def respond(self, owner: object, request_id: str, action: str, content: Any) -> bool:
         item = self._pending.get(request_id)
-        if item is None or item.owner is not owner or item.future.done():
+        if (item is None or item.owner is not owner or item.future.done()
+                or (item.operation is not None and item.operation.done())):
             return False
         if action not in {"accept", "decline", "cancel"}:
             raise ValueError("Invalid MCP interaction action")
