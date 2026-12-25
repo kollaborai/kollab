@@ -84,32 +84,46 @@ async function drawn(page, n, timeout = 30_000 + n * 1000) {
   );
 }
 
-// Resolves once every gem on screen drew one routine from its start to its end, by the engine's own clock: until the next
-// one is due. A celebration has no such time, it ends when the next one starts; the first one, already on when this looks,
-// may have lost its start. A routine that is cut short does not count: the gem is followed into its next one.
-// Returns those routines with the seconds that were drawn.
+// Writes down, frame by frame as the engine draws them, which routines were on screen from their start to their end, with
+// their seconds. One that is cut short does not count, nor one of which a quarter of a second or more was never drawn: a
+// page that stood still, or a gem that was not on screen. A celebration has no end of its own, it ends when the next starts.
+function watchRoutines() {
+  const engine = window.gemEngine;
+  const paint = engine.paint2d.bind(engine);
+  const playing = new Map();
+  window.__whole = new Map();
+  const ended = (gem, on, end) => {
+    if (Math.max(on.undrawn, end - on.at) < 0.25) window.__whole.set(gem, [on.id, end]);
+  };
+  engine.paint2d = (frame, atlas) => {
+    paint(frame, atlas);
+    const gem = frame.avatar;
+    if (!gem.play) return;
+    const { since, until } = gem.routine;
+    const { r, c, mode } = gem.play;
+    let on = playing.get(gem);
+    if (on?.since !== since) {
+      if (on && (on.until === Infinity || since >= on.until)) ended(gem, on, Math.min(on.until, since) - on.since);
+      playing.set(gem, (on = { id: `${mode}/${r.id}`, since, until, at: 0, undrawn: 0 }));
+    }
+    on.undrawn = Math.max(on.undrawn, c.u - on.at);
+    on.at = c.u;
+    if (c.u >= until - since) ended(gem, on, until - since); // the lab's own tiles go on with their one routine
+  };
+}
+
+// Resolves once every gem on screen drew a whole routine, and returns those routines with their seconds.
 async function playedThrough(page) {
-  await page.evaluate(() => {
-    const gems = [...window.gemEngine.avatars].filter((a) => a.play && window.__inView(a.canvas));
-    window.__playing = gems.map((a) => ({ a, since: a.routine.since, until: a.routine.until, whole: a.play.mode !== "done", drawn: 0 }));
-  });
   await page.waitForFunction(
-    () => window.__playing.map((p) => {
-      const { routine, play } = p.a;
-      if (p.over) return true;
-      if (routine.since !== p.since) {
-        p.over = p.whole && (p.until === Infinity || routine.since >= p.until);
-        if (p.over) return true;
-        Object.assign(p, { since: routine.since, until: routine.until, whole: true, drawn: 0 });
-      }
-      p.routine = `${play.mode}/${play.r.id}`;
-      p.drawn = Math.max(p.drawn, play.c.u);
-      return (p.over = p.drawn >= p.until - p.since);
-    }).every(Boolean),
+    () => {
+      const onScreen = [...window.gemEngine.avatars].filter((a) => a.play && window.__inView(a.canvas));
+      window.__played = onScreen.map((a) => window.__whole.get(a));
+      return window.__played.every(Boolean);
+    },
     undefined,
     { timeout: 600_000 },
   );
-  return page.evaluate(() => window.__playing.map(({ routine, drawn }) => [routine, drawn]));
+  return page.evaluate(() => window.__played);
 }
 
 // The engine only draws a gem once it has been on screen, and a full-page shot does not scroll: scroll the page through
@@ -148,7 +162,8 @@ try {
     page.on("console", (m) => m.type() === "error" && errors.push(`console.error ${m.text().slice(0, 200)}`));
     page.on("response", (r) => r.status() >= 400 && errors.push(`HTTP ${r.status()} ${new URL(r.url()).pathname}`));
     await page.goto(`${base}?${query}`, { waitUntil: "load" });
-    await page.waitForFunction(() => document.querySelectorAll("canvas").length > 0);
+    await page.waitForFunction(() => document.querySelectorAll("canvas").length > 0 && window.gemEngine);
+    await page.evaluate(watchRoutines);
     let played = new Map(); // the first pass draws every routine to its end for the hand count; later passes only wake the gems
     const light = page.getByRole("button", { name: "Light", exact: true });
     if (name === "transitions") {
