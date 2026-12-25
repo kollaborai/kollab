@@ -14,6 +14,8 @@ from kollabor.llm.acp_bridge import ACPError
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor_ai import LLMProfile
 from kollabor_ai.api_communication_service import APICommunicationService
+from kollabor_ai.providers.openrouter_model_info import OpenRouterModelInfo
+from kollabor_ai.providers.registry import ProviderRegistry
 
 KEY = "sk-" + "a" * 48
 OWN_SERVER = "http://127.0.0.1:9000/v1"
@@ -133,6 +135,51 @@ def test_ready_is_what_a_real_start_finds(tmp_path, fields, starts):
     agent = APICommunicationService(config, tmp_path, profile)
     assert asyncio.run(agent.reinitialize_provider(profile)) is starts
     assert routes._redacted_profile_dict(profile)["ready"] is starts
+
+
+@pytest.mark.parametrize(
+    ("setting", "starts"),
+    [
+        pytest.param(("HTTPS_PROXY", "http://127.0.0.1:1"), True, id="a proxy"),
+        pytest.param(("HTTPS_PROXY", "other://127.0.0.1:1"), False, id="a proxy of an unknown kind"),
+        pytest.param(("SSL_CERT_FILE", "/no/such/file.pem"), False, id="certificates that are not there"),
+        # Whether these start depends on the provider's HTTP library, and for the first on another package.
+        pytest.param(("HTTPS_PROXY", "socks5://127.0.0.1:1"), None, id="a SOCKS proxy"),
+        pytest.param(("NO_PROXY", "[::1"), None, id="an exception with a typing error"),
+    ],
+)
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"provider": "openai"},
+        {"provider": "openai_responses"},
+        {"provider": "anthropic", "api_key": "sk-ant-" + "a" * 90},
+        {"provider": "gemini", "api_key": "AIza" + "a" * 35},
+        {"provider": "openrouter", "api_key": "sk-or-" + "a" * 60},
+        {"provider": "azure_openai", "azure_endpoint": AZURE},
+    ],
+    ids=lambda fields: fields["provider"],
+)
+def test_ready_follows_this_computers_proxy_and_certificates(monkeypatch, tmp_path, fields, setting, starts):
+    monkeypatch.setattr(ProviderRegistry, "_instances", {})  # a provider that has started is used again
+    monkeypatch.setenv(*setting)
+    profile = LLMProfile(**{"name": "p", "model": "gpt-5.4", "api_key": KEY, **fields})
+    agent = APICommunicationService(SimpleNamespace(get=lambda key, default=None: default), tmp_path, profile)
+    started = asyncio.run(agent.reinitialize_provider(profile))
+    assert started is starts or starts is None
+    assert routes._redacted_profile_dict(profile)["ready"] is started
+
+
+def test_asking_about_openrouter_does_not_start_its_download(monkeypatch):
+    downloads = []
+
+    async def download(models):
+        downloads.append(models)
+
+    monkeypatch.setattr(OpenRouterModelInfo, "warm_cache", download)
+    profile = LLMProfile(name="p", provider="openrouter", model="m", api_key="sk-or-" + "a" * 60)
+    assert asyncio.run(asyncio.to_thread(routes._redacted_profile_dict, profile))["ready"] is True
+    assert downloads == []
 
 
 @pytest.mark.parametrize(
