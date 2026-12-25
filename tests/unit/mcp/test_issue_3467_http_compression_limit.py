@@ -29,7 +29,9 @@ async def test_unexpected_compression_is_rejected_before_decompression():
         return httpx2.Response(200, headers={"content-type": "application/json", "content-encoding": "gzip"},
                                content=gzip.compress(json.dumps(result).encode()))
 
-    connection = MCPHttpConnection("fixture", "https://fixture.invalid/mcp", http_transport=httpx2.MockTransport(respond))
+    connection = MCPHttpConnection(
+        "fixture", "https://fixture.invalid/mcp", http_transport=httpx2.MockTransport(respond)
+    )
     try:
         assert not await connection.connect()
         assert accepted_encodings == ["identity"]

@@ -42,7 +42,9 @@ async def test_oversized_json_tool_list_stops_reading(monkeypatch):
         return httpx2.Response(200, headers={"content-type": "application/json"}, stream=Body(body["id"]))
 
     monkeypatch.setattr(MCPHttpConnection, "MAX_HTTP_BODY_BYTES", 2048, raising=False)
-    connection = MCPHttpConnection("fixture", "https://fixture.invalid/mcp", http_transport=httpx2.MockTransport(respond))
+    connection = MCPHttpConnection(
+        "fixture", "https://fixture.invalid/mcp", http_transport=httpx2.MockTransport(respond)
+    )
     try:
         assert await connection.connect()
         with pytest.raises(Exception):
