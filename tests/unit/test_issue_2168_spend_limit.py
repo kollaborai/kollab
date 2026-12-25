@@ -66,3 +66,19 @@ def test_conversation_snapshot_discards_invalid_costs():
         "total_estimated_cost_usd": -1,
     })
     assert not {"total_cost_usd", "total_estimated_cost_usd"} & manager._session_stats.keys()
+
+
+def test_a_new_chat_empties_every_counter_in_its_own_form():
+    from kollabor_ai.conversation_manager import ConversationManager
+
+    manager = ConversationManager.__new__(ConversationManager)
+    manager._session_stats = {
+        "messages": 4, "total_cost_usd": 1.25, "input_tokens_estimated": True,
+        "last_cost_model": "gpt-5.4", "acp_usage": {"used": 9},
+    }
+    manager.reset_session("new-chat")
+    # repr: 0, 0.0 and False are equal to each other
+    assert repr(manager._session_stats) == repr({
+        "messages": 0, "total_cost_usd": 0.0, "input_tokens_estimated": False,
+        "last_cost_model": "", "acp_usage": {},
+    })
