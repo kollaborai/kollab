@@ -859,6 +859,7 @@ class RelayState:
         force: bool,
         exclude_connection_id: str | None = None,
     ) -> None:
+        failed: list[PeerConnection] = []
         lock = self._room_sync_locks.setdefault(room_hash, asyncio.Lock())
         self._room_sync_users[room_hash] = self._room_sync_users.get(room_hash, 0) + 1
         try:
@@ -867,6 +868,7 @@ class RelayState:
                     room_hash,
                     force=force,
                     exclude_connection_id=exclude_connection_id,
+                    failed=failed,
                 )
         finally:
             users = self._room_sync_users[room_hash] - 1
@@ -875,6 +877,7 @@ class RelayState:
             else:
                 self._room_sync_users.pop(room_hash)
                 self._room_sync_locks.pop(room_hash)
+        await asyncio.gather(*(_disconnect_peer(self, peer) for peer in failed))
 
     async def _sync_room_locked(
         self,
@@ -882,6 +885,7 @@ class RelayState:
         *,
         force: bool,
         exclude_connection_id: str | None = None,
+        failed: list[PeerConnection],
     ) -> None:
         local = list(self.rooms.get(room_hash, {}).values())
         if not local:
@@ -946,7 +950,7 @@ class RelayState:
                 _debug_member_event(
                     "disconnect", peer.key, peer.room_hash, "peers push failed"
                 )
-                await _disconnect_peer(self, peer)
+                failed.append(peer)
 
         await asyncio.gather(*(update_peer(peer) for peer in local))
 

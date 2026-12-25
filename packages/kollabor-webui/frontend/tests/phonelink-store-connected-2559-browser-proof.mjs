@@ -1,7 +1,6 @@
-// Runs after `npm run build:store` through `npm run test:store-proof`.
-// Pairs the store loader with the scratch PhoneLink host, then checks the packaged chat UI.
+// Builds the store app in temporary storage, pairs it with the scratch PhoneLink host, then checks the packaged chat UI.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -12,11 +11,12 @@ import { chromium } from "playwright-core";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(frontendRoot, "../../..");
-const mobileRoot = path.join(repoRoot, "desktop/mobile");
-const screenshotDir = path.resolve(
-  process.argv[2] ?? path.join(frontendRoot, "dist/phonelink-store-proof"),
-);
+const mobileSource = path.join(repoRoot, "desktop/mobile");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "kollab-store-connected-2559-"));
+const screenshotDir = path.resolve(
+  process.argv[2] ?? fs.mkdtempSync(path.join(os.tmpdir(), "kollab-store-connected-2559-shots-")),
+);
+const storeRoot = path.join(scratch, "store");
 const origin = "https://relay.example";
 const freePort = () => new Promise((resolve, reject) => {
   const probe = net.createServer();
@@ -35,6 +35,20 @@ const freePort = () => new Promise((resolve, reject) => {
 const relayPort = await freePort();
 let controlPort = await freePort();
 while (controlPort === relayPort) controlPort = await freePort();
+const storeBuild = spawnSync(
+  process.execPath,
+  [path.join(frontendRoot, "scripts/build-store.mjs")],
+  {
+    cwd: frontendRoot,
+    env: { ...process.env, KOLLAB_STORE_OUT: storeRoot },
+    stdio: "inherit",
+  },
+);
+if (storeBuild.error) throw storeBuild.error;
+assert.equal(storeBuild.status, 0, `PhoneLink store proof build failed (${storeBuild.status})`);
+for (const name of ["index.html", "app.js", "invite.js"])
+  fs.copyFileSync(path.join(mobileSource, name), path.join(storeRoot, name));
+
 const importPaths = [
   "",
   ...["ai", "tui", "events", "config", "agent", "plugins", "engine"].map((name) => `packages/kollabor-${name}/src`),
@@ -49,7 +63,7 @@ const harness = spawn(
   python,
   [
     "tests/live/phonelink_store_harness_2559.py",
-    path.join(mobileRoot, "dist/phonelink"),
+    path.join(storeRoot, "dist/phonelink"),
     String(relayPort),
     String(controlPort),
     path.join(scratch, "host"),
@@ -61,7 +75,8 @@ const harness = spawn(
       HOME: scratch,
       KOLLAB_NO_KEYRING: "1",
       KOLLAB_PHONELINK_ORIGIN: origin,
-      KOLLAB_TEST_LOADER_DIR: mobileRoot,
+      KOLLAB_TEST_LOADER_DIR: storeRoot,
+      KOLLAB_TEST_TERMINAL_AGENT: "1",
       PYTHONPATH: importPaths.map((entry) => path.join(repoRoot, entry)).join(path.delimiter),
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -154,6 +169,7 @@ try {
       window.WebSocket = class extends Native {
         constructor(url, protocols) {
           super(String(url).replace("wss://relay.example", `ws://127.0.0.1:${port}`), protocols);
+          window.__phoneSocket = this;
         }
       };
     }, relayPort);
@@ -172,6 +188,17 @@ try {
     assert.ok(pairingScreen.includes(offer.fingerprint), "the store loader showed the paired computer fingerprint");
     assert.match(pairingScreen, /[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}/, "the store loader showed a pairing code");
 
+    // The connection drops while the phone waits for approval. The phone reconnects without a tap (#3330).
+    for (const size of [{ width: 820, height: 1180 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size);
+      await page.evaluate(() => window.__phoneSocket.close());
+      await page.getByText("Your computer is offline.").waitFor({ timeout: 30_000 });
+      await page.screenshot({ path: path.join(screenshotDir, `phonelink-pairing-dropped-3330-${size.width}.png`) });
+      await page.getByText("Your Computer's Fingerprint").waitFor({ timeout: 60_000 });
+      assert.ok((await page.locator("main").innerText()).includes(offer.fingerprint), "the same computer came back");
+      await page.screenshot({ path: path.join(screenshotDir, `phonelink-pairing-back-3330-${size.width}.png`) });
+    }
+
     await control("POST", "/approve");
     await page.locator("#root > *").first().waitFor({ timeout: 60_000 }).catch(async (error) => {
       const metrics = await control("GET", "/metrics").catch(() => ({}));
@@ -182,11 +209,18 @@ try {
       );
     });
 
+    // The computer's only agent was started in the terminal. A new phone opens its chat by itself (#3369).
     const threadViewport = page.locator('[data-slot="aui_thread-viewport"]');
-    if (!(await threadViewport.isVisible().catch(() => false))) {
-      await page.getByText("Synthetic PhoneLink History", { exact: true }).first().click();
-    }
-    await threadViewport.waitFor({ state: "visible", timeout: 30_000 });
+    await threadViewport.waitFor({ state: "visible", timeout: 60_000 }).catch(async (error) => {
+      await page.screenshot({ path: path.join(screenshotDir, "phonelink-store-connected-2559-failed.png") });
+      throw error;
+    });
+    assert.equal(await page.getByRole("dialog").count(), 0, "a dialog covers the chat");
+    assert.equal(
+      await page.getByText("Welcome to Kollab", { exact: true }).count(),
+      0,
+      "the first-run setup guide opened on the new phone",
+    );
     await page.getByText("synthetic-history-219", { exact: false }).waitFor({ state: "visible", timeout: 30_000 });
     const composer = page.getByRole("textbox", { name: "Message input" });
     await composer.waitFor({ state: "visible", timeout: 30_000 });

@@ -196,8 +196,9 @@ export function optionLabel(
 }
 
 /** Route text is an action payload, so an incomplete keystroke must stay local. */
-export function pickerControlNeedsApply(panel: string, field: Pick<PanelField, "type">): boolean {
-  return panel === "connect-knocks" && field.type === "text_input";
+export function pickerControlNeedsApply(panel: string, field: Pick<PanelField, "type"> & { path?: string }): boolean {
+  // Choosing a device must not hand it a login before the person says so.
+  return (panel === "connect-knocks" && field.type === "text_input") || field.path === "share_login";
 }
 
 export type PanelControlSubmission = { path: string; value: unknown };

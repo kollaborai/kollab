@@ -1,8 +1,5 @@
 import { appRelink, phoneAppLinkBridge } from "./loader/app-shell";
 
-const IDENTITY = "kollab.phonelink.identity.v1";
-const PENDING = "kollab.phonelink.pending.v1";
-
 /** Shown before an offline unpair: the computer keeps its record of this phone. */
 export const OFFLINE_UNPAIR_MESSAGE =
   "Your computer is offline. This phone's saved data is erased now, but the computer keeps this phone in its list until you remove it there (Settings > PhoneLink).";
@@ -66,17 +63,19 @@ export async function erasePhoneData(online: boolean): Promise<void> {
     failures.push(error);
   }
 
-  try {
-    localStorage.removeItem(IDENTITY);
-    localStorage.removeItem(PENDING);
-  } catch (error) {
-    failures.push(error);
-  }
-  try {
-    sessionStorage.clear();
-  } catch (error) {
-    failures.push(error);
-  }
+  const clearStorage = () => {
+    try {
+      localStorage.clear();
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      sessionStorage.clear();
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  clearStorage();
   if (typeof indexedDB !== "undefined") {
     try {
       await eraseIndexedDatabases(indexedDB);
@@ -91,6 +90,9 @@ export async function erasePhoneData(online: boolean): Promise<void> {
       failures.push(error);
     }
   }
+
+  clearStorage(); // the app is still open, so it may have saved something since
+  window.addEventListener("pagehide", clearStorage); // the app lock saves the time when the page closes
 
   if (failures.length)
     throw new Error("Kollab could not erase all saved data on this phone. Close other Kollab tabs and try again.");

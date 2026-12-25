@@ -16,6 +16,7 @@ export const browserSuites = Object.freeze([
   { name: "trajectory-records", script: "tests/trajectory-view-2054-browser-acceptance.mjs" },
   { name: "profile-rows", script: "tests/acceptance/profile-rows.browser.mjs" },
   { name: "profile-copy", script: "tests/acceptance/profile-copy.browser.mjs" },
+  { name: "first-profile-3352", script: "tests/first-profile-seeded-provider-3352.browser.mjs" },
   { name: "plugins", script: "tests/acceptance/plugins.browser.mjs" },
   { name: "tagged-text-2010", script: "tests/acceptance/issue-2010-tagged-text-performance.browser.mjs" },
   { name: "gallery", script: "tests/gallery-browser-acceptance.mjs" },

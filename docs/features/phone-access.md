@@ -124,9 +124,10 @@ cross-origin reads and is never cached.
   app labels the same Settings area Computers and can unpair itself.
 - In the store app, online unpair sends an authenticated `phone_unpair` request;
   the computer derives the phone identity from that relay session and reuses
-  its revoke path. The phone then deletes its identity and pending invitation,
-  Kollab IndexedDB databases, session storage, and Cache Storage before
-  returning to its first screen. Offline erasure clears the same local data;
+  its revoke path. The phone then deletes everything the app saved on it: local
+  and session storage (its link, drafts and settings), Kollab IndexedDB
+  databases, and Cache Storage. Then it returns to its first screen. Offline
+  erasure clears the same local data;
   the computer keeps the saved phone entry until it is removed in Settings >
   PhoneLink. Relinking from the first screen creates a fresh pairing.
 - The QR display preserves the SVG's full drawing frame when resized, including
@@ -278,6 +279,15 @@ the computer. Browser Home Screen installs continue to use the signed app files
 served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
+
+### Consent before the first pairing
+
+Before the scan and paste screen, the store app says where messages go: to the
+paired computer, and from there to the AI provider set up on it. **Agree and
+Continue** opens the scan screen and is remembered on the phone. **Not Now**
+goes back to the start screen, and nothing is sent. **Back** on the scan screen
+leads there too, or to the paired app on a phone that has a link. Unpairing
+erases the answer with everything else, so the next pairing asks again (#3380).
 
 ### Demo mode
 

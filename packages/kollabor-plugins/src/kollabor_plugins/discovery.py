@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Type
 
 from kollabor_events.error_utils import safe_execute
 
+from .base import BasePlugin
 from .plugin_utils import get_plugin_config_safely, has_method
 from .redaction import redact_sensitive_text
 
@@ -473,10 +474,7 @@ class PluginDiscovery:
             found_plugins = False
             for name, obj in inspect.getmembers(module, inspect.isclass):
                 # Skip the base class itself (imported into every plugin module)
-                if name == "BasePlugin":
-                    continue
-                # Skip example/demo plugins
-                if name == "ExampleContextPlugin":
+                if name == "BasePlugin" or obj is BasePlugin:
                     continue
                 if name.endswith("Plugin") and has_method(obj, "get_default_config"):
                     # Store the plugin class

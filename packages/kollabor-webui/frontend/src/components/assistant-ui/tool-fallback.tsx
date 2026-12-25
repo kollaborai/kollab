@@ -309,8 +309,8 @@ function ToolFallbackDuration({
   );
 }
 
-/** A reloaded failure is the tool message's text, which opens with "Error: ". */
-const stripErrorPrefix = (text: string) => text.replace(/^(\s*error:\s*)+/i, "");
+/** A reloaded failure is the tool message's text, which opens with "Error: " or "[tool_name] ERROR: ". */
+const stripErrorPrefix = (text: string) => text.replace(/^\s*(?:(?:\[\w[\w-]*\]|error:)\s*)+/i, "");
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -731,7 +731,9 @@ function ToolFallbackResult({
       </div>
     );
   }
-  if (result === undefined) return null;
+  const text = isError && typeof result === "string" ? stripErrorPrefix(result) : result;
+  // Nothing came back: no box. A failed call's red line already says it failed.
+  if (text === undefined || text === "") return null;
 
   const historyOutput = asRecord(result);
   if (
@@ -815,11 +817,7 @@ function ToolFallbackResult({
           <pre key={index} className="bg-muted/50 text-foreground/90 mt-1 max-w-full rounded-md p-2.5 text-xs whitespace-pre-wrap wrap-anywhere">{formatContent(value)}</pre>
         );
       }) : <pre className="aui-tool-fallback-result-content bg-muted/50 text-foreground/90 mt-1 max-w-full rounded-md p-2.5 text-xs whitespace-pre-wrap wrap-anywhere">
-        {formatContent(
-          card ? output : isError && typeof result === "string"
-            ? stripErrorPrefix(result)
-            : result,
-        )}
+        {formatContent(card ? output : text)}
       </pre>}
     </div>
   );

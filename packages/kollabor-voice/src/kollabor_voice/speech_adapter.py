@@ -55,7 +55,7 @@ class SpeechReadiness:
 
 @dataclass(frozen=True)
 class SttEvent:
-    kind: str  # speech_start | transcript
+    kind: str  # speech_start | transcript | speaker_rejected
     text: str = ""
     language: str | None = None
     final: bool = True
@@ -83,6 +83,16 @@ def _failed(detail: str) -> SpeechReadiness:
     return SpeechReadiness(state, detail, retryable=True)
 
 
+def _step_detail(stt: dict, tts: dict) -> str:
+    """The live step of a model that is still loading, warming or installing."""
+    for source in (tts, stt):
+        if source.get("state") in {"loading", "warming", "installing"}:
+            detail = str(source.get("detail") or "")
+            if detail:
+                return detail
+    return ""
+
+
 def map_readiness(status: dict) -> SpeechReadiness:
     """The single service-state to room-state mapping."""
     stt, tts = status.get("transcription") or {}, status.get("speech") or {}
@@ -101,7 +111,7 @@ def map_readiness(status: dict) -> SpeechReadiness:
                 bytes_total=source.get("total"),
             )
     if setup in {"starting", "loading", "warming", "installing", "checking"}:
-        return SpeechReadiness("starting", str(status.get("detail", "")))
+        return SpeechReadiness("starting", _step_detail(stt, tts) or str(status.get("detail", "")))
     if setup == "error" or status.get("error"):
         return _failed(str(status.get("error") or status.get("detail", "")))
     if stt.get("engine") != "parakeet":
@@ -126,7 +136,9 @@ def map_readiness(status: dict) -> SpeechReadiness:
     if stt.get("state") == "ready" and tts.get("state") == "ready":
         return SpeechReadiness("ready")
     if setup in {"ready", "off", "listening"}:
-        return SpeechReadiness("starting", "Preparing transcription and speech")
+        return SpeechReadiness(
+            "starting", _step_detail(stt, tts) or "Preparing transcription and speech"
+        )
     return SpeechReadiness("idle")
 
 
@@ -295,6 +307,8 @@ class SpeechAdapter:
                 event = body.get("event")
                 if event == "speech_start":
                     yield SttEvent("speech_start")
+                elif event == "speaker_rejected":
+                    yield SttEvent("speaker_rejected")
                 elif event == "transcript":
                     yield SttEvent(
                         "transcript",

@@ -26,9 +26,11 @@ from plugins.hub.connect_guide import (
 )
 from plugins.hub.device_names import (
     TRUST_LEVELS,
+    contact_route_hex,
     validate_device_name,
     validate_trust,
 )
+from plugins.hub.knocks import without_command
 from plugins.hub.network_control import ONE_COUNTING_LINE
 from plugins.hub.network_halt import CONFIRM_REFUSAL, CONFIRMED_ACTIONS, panel_error_message
 from plugins.hub.relay_commands import NO_NETWORK, network_label
@@ -130,6 +132,16 @@ async def start_new_network(ctx: Any) -> tuple[bool, str]:
     return True, f"Network started on {domain}."
 
 
+def login_summary(login: str) -> str:
+    """The Connect screen's login row, in the terminal and on the web; "" hides it."""
+    return {
+        "shared": "chatgpt (shared)",
+        "local": "chatgpt, this computer only",
+        "other_network": "chatgpt, shared by another network",
+        "none": "none",
+    }.get(login, "")
+
+
 class ConnectPanel:
     """``/connect``: this device's network, trust, agents and join requests."""
 
@@ -161,6 +173,9 @@ class ConnectPanel:
                 **({"copyable": True} if contact_route else {}),
             },
         ]
+        if login := login_summary(snap.get("login", "")):
+            shown = login.replace("chatgpt", "ChatGPT").replace("none", "None")
+            panel["summary"].append({"label": "Login", "value": shown})
         try:
             halt_snap, halt_names = await _halt_data(ctx)
             panel["summary"].append({"label": "Network State", "value": halt_state_line(halt_snap, halt_names)})
@@ -198,6 +213,7 @@ class ConnectPanel:
         ]
         panel["row_actions"] = [
             {"id": "accept", "label": "Accept", "payload_key": "enrollment_id"},
+            {"id": "share", "label": "Accept and Share ChatGPT Login", "payload_key": "enrollment_id"},
             {"id": "reject", "label": "Reject", "confirm": True, "payload_key": "enrollment_id"},
         ]
         panel["toolbar_actions"] = [
@@ -210,18 +226,37 @@ class ConnectPanel:
                 "level", "dropdown", "Trust", action="trust",
                 value=snap["trust"], options=list(TRUST_LEVELS),
                 help="open: every device on this network can message and open your agents, and approve "
-                "their tools. agents: only the agents you allow. manual: nothing without /connect authorize.",
+                "their tools. agents: only the agents you allow. "
+                "manual: a person approves each new message you send out.",
             ),
             make_field(
                 "name", "text_input", "This Device's Name", action="rename", value=snap["device"],
                 help="1-63 characters: a-z, 0-9 and dashes.",
             ),
         ]
+        if snap.get("login_without"):
+            panel["controls"].append(
+                make_field(
+                    "share_login", "dropdown", "Share ChatGPT Login", action="share_login",
+                    value="", options=list(snap["login_without"]), placeholder="Choose a device",
+                    help="The device you pick can use your ChatGPT plan, now and after you sign in again.",
+                )
+            )
         return panel
 
     async def act(self, ctx: Any, action: str, payload: dict) -> dict:
-        if action in ("accept", "reject"):
+        if action in ("accept", "reject", "share"):
             return await self._decide(ctx, action, payload)
+        if action == "share_login":
+            snap = await _writable_snapshot(ctx)
+            device = str(payload.get("share_login") or "")
+            if device not in snap.get("login_without", []):
+                raise PanelError("Choose a device from the list.", errors={"share_login": "Choose a device."})
+            text = str(await ctx.hub_connect(f"share {device}"))
+            fresh = await self.describe(ctx, {})
+            message = text.removeprefix("connect: ").replace("chatgpt login", "ChatGPT login")
+            message = message[:1].upper() + message[1:]
+            return error_result(message, panel=fresh) if _failed(text) else ok_result(message, panel=fresh)
         if action == "new_code":
             snap = await _writable_snapshot(ctx)
             offer = await ctx.hub_enrollment_offer(snap["domain"] or DEFAULT_DOMAIN)
@@ -257,7 +292,10 @@ class ConnectPanel:
         who = row["device"] or "that device"
         fresh = await self.describe(ctx, {})
         if reason:
-            return error_result(f"Could not {decision} {who}: {reason}", panel=fresh)
+            verb = "accept" if decision == "share" else decision
+            return error_result(f"Could not {verb} {who}: {reason}", panel=fresh)
+        if decision == "share":
+            return ok_result(f"Accepted {who}. The ChatGPT login is on its way there.", panel=fresh)
         verb = "Accepted" if decision == "accept" else "Rejected"
         return ok_result(f"{verb} {who}.", panel=fresh)
 
@@ -395,6 +433,46 @@ def _clock(seconds: int) -> str:
 
 ALLOW_EMPTY = "Accept a knock, then choose here which of your agents that device may message."
 KNOCK_BACK_TEXT = "Returning your knock."  # the web has no words box; the terminal asks
+KNOCK_TEXT = "Knocking to connect."  # the session panel's Knock takes an address only (#3075)
+_ADDRESS_RE = re.compile(r"(?:([^\s/]+)/c/)?([0-9a-fA-F]{16})")
+
+
+def _card_data(snap: dict, overview: Optional[dict]) -> dict:
+    """What the Knocks card in an agent's session panel draws (#3075).
+
+    The same snapshot the rows come from, kept structured so the card can lay it
+    out itself. Device names, routes and the text each knock carried; the only
+    key is each accepted device's, which the Allow rows already carry in their ids.
+    """
+    return {
+        "address": (overview or {}).get("contact_route", ""),
+        "domain": snap["domain"],
+        "mode": snap["mode"],
+        "online": snap["online"],
+        "ringing": [
+            {"id": row["id"], "device": row["device"], "text": row["text"], "left": row["left"]}
+            for row in snap["ringing"]
+        ],
+        "calls": [
+            {"route": row["route"], "target": row["target"], "state": row["state"], "left": row["left"]}
+            for row in snap["calls"]
+        ],
+        "missed": [
+            {"id": row["id"], "device": row["device"], "text": row["text"], "at": row["at"]}
+            for row in snap["missed"]
+        ],
+        "expected": [row["route"] for row in snap["contacts"]],
+        "blocked": [{"route": row["route"], "device": row["device"]} for row in snap["blocked"]],
+        "contacts": [
+            {
+                "key": peer["key"],
+                "device": peer["device"],
+                "route": contact_route_hex(peer["key"]),
+                "agents": [dict(agent) for agent in peer["agents"]],
+            }
+            for peer in snap.get("allow") or []
+        ],
+    }
 
 _KNOCK_ROW_ACTIONS = {
     "ringing": ["accept", "reject", "block"],
@@ -514,6 +592,7 @@ class ConnectKnocksPanel:
         ]
         if not rows:
             panel["notice"] = panel.get("notice") or "No knocks."
+        panel["knocks"] = _card_data(snap, await _snapshot(ctx))
         return panel
 
     async def _allow(self, ctx: Any, action: str, payload: dict) -> dict:
@@ -538,7 +617,14 @@ class ConnectKnocksPanel:
     async def act(self, ctx: Any, action: str, payload: dict) -> dict:
         if action in ("allow", "disallow"):
             return await self._allow(ctx, action, payload)
-        if action in ("mode", "clear", "expect", "block_route"):
+        if action == "knock":
+            # A pasted address (domain/c/16 hex, or the 16 hex on this network's domain).
+            match = _ADDRESS_RE.fullmatch(str(payload.get("address") or "").strip())
+            if match is None:
+                return error_result("That is not a knock address.", {"address": "domain/c/16 hex"})
+            domain = match.group(1) or (await self._snapshot(ctx))["domain"]
+            args = {"domain": domain, "route": match.group(2).lower(), "text": KNOCK_TEXT}
+        elif action in ("mode", "clear", "expect", "block_route"):
             args: dict = {}
             if action == "mode":
                 args = {"mode": str(payload.get("mode") or ""), "minutes": 0}
@@ -561,6 +647,8 @@ class ConnectKnocksPanel:
         result = await ctx.hub_knocks(action, args)
         text = result.get("text") if isinstance(result, dict) else None
         fresh = await self.describe(ctx, {})
+        if isinstance(text, str):
+            text = without_command(text)  # the panel has a button for it
         if not isinstance(text, str) or text.startswith("connect:"):
             reason = (text or "").removeprefix("connect:").strip() or "Try again."
             return error_result(reason[:1].upper() + reason[1:], panel=fresh)
@@ -577,8 +665,8 @@ HALT_UNAVAILABLE = "The halt screen is unavailable right now."
 ONE_MACHINE_NOTE = "Halt needs a second machine that can confirm a resume."
 NOT_COUNTING_NOTE = "This machine does not count yet, so it cannot confirm a resume or a revocation."
 PROPOSED_LINE = (
-    "Resume proposed. A person on another machine confirms it: "
-    "/connect resume there, or Settings → Network → Confirm Resume."
+    "Resume proposed. A person on another machine confirms it "
+    "in Settings → Network → Confirm Resume."
 )
 
 

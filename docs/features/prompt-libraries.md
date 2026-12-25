@@ -9,11 +9,11 @@ If the prompt library cannot load, the page shows the error and a **Retry** butt
 - **Defaults** is the shipped `bundles/agents/_base/sections` set. An edit here reaches every role that sends the section. **Revert to Shipped** drops the edit.
 - **Shared Header** is composed once before the shared defaults. Existing `defaults/00-header.md` edits remain available under the `shared-header` Settings row, and older installed base wrappers receive the section at render time without losing local wrapper edits.
 - **Your libraries** (for example `local-lite`) hold sections you write. A role sends one only when you tick it.
-- **Used by** counts the roles whose All Models variant sends the section.
+- **Used by** counts the roles whose All Models variant sends the section. A role that never includes it, such as Team Lead with the coding sections, is not counted.
 
 ## Roles
 
-A role is an agent bundle (`default`, `coder`, `koordinator`...). Its list follows render order: the role's own sections, then library sections, then the per-turn **Session Context**, which every role sends ahead of the newest message and which cannot be unticked.
+A role is an agent bundle (`default`, `coder`, `koordinator`...). Its list follows render order: the role's own sections, then the Defaults its prompt includes and your libraries, then the per-turn **Session Context**, which every role sends ahead of the newest message and which cannot be unticked.
 
 Role labels use the bundle's `display_name` from `agent.json`, falling back to
 the title-cased bundle ID. The ID remains the value used in commands and saved

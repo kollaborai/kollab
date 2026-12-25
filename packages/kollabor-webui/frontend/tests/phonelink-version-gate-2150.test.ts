@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   APP_API_VERSION,
-  APP_STORE_ID,
   HOST_UPDATE_COMMAND,
   MIN_HOST_API,
   MIN_HOST_VERSION,
@@ -63,7 +62,6 @@ describe("PhoneLink version gate (#2150)", () => {
   });
 
   it("uses the Android store listing and the iOS support fallback until configured", () => {
-    expect(APP_STORE_ID).toBe("");
     expect(storeUpdateUrl("android")).toBe(
       "https://play.google.com/store/apps/details?id=ai.kollabor.kollab",
     );

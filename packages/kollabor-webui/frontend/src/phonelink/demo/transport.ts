@@ -10,6 +10,7 @@ export const DEMO_TERMINAL_TEXT = "This terminal is a sample.\r\nPair a computer
 type FetchInput = RequestInfo | URL;
 type FetchInit = RequestInit;
 type DemoWindow = Window & typeof globalThis & {
+  __KOLLAB_PHONE_WS__?: boolean;
   __KOLLAB_DEMO_DIAGNOSTICS__?: {
     fixtureFetches: string[];
     unhandledFetches: string[];
@@ -201,6 +202,12 @@ export class DemoTransport {
       this.answer(JSON.parse(String(init?.body)) as InputRequest);
       return jsonResponse({ ok: true }, 202);
     }
+    // The Git page reads with POST too.
+    if (method === "POST" && path === `/sessions/${demoFixture.session.session_id}/code/git`) {
+      const { action } = JSON.parse(String(init?.body)) as { action: string };
+      if (action in demoFixture.git)
+        return jsonResponse({ success: true, data: demoFixture.git[action as keyof typeof demoFixture.git] });
+    }
     if (method !== "GET" && method !== "HEAD") {
       this.writes.push(`${method} ${path}`);
       try { this.onWriteAttempt(); } catch { /* a notice must never make an attempted write throw */ }
@@ -286,6 +293,8 @@ export class DemoTransport {
       }
     }
     target.WebSocket = StoreDemoWebSocket as unknown as typeof WebSocket;
+    // The iPhone app's address is tauri://localhost, so the Terminal cannot tell from it that it has a socket.
+    target.__KOLLAB_PHONE_WS__ = true;
     target.__KOLLAB_DEMO_DIAGNOSTICS__ = {
       fixtureFetches: this.fixtureFetches,
       unhandledFetches: this.unhandledFetches,
@@ -294,7 +303,10 @@ export class DemoTransport {
       writes: this.writes,
     };
     this.restoreFetch = () => { target.fetch = originalFetch; };
-    this.restoreSocket = () => { target.WebSocket = originalWebSocket; };
+    this.restoreSocket = () => {
+      target.WebSocket = originalWebSocket;
+      delete target.__KOLLAB_PHONE_WS__;
+    };
   }
 
   restore(): void {
@@ -310,6 +322,9 @@ export class DemoTransport {
     if (path === `/sessions/${demoFixture.session.session_id}`) return jsonResponse(demoFixture.session);
     if (path === "/agents" || path === "/agents/bundles")
       return jsonResponse(path.endsWith("/bundles") ? demoFixture.agentBundles : demoFixture.agentPool);
+    if (path === `/agents/bundles/${demoFixture.session.agent}`) return jsonResponse(demoFixture.agentDefinition);
+    if (path === "/tools") return jsonResponse(demoFixture.agentTools);
+    if (path === "/skills") return jsonResponse({ skills: [], count: 0 });
     // The sample bundles have no assigned types. Keep the dock fully offline.
     if (path === "/agent-types") return jsonResponse({ types: [], count: 0 });
     if (path === "/agents/appearance") return jsonResponse(demoFixture.boot.agentAppearance);
@@ -326,6 +341,8 @@ export class DemoTransport {
     if (path === "/media") return jsonResponse(demoFixture.boot.media);
     if (path === `/sessions/${demoFixture.session.session_id}/commands`)
       return jsonResponse({ session_id: demoFixture.session.session_id, commands: [] });
+    if (path === `/sessions/${demoFixture.session.session_id}/artifacts`)
+      return jsonResponse({ session_id: demoFixture.session.session_id, artifacts: [] });
     if (path === `/sessions/${demoFixture.session.session_id}/mcp`)
       return jsonResponse(demoFixture.boot.sessionMcp);
     if (path === `/sessions/${demoFixture.session.session_id}/state`)

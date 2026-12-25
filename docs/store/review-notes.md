@@ -1,55 +1,57 @@
-# App Review notes template
+# App Review notes
 
-Fill the bracketed pairing values after the review computer is provisioned.
+Paste the text below into the review notes of App Store Connect and of Google Play Console. Attach one image with
+both QR codes. `scripts/review_computer/README.md` has the commands that print the links and the QR codes, and that
+start the second computer.
 
-## App purpose
+Replace `[LINK 1]` and `[LINK 2]` only on those pages. Anyone with a link gets into its review computer, so the links
+never go into this file, an issue or a pull request. The App Store field holds 4000 characters.
 
-Kollab is a phone controller for AI agents running on the user's own Kollab
-computer. It is not a remote desktop. Agents, tools, provider accounts,
-credentials, and project files remain on the computer. The reviewer can use
-**Try the Demo** on the start screen (#2148) to access the reviewer-visible demo
-computer without setting up an account.
+Before each submission, pair a phone with each link and follow the notes once.
 
-The phone does not download or execute agent/tool code. The shared app UI bundle
-is served by the paired computer, signature-verified, and cached by the phone;
-agent tools and project work run on the computer.
+---
 
-## Demo steps
+With Kollab you chat with AI agents that run on your own computer, and use its terminal and project files. There are
+no accounts, purchases or ads.
 
-1. Launch Kollab and tap **Try the Demo**.
-2. Wait for the hosted review computer to connect.
-3. Open the demo agent and send a short coding or planning prompt.
-4. Review the response, then try the terminal or files screen if available in
-   this build.
-5. To test a real pairing, open PhoneLink on the review computer, scan its QR
-   code in Kollab, and approve the phone on the computer.
+TRY IT WITHOUT A COMPUTER
+Tap Try the Demo on the first screen. It is a sample project inside the app and needs no computer. Its agent's
+answers are scripted.
 
-## Hosted review computer
+TRY IT WITH A REAL COMPUTER
+We keep a review computer running for you.
+1. Tap Pair a Computer. The button is on the first screen, and at the bottom of the demo. The app says where messages
+go and asks you to agree.
+2. Tap Scan QR Code and scan the first code in the attached image. Or tap Paste Link Instead, paste this link and tap
+Link This Phone:
+[LINK 1]
+3. The phone pairs by itself, usually in under 30 seconds. You do not need to approve anything on a computer.
+4. Send any message. The agent runs a real command there and tells you what it found. Its answers come from a script,
+so every question gets the same one.
+5. Tap Session at the top. Terminal is a real shell on that computer. Code Editor opens its files: tap Browse files,
+then checkout.py. Git shows the change.
+6. To leave, open the menu at the top left, tap Settings, then Computers, then Unpair This Phone.
+The link works again after you unpair or reinstall. It holds one phone at a time. For a second device, use the second
+code or this link:
+[LINK 2]
 
-- Open Kollab.
-- Tap **Pair a Computer**.
-- Type the pairing code below, or scan the QR code below.
-- Wait for the computer to connect. The review pairing is approved automatically.
-- Open the chat and send a short message. Then open **Terminal** and **Files** to try the workspace.
-- Pairing code: **[ADD THE REVIEW PAIRING CODE]**
-- QR code: **[ADD THE REVIEW QR CODE]**
-- Host/build: **[ADD REVIEW HOST NAME AND BUILD SHA]**
-- Available until: **[ADD REVIEW WINDOW END DATE AND TIME WITH TIME ZONE]**
-- Reset/revoke contact: **[ADD OWNER CONTACT]**
+PERMISSIONS
+Camera: to scan the pairing QR code, and for Take Photo when you attach a picture to a message.
+Face ID: locks the app after five minutes in the background, and can confirm an agent's commands. Both switches are in
+Settings, then Security.
+Microphone: only for voice mode, which needs a Mac with Apple silicon as the paired computer. The review computer is
+not a Mac, so there the microphone button says so.
 
-The review invite is persistent during the review window. Resetting the
-container clears its workspace and pairings; request a fresh invite after it
-restarts. Do not put the review token in this file or in public metadata.
-Provide pairing details through App Store Connect.
+APPS
+The Apps page lists tools for the agents on the computer: MCP servers, command-line tools and skills. They install on
+the computer, never on the phone, and nothing there is sold. The review computer cannot reach the internet, so adding
+one there does not work.
 
-## Privacy, account, and support
+HOW IT WORKS
+All of the app's code and screens are inside the app. It downloads no code. Commands run on the paired computer, never
+on the phone. It is not a remote desktop: it does not show or control that computer's screen.
+Everything between the phone and the computer is end-to-end encrypted. Our relay passes it on and cannot read it.
+What you type goes to your own computer, which uses the AI provider its owner chose there.
 
-- The app has no user accounts, so account deletion is not applicable.
-- Revoke a paired phone from PhoneLink on the computer. Revocation removes its
-  access; it does not remotely erase the phone's local link record. Deleting the
-  app clears that local app container.
-- The relay routes end-to-end-encrypted payloads. It can see a source IP,
-  pseudonymous peer/session identifiers, a hashed room identifier, message IDs,
-  packet sizes, and connection timing; it cannot read chat or voice content.
-- Support: https://kollabor.ai/support
-- Privacy policy: https://kollabor.ai/privacy
+Support: https://kollabor.ai/support
+Privacy: https://kollabor.ai/privacy

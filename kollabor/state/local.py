@@ -1542,6 +1542,18 @@ class LocalStateService(StateService):
             logger.debug(f"get_processing_state error: {e}")
             return ProcessingSnapshot()
 
+    async def is_provider_available(self) -> bool:
+        """Whether this process has a provider that can run a turn.
+
+        An ACP profile counts: its harness runs the turns, so the provider
+        slot stays empty. Raises when the LLM service is not there to ask, so
+        a caller never reads "cannot tell" as "nothing is set up".
+        """
+        active = self._profile_manager.get_active_profile()
+        if str(getattr(active, "provider", "")).lower() == "acp":
+            return True
+        return bool(self._llm_service.api_service.is_provider_available())
+
     # === System ===
 
     async def get_system_info(self) -> SystemInfoSnapshot:

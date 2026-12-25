@@ -3,7 +3,7 @@
 A sender picks the device name and the introduction. Rows are measured in
 terminal columns (CJK is two wide), a valid name shows whole and is cut, with
 an ellipsis, only when its row is wider than the terminal, tabs are dropped,
-and the `[a]ccept [r]eject` hint (`[a]ccept [r]eject [b]lock` on a ringing
+and the `[a]ccept [s]hare login [r]eject` hint (`[a]ccept [r]eject [b]lock` on a ringing
 knock) is whole or absent, never cut mid-token.
 """
 
@@ -31,7 +31,7 @@ from plugins.hub.device_names import (
 from plugins.hub.relay_commands import ConnectSnapshot, JoinRequestRow
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-HINT = "[a]ccept [r]eject"
+HINT = "[a]ccept [s]hare login [r]eject"
 KNOCK_HINT = "[a]ccept [r]eject [b]lock"
 WIDTHS = [60, 80, 120]
 # The longest device name NAME_RE allows: 63 characters, every one valid.
@@ -124,7 +124,7 @@ def test_request_row_never_exceeds_width_and_the_hint_is_whole_or_absent(width, 
         gap="  ",
     )
 
-    assert 1 <= len(lines) <= 2
+    assert 1 <= len(lines) <= 3
     assert all(display_width(line) <= width for line in lines), lines
     _assert_hint_whole("\n".join(lines))
 
@@ -136,14 +136,18 @@ def test_request_row_stays_on_one_line_when_it_fits():
 
 
 def test_request_row_splits_instead_of_wrapping_when_narrow():
-    lines = request_row(
-        "ana-laptop wants to join", "fingerprint abcd…ef01", 50, hint=HINT, indent="  "
-    )
+    def rows(width):
+        return request_row(
+            "ana-laptop wants to join", "fingerprint abcd…ef01", width, hint=HINT, indent="  "
+        )
 
-    assert lines == [
+    assert rows(60) == [
         "ana-laptop wants to join",
         "  fingerprint abcd…ef01   " + HINT,
     ]
+    # Narrower still, the keys take a line of their own; they go only when even that is too wide.
+    assert rows(50) == ["ana-laptop wants to join", "  fingerprint abcd…ef01", "  " + HINT]
+    assert rows(30) == ["ana-laptop wants to join", "  fingerprint abcd…ef01"]
 
 
 # --------------------------------------------------------------------------- #

@@ -66,9 +66,9 @@ _API_KEY_PROVIDERS = frozenset(
         "gemini",
     }
 )
-# An OAuth login is never a credential a device receives: two devices sharing
-# one refresh token sign each other out, so each runs its own /login
-# (docs/specs/agent-network-simple-flow.md sections 3 and 9).
+# An OAuth login is never a provisioned credential: two devices refreshing one
+# login sign each other out. A person shares a ChatGPT login on its own path
+# (login_sync_service.py; docs/specs/agent-network-simple-flow.md sections 3, 9).
 _ALLOWED_CREDENTIAL_CATEGORIES = frozenset(
     f"provider:{name}:api_key" for name in _API_KEY_PROVIDERS
 )

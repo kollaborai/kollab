@@ -5,8 +5,8 @@
 
 import type { AgentNetwork } from "./api";
 
-/** `folder`: the folder whose device the knock is on, so Answer opens Knocks there. */
-export type KnockNotice = { key: string; text: string; action: "Answer" | "Knocks"; folder?: string };
+/** `folder`: the folder whose device the knock is on, so View opens Knocks there. */
+export type KnockNotice = { key: string; text: string; action: "View" | "Knocks"; folder?: string };
 
 /** The one knock line to show: who is ringing, else the latest call outcome, else the missed count. */
 export function knockNotice(network: AgentNetwork | null | undefined): KnockNotice | null {
@@ -37,7 +37,7 @@ export function knockNotice(network: AgentNetwork | null | undefined): KnockNoti
     const text = others
       ? `${ringing[0]} and ${others} more ${others === 1 ? "device" : "devices"} are knocking.`
       : `${ringing[0]} is knocking.`;
-    return { key: `ringing:${ringing.join(",")}`, text, action: "Answer", folder: ringingFolder };
+    return { key: `ringing:${ringing.join(",")}`, text, action: "View", folder: ringingFolder };
   }
   if (latest) return { key: `notice:${latest.at}:${latest.text}`, text: latest.text, action: "Knocks", folder: latest.folder };
   if (missed) return { key: `missed:${missed}`, text: `${missed} missed ${missed === 1 ? "knock" : "knocks"}.`, action: "Knocks", folder: missedFolder };

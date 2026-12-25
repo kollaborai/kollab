@@ -668,7 +668,7 @@ class Worker:
             if ready.state == "error":  # includes "Parakeet is not selected"
                 self.error("models_not_ready", ready.detail, ready.retryable)
                 raise AdapterError("models_not_ready", ready.detail, ready.retryable)
-            key = (ready.state, ready.bytes_done)
+            key = (ready.state, ready.bytes_done, ready.detail)
             if key != last:
                 last = key
                 if ready.state == "downloading":
@@ -814,7 +814,11 @@ class Worker:
         frames = rebatch(_single(AudioFrame(1, STT_RATE, samples)))
         try:
             async for event in self.adapter.transcribe(self.binding, frames):
-                if event.kind == "transcript" and event.text:
+                if event.kind == "speaker_rejected":
+                    self.error(
+                        "speaker_rejected", "Speaker Gate left out a line of speech."
+                    )
+                elif event.kind == "transcript" and event.text:
                     pieces.append(event.text)
                     language = event.language or language
                     stt_ms += event.stt_ms or 0
