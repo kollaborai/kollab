@@ -39,9 +39,7 @@ def test_what_is_said_and_heard_after_the_loss_goes_through(service):  # noqa: F
     assert heard == ["hello room", "hello room"] and spoken > 0
 
 
-def test_a_quiet_room_takes_voice_back_with_its_next_check_in(
-    service, monkeypatch
-):  # noqa: F811
+def test_a_quiet_room_takes_voice_back(service, monkeypatch):  # noqa: F811
     monkeypatch.setattr(speech_adapter, "LEASE_BEAT_S", 0.01)
 
     async def scenario(adapter):
@@ -64,9 +62,7 @@ def test_a_room_keeps_voice_through_a_freeze_of_ten_seconds(service):  # noqa: F
     assert run(with_room(service, scenario))
 
 
-def test_a_terminal_chat_still_gives_the_microphone_back_after_three_seconds(
-    service,
-):  # noqa: F811
+def test_a_terminal_chat_still_lets_go_after_three_seconds(service):  # noqa: F811
     async def scenario():
         await service.dispatch(
             {"op": "claim", "client_id": "tui", "claim_id": "c", "activated_at": 1}
