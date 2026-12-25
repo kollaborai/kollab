@@ -1,16 +1,12 @@
 /**
- * The app's background poll: the chats and the agents, `every` ms after the last answer, later after each failure, and not
- * while nobody sees the page. `now` is for a person who opens a list of agents: what is on its way is dropped, and both are
- * read at once, the agents with `fresh`, and again so until they are there (#2161).
+ * Reads a list in the background: `every` ms after the last answer, later after each failure, and not while nobody sees the
+ * page. `now` is for a person who opens that list: an answer that is on its way is dropped, and the list is read at once with
+ * `fresh`, and again so until it is there (#2161).
  */
-export function startBackgroundPoll(
-  readChats: (signal: AbortSignal) => Promise<void>,
-  readAgents: (signal: AbortSignal, fresh: boolean) => Promise<void>,
-  every: number,
-) {
+export function startBackgroundPoll(read: (signal: AbortSignal, fresh: boolean) => Promise<void>, every: number) {
   let stopped = false;
   let fresh = false;
-  let round = new AbortController();
+  let request = new AbortController();
   let wake = () => {};
   /** Ends after `ms`, or without `ms` only when it is woken. */
   const wait = (ms?: number) =>
@@ -21,7 +17,6 @@ export function startBackgroundPoll(
         resolve();
       };
     });
-  const works = (reading: Promise<void>) => reading.then(() => true, () => false);
   const hidden = () => document.visibilityState === "hidden";
   const onVisibility = () => void (hidden() || wake());
   document.addEventListener("visibilitychange", onVisibility);
@@ -34,14 +29,11 @@ export function startBackgroundPoll(
         await wait();
         continue;
       }
-      round = new AbortController();
-      const { signal } = round;
-      // Side by side: chats that take long, or never answer, keep no list of agents back.
-      const agents = readAgents(signal, fresh).then(() => {
-        if (!signal.aborted) fresh = false;
-      });
-      const answered = (await Promise.all([works(readChats(signal)), works(agents)])).every(Boolean);
+      request = new AbortController();
+      const { signal } = request;
+      const answered = await read(signal, fresh).then(() => true, () => false);
       if (signal.aborted) continue;
+      if (answered) fresh = false;
       // What is on screen stays while the engine does not answer; the longer waits avoid storms.
       delay = answered ? every : Math.min(delay * 2, 30_000);
       await wait(delay);
@@ -49,7 +41,7 @@ export function startBackgroundPoll(
   })();
 
   const again = () => {
-    round.abort();
+    request.abort();
     wake();
   };
   return {

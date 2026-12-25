@@ -871,8 +871,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [launchChoices]);
 
   // A person who opens a list of agents gets a new one at once (#2161).
-  const backgroundPoll = useRef<ReturnType<typeof startBackgroundPoll> | null>(null);
-  const onAgentListOpen = useCallback(() => backgroundPoll.current?.now(), []);
+  const agentPoll = useRef<ReturnType<typeof startBackgroundPoll> | null>(null);
+  const onAgentListOpen = useCallback(() => agentPoll.current?.now(), []);
 
   const refreshAgentPool = useCallback(async (includeLaunchPool = true) => {
     try {
@@ -1010,32 +1010,33 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     // The boot effect already loaded these lists. PhoneLink uses events
     // for active sessions and a slower fallback for the sidebar.
-    const poll = startBackgroundPoll(
-      async (signal) => {
-        const watched = activeIdRef.current;
-        const next = await loadSessions(signal);
-        // Deleted elsewhere (another tab, the CLI, a dead daemon): close it
-        // instead of retrying its streams every second. Only when the open
-        // session did not change mid-request, so a new one is never closed.
-        if (!signal.aborted && watched && watched === activeIdRef.current && !next.some((item) => item.session_id === watched)) {
-          setActiveId(null);
-        }
-      },
-      async (signal, fresh) => {
-        // Live hub state for the sidebar gems; skip the update when nothing
-        // moved so the chat does not re-render every poll.
-        const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), signal, fresh);
-        if (signal.aborted) return;
-        const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
-        setRestartAgents(restartFlag === true);
-        setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
-        setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
-        applyLaunchPool(launchResult.agents || []);
-      },
-      inPhoneApp(location.pathname) ? 15_000 : 3_000,
-    );
-    backgroundPoll.current = poll;
-    return poll.stop;
+    const every = inPhoneApp(location.pathname) ? 15_000 : 3_000;
+    const chats = startBackgroundPoll(async (signal) => {
+      const watched = activeIdRef.current;
+      const next = await loadSessions(signal);
+      // Deleted elsewhere (another tab, the CLI, a dead daemon): close it
+      // instead of retrying its streams every second. Only when the open
+      // session did not change mid-request, so a new one is never closed.
+      if (!signal.aborted && watched && watched === activeIdRef.current && !next.some((item) => item.session_id === watched)) {
+        setActiveId(null);
+      }
+    }, every);
+    const agents = startBackgroundPoll(async (signal, fresh) => {
+      // Live hub state for the sidebar gems; skip the update when nothing
+      // moved so the chat does not re-render every poll.
+      const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), signal, fresh);
+      if (signal.aborted) return;
+      const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
+      setRestartAgents(restartFlag === true);
+      setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
+      setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
+      applyLaunchPool(launchResult.agents || []);
+    }, every);
+    agentPoll.current = agents;
+    return () => {
+      chats.stop();
+      agents.stop();
+    };
   }, [applyLaunchPool, loadSessions]);
 
   // A page served from an older (or newer) bundle than the running engine can
