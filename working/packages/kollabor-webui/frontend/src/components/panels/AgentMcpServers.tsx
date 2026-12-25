@@ -1,0 +1,125 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type EngineApi, type McpServer, type McpServerConfig } from "@/api";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
+import { Button } from "@/components/ui/button";
+import { useMcpAuthorization } from "@/components/panels/useMcpAuthorization";
+import { McpPrimitiveBrowser } from "@/components/panels/McpPrimitiveBrowser";
+
+type McpState =
+  | { sessionId: string; status: "sessionless" | "loading" | "empty" | "error" }
+  | { sessionId: string; status: "ready"; servers: Record<string, McpServer>; definitions: Record<string, McpServerConfig> };
+
+const START = "Start a chat to see its MCP servers.";
+const EMPTY = "No MCP servers are listed for this chat.";
+const UNAVAILABLE = "MCP server status is unavailable.";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readServers(reply: unknown): Record<string, McpServer> | null {
+  if (!isRecord(reply) || !isRecord(reply.servers)) return null;
+  for (const server of Object.values(reply.servers)) {
+    if (!isRecord(server) || (server.status !== "connected" && server.status !== "disconnected")) return null;
+    if (server.status === "connected" && !Number.isInteger(server.tool_count)) return null;
+  }
+  return reply.servers as Record<string, McpServer>;
+}
+
+export function AgentMcpServers({ api, definitionApi = api, sessionId, device = "", readOnly = false, onManage }: { api: EngineApi; definitionApi?: EngineApi; sessionId: string; device?: string; readOnly?: boolean; onManage?: () => void }) {
+  const [state, setState] = useState<McpState>(() => ({ sessionId, status: sessionId ? "loading" : "sessionless" }));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const request = useRef(0);
+  const activeSession = useRef(sessionId);
+  activeSession.current = sessionId;
+  const load = useCallback(async (id: string, showLoading = true) => {
+    const serial = ++request.current;
+    if (!id) { setState({ sessionId: id, status: "sessionless" }); return; }
+    if (showLoading) setState({ sessionId: id, status: "loading" });
+    try {
+      const [reply, definitionsReply] = await Promise.all([api.getSessionMcp(id), definitionApi.listMcpServers()]);
+      if (serial !== request.current || activeSession.current !== id) return;
+      const servers = readServers(reply);
+      const definitions = definitionsReply.servers;
+      if (!servers || !isRecord(definitions)) { setState({ sessionId: id, status: "error" }); return; }
+      setState(Object.keys(servers).length || Object.keys(definitions).length
+        ? { sessionId: id, status: "ready", servers, definitions }
+        : { sessionId: id, status: "empty" });
+    } catch {
+      if (serial === request.current && activeSession.current === id) setState({ sessionId: id, status: "error" });
+    }
+  }, [api, definitionApi]);
+  useEffect(() => {
+    setError("");
+    setBusy(null);
+    void load(sessionId);
+    return () => { request.current += 1; };
+  }, [load, sessionId]);
+
+  const auth = useMcpAuthorization(api, sessionId, async (id) => {
+    setError("");
+    await load(id, false);
+  }, setError);
+
+  const toggle = async (name: string, connected: boolean) => {
+    const id = sessionId;
+    setBusy(name); setError("");
+    try {
+      if (connected) await api.disconnectMcp(id, name);
+      else {
+        const result = await api.connectMcp(id, name);
+        if (result.status === "auth_required") {
+          await auth.begin(name, id);
+          return;
+        }
+        if (result.status !== "connected") throw new Error("Connection failed");
+      }
+      if (activeSession.current === id) await load(id, false);
+    } catch (reason) {
+      if (activeSession.current === id) {
+        setError(auth.errorMessage(reason, `Could not ${connected ? "disconnect" : "connect"} ${name}.`));
+        await load(id, false);
+      }
+    } finally { if (activeSession.current === id) setBusy(null); }
+  };
+
+  const status = state.sessionId === sessionId ? state.status : sessionId ? "loading" : "sessionless";
+  const ready = state.sessionId === sessionId && state.status === "ready" ? state : null;
+  const names = ready ? Array.from(new Set([...Object.keys(ready.definitions), ...Object.keys(ready.servers)])) : [];
+  return <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4 text-sm sm:px-6">
+    {onManage ? <Button type="button" size="sm" variant="outline" className="self-start" onClick={onManage}>Manage Servers</Button> : null}
+    {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+    {auth.authorization ? <div role="status" className="flex flex-wrap items-center gap-2">
+      <span>Waiting for sign-in to {auth.authorization.server}.</span>
+      {auth.authorization.scopes.length ? <span className="break-all">Requested access: {auth.authorization.scopes.join(", ")}.</span> : <span>Review requested access on the sign-in page.</span>}
+      <a href={auth.authorization.url} target="_blank" rel="noreferrer" className="underline">Open Sign-In Page</a>
+      <Button type="button" size="sm" variant="outline" onClick={() => void auth.cancel()}>Cancel</Button>
+    </div> : null}
+    {status === "sessionless" ? <p className="text-muted-foreground">{START}</p>
+      : status === "loading" ? <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} label="Loading MCP servers" /></div>
+        : status === "empty" ? <p className="text-muted-foreground">{EMPTY}</p>
+          : status === "error" ? <p role="alert" className="text-destructive">{UNAVAILABLE}</p>
+            : ready ? <div className="min-h-0 overflow-y-auto rounded-lg bg-foreground/[0.035]">
+              {names.map((name) => {
+                const server = ready.servers[name];
+                const connected = server?.status === "connected";
+                const signingIn = auth.authorization?.server === name;
+                const manageable = Boolean(server || ready.definitions[name]);
+                const available = Array.isArray(server?.capabilities) ? server.capabilities.filter((item) => item === "resources" || item === "prompts") : [];
+                const tools = Array.isArray(server?.tool_details) ? server.tool_details.filter((tool) => isRecord(tool) && typeof tool.name === "string" && typeof tool.display_name === "string") : [];
+                return <div key={name} className="flex items-start justify-between gap-4 px-3 py-2.5">
+                  <div className="min-w-0 flex-1"><div className="break-words">{name}</div><div className="text-muted-foreground">{signingIn ? "Signing in…" : connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div>
+                    {connected && available.length && !readOnly ? <McpPrimitiveBrowser key={JSON.stringify([device, sessionId, name])} api={api} sessionId={sessionId} device={device} server={name} capabilities={available} /> : null}
+                    {connected && tools.length ? <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">View available tools</summary><ul className="mt-1 max-h-40 list-inside list-disc overflow-y-auto break-words text-muted-foreground">{tools.map((tool) => <li key={tool.name}>{tool.display_name}</li>)}</ul></details> : null}
+                  </div>
+                  {!readOnly && manageable ? <Button type="button" size="sm" variant="outline" disabled={busy !== null || auth.authorization !== null} onClick={() => void toggle(name, connected)}>{connected ? "Disconnect" : "Connect"}</Button> : null}
+                </div>;
+              })}
+            </div> : null}
+  </div>;
+}
+
+export function AgentPlugins() {
+  return <div className="flex flex-1 px-4 py-5 text-sm text-muted-foreground sm:px-6">Agents share their plugins. Choose them in Settings &gt; Plugins.</div>;
+}
