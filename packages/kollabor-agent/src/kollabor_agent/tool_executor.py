@@ -1523,6 +1523,9 @@ class ToolExecutor:
         """Optional per-run scope, intersected with the bundle scope."""
         self._enforce_bundle_scope: bool = True
         """Whether to enforce bundle scope. Can be toggled via config."""
+        sync_scope_checker = getattr(self.mcp_integration, "set_executor_scope_checker", None)
+        if callable(sync_scope_checker):
+            sync_scope_checker(lambda name: self._check_bundle_scope("mcp_tool", tool_name=name) is None)
 
         # Execution statistics
         self.stats = {

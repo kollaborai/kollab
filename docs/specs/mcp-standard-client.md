@@ -294,6 +294,9 @@ interaction, including dynamically discovered tools and resource content.
   streams, preserve sibling sessions and report an unknown outcome where needed.
 - One server disconnects or changes its tools while another is active: update
   only the affected server's registry and permissions; names cannot collide.
+- Immediately before tool dispatch, recheck the live permission scope, tool
+  definition and connection after any awaited hooks or reconnects. A changed
+  target or revoked grant must prevent the pending call.
 - Pagination loops or very large payloads: stop with a bounded, explicit error.
 - An agent is replaced, moved, or a UI tab changes while requests are pending:
   no stale result may authorize, mutate or present state for the new target.

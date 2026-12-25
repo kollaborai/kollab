@@ -8,6 +8,7 @@ tool calls, and server resources and prompts.
 """
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -1604,6 +1605,12 @@ class MCPIntegration:
 
         if not tool_info["enabled"]:
             return {"error": f"Tool '{tool_name}' is disabled"}
+        if not self._mcp_tool_allowed_now(tool_name):
+            return {"error": f"Tool '{tool_name}' is not permitted"}
+
+        original_tool = tool_info
+        tool_snapshot = copy.deepcopy(tool_info)
+        original_connection = self.server_connections.get(server_name)
 
         # Emit tool call pre event
         if self.event_bus:
@@ -1614,6 +1621,13 @@ class MCPIntegration:
                  "mcp_tool_name": tool_info.get("remote_name", tool_name)},
                 source="mcp_integration",
             )
+
+        if (
+            self.tool_registry.get(tool_name) is not original_tool
+            or original_tool != tool_snapshot
+            or self.server_connections.get(server_name) is not original_connection
+        ):
+            return {"error": f"Tool '{tool_name}' is no longer available"}
 
         # Get active connection
         connection = self.server_connections.get(server_name)
@@ -1644,8 +1658,17 @@ class MCPIntegration:
             # Reconnection can replace a server definition and its tool set.
             # Never dispatch an old tool identity against the new connection.
             tool_info = self.tool_registry.get(tool_name)
-            if not tool_info or tool_info.get("server") != server_name:
+            if not tool_info or tool_info != tool_snapshot or tool_info.get("server") != server_name:
                 return {"error": f"Tool '{tool_name}' is no longer available"}
+
+        if (
+            self.tool_registry.get(tool_name) is not tool_info
+            or tool_info != tool_snapshot
+            or self.server_connections.get(server_name) is not connection
+            or not tool_info.get("enabled", False)
+            or not self._mcp_tool_allowed_now(tool_name)
+        ):
+            return {"error": f"Tool '{tool_name}' is no longer available"}
 
         try:
             result = await connection.call_tool(
@@ -1903,6 +1926,27 @@ class MCPIntegration:
     def set_executor_bundle_scope(self, allowed_tools: Optional[List[str]]) -> None:
         """Keep provider exposure aligned with the executor's live bundle."""
         self._executor_bundle_scope = list(allowed_tools) if allowed_tools is not None else None
+
+    def _mcp_tool_allowed_now(self, tool_name: str) -> bool:
+        """Recheck every live MCP scope immediately before dispatch."""
+        try:
+            index = MCPIdentityIndex(self.tool_registry, getattr(self, "_executor_reserved_tool_names", ()))
+            checker = getattr(self, "_executor_scope_checker", None)
+            if callable(checker):
+                return index.available and checker(tool_name)
+            scopes = (
+                self._get_live_mcp_bundle_tool_scope(),
+                getattr(self, "_run_tools", None),
+                get_agent_tool_scope(None),
+            )
+            return index.available and all(index.allows(set(scope), tool_name) for scope in scopes if scope is not None)
+        except Exception:
+            logger.warning("Could not verify the current MCP tool scope")
+            return False
+
+    def set_executor_scope_checker(self, checker: Any) -> None:
+        """Use the active executor's live policy when dispatching MCP tools."""
+        self._executor_scope_checker = checker
 
     def set_executor_mcp_bundle_scope(self, allowed_tools: Optional[List[str]]) -> None:
         """Preserve the agent's MCP scope separately from plugin limits."""
