@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor.state.interface import ProfileActivationError
 from kollabor.state.local import LocalStateService
 from kollabor_ai.profile_manager import ProfileManager
@@ -134,3 +135,29 @@ async def test_a_provider_saved_as_a_harness_since_does_not_replace_a_refused_on
 
     assert _runs_on(agent) == ("work", "picked")
     assert agent.profiles.get_active_profile().provider == "anthropic"
+
+
+class _Harness(ACPOrchestrator):
+    """The real lock around a harness, without a process."""
+
+    async def close(self) -> None:
+        pass
+
+    async def start(self, profile, **_options) -> None:
+        self.locked = self.transition_owned_by_current_task
+
+
+@pytest.mark.asyncio
+async def test_a_provider_saved_as_a_harness_since_starts_under_its_lock(agent):
+    # Nothing else may close or change the harness until this switch is through.
+    path = agent.home / ".kollab" / "config.json"
+    saved = json.loads(path.read_text())
+    saved["kollabor"]["llm"]["profiles"]["work"] = {"provider": "acp", "command": ["harness"]}
+    path.write_text(json.dumps(saved))
+    harness = _Harness(None)
+    agent.state._event_bus = SimpleNamespace(get_service={"acp_orchestrator": harness}.get)
+
+    await agent.state.set_active_profile("work")
+
+    assert agent.profiles.get_active_profile().provider == "acp"
+    assert harness.locked
