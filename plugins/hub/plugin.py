@@ -12723,6 +12723,10 @@ class HubPlugin(BasePlugin):
         if getattr(event, "source", None) in {"cli_initial", "agent"}:
             return data
 
+        # Nor is the hidden line that makes the agent say hello when voice goes on (#3506).
+        if (data.get("origin_context") or {}).get("voice_hidden") is True:
+            return data
+
         user_content = content_to_text(data.get("message") or "").strip()
         if not user_content:
             return data
