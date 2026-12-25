@@ -39,7 +39,7 @@ split view, ssh/docker PTY transports.
 Mentiko's request and response shapes are kept, so its callers port unchanged.
 
 - Routes, all under `/sessions/{session_id}/code`: GET `/fs/tree`, GET and PUT `/fs/file`, POST `/fs/create|mkdir|rename`,
-  DELETE and POST `/fs/delete`, GET `/fs/search`, GET `/fs/git-status`, POST `/git`, GET `/git` (read actions only:
+  DELETE and POST `/fs/delete`, POST `/fs/resolve`, GET `/fs/search`, GET `/fs/git-status`, POST `/git`, GET `/git` (read actions only:
   `status`, `current_branch`, `list_branches`), WebSocket `/terminal`.
 - Success: HTTP 200 `{"success": true, "data": ...}`. Failure: non-2xx
   `{"success": false, "error": {"code", "message"}, "detail"}`. Unknown session 404, dead daemon 409, daemon did not
@@ -92,6 +92,29 @@ Mentiko's request and response shapes are kept, so its callers port unchanged.
 - `src/lib/code-fetch.ts` maps mentiko URLs to the session's routes (`/api/fs/x` -> `/sessions/{id}/code/fs/x`); the
   open Code Editor view sets the session while it renders. The terminal hook gets the session id explicitly.
 - Monaco is bundled locally (Vite `?worker`), never the CDN. No `any` in new code.
+
+## Files named in chat (#3304)
+
+A file an agent names in a message is a link to the Code Editor when the editor can open it. Nothing else changes: a
+name that is not such a file looks as it did before.
+
+- **What is read as a name**: inline code and the address of a Markdown link, in agent messages, reasoning, hub messages
+  and rooms. `path:42`, `path:42:7`, `path:42-50` and `path#L42` carry a line. Code blocks and plain prose are not read.
+- **The check**: POST `/fs/resolve` with `{"names": [...]}` (at most 200 names of 1024 characters) answers
+  `{"root", "files": {name: full path}}`. The daemon decides, because the files are on its computer. A name is a path
+  from the daemon's folder, a full path or a `~` path, held to the same boundary as reading a file. Left out: a folder,
+  a missing file, `.git`, a binary extension, a file over `files.max_file_kb` and anything outside the folder.
+- **Short names**: `main.ts` finds `src/app/main.ts` when it is the only file that ends with that name. Two matches, or
+  a folder larger than `files.search_max_files`, give no link: a link never guesses. The home folder, and any folder
+  above it, is never searched, because nobody asked for that search and macOS would ask for access to Documents.
+- **Requests**: names that render together go out in one request, and each answer is kept while the chat is open. When a
+  turn ends, only the names without a file are asked again, since the agent may have made them. Nothing polls. A chat
+  without a folder sends no request, and an agent that is older than this route shows plain names.
+- **The click**: the chat switches to the Code Editor view, which shows the agent's own folder, opens the file in a
+  pinned tab and goes to the line. If the file is gone by then, a notice above the editor names it.
+- **Rooms**: a message opens its own author's file, in that agent's folder.
+- Frontend: `src/components/code/file-links.tsx` (`useFileLinks`, `FileLinksContext`, `FileLink`, `FileAnchor`);
+  `pendingOpen` in `editor-store.ts` carries the file to `CodeEditorView`.
 
 ## Verification
 
