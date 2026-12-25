@@ -738,6 +738,11 @@ class LLMProfile:
     # Bumped by ProfileManager.update_profile on every edit. Not serialized: a
     # caller that awaits (such as a model lookup) compares it to see an edit.
     revision: int = field(default=0, compare=False, repr=False)
+    # The model and level chosen for this session only (a pick, a launch flag), when they are not
+    # what the config said. Not serialized; a save ends it.
+    session_choice: Dict[str, str] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     # Runtime history is persisted separately from profile values so recording
     # a turn never runs the profile/keyring save path.
     last_completed_turn: Optional[Dict[str, str]] = field(
@@ -3513,6 +3518,10 @@ class ProfileManager:
             profile.command = tuple(command)
         if env is not None:
             profile.env = dict(env)
+        if (profile.model, profile.effort) != (original_profile.model, original_profile.effort):
+            named = {"model": model, "effort": effort}
+            named = {key: value for key, value in named.items() if value is not None}
+            profile.session_choice = {**profile.session_choice, **named}
         profile.revision += 1
 
         # Handle rename
@@ -3549,6 +3558,7 @@ class ProfileManager:
                     if original_active_profile_name is not None:
                         self._active_profile_name = original_active_profile_name
                     return False
+            profile.session_choice = {}
 
         logger.info(f"Updated profile: {profile.name}")
         return True

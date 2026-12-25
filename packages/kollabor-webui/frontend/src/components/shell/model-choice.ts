@@ -144,15 +144,21 @@ function agentRefused(reason: unknown): boolean {
  * Moves a chat whose provider could not answer to one that can: its own, if that one was fixed, else what a new
  * session in its folder starts on. The agent decides, by taking the switch or refusing it. Nobody picked this, so it
  * is not kept as the agent's own model (#3353).
+ *
+ * Its own provider goes without a model: the agent keeps one that was chosen for this chat only, and else takes the
+ * one the provider is saved with now.
  */
 export async function takeReadyProvider(api: EngineApi, sessionId: string, signal?: AbortSignal): Promise<void> {
   const session = await api.getSession(sessionId);
+  if (signal?.aborted) return;
   const { profiles, active, default_loadout } = await api.listProfiles(session.workspace ?? "", session.device ? sessionId : "");
+  const named = (name = "") => profiles.find((profile) => profile.name === name);
   const own: ModelChoice = {
-    profile: session.profile ?? "", provider: session.provider ?? "", model: session.model ?? "", effort: session.effort ?? "",
+    profile: session.profile ?? "", provider: named(session.profile)?.provider ?? session.provider ?? "", model: "", effort: "",
   };
-  for (const choice of [own, startingChoice(profiles, active, default_loadout)]) {
-    if (!providerReady(profiles.find((profile) => profile.name === choice.profile), choice.model)) continue;
+  const start = startingChoice(profiles, active, default_loadout);
+  for (const choice of [own, start]) {
+    if (!providerReady(named(choice.profile), choice === own ? session.model ?? "" : choice.model)) continue;
     // The person may have picked one meanwhile: the list, and a switch that is refused, take their time.
     if (!sameChoice(await api.getSession(sessionId), session)) return;
     if (signal?.aborted) return; // the message went out without it

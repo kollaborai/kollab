@@ -1983,6 +1983,11 @@ class LocalStateService(StateService):
         """
         if self._profile_manager is None:
             raise ValueError("profile manager not available")
+        # Without a usable provider the target is read again below. A model and
+        # level chosen for this session only outlive that (#3353).
+        chosen: dict[str, str] = {}
+        if not reload_profile and not (model or effort) and self._waits_for_a_provider():
+            chosen = getattr(self._profile_manager.get_profile(name), "session_choice", {})
         # A client may have created or edited this profile in config while the
         # daemon's registry was already running. Reload before activation when
         # the caller explicitly asks for a hot reload (setup/model updates).
@@ -2362,7 +2367,9 @@ class LocalStateService(StateService):
         # before the provider reinitialize below so the next turn uses them,
         # and never written to config -- a launch flag must not rewrite the
         # user's saved profile (spec R3 / invariant I5).
-        if (model or effort) and str(target_provider).lower() != "acp":
+        if chosen:
+            model, effort = chosen.get("model"), chosen.get("effort")
+        if (model or effort or chosen) and str(target_provider).lower() != "acp":
             overrides: dict[str, Any] = {"save_to_config": False}
             if model:
                 overrides["model"] = model
