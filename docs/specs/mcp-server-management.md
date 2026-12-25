@@ -601,6 +601,12 @@ length limit. Percent-encode each canonical-name component before joining it
 so names containing `:` or `%` cannot collide. The registry owns both mappings;
 any raw name, qualified name, or wire alias that identifies more than one
 registered tool is ambiguous and must not grant scope or execute.
+The comparison includes built-in names and their native and XML spellings,
+plus registered plugin handler names and their hyphen/underscore forms. When a
+raw MCP name conflicts, use its server-qualified name. Kollab reserves provider
+aliases while connection hooks run; it rejects a server's entire tool
+registration if an alias would conflict with another active or pending identity,
+and reports the failure in settings.
 
 ### execution path
 
@@ -667,6 +673,8 @@ The existing trajectory refresh boundary remains `turn_complete`/`error`.
 - Do not mark a server connected because config write succeeded.
 - Do not leave stale tools in the provider schema after disable, edit, delete,
   failed reload, or cancellation.
+- If a server cannot be stopped, retire its tools, surface the failure, and
+  reconcile its existing connection before permitting another start.
 - Do not reload in the middle of an active turn without an explicit safe
   cancellation/defer decision.
 - If a local project definition shadows the global one, show the effective

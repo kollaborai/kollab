@@ -1775,7 +1775,9 @@ class ToolExecutor:
         if tool_type == "mcp_tool":
             plugin_limit = get_agent_tool_scope(None)
             registry = getattr(self.mcp_integration, "tool_registry", {})
-            if plugin_limit is not None and not scope_allows_mcp_tool(plugin_limit, tool_name or "", registry):
+            if plugin_limit is not None and not scope_allows_mcp_tool(
+                plugin_limit, tool_name or "", registry, self._plugin_handlers
+            ):
                 return "This plugin run does not allow this MCP tool."
 
         # Internal dispatch types and runtime control channels bypass scope
@@ -1835,7 +1837,7 @@ class ToolExecutor:
             return True
         if tool_type == "mcp_tool" and isinstance(tool_name, str):
             registry = getattr(self.mcp_integration, "tool_registry", {})
-            return scope_allows_mcp_tool(scope, tool_name, registry)
+            return scope_allows_mcp_tool(scope, tool_name, registry, self._plugin_handlers)
         return False
 
     def register_plugin_handler(
@@ -1857,6 +1859,9 @@ class ToolExecutor:
                 and run tool scopes never block it
         """
         self._plugin_handlers[tool_type] = handler
+        sync = getattr(self.mcp_integration, "set_executor_reserved_tool_names", None)
+        if callable(sync):
+            sync(self._plugin_handlers)
         if bypass_scope:
             self._scope_exempt_types.add(tool_type)
         else:
@@ -1942,7 +1947,7 @@ class ToolExecutor:
             registry = getattr(self.mcp_integration, "tool_registry", {})
             name = tool_data.get("name")
             if isinstance(name, str):
-                alias, ambiguous = resolve_mcp_name(registry, name)
+                alias, ambiguous = resolve_mcp_name(registry, name, self._plugin_handlers)
                 if alias is not None and not ambiguous:
                     item = registry[alias]
                     tool_data.update({
@@ -3938,7 +3943,7 @@ class ToolExecutor:
             and self._mcp_bundle_tools is not None
         ):
             registry = getattr(self.mcp_integration, "tool_registry", {})
-            if not scope_allows_mcp_tool(self._mcp_bundle_tools, tool_name, registry):
+            if not scope_allows_mcp_tool(self._mcp_bundle_tools, tool_name, registry, self._plugin_handlers):
                 allowed_tools = ", ".join(sorted(set(self._mcp_bundle_tools)))
                 return ToolExecutionResult(
                     tool_id=tool_id,
@@ -4080,7 +4085,7 @@ class ToolExecutor:
 
         # Resolve canonical display names to their provider-safe wire aliases.
         registry = self.mcp_integration.tool_registry
-        _, ambiguous = resolve_mcp_name(registry, full_name)
+        _, ambiguous = resolve_mcp_name(registry, full_name, self._plugin_handlers)
         if ambiguous:
             return ToolExecutionResult(
                 tool_id=tool_id,

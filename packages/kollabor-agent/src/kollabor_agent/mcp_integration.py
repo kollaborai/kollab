@@ -135,6 +135,7 @@ class MCPIntegration:
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
         self.server_connections: Dict[str, MCPServerConnection | MCPHttpConnection] = {}
         self.server_errors: Dict[str, str] = {}
+        self._pending_mcp_cleanup: Dict[str, MCPServerConnection | MCPHttpConnection] = {}
         self._pending_mcp_revocations: set[str] = set()
         self._servers_with_dynamic_grants: set[str] = set()
         self._oauth_attempts: Dict[str, tuple[str, MCPAuthorization, asyncio.Task]] = {}
@@ -631,7 +632,10 @@ class MCPIntegration:
             raise ValueError(f"MCP server {server_name!r} is not configured")
 
         connection = self.server_connections.pop(server_name, None)
-        getattr(self, "server_errors", {}).pop(server_name, None)
+        if connection is None:
+            await self._reconcile_mcp_cleanup(server_name)
+        if server_name not in getattr(self, "_pending_mcp_cleanup", {}):
+            getattr(self, "server_errors", {}).pop(server_name, None)
         try:
             if connection is not None and self.event_bus:
                 await self.event_bus.emit_with_hooks(
@@ -642,7 +646,7 @@ class MCPIntegration:
         finally:
             try:
                 if connection is not None:
-                    await connection.close()
+                    await self._close_mcp_connection(server_name, connection)
             finally:
                 if connection is not None:
                     self._active_connections.discard(connection)
@@ -658,6 +662,31 @@ class MCPIntegration:
                     if tool.get("server") != server_name
                 }
                 await self._refresh_native_tools_after_reload()
+
+    async def _close_mcp_connection(self, server_name: str, connection: Any) -> bool:
+        """Retain a failed close so a retry cannot start a second process."""
+        pending = getattr(self, "_pending_mcp_cleanup", None)
+        if pending is None:
+            pending = self._pending_mcp_cleanup = {}
+        errors = getattr(self, "server_errors", None)
+        if errors is None:
+            errors = self.server_errors = {}
+        try:
+            await connection.close()
+        except Exception:
+            pending[server_name] = connection
+            errors[server_name] = "server_stop_failed"
+            logger.warning("MCP server did not stop")
+            return False
+        if pending.get(server_name) is connection:
+            pending.pop(server_name, None)
+        if errors.get(server_name) == "server_stop_failed":
+            errors.pop(server_name, None)
+        return True
+
+    async def _reconcile_mcp_cleanup(self, server_name: str) -> bool:
+        connection = getattr(self, "_pending_mcp_cleanup", {}).get(server_name)
+        return connection is None or await self._close_mcp_connection(server_name, connection)
 
     def _mark_oauth_disconnected(self, server_name: str | None = None) -> None:
         results = getattr(self, "_oauth_results", {})
@@ -749,6 +778,7 @@ class MCPIntegration:
         """
         self._cancel_requested = True
         self._connection_generation = getattr(self, "_connection_generation", 0) + 1
+        getattr(self, "_pending_tool_aliases", {}).clear()
 
         connections: list[MCPServerConnection | MCPHttpConnection] = []
         for connection in [
@@ -1020,6 +1050,8 @@ class MCPIntegration:
         errors = getattr(self, "server_errors", None)
         if errors is None:
             errors = self.server_errors = {}
+        if not await self._reconcile_mcp_cleanup(server_name):
+            return []
         errors.pop(server_name, None)
         if server_name in getattr(self, "_pending_mcp_revocations", set()):
             if not await self._revoke_mcp_session_grants(server_name):
@@ -1039,7 +1071,16 @@ class MCPIntegration:
         # Close existing connection if any
         if server_name in self.server_connections:
             previous = self.server_connections.pop(server_name)
-            await previous.close()
+            self.tool_registry = {
+                name: tool for name, tool in self.tool_registry.items()
+                if tool.get("server") != server_name
+            }
+            if not await self._close_mcp_connection(server_name, previous):
+                self._active_connections.discard(previous)
+                await self._revoke_mcp_session_grants(server_name)
+                await self._refresh_native_tools_after_reload()
+                return []
+            self._active_connections.discard(previous)
             if generation != getattr(self, "_connection_generation", 0):
                 return []
         self.tool_registry = {
@@ -1173,17 +1214,53 @@ class MCPIntegration:
             logger.warning("MCP server %s returned a non-list tool set", server_name)
             tools = []
 
-        if self.event_bus:
-            await self.event_bus.emit_with_hooks(
-                EventType.MCP_SERVER_CONNECTED,
-                {"server_name": server_name, "command": "remote HTTP" if remote else command},
-                source="mcp_integration",
+        async def report_identity_error(code: str) -> None:
+            errors[server_name] = code
+            message = (
+                "MCP identity checks are unavailable" if code == "identity_check_unavailable"
+                else "MCP server tools have conflicting identities"
             )
-        if await superseded():
-            return []
+            logger.warning(message)
+            if not await self._close_mcp_connection(server_name, connection):
+                message = "MCP server did not stop after rejection"
+            self._active_connections.discard(connection)
+            if self.event_bus:
+                try:
+                    await self.event_bus.emit_with_hooks(
+                        EventType.MCP_SERVER_ERROR,
+                        {"server_name": server_name, "error": message},
+                        source="mcp_integration",
+                    )
+                except Exception:
+                    logger.warning("Could not publish an MCP connection error")
 
-        # Register tools
+        # Validate the whole identity set before publishing any registration.
+        # A conflicting wire alias must not replace another server's tool or
+        # leave this connection partially visible.
+        identity_guard = MCPIdentityIndex({}, getattr(self, "_executor_reserved_tool_names", ()))
+        pending = getattr(self, "_pending_tool_aliases", None)
+        if pending is None:
+            pending = self._pending_tool_aliases = {}
+        aliases: Dict[str, Dict[str, Any]] = {}
+        for tool in tools:
+            if not isinstance(tool, dict) or not _safe_mcp_name(tool.get("name")):
+                continue
+            if _normalize_mcp_input_schema(tool.get("inputSchema")) is None:
+                continue
+            if not identity_guard.available:
+                await report_identity_error("identity_check_unavailable")
+                return []
+            alias = _mcp_tool_id(server_name, command, tool["name"])
+            if alias in aliases and aliases[alias] == tool:
+                continue
+            if alias in aliases or alias in self.tool_registry or alias in pending or identity_guard.is_reserved(alias):
+                await report_identity_error("tool_identity_collision")
+                return []
+            aliases[alias] = tool
+
         valid_tools: List[Dict[str, Any]] = []
+        staged: Dict[str, Dict[str, Any]] = {}
+        events: List[Dict[str, Any]] = []
         for tool in tools:
             if not isinstance(tool, dict):
                 logger.warning("Skipping malformed MCP tool from %s", server_name)
@@ -1218,13 +1295,15 @@ class MCPIntegration:
                 label = label[:255] + "…"
 
             exposed_name = _mcp_tool_id(server_name, command, tool_name)
+            if exposed_name in staged:
+                continue
             canonical_name = make_canonical_mcp_name(server_name, tool_name)
             registered_tool = {
                 **tool,
                 "name": exposed_name,
                 "inputSchema": input_schema,
             }
-            self.tool_registry[exposed_name] = {
+            staged[exposed_name] = {
                 "server": server_name,
                 "remote_name": tool_name,
                 "canonical_name": canonical_name,
@@ -1237,27 +1316,106 @@ class MCPIntegration:
                 "enabled": True,
             }
             valid_tools.append(registered_tool)
-            logger.info(f"Registered MCP tool: {tool_name} from {server_name}")
+            events.append({
+                "tool_name": exposed_name,
+                "server_name": server_name,
+                "canonical_name": canonical_name,
+                "mcp_tool_name": tool_name,
+                "definition": registered_tool,
+            })
 
-            # Emit tool registration event
+        def identity_error() -> str | None:
+            combined = dict(self.tool_registry)
+            combined.update({alias: entry[1] for alias, entry in pending.items()})
+            combined.update(staged)
+            index = MCPIdentityIndex(combined, getattr(self, "_executor_reserved_tool_names", ()))
+            if combined and not index.available:
+                return "identity_check_unavailable"
+            if any(index.resolve(alias) != (alias, False) for alias in combined):
+                return "tool_identity_collision"
+            return None
+
+        error_code = identity_error()
+        if error_code:
+            await report_identity_error(error_code)
+            return []
+
+        # Reserve the entire identity set before yielding to lifecycle hooks.
+        # A pending connection is not visible to tool callers.
+        for alias, record in staged.items():
+            pending[alias] = (connection, record)
+
+        def rollback() -> None:
+            if self.server_connections.get(server_name) is connection:
+                self.server_connections.pop(server_name, None)
+            self._active_connections.discard(connection)
+            for alias, record in staged.items():
+                if self.tool_registry.get(alias) is record:
+                    self.tool_registry.pop(alias, None)
+
+        async def notify_disconnect() -> None:
             if self.event_bus:
+                try:
+                    await self.event_bus.emit_with_hooks(
+                        EventType.MCP_SERVER_DISCONNECT,
+                        {"server_name": server_name, "name": server_name},
+                        source="mcp_integration",
+                    )
+                except Exception:
+                    logger.warning("Could not publish an MCP disconnect")
+
+        connected_event_started = False
+        try:
+            if self.event_bus:
+                connected_event_started = True
                 await self.event_bus.emit_with_hooks(
-                    EventType.MCP_TOOL_REGISTER,
-                    {
-                        "tool_name": exposed_name,
-                        "server_name": server_name,
-                        "canonical_name": canonical_name,
-                        "mcp_tool_name": tool_name,
-                        "definition": registered_tool,
-                    },
+                    EventType.MCP_SERVER_CONNECTED,
+                    {"server_name": server_name, "command": "remote HTTP" if remote else command},
                     source="mcp_integration",
                 )
+            if await superseded():
+                rollback()
+                if connected_event_started:
+                    await notify_disconnect()
+                return []
+            error_code = identity_error()
+            if any(
+                alias in self.tool_registry or pending.get(alias, (None,))[0] is not connection
+                for alias in staged
+            ) or error_code:
+                rollback()
+                if connected_event_started:
+                    await notify_disconnect()
+                await report_identity_error(error_code or "tool_identity_collision")
+                return []
+            # No await separates the final collision check and publication.
+            self.tool_registry.update(staged)
+            self.server_connections[server_name] = connection
+            self._active_connections.discard(connection)
+            if staged:
+                logger.info("Registered %s MCP tools", len(staged))
+            for event in events:
+                if self.event_bus:
+                    await self.event_bus.emit_with_hooks(
+                        EventType.MCP_TOOL_REGISTER, event, source="mcp_integration"
+                    )
                 if await superseded():
+                    rollback()
+                    if connected_event_started:
+                        await notify_disconnect()
                     return []
-
-        # Keep connection open for tool calls
-        self.server_connections[server_name] = connection
-        self._active_connections.discard(connection)
+        except BaseException:
+            rollback()
+            try:
+                await connection.close()
+            finally:
+                if connected_event_started:
+                    await notify_disconnect()
+            raise
+        finally:
+            for alias in aliases:
+                if pending.get(alias, (None,))[0] is connection:
+                    pending.pop(alias, None)
 
         return valid_tools
 
@@ -1360,10 +1518,18 @@ class MCPIntegration:
             config = self.mcp_servers.get(server, {})
             endpoint = config.get("url") if config.get("type") == "http" else self._command_from_config(config)
             alias = _mcp_tool_id(server, endpoint or "", tool_name)
+            existing = self.tool_registry.get(alias)
+            guard = MCPIdentityIndex({}, getattr(self, "_executor_reserved_tool_names", ()))
+            if alias in getattr(self, "_pending_tool_aliases", {}) or guard.is_reserved(alias) or (
+                existing is not None
+                and (existing.get("server") != server or existing.get("remote_name") != tool_name)
+            ):
+                logger.warning("Skipped an MCP tool with a conflicting identity")
+                return False
             definition = dict(tool_definition or {})
             if "name" in definition:
                 definition["name"] = alias
-            self.tool_registry[alias] = {
+            record = {
                 "server": server,
                 "remote_name": tool_name,
                 "canonical_name": make_canonical_mcp_name(server, tool_name),
@@ -1371,6 +1537,14 @@ class MCPIntegration:
                 "definition": definition,
                 "enabled": True,
             }
+            combined = dict(self.tool_registry)
+            combined.update({name: item[1] for name, item in getattr(self, "_pending_tool_aliases", {}).items()})
+            combined[alias] = record
+            index = MCPIdentityIndex(combined, getattr(self, "_executor_reserved_tool_names", ()))
+            if any(index.resolve(name) != (name, False) for name in combined):
+                logger.warning("Skipped an MCP tool with a conflicting identity")
+                return False
+            self.tool_registry[alias] = record
             logger.info(f"Registered MCP tool: {tool_name} from {server}")
             return True
         except Exception as e:
@@ -1396,7 +1570,9 @@ class MCPIntegration:
         if not self._mcp_enabled():
             return {"error": "MCP is disabled for this process"}
 
-        resolved_name, ambiguous = resolve_mcp_name(self.tool_registry, tool_name)
+        resolved_name, ambiguous = resolve_mcp_name(
+            self.tool_registry, tool_name, getattr(self, "_executor_reserved_tool_names", ())
+        )
         if ambiguous:
             return {"error": "MCP tool name is ambiguous; use mcp:server:tool"}
         if resolved_name is None:
@@ -1646,16 +1822,21 @@ class MCPIntegration:
         plugin_scope = get_agent_tool_scope(None) if mcp_enabled else None
         allowed_scopes = [set(scope) for scope in (bundle_scope, run_scope, plugin_scope) if scope is not None]
         mcp_tool_entries = self.tool_registry.items() if mcp_enabled else ()
-        identity_index = MCPIdentityIndex(self.tool_registry) if allowed_scopes else None
+        identity_index = (
+            MCPIdentityIndex(self.tool_registry, getattr(self, "_executor_reserved_tool_names", ()))
+            if mcp_enabled else None
+        )
 
         # Add MCP tools from registry
         for tool_name, tool_info in mcp_tool_entries:
+            assert identity_index is not None
             if not tool_info.get("enabled", True):
                 continue
 
+            if identity_index.resolve(tool_name) != (tool_name, False):
+                continue
             if (
-                identity_index is not None
-                and any(not identity_index.allows(scope, tool_name) for scope in allowed_scopes)
+                any(not identity_index.allows(scope, tool_name) for scope in allowed_scopes)
             ):
                 continue
 
@@ -1709,6 +1890,10 @@ class MCPIntegration:
     def set_executor_mcp_bundle_scope(self, allowed_tools: Optional[List[str]]) -> None:
         """Preserve the agent's MCP scope separately from plugin limits."""
         self._executor_mcp_bundle_scope = list(allowed_tools) if allowed_tools is not None else None
+
+    def set_executor_reserved_tool_names(self, names: Any) -> None:
+        """Prevent plugin tool names from acting as MCP permission aliases."""
+        self._executor_reserved_tool_names = set(names)
 
     def _get_live_mcp_bundle_tool_scope(self) -> Optional[List[str]]:
         if hasattr(self, "_executor_mcp_bundle_scope"):
@@ -1821,7 +2006,9 @@ class MCPIntegration:
         Returns:
             True if tool was enabled
         """
-        resolved, ambiguous = resolve_mcp_name(self.tool_registry, tool_name)
+        resolved, ambiguous = resolve_mcp_name(
+            self.tool_registry, tool_name, getattr(self, "_executor_reserved_tool_names", ())
+        )
         if resolved is not None and not ambiguous:
             self.tool_registry[resolved]["enabled"] = True
             logger.info(f"Enabled MCP tool: {tool_name}")
@@ -1837,7 +2024,9 @@ class MCPIntegration:
         Returns:
             True if tool was disabled
         """
-        resolved, ambiguous = resolve_mcp_name(self.tool_registry, tool_name)
+        resolved, ambiguous = resolve_mcp_name(
+            self.tool_registry, tool_name, getattr(self, "_executor_reserved_tool_names", ())
+        )
         if resolved is not None and not ambiguous:
             self.tool_registry[resolved]["enabled"] = False
             logger.info(f"Disabled MCP tool: {tool_name}")
@@ -1847,6 +2036,7 @@ class MCPIntegration:
     async def shutdown(self):
         """Shutdown MCP integration and close all server connections."""
         self._connection_generation = getattr(self, "_connection_generation", 0) + 1
+        getattr(self, "_pending_tool_aliases", {}).clear()
         attempts = list(getattr(self, "_oauth_attempts", {}))
         if attempts:
             await asyncio.gather(
@@ -1894,4 +2084,6 @@ class MCPIntegration:
                 await connection.close()
             except Exception as e:
                 logger.warning("Error closing in-progress MCP connection: %s", e)
+        for server_name in list(getattr(self, "_pending_mcp_cleanup", {})):
+            await self._reconcile_mcp_cleanup(server_name)
         logger.info("MCP Integration shutdown complete")

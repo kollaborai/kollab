@@ -427,7 +427,8 @@ class LLMService:
         if current_scope is not None:
             already_allowed = (
                 scope_allows_mcp_tool(
-                    getattr(self.tool_executor, "_mcp_bundle_tools", current_scope), tool_name, mcp_registry
+                    getattr(self.tool_executor, "_mcp_bundle_tools", current_scope), tool_name, mcp_registry,
+                    getattr(self.tool_executor, "_plugin_handlers", ()),
                 )
                 if mcp_tool is not None else tool_name in current_scope
             )
@@ -499,8 +500,8 @@ class LLMService:
         connection = getattr(mcp, "server_connections", {}).get(server_name)
         if not isinstance(registry, dict) or not connection or not getattr(connection, "initialized", False):
             return
-        index = MCPIdentityIndex(registry)
         executor = self.tool_executor
+        index = MCPIdentityIndex(registry, getattr(executor, "_plugin_handlers", ()))
         hard_scopes = [
             set(scope) for scope in (executor._run_tools, get_agent_tool_scope(None))
             if scope is not None
@@ -570,7 +571,10 @@ class LLMService:
             logger.warning("Could not read the agent scope while revoking MCP grants")
             declared = []
         registry = getattr(mcp, "tool_registry", {})
-        index = MCPIdentityIndex(registry) if declared is not None else None
+        index = (
+            MCPIdentityIndex(registry, getattr(self.tool_executor, "_plugin_handlers", ()))
+            if declared is not None else None
+        )
         declared_set = set(declared) if declared is not None else None
         removable = {
             alias for alias in aliases
