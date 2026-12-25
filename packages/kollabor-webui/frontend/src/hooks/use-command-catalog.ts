@@ -19,15 +19,15 @@ export function useCommandCatalog(api: Pick<EngineApi, "listCommands">, sessionI
   const [catalog, setCatalog] = useState<CommandCatalog>({ sessionId: "", status: "loading", commands: [], connects: 0 });
   const [retries, setRetries] = useState(0);
   const [connects, setConnects] = useState(0);
-  const previousConnection = useRef(connection);
+  const reconnectPending = useRef(connection === "reconnecting" || connection === "failed" || connection === "outdated");
 
   useEffect(() => {
-    const connectionRecovered = previousConnection.current === "reconnecting" ||
-      previousConnection.current === "failed" || previousConnection.current === "outdated";
-    if (connection === "live" && connectionRecovered) {
+    if (connection === "reconnecting" || connection === "failed" || connection === "outdated") {
+      reconnectPending.current = true;
+    } else if (connection === "live" && reconnectPending.current) {
+      reconnectPending.current = false;
       setConnects((count) => count + 1);
     }
-    previousConnection.current = connection;
   }, [connection]);
 
   useEffect(() => {
