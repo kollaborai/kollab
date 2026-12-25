@@ -558,10 +558,14 @@ remains blocked because its eventual outcome is unknown. This path has offline
 fixture coverage; recovery after engine restart still needs a durable,
 verifiable policy.
 
-The broker's non-mailbox cleanup path currently removes the attempt before
-daemon cleanup succeeds. Cleanup of a start that fails before registration also
-does not retain a failed daemon operation for retry. Both paths must retain and
-retry uncertain cleanup before they can be treated as production-ready.
+The broker retains failed daemon cleanup without a mailbox, removes the state
+from that pending record, and retries before allowing another start for the same
+session and server. A simultaneous retry returns a temporary error rather than
+waiting behind an in-flight cleanup. Offline fixtures cover cancellation,
+concurrent starts, replacement sessions and shutdown; engine restart recovery
+is not covered. Cleanup of a start that fails before registration still does
+not retain a failed daemon operation for retry and must be fixed before this
+path can be treated as production-ready.
 
 #### Required restart recovery contract
 

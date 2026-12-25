@@ -71,7 +71,9 @@ class RemoteMCPAuthorizationBroker:
         self._start_done: set[asyncio.Event] = set()
         self._attempts: dict[str, _Attempt] = {}
         self._discarding: set[str] = set()
+        # Includes daemon-only cleanup when no mailbox is configured.
         self._mailbox_cleanup: dict[str, _Attempt] = {}
+        self._cleanup_retrying: set[str] = set()
         self._cleanup_tasks: set[asyncio.Task] = set()
         self._closed = False
 
@@ -183,9 +185,17 @@ class RemoteMCPAuthorizationBroker:
         if session is None:
             raise ValueError("Remote MCP authorization is unavailable")
         for pending in tuple(self._mailbox_cleanup.values()):
-            if pending.session is session and pending.server == server:
+            if pending.session_id == session_id and pending.server == server:
+                if pending.cleanup_lock.locked() or pending.attempt_id in self._cleanup_retrying:
+                    raise ValueError("Remote MCP authorization cleanup is incomplete")
+                self._cleanup_retrying.add(pending.attempt_id)
+                cleanup = asyncio.create_task(self._abandon(pending))
+                self._track(cleanup)
+                cleanup.add_done_callback(
+                    lambda _task, attempt_id=pending.attempt_id: self._cleanup_retrying.discard(attempt_id)
+                )
                 try:
-                    await self._abandon_safely(pending)
+                    await asyncio.shield(cleanup)
                 except Exception:
                     raise ValueError("Remote MCP authorization cleanup is incomplete") from None
         if (self._closed or not self._owner_valid(owner) or self._get_session(session_id) is not session
@@ -280,15 +290,28 @@ class RemoteMCPAuthorizationBroker:
         if self._mailbox is not None:
             await self._abandon_mailbox(attempt)
             return
-        if not self._remove(attempt):
+        if self._remove(attempt):
+            self._discarding.add(attempt.attempt_id)
+            self._mailbox_cleanup[attempt.attempt_id] = attempt
+            attempt.state = ""
+            if attempt.exchange is not None and not attempt.exchange.done():
+                attempt.exchange.cancel()
+        elif self._mailbox_cleanup.get(attempt.attempt_id) is not attempt:
             return
-        self._discarding.add(attempt.attempt_id)
-        if attempt.exchange is not None and not attempt.exchange.done():
-            attempt.exchange.cancel()
-        try:
-            async with asyncio.timeout(65):
-                await attempt.session.state.abandon_mcp_authorization_start(attempt.server, attempt.attempt_id)
-        finally:
+        async with attempt.cleanup_lock:
+            if self._mailbox_cleanup.get(attempt.attempt_id) is not attempt:
+                return
+            try:
+                async with asyncio.timeout(65):
+                    await attempt.session.state.abandon_mcp_authorization_start(attempt.server, attempt.attempt_id)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
+                raise ValueError("Remote MCP authorization cleanup is incomplete") from None
+            except Exception:
+                raise ValueError("Remote MCP authorization cleanup is incomplete") from None
+            self._mailbox_cleanup.pop(attempt.attempt_id, None)
             self._discarding.discard(attempt.attempt_id)
 
     async def _abandon_mailbox(self, attempt: _Attempt) -> None:
