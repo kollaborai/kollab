@@ -146,6 +146,37 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
             id="an app name that cannot be sent",
         ),
         pytest.param(
+            {"provider": "anthropic", "api_key": "sk-ant-" + "a" * 90, "api_version": "2023-06-01\n"},
+            False,
+            id="an API version that cannot be sent",
+        ),
+        pytest.param(
+            {"provider": "anthropic", "api_key": "sk-ant-" + "a" * 90, "api_version": "202\u0663-06-01"},
+            False,
+            id="an API version with a digit of another script",
+        ),
+        pytest.param(
+            {"provider": "gemini", "api_key": "AIza" + "a" * 35, "model": "gemini-3.6-flash\n"},
+            False,
+            id="gemini: a model that its address cannot hold",
+        ),
+        pytest.param({"provider": "openai_responses", "model": "\ud800"}, False, id="a model that is no text"),
+        pytest.param(
+            {"provider": "custom", "base_url": "http://user:pass@127.0.0.1:9000/v1", "api_key": "sk-abc"},
+            False,
+            id="an own server with a password in its address and a key",
+        ),
+        pytest.param(
+            {"provider": "custom", "base_url": "http://user:pass@127.0.0.1:9000/v1"},
+            True,
+            id="an own server with a password in its address",
+        ),
+        pytest.param(
+            {"provider": "custom", "base_url": OWN_SERVER, "timeout": float("inf")},
+            False,
+            id="an own server without an end to the wait",
+        ),
+        pytest.param(
             {"provider": "custom", "base_url": OWN_SERVER, "api_key": "cl\u00e9 1"},
             True,
             id="an own server's key goes out in UTF-8",
