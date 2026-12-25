@@ -196,6 +196,9 @@ export function toRepository(
       if (row.kind === "reply" && row.parts.every(isTextPart) &&
         row.parts.map((part) => part.text).join("").trim() === ".") continue;
     }
+    // No parts at all: the agent chose to stay quiet, the words were not for it (#3506). A reply that the
+    // model left empty has a blank text part, and says so (#2745).
+    if (row.kind === "reply" && row.parts.length === 0 && !row.chat_stream_parts_preview) continue;
     // Removed from the queue before any turn took it: the daemon keeps the record, the chat drops it.
     if (row.kind === "input" && row.status === "cancelled" && row.turn_id === null) continue;
     if (isWaitingRow(row, inputs) || (running && row.kind === "input" && row.status === "pending")) continue;

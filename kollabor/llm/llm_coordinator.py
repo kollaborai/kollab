@@ -1879,6 +1879,7 @@ class LLMService:
                 getattr(self, "_queue_processor", None), "voice_model_origin", None
             ),
             profile_manager=lambda: getattr(self, "profile_manager", None),
+            listening=lambda: self.voice_mode.on,
         )
 
         # Background task manager (owns task tracking, circuit breaker, monitoring)

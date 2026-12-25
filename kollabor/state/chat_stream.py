@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 from time import monotonic as _room_clock
 from typing import Any
@@ -84,6 +84,10 @@ def _failed_result(error: Any, output: Any) -> Any:
     if not isinstance(output, str) or output.strip() in str(error):
         return str(error)
     return f"{error}\n\n{output}"
+
+
+def _only_a_period(parts: list[dict[str, Any]]) -> bool:
+    return all(p.get("type") == "text" and p.get("text", "").strip() in {"", "."} for p in parts)
 
 
 def _public_chat_stream_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -1708,6 +1712,7 @@ class ChatStreamService:
         if turn_error and turn_error not in reply_text:
             reply_text = f"{reply_text}\n\n{turn_error}" if reply_text else turn_error
         only_tools = key in self._reply_after_tool and key not in self._reply_rows
+        quiet = self._quiet_replies(uid, turn_id)
         if reply_text or not only_tools:
             self._upsert_reply(
                 uid,
@@ -1717,12 +1722,13 @@ class ChatStreamService:
                 history_key=self._turn_history_key(
                     uid, turn_id, event=event, input_ids=input_ids
                 ),
+                quiet=quiet,
             )
         for row_id in self._reply_row_ids.get(key, []):
             row = self._rows.get(uid, {}).get(row_id)
             if row is not None and row_id != self._reply_rows.get(key):
-                self._upsert(uid, {**row, "status": outcome})
-        self._reconcile_silent_reply(uid, turn_id)
+                parts = [] if row_id in quiet and _only_a_period(row["parts"]) else row["parts"]
+                self._upsert(uid, {**row, "status": outcome, "parts": parts})
         for input_id in input_ids:
             post = self._room_posts.pop((uid, input_id), None)
             if not post or post == ROOM_IDLE or outcome != "completed" or len(input_ids) != 1:
@@ -1796,33 +1802,13 @@ class ChatStreamService:
                     {**row, "turn_id": None, "status": outcome},
                 )
 
-    def _reconcile_silent_reply(self, uid: str, turn_id: str) -> None:
-        """Publish a live row update when persisted projection silences its period."""
-        transcript_rows = {
-            row["id"]: row
+    def _quiet_replies(self, uid: str, turn_id: str) -> set[str]:
+        """The turn's rows whose saved reply shows nothing: a period, said to stay quiet."""
+        return {
+            row["id"]
             for row in self._transcript_rows(uid)
-            if row.get("kind") == "reply"
+            if row.get("kind") == "reply" and row.get("turn_id") == turn_id and not row["parts"]
         }
-        key = (uid, turn_id)
-        latest_row_id = self._reply_rows.get(key)
-        for row_id in self._reply_row_ids.get(key, []):
-            cached = self._rows.get(uid, {}).get(row_id)
-            projected = transcript_rows.get(row_id)
-            if cached is None or projected is None or projected.get("parts"):
-                continue
-            parts = cached.get("parts")
-            if (
-                not isinstance(parts, list)
-                or len(parts) != 1
-                or not isinstance(parts[0], dict)
-                or parts[0].get("type") != "text"
-                or not isinstance(parts[0].get("text"), str)
-                or parts[0]["text"].strip() != "."
-            ):
-                continue
-            if row_id == latest_row_id:
-                self._reply_text[key] = ""
-            self._upsert(uid, {**cached, "parts": []})
 
     def _on_turn_error(self, uid: str, event: dict[str, Any]) -> None:
         message = event.get("message")
@@ -2267,6 +2253,7 @@ class ChatStreamService:
         *,
         status: str,
         history_key: str | None = None,
+        quiet: Collection[str] = (),
     ) -> None:
         row_id = self._reply_rows.get((uid, turn_id))
         if row_id is None:
@@ -2274,18 +2261,11 @@ class ChatStreamService:
         row = self._rows.setdefault(uid, {}).get(row_id)
         if row is None:
             return
-        current_text = self._reply_text.get((uid, turn_id), "")
-        if text != current_text:
-            current_text = text
-            self._reply_text[(uid, turn_id)] = text
-        self._upsert(
-            uid,
-            {
-                **row,
-                "status": status,
-                "parts": [{"type": "text", "text": current_text}],
-            },
-        )
+        parts = [{"type": "text", "text": text}]
+        if row_id in quiet and _only_a_period(parts):
+            text, parts = "", []
+        self._reply_text[(uid, turn_id)] = text
+        self._upsert(uid, {**row, "status": status, "parts": parts})
 
     @staticmethod
     def _event_input_ids(event: dict[str, Any]) -> list[str]:
@@ -4307,6 +4287,10 @@ class ChatStreamService:
                     part["type"] != "text" or part["text"].strip() for part in parts
                 ):
                     parts = []  # blank text around tool calls is no reply (#3326)
+                elif not parts and not (isinstance(raw_content, str) and raw_content.strip()):
+                    # The model sent nothing, and the page says so (#2745). No parts at all
+                    # means that it chose to stay quiet: the page shows nothing (#3506).
+                    parts = [{"type": "text", "text": ""}]
                 skip_empty_tool_reply = (
                     source_role == "assistant"
                     and not parts
