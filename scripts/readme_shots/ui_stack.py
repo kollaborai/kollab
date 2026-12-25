@@ -43,8 +43,10 @@ def sandbox_cmd(root=HUB_ROOT):
 
 def hub_dir(d):
     """The stack's private hub folder, outside <d>: agents open sockets in it, and the review chain copies <d> for its
-    reviewer, which fails on a socket."""
-    return Path.home() / ".rv" / f"ui-{hashlib.sha256(str(Path(d).resolve()).encode()).hexdigest()[:12]}"
+    reviewer, which fails on a socket. macOS agents get this path itself, and a socket's path has room for 104
+    characters there, so it is no longer than the shared folder's."""
+    name = f"ui-{hashlib.sha256(str(Path(d).resolve()).encode()).hexdigest()[:12]}"
+    return Path("/tmp") / name if sys.platform == "darwin" else Path.home() / ".rv" / name
 
 
 def private_hub_cmd(d):
