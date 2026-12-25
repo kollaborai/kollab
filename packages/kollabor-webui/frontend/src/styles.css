@@ -11,6 +11,15 @@
   border-top: var(--safe-top) solid transparent;
 }
 
+/* The same beside the camera cutout of a phone on its side, for a panel that slides in from that side (#3390). */
+.safe-left {
+  border-left: var(--safe-left) solid transparent;
+}
+
+.safe-right {
+  border-right: var(--safe-right) solid transparent;
+}
+
 .safe-sides {
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
