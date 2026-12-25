@@ -23,13 +23,15 @@ const row = (id: string, kind: ChatRow["kind"], status: string, text: string): C
   parts: [{ type: "text", text }], created_at: "2026-12-24T00:00:00Z",
 });
 
-/** A chat that shows `rows`. `calls` is what reached the engine, in order; a call to `beforeResend` counts too. */
+/** A chat that shows `rows`. `calls` is what reached the engine, in order; a call to `beforeResend` counts too. `sent` holds the messages' ids. */
 async function chat(rows: ChatRow[], beforeResend: (signal: AbortSignal) => Promise<void> = async () => {}, resendWaitMs?: number) {
   const calls: string[] = [];
+  const sent: string[] = [];
   let emit: ((event: unknown) => void) | undefined;
   const transport = {
-    request: vi.fn(async (path: string) => {
+    request: vi.fn(async (path: string, init: RequestInit) => {
       calls.push(path);
+      sent.push(JSON.parse(String(init.body)).id);
       return new Response(null, { status: 202 });
     }),
     streamChatEvents: (_id: string, _cursor: unknown, signal?: AbortSignal, onEvent?: (event: unknown) => void, onOpen?: () => void) =>
@@ -55,7 +57,7 @@ async function chat(rows: ChatRow[], beforeResend: (signal: AbortSignal) => Prom
     data: { rows, next_seq: 2, older: null, turns: [], inputs: [] },
   });
   await vi.waitFor(() => expect(store.getSnapshot().rows).toHaveLength(rows.length), inTime);
-  return { store, calls };
+  return { store, calls, sent };
 }
 
 const failed = [row("in-1", "input", "complete", "hello"), row("out-1", "reply", "failed", ENGINE_ERROR)];
@@ -93,6 +95,26 @@ describe("a message sent again", () => {
     await store.send({ id: "in-2", text: "hello again" });
     expect(calls).toEqual(["beforeResend", "/sessions/s1/inputs"]);
     expect(waiting?.aborted).toBe(true);
+  });
+
+  it("waits once for two messages, and sends them in their order", async () => {
+    const moved: (() => void)[] = [];
+    const { store, calls, sent } = await chat(failed, () => new Promise<void>((resolve) => { moved.push(resolve); }));
+    const both = [store.send({ id: "in-2", text: "first" }), store.send({ id: "in-3", text: "second" })];
+    await vi.waitFor(() => expect(moved.length).toBeGreaterThan(0), inTime);
+    for (const done of moved.reverse()) {
+      done();
+      await new Promise((resolve) => setTimeout(resolve)); // so that a wait of its own would send right now
+    }
+    await Promise.all(both);
+    expect(sent).toEqual(["in-2", "in-3"]);
+    expect(calls).toEqual(["beforeResend", "/sessions/s1/inputs", "/sessions/s1/inputs"]);
+  });
+
+  it("leaves the chat alone while the message sent again waits for its answer", async () => {
+    const { store, calls } = await chat([...failed, row("in-2", "input", "complete", "hello again")]);
+    await store.send({ id: "in-3", text: "and one more" });
+    expect(calls).toEqual(["/sessions/s1/inputs"]);
   });
 
   it("leaves a chat that can answer, or failed for another reason, on its model", async () => {
