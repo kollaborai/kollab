@@ -10,7 +10,7 @@ type CommandCatalog = {
   sessionId: string;
   status: "loading" | "ready" | "empty" | "unavailable" | "fallback";
   commands: SlashCommand[];
-  /** How often the connection had come up when this list was asked for. */
+  /** How often a dropped connection came back when this list was asked for. */
   connects: number;
 };
 
@@ -22,7 +22,9 @@ export function useCommandCatalog(api: Pick<EngineApi, "listCommands">, sessionI
   const previousConnection = useRef(connection);
 
   useEffect(() => {
-    if (connection === "live" && previousConnection.current !== "live") {
+    const connectionRecovered = previousConnection.current === "reconnecting" ||
+      previousConnection.current === "failed" || previousConnection.current === "outdated";
+    if (connection === "live" && connectionRecovered) {
       setConnects((count) => count + 1);
     }
     previousConnection.current = connection;
