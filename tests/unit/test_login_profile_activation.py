@@ -65,6 +65,6 @@ async def test_login_uses_state_service_for_session_only_activation(monkeypatch)
 
     assert result.success is True
     state_service.set_active_profile.assert_awaited_once_with(
-        "openai-oauth", persist=False
+        "openai-oauth", persist=False, model="gpt-5.4"
     )
     local_llm.switch_profile.assert_not_awaited()

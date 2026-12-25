@@ -7,9 +7,11 @@ import copy
 import json
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from kollabor.commands.system_commands.handlers.login import LoginCommandHandler
 from kollabor.panels import setup
 from kollabor.panels.base import PanelError
 from kollabor.state.local import LocalStateService
@@ -223,6 +225,32 @@ async def test_a_chatgpt_sign_in_that_was_not_saved_stays_an_error(busy_agent, t
     signed_in = await OAuthTokenStorage().load_tokens("openai")
     assert (signed_in and signed_in.account_id) == ("account" if earlier else None)
     assert panel._oauth_flows["flow"]["status"] == "signed_in"  # the button works again once it can be saved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writable", [True, False], ids=["saved", "not saved"])
+async def test_a_login_in_the_terminal_app_runs_on_its_model(busy_agent, monkeypatch, writable):
+    manager = busy_agent._profile_manager
+    tokens = OAuthTokens("access-secret", "refresh-secret", time.time() + 86400, "account")
+    await OAuthTokenStorage().store_tokens("openai", tokens)  # as the login view does before it asks its last question
+    view = SimpleNamespace(result_error=None, result_tokens=tokens, result_models=[], result_best_model="gpt-picked")
+    monkeypatch.setattr("plugins.altview.login_altview.LoginAltView", lambda: view)
+    stack, state = SimpleNamespace(push=AsyncMock()), LocalStateService(None, manager)
+    services = {"altview_stack_manager": stack, "state_service": state}
+    if not writable:
+
+        def refused(path, *_args, **_kwargs):
+            raise PermissionError(path)
+
+        monkeypatch.setattr(profile_manager, "write_text_atomic", refused)
+
+    result = await LoginCommandHandler(None, SimpleNamespace(get_service=services.get), manager)._login_openai()
+
+    assert result.success is True
+    running = manager.get_active_profile()
+    assert (running.name, running.model, running.get_api_key()) == ("openai-oauth", "gpt-picked", "access-secret")
+    assert "model:   gpt-picked\n" in result.message
+    assert ("could not save profile 'openai-oauth'" in result.message) is not writable
 
 
 @pytest.mark.asyncio
