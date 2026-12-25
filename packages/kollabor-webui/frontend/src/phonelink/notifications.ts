@@ -55,3 +55,16 @@ export async function renewNotifications(api: NotificationsApi): Promise<void> {
   const address = await native.enable();
   await api.savePhoneNotifications(address && { platform: native.platform, ...address, finished, approval, show_text });
 }
+
+/** Hold a tap across failed session-list requests; a successful list settles it. */
+export function notificationTapQueue(open: (session: string) => void) {
+  let pending: string | null = null;
+  return {
+    receive(session: string) { pending = session; },
+    resolve(sessions: { session_id: string }[]) {
+      const session = pending;
+      pending = null;
+      if (session && sessions.some((item) => item.session_id === session)) open(session);
+    },
+  };
+}

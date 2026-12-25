@@ -1,4 +1,4 @@
-import { nativeNotifications } from "@/phonelink/notifications";
+import { nativeNotifications, notificationTapQueue } from "@/phonelink/notifications";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { shouldShowUpdateNotice } from "./update-notice";
@@ -813,6 +813,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const { stamp: stampHidden, sync: syncHidden } = hiddenAgents;
   const { stamp: stampOrder, sync: syncOrder } = sidebarOrder;
+  const notificationQueue = useRef<ReturnType<typeof notificationTapQueue> | null>(null);
   const [sessionGate] = useState(createSessionRefreshGate);
   const loadSessions = useCallback(async (signal?: AbortSignal) => {
     const hiddenStamp = stampHidden();
@@ -821,6 +822,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const result = await api.listSessions(signal);
     const next = result.sessions || [];
     if (!isCurrent() || signal?.aborted) return next;
+    notificationQueue.current?.resolve(next);
     setSessions((current) => reuseIfEqual(current, next));
     const network = result.network ?? { device: "", remote: [] };
     const offline = result.offline ?? [];
@@ -1855,16 +1857,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
+    const queue = notificationTapQueue((sessionId) => {
+      if (disposed) return;
+      pluginHostActions.current.returnToChat();
+      void pluginHostActions.current.selectSession(sessionId);
+    });
+    notificationQueue.current = queue;
     const onOpen = nativeNotifications()?.onOpen;
     if (onOpen) void onOpen((sessionId) => {
-      void api.listSessions().then(({ sessions: available }) => {
-        if (!disposed && available?.some((session) => session.session_id === sessionId)) {
-          pluginHostActions.current.returnToChat();
-          void pluginHostActions.current.selectSession(sessionId);
-        }
-      }).catch(() => undefined);
+      queue.receive(sessionId);
+      void loadSessions().catch(() => undefined);
     }).then((stop) => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => undefined);
-    return () => { disposed = true; unsubscribe?.(); };
+    return () => { disposed = true; notificationQueue.current = null; unsubscribe?.(); };
   }, []);
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
