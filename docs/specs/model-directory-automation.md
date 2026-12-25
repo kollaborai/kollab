@@ -55,10 +55,11 @@ does not write the registry.
   ID gets its own entry under its full ID when the lookup, which takes the
   longest entry that an ID starts with, would give it another window or cap
   than its own row states, or than the untagged entry has where its row states
-  none. That entry starts as a copy of the untagged one, and a refresh changes
-  in it only what its own row states. A key with no untagged row takes the
-  lowest positive value any variant reports. The result does not depend on row
-  order.
+  none. It also gets one when its cap is unknown, because the lookup goes on to
+  shorter names unless the ID has an entry. That entry starts as a copy of the
+  untagged one, and a refresh changes in it only what its own row states. A key
+  with no untagged row takes the lowest positive value any variant reports. The
+  result does not depend on row order.
 - `OPENROUTER_MAX_OUTPUT_OVERRIDES` in the generator holds output caps the
   source comments tie to the providers' own model specs (DeepSeek V4.1 Flash,
   GLM 5.2 to 5.4). An override applies to a model or to the alias target it points at,
