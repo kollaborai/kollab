@@ -1,7 +1,7 @@
 ---
 title: "Conversations and Storage"
 created: 2026-02-24
-modified: 2026-11-17
+modified: 2026-12-25
 status: active
 ---
 # Conversations and Storage
@@ -96,10 +96,16 @@ a late remote-open result or error does not replace it.
 ## Branching Conversations
 
 Use `/branch <session_id> <message_index>` to start a separate conversation from a saved session. The branch
-includes the selected message and the messages before it. Kollab attempts to save the active conversation first
-when it has messages, then makes the branch active while leaving the saved source available. Choose `current` to
-branch the live conversation in memory; this preserves structured message content such as images. Hidden messages,
-including voice instructions, are omitted from branch previews and displayed history.
+includes the selected message and the messages before it. `/branch current <message_index>` first saves the full
+live conversation under its current session ID, then uses the same saved-session branch path. The original remains
+loadable and the new branch becomes active. Structured content such as images is kept in the branch. Connected
+clients receive the conversation reset for the replacement history.
+
+For the live conversation, the index is the zero-based number shown in the selector. Hidden and system messages
+are omitted from the selector, but visible rows keep their live-history numbers. Kollab confirms each live message
+against the saved transcript before branching; if it cannot establish a unique match, it refuses without replacing
+the live conversation. Branching is refused while a turn is running. Hidden messages, including voice instructions,
+are omitted from branch previews and displayed history.
 
 ## Saving Conversations
 
