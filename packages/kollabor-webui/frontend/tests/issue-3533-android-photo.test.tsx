@@ -77,6 +77,18 @@ describe("the paperclip takes a photo in the Android app (#3533)", () => {
     expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
   });
 
+  it("keeps its remove button small on a touch screen, so the photo can be seen", async () => {
+    await openApp(ANDROID);
+    await tapPaperclip();
+    await choose("Take Photo");
+    Object.defineProperty(opened[0], "files", { value: [new File([new Uint8Array(20)], "JPEG_1.jpg", { type: "image/jpeg" })] });
+    await act(async () => { opened[0].dispatchEvent(new Event("change")); });
+    const remove = await vi.waitFor(() => host.querySelector(".aui-attachment-tile-remove")!);
+    // Icon buttons grow to 44 px on a touch screen. The photo is 56 px wide, so only the touch area grows here.
+    expect(remove.classList).not.toContain("pointer-coarse:size-11");
+    expect(remove.classList).toContain("pointer-coarse:after:-inset-3");
+  });
+
   it("leaves nothing behind when no photo was taken", async () => {
     await openApp(ANDROID);
     await tapPaperclip();
