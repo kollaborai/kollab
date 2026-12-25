@@ -115,7 +115,6 @@ def _install_form(service: AppsService, row: dict[str, Any], app: dict[str, Any]
     inputs = _inputs(row, app)
     if not inputs and not _from_registry(row):
         raise PanelError(f"{row['label']} has no inputs to fill in", status=404)
-    sections: list[dict[str, Any]] = []
     context: dict[str, Any] = {"id": row["id"]}
     help_text = row["note"] if row["state"] == "available" else ""  # "Installs Node.js first", or nothing
     if _from_registry(row):
@@ -125,9 +124,6 @@ def _install_form(service: AppsService, row: dict[str, Any], app: dict[str, Any]
         # saves only that command (the fingerprint).
         help_text = f"{help_text or NOT_REVIEWED} Add saves it and starts it in this session."
         context["fingerprint"] = fingerprint(app)
-    if help_text:
-        runs = make_field("_runs", "label", "Runs", help=help_text, value=row["preview"])
-        sections.append({"id": "command", "title": "Command", "fields": [runs]})
     fields = [
         make_field(
             inp["name"],
@@ -139,13 +135,13 @@ def _install_form(service: AppsService, row: dict[str, Any], app: dict[str, Any]
         )
         for inp in inputs
     ]
-    if fields:
-        sections.append({"id": "s0", "title": "Settings", "fields": fields})
+    if help_text:
+        fields.insert(0, make_field("_runs", "label", "Runs", help=help_text, value=row["preview"]))
     return {
         "panel": "apps-install",
         "kind": "form",
         "title": f"Add {row['label']}",
-        "sections": sections,
+        "sections": [{"id": "s0", "title": "Settings", "fields": fields}],  # one: with more there is a search box
         "actions": [{"id": "install", "label": "Add"}],
         "context": context,
     }
