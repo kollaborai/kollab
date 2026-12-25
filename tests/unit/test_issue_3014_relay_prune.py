@@ -188,14 +188,25 @@ def test_prune_follows_a_link_that_a_unit_or_a_process_names(relay, tmp_path, fi
         lambda path: "".join(f"\\u{ord(char):04x}" for char in path),
         lambda path: "".join(f"\\U{ord(char):08X}" for char in path),
         lambda path: re.sub(r"([\\\"'])", r"\\\1", path).replace(" ", "\\s"),
-        lambda path: path.replace("\\", "\\\\").replace('"', '\\"').replace(" ", "\\\n"),
+        lambda path: path.replace("\\", "\\\\").replace('"', '\\"').replace(" ", "\\\n \t"),
+        lambda path: path.replace("\\", "\\\\").replace('"', '\\"').replace(" ", "\\\n # and \\\n;a note\n"),
     ],
-    ids=["hexadecimal", "octal", "four digits", "eight digits", "signs", "two lines"],
+    ids=["hexadecimal", "octal", "four digits", "eight digits", "signs", "two lines", "two lines and notes"],
 )
-def test_prune_reads_a_path_as_systemd_does(relay, tmp_path, written):
-    link = tmp_path / "my \"größte\" relay's-v1.0\\n"
+def test_prune_reads_a_command_as_systemd_does(relay, tmp_path, written):
+    link = tmp_path / "my \"größte\" relay's-v1.0\\n 100%"
     link.symlink_to(relay.releases / OLD[0])
-    text = f'[Service]\nExecStart="{written(f"{link}/.venv/bin/kollab")}" relay run\n'
+    path = f"{link}/.venv/bin/kollab".replace("%", "%%")
+    text = f'[Service]\nExecStart="{written(path)}" relay run\n'
+    (relay.state / "system/x.service").write_text(text, encoding="utf-8")
+    assert relay.run("--prune").returncode == 0
+    assert relay.left() == [OLD[0], *NEWEST]
+
+
+def test_prune_reads_a_folder_as_it_is_written(relay, tmp_path):
+    # systemd reads a backslash as something else in commands only.
+    (tmp_path / r"my\x2drelay").symlink_to(relay.releases / OLD[0])
+    text = f"[Service]\nWorkingDirectory={tmp_path}/my\\x2drelay\n"
     (relay.state / "system/x.service").write_text(text, encoding="utf-8")
     assert relay.run("--prune").returncode == 0
     assert relay.left() == [OLD[0], *NEWEST]
