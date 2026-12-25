@@ -81,8 +81,9 @@ No new labels. What the agent reads is in `kollabor/llm/voice_mode.py`:
 - once, after 20 seconds of silence while it works: to say a line, or to say it will be quiet until it is done;
 - once, when the turn ends with only a written answer to spoken words: to say it.
 
-A reply that is only a period never shows up in the chat, live or after a reload. Its row has no parts. A reply that the
-model left empty has a blank text part, and the page still says so.
+A reply that is only a period never shows up in the chat, live or after a reload. Its row has no parts. Some models write
+nothing at all after a line they said: that counts as the period. Any other reply that the model left empty has a blank
+text part, and the page still says so.
 
 ## Contract
 
@@ -142,6 +143,8 @@ away again.
 - If you talk over a line and two more wait behind it, then none of the three is said later, and the agent is told what
   you missed.
 - If the TV says something, then the agent answers with a period and nothing shows up in the chat.
+- If the model sends an empty answer after a line it said, then the turn is over, and nothing is asked again. If it said
+  that it will be quiet until it is done, an empty answer is a failure and is tried again.
 - If you type while voice is on, then the agent may answer in writing only. It is not asked to say it.
 - If you turn voice off while it works, then the work goes on, the tool is gone from the next request, and the agent
   reads that you read again.
@@ -188,6 +191,7 @@ the old way.
 
 - `tests/unit/test_issue_3506_voice_mode.py`, `test_issue_3506_speak_tool.py`, `test_issue_3506_agent_speaks.py`,
   `test_issue_3506_agent_cli.py`: state, notes, tool and reminders, for native agents and agent CLIs.
+- `tests/unit/test_issue_3506_nothing_left_to_write.py`: a model that writes nothing after its last line.
 - `tests/unit/test_issue_3506_waiting_words.py`, `test_issue_3506_quiet_reply.py`,
   `test_issue_3506_hidden_greeting.py`: words that wait for the agent, replies that stay quiet, and the greeting that
   nobody else sees.

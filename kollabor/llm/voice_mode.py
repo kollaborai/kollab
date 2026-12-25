@@ -13,7 +13,7 @@ holds. An agent CLI (ACP) gets the same notes with its next words
 from __future__ import annotations
 
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 LEASE_S = 60.0  # an engine that died renews nothing: voice mode ends by itself
 REMIND_AFTER_S = 20.0
@@ -114,6 +114,11 @@ class VoiceMode:
         self._quiet = quiet is True or str(quiet).strip().lower() == "true"  # an XML attribute is text
         self._reminded = self._owes = False
         return None
+
+    def said_it_all(self, round_results: Sequence[Any]) -> bool:
+        """The round ended on a line that was said, and the agent did not say that more comes."""
+        last = round_results[-1] if round_results else None
+        return self.on and not self._quiet and last is not None and last.tool_type == "speak" and last.success
 
     def state_note(self, *, native_tools: bool = True) -> str:
         """What is true now, for the agent to keep: on and how, off, or "" when voice never was on."""

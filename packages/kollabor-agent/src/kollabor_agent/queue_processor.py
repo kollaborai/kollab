@@ -685,6 +685,7 @@ class QueueProcessor:
     # Set by the coordinator (#3506): whether the user listens to this agent right now.
     voice_mode: Any = None
     _unsaid_answer: str | None = None  # the next round's reminder to say the answer
+    _said_it_all: bool = False  # the last round ended on a spoken line, and no more was promised
     _spoken_turn: bool | None = None  # the running turn began with the user's voice
 
     def __init__(
@@ -3117,6 +3118,7 @@ class QueueProcessor:
                 ConversationMessage(role="user", content=unsaid, metadata={"hidden": True}),
                 parent_uuid=current_parent_uuid,
             )
+        said_it_all, self._said_it_all = self._said_it_all and not user_message_provided, False
 
         # Context service: signal new turn for curator throttling
         context_svc = None
@@ -3323,6 +3325,7 @@ class QueueProcessor:
                 is_cancelled_fn=lambda: self.cancel_processing,
                 native_tools_provider=tool_provider,
                 turn_id=root_turn_id,
+                **({"may_be_empty": True} if said_it_all else {}),
             )
             # Auto-continue if response was truncated (stop_reason=length)
             continuation_msg_count = 0
@@ -3623,6 +3626,8 @@ class QueueProcessor:
                 # execute tools whose result would require another model call.
                 has_native_tools = False
                 raw_tool_calls = []
+            if said_it_all and not has_native_tools and not (response or "").strip():
+                response = "."  # as a model that was asked for a period ends its turn (SAID)
 
             # Step 2: Parse ALL tags from response text (always runs)
             thinking_duration = time.time() - thinking_start
@@ -3906,6 +3911,7 @@ class QueueProcessor:
             # entered history, the provider guard can only trim whole messages
             # and may lose the native call owner.
             all_tool_results = [*native_results, *xml_tool_results]
+            self._said_it_all = self.voice_mode is not None and self.voice_mode.said_it_all(all_tool_results)
             history_limit = self._tool_history_limit_chars(
                 response=response,
                 raw_tool_calls=raw_tool_calls,
