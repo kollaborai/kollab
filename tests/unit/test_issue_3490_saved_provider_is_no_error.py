@@ -1,0 +1,55 @@
+"""A provider that the setup panel saved is no error, also when the agent did not switch to it (#3490).
+
+An error keeps the form as it is, and pressing its button again adds the same provider once more.
+"""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from kollabor_ai.profile_manager import ProfileManager
+
+from kollabor.panels import setup
+
+VALUES = {"provider": "anthropic", "api_key": "sk-not-a-real-key", "base_url": "", "model": "claude-sonnet-5"}
+
+
+@pytest.fixture
+def busy_agent(tmp_path, monkeypatch):
+    """What the panel gets of an agent that is in the middle of a turn."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+
+    async def set_active_profile(*_args, **_kwargs):
+        raise setup.ProfileActivationError(previous_profile_restored=True)
+
+    return SimpleNamespace(_profile_manager=ProfileManager(), set_active_profile=set_active_profile)
+
+
+def _saved(home):
+    config = home / ".kollab" / "config.json"
+    return sorted(json.loads(config.read_text())["kollabor"]["llm"]["profiles"]) if config.exists() else []
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_was_saved_ends_the_form(busy_agent, tmp_path):
+    result = await setup.SetupPanel().act(busy_agent, "finish", {"values": VALUES, "step": "model"})
+
+    assert _saved(tmp_path) == ["anthropic"]
+    assert result["ok"] is True
+    assert result["message"].startswith("Provider 'anthropic' is saved. Could not activate 'anthropic'")
+    assert result["panel"]["kind"] == "wizard"  # the page puts this fresh form in place of the filled one
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_was_not_saved_stays_an_error(busy_agent, tmp_path, monkeypatch):
+    def full_disk(**_kwargs):
+        raise OSError("no space left on the disk")
+
+    monkeypatch.setattr(busy_agent._profile_manager, "create_profile", full_disk)
+
+    result = await setup.SetupPanel().act(busy_agent, "finish", {"values": VALUES, "step": "model"})
+
+    assert result["ok"] is False
+    assert result["message"] == "no space left on the disk"
+    assert _saved(tmp_path) == []
