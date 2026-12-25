@@ -99,7 +99,7 @@ def test_darwin_pty_holder_requires_matching_device_inode_and_start(monkeypatch)
         return len(raw)
 
     lib = SimpleNamespace(proc_pidinfo=Function(pidinfo), proc_pidfdinfo=Function(fdinfo))
-    monkeypatch.setattr(_terminal_darwin.ctypes, "CDLL", lambda *_args, **_kw: lib)
+    monkeypatch.setattr(_terminal_darwin, "_LIBPROC", lib)
     processes = [
         Process(10001, 20), Process(10002, 20), Process(10003, 1),
         Process(10004, 20, live=False), Process(10005, 20, uid=os.getuid() + 1),
@@ -273,14 +273,14 @@ def test_capture_uses_pty_fallback_when_psutil_enumeration_denied(monkeypatch, f
             return interrupted()
         raise psutil.AccessDenied(pid=1)
 
-    def holders(path, identity, started, processes):
-        calls.append((path, identity, started, processes))
+    def holders(path, identity, started, processes, owned):
+        calls.append((path, identity, started, processes, owned.copy()))
         return [holder]
 
     monkeypatch.setattr(terminal.psutil, "process_iter", denied)
     monkeypatch.setattr(_terminal_darwin, "pty_holders", holders)
     assert session._collect_processes({shell}) == {shell, holder}
-    assert calls == [("/dev/ttys-test", (12, 44), 100.0, None)]
+    assert calls == [("/dev/ttys-test", (12, 44), 100.0, None, {shell})]
 
 
 def test_darwin_pty_holders_enumerates_with_libproc_without_psutil_list(monkeypatch):
@@ -333,7 +333,7 @@ def test_darwin_pty_holders_enumerates_with_libproc_without_psutil_list(monkeypa
 
     lib = SimpleNamespace(proc_listallpids=Function(listall), proc_pidinfo=Function(pidinfo),
                           proc_pidfdinfo=Function(fdinfo))
-    monkeypatch.setattr(_terminal_darwin.ctypes, "CDLL", lambda *_args, **_kw: lib)
+    monkeypatch.setattr(_terminal_darwin, "_LIBPROC", lib)
     monkeypatch.setattr(_terminal_darwin.psutil, "process_iter", denied)
     monkeypatch.setattr(_terminal_darwin.psutil, "Process", Process)
     holders = list(_terminal_darwin.pty_holders("/dev/ttyX", (12, 44), 10))
