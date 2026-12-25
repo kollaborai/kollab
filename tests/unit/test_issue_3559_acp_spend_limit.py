@@ -206,3 +206,103 @@ async def test_fake_adapter_queues_two_prompts_until_limit_is_raised(harness, mo
         release.set()
         worker.cancel()
         await asyncio.gather(worker, *acp._spend_grace_tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_finished_turn_is_not_cancelled_after_grace(harness, monkeypatch):
+    import asyncio
+
+    from kollabor.llm import acp_orchestrator as module
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    llm.session_stats["total_cost_usd"] = 1
+    entered, release = asyncio.Event(), asyncio.Event()
+    runner = SimpleNamespace(session_id="session", generation=1, _active_turn_id=7, _active_rpc_task=object())
+    acp._runner = runner
+    acp.schedule_cancel = Mock(return_value=True)
+
+    async def grace(_seconds):
+        entered.set()
+        await release.wait()
+
+    monkeypatch.setattr(module, "spend_poll_sleep", grace)
+    task = asyncio.create_task(acp._cut_after_spend_grace(runner, 1, 7))
+    await entered.wait()
+    runner._active_turn_id = 0
+    runner._active_rpc_task = None
+    release.set()
+    await task
+    acp.schedule_cancel.assert_not_called()
+    assert "cut_by_spend_limit" not in llm.session_stats
+
+
+@pytest.mark.asyncio
+async def test_close_while_paused_settles_hub_and_user_prompts(harness, monkeypatch):
+    import asyncio
+
+    from kollabor.llm import acp_orchestrator as module
+    from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPRunner
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    llm.session_stats["total_cost_usd"] = 1
+    entered = asyncio.Event()
+
+    async def poll(_seconds):
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def close_connection():
+        pass
+
+    monkeypatch.setattr(module, "spend_poll_sleep", poll)
+    runner = ACPRunner(ACPProfile("fake", ("fake",)))
+    runner.session_id = "fake"
+    runner._connection = SimpleNamespace(close=close_connection)
+    runner.before_prompt = acp._wait_for_limit
+    acp._runner = runner
+    runner._worker = asyncio.create_task(runner._drain_queue())
+    admissions = [runner.admit(text, request_id=text, source=source)
+                  for text, source in (("one", "hub"), ("two", "user"))]
+    await entered.wait()
+    assert not acp.is_processing
+    await runner.close()
+    for admission in admissions:
+        with pytest.raises(ACPError, match="runner closed"):
+            await admission.future
+    assert runner._worker is None
+
+
+@pytest.mark.asyncio
+async def test_unnamed_agent_has_no_pause(tmp_path):
+    stats = {"total_cost_usd": 100}
+    limit = SpendLimit(tmp_path, lambda: "", stats, lambda: False)
+    llm = SimpleNamespace(session_stats=stats, spend_limit=limit, message_display_service=None)
+    bus = Mock()
+    bus.get_service.return_value = llm
+    acp = ACPOrchestrator(bus)
+    assert not acp.spend_paused
+    await acp._wait_for_limit()
+
+
+@pytest.mark.asyncio
+async def test_multiple_reports_do_not_erase_the_reserved_spend_cut(harness, monkeypatch):
+    from kollabor.llm import acp_orchestrator as module
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    llm.session_stats["total_cost_usd"] = 2
+    runner = SimpleNamespace(session_id="session", generation=1, _active_turn_id=7, _active_rpc_task=object())
+    acp._runner = runner
+    acp.schedule_cancel = Mock(side_effect=[True, False])
+
+    async def grace(_seconds):
+        pass
+
+    monkeypatch.setattr(module, "spend_poll_sleep", grace)
+    await acp._cut_after_spend_grace(runner, 1, 7)
+    await acp._cut_after_spend_grace(runner, 1, 7)
+    assert acp._spend_cut_turn == (runner, 7)
+    assert llm.session_stats["cut_by_spend_limit"] == 1
+    acp.schedule_cancel.assert_called_once()
