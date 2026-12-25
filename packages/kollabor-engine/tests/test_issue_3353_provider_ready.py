@@ -79,6 +79,19 @@ def no_keys_in_the_environment(monkeypatch):
             True,
             id="harness",
         ),
+        # The environment can name another provider than the saved one; that one starts.
+        pytest.param(
+            {"provider": "acp", "command": ("codex",)},
+            {"KOLLAB_P_PROVIDER": "openai"},
+            False,
+            id="harness saved, the environment names a provider without its key",
+        ),
+        pytest.param(
+            {"provider": "openai", "command": ("codex",)},
+            {"KOLLAB_P_PROVIDER": "acp"},
+            True,
+            id="provider without its key saved, the environment names a harness",
+        ),
     ],
 )
 def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, ready):
