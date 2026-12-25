@@ -4,10 +4,13 @@ import asyncio
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from kollabor_agent.mcp_integration import MCPIntegration, MCPRequestTimeoutError, MCPServerConnection
+from kollabor_events.models import EventType
 
 SECRET = "sk-only-for-the-server"
 
@@ -195,7 +198,6 @@ def _lists(tmp_path, tools) -> str:
     [
         {"result": {"tools": [{"name": "remember", "inputSchema": {"type": "object"}}]}},
         {"result": {"tools": []}},
-        {"result": {}},
         {"error": {"code": -32601, "message": "Method not found"}},  # it offers something else than tools
     ],
 )
@@ -206,10 +208,37 @@ def test_a_server_that_starts_has_no_reason(start, tmp_path, answer):
 @pytest.mark.parametrize(
     "answer",
     [
-        *({"result": odd} for odd in (None, [], SECRET, 7, [SECRET])),
+        *({"result": odd} for odd in (None, [], {}, SECRET, 7, [SECRET])),
         *({"result": {"tools": odd}} for odd in (None, {}, SECRET, 7, {"name": SECRET})),
         {"error": {"code": 1, "message": SECRET}},
     ],
 )
 def test_a_server_that_lists_no_tools_says_so_and_ends(start, tmp_path, answer):
     assert start(_lists(tmp_path, answer)) == "It started, but did not list its tools."
+
+
+@pytest.mark.usefixtures("start")  # for its home folder
+@pytest.mark.parametrize(
+    ("answer", "last"),
+    [
+        ({"result": {"tools": []}}, EventType.MCP_SERVER_CONNECTED),
+        ({"result": {}}, EventType.MCP_SERVER_ERROR),
+        ({"error": {"code": 1, "message": SECRET}}, EventType.MCP_SERVER_ERROR),
+    ],
+)
+def test_a_server_counts_as_connected_only_when_it_listed_its_tools(tmp_path, answer, last):
+    """The status bar of the terminal app follows these events."""
+    bus = SimpleNamespace(emit_with_hooks=AsyncMock(), get_service=lambda name: None, config={})
+    integration = MCPIntegration(event_bus=bus, workspace=tmp_path)
+    integration.session_servers["memory"] = {"type": "stdio", "command": _lists(tmp_path, answer), "enabled": True}
+
+    async def run() -> list:
+        try:
+            await integration.reload_mcp_servers()
+            return list(bus.emit_with_hooks.await_args_list)
+        finally:
+            await integration.shutdown()
+
+    calls = asyncio.run(run())
+    assert [call.args[0] for call in calls if call.args[1].get("server_name")] == [EventType.MCP_SERVER_CONNECT, last]
+    assert SECRET not in str(calls)
