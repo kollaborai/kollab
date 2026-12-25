@@ -2040,16 +2040,14 @@ class LocalStateService(StateService):
         """Leave out each setting with which the provider does not start, when it does without it."""
         from kollabor_ai.providers.registry import create_config_from_profile
 
-        profile = self._profile_manager.get_profile(name).to_dict()
-
         def starts(**setting: Any) -> bool:
             try:
-                create_config_from_profile({**profile, **setting})
-            except ValueError:
+                create_config_from_profile({**self._profile_manager.get_profile(name).to_dict(), **setting})
+            except Exception:  # what is saved can be of a wrong kind; the start itself tells the person
                 return False
             return True
 
-        if starts():
+        if settings and starts():
             for key in [key for key, value in settings.items() if not starts(**{key: value})]:
                 logger.warning("provider %r does not take this session's %s", name, key)
                 del settings[key]
