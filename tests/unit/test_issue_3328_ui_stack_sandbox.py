@@ -1,3 +1,13 @@
+"""On macOS a screenshot stack lists its own agents and nobody else's (#3328)."""
+
+import json
+import os
+import time
+
+import pytest
+from kollabor_engine.hub_bridge import HubBridge
+
+from kollabor_config.hub_paths import hub_project_socket_key
 from scripts.readme_shots import ui_stack
 
 
@@ -8,3 +18,28 @@ def test_sandbox_denies_only_listing_both_hub_roots():
     for root in ("/private/tmp/kollabor-hub", "/private/tmp/kollabor-hub-dev"):
         assert f'(deny file-read-data (literal "{root}"))' in rule
     assert "(subpath " not in rule
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stack does not run on Windows")
+def test_each_stack_lists_its_own_agents_in_every_project_and_no_others(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(ui_stack.sys, "platform", "darwin")
+    stacks = {}
+    for name in ("one", "two"):
+        home = tmp_path / name / "home"
+        home.mkdir(parents=True)
+        stacks[name] = ui_stack.stack_env(home, ui_stack.Path(__file__).parents[2])
+        root = ui_stack.hub_dir(home.parent)
+        for project in ("project", "home/.kollab-dev/demo"):  # the stack's own project, and the one of its session
+            folder = root / hub_project_socket_key(tmp_path / name / project)
+            folder.mkdir(mode=0o700, parents=True)
+            root.chmod(0o700)
+            agent = {"agent_id": f"{name} {project}", "pid": os.getpid(), "last_heartbeat": time.time()}
+            (folder / "agent.json").write_text(json.dumps(agent))
+
+    for name, env in stacks.items():
+        with monkeypatch.context() as scope:
+            for key in ("HOME", "KOLLAB_PROJECT_ROOT", "KOLLAB_HUB_SOCKET_ROOT", "KOLLAB_RUNTIME_CHANNEL"):
+                scope.setenv(key, env[key])
+            listed = {agent["agent_id"] for agent in HubBridge().get_agents()}
+        assert listed == {f"{name} project", f"{name} home/.kollab-dev/demo"}
