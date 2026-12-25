@@ -1442,11 +1442,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // the last read failed (#957, #3353).
   useEffect(() => {
     const folder = workspacePath.trim();
-    if (busy || folder === startedFor) return;
+    if (folder === startedFor) return;
     if (startedFor !== null) { // that folder was left: its answer is out, also on the way back
       setStartedFor(null);
       return;
     }
+    if (busy) return;
     let stale = false;
     providerReads.current.last = providerReads.current.asked + 1; // an answer to an earlier visit does not count
     readProviders(folder).catch((reason) => {
