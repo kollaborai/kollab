@@ -1626,7 +1626,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setBusyMessage("Stopping session…");
     try {
       await api.deleteSession(sessionId);
-      forgetComposerText(sessionId);
+      forgetComposerText(sessionId, sessions.find((session) => session.session_id === sessionId)?.device ?? "");
       const result = await loadSessions();
       await refreshAgentPool();
       if (operation !== operationRef.current) return;
@@ -2225,7 +2225,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           ) : activeSession ? (
             // The voice room sits outside the chat: a chat's store changing does not stop it.
             <VoiceRoomProvider api={api} sessionId={activeSession.session_id}>
-              <ChatSession key={activeSession.session_id} api={api} sessionId={activeSession.session_id} onOutdated={markChatOutdated}>
+              <ChatSession key={JSON.stringify([activeSession.device ?? "", activeSession.session_id])} api={api} sessionId={activeSession.session_id} onOutdated={markChatOutdated}>
                 <RuntimeShell
                   session={activeSession}
                   profiles={profiles}
