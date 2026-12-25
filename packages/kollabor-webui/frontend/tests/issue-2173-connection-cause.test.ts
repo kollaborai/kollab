@@ -112,11 +112,12 @@ describe("the phone knows who did not answer (#2173)", () => {
     expect([transport.trouble, Relay.urls]).toEqual(["pairing", []]);
   });
 
-  it.each([["while it tries", 0.5], ["between two tries", 2]])("says that the pairing code expired %s", async (_when, seconds) => {
-    Relay.reachable = false;
-    Object.assign(IDENTITY, { approved: false, expires: Date.now() / 1000 + seconds });
-    if (seconds < 1) Relay.slow = 1_000;
+  it.each([["while it tries", 1_000], ["between two tries", 0]])("says that the pairing code expired %s", async (_when, slow) => {
+    Object.assign(Relay, { reachable: false, slow });
+    IDENTITY.approved = false;
     start();
+    await vi.waitFor(() => expect(Relay.urls).toHaveLength(1)); // the keys take real time
+    IDENTITY.expires = Date.now() / 1000 + 0.5;
     await vi.advanceTimersByTimeAsync(4_000);
     await vi.waitFor(() => expect([states.at(-1), transport.trouble]).toEqual(["offline", "expired"]));
     expect(Relay.urls).toHaveLength(1);
