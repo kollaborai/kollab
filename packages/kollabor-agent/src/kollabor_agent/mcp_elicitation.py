@@ -132,7 +132,9 @@ class MCPElicitationBroker:
         self.changed = asyncio.Event()
         self._pending: dict[str, _Pending] = {}
 
-    async def request(self, server: str, owner: object, params: Any) -> types.ElicitResult:
+    async def request(
+        self, server: str, owner: object, params: Any, *, operation: asyncio.Task | None = None,
+    ) -> types.ElicitResult:
         if owner is None or not isinstance(server, str) or not server or len(server) > 4096:
             raise ValueError("Invalid MCP server")
         message = getattr(params, "message", None)
@@ -155,6 +157,15 @@ class MCPElicitationBroker:
             request_id = secrets.token_urlsafe(24)
         view["id"] = request_id
         future = asyncio.get_running_loop().create_future()
+
+        def operation_ended(_task: asyncio.Task) -> None:
+            if not future.done():
+                future.set_result(types.ElicitResult(action="cancel"))
+
+        if operation is not None:
+            if operation.done():
+                return types.ElicitResult(action="cancel")
+            operation.add_done_callback(operation_ended)
         self._pending[request_id] = _Pending(owner, view, schema, future)
         self.changed.set()
         try:
@@ -163,6 +174,8 @@ class MCPElicitationBroker:
         except TimeoutError:
             return types.ElicitResult(action="cancel")
         finally:
+            if operation is not None:
+                operation.remove_done_callback(operation_ended)
             self._pending.pop(request_id, None)
             self.changed.set()
 
