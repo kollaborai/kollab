@@ -21,6 +21,7 @@ from kollabor_rpc import RpcError, RpcHandlerError, RpcMethodNotFound
 
 from .. import media_store
 from ..server import get_session_registry
+from ..session import EngineSession
 from ..session_context import PHONE_STREAM_REVOKED, SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
 from .media import _conversations_dir
 
@@ -119,6 +120,12 @@ async def _call_daemon(session_id: str, method: str, params: dict[str, Any]) -> 
         raise HTTPException(
             status_code=503, detail="The session daemon is unavailable."
         ) from None
+
+
+def _person_acted(session_id: str, input_id: str) -> None:
+    """A person sent this message, sent it now, or took it back."""
+    if EngineSession.phone_notifier is not None:
+        EngineSession.phone_notifier.person_acted(session_id, input_id)
 
 
 def _event_payload(value: Any) -> dict[str, Any] | None:
@@ -1197,6 +1204,8 @@ async def add_input(session_id: str, body: InputRequest):
     room = None
     if body.room_peer is not None or body.room_exchange is not None or body.id.startswith("web-room-"):
         room = await _room_params(session_id, body)
+    if "-reply-" not in body.id:  # the page passes an agent's reply on by itself
+        _person_acted(session_id, body.id)
     try:
         result = await _call_daemon(
             session_id,
@@ -1298,6 +1307,7 @@ async def poll_goal_reply(session_id: str, body: GoalReplyPollRequest):
 
 @router.post("/{session_id}/inputs/{input_id}/cancel")
 async def cancel_input(session_id: str, input_id: str):
+    _person_acted(session_id, input_id)
     result = await _call_daemon(
         session_id,
         "state.chat_stream.cancel_queued_input",
@@ -1312,6 +1322,7 @@ async def cancel_input(session_id: str, input_id: str):
 
 @router.post("/{session_id}/inputs/{input_id}/send-now", status_code=202)
 async def send_input_now(session_id: str, input_id: str):
+    _person_acted(session_id, input_id)
     result = await _call_daemon(
         session_id,
         "state.chat_stream.send_now",
