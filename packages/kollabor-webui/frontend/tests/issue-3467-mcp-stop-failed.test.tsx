@@ -28,5 +28,5 @@ it("explains when a rejected server could not be stopped", async () => {
     } }),
   } as unknown as EngineApi;
   await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-a" />));
-  expect(element.textContent).toContain("The server did not stop. Check its process before retrying.");
+  expect(element.textContent).toContain("The server did not stop. Retry disconnecting.");
 });

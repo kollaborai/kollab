@@ -128,6 +128,22 @@ try {
           animations: "disabled", fullPage: true,
         });
       }
+      await pane.getByRole("button", { name: "Disconnect", exact: true }).click();
+      await pane.getByText("Stop Failed", { exact: true }).waitFor({ state: "visible" });
+      await pane.getByText("The server did not stop. Retry disconnecting.", { exact: true }).waitFor({ state: "visible" });
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= width + 1);
+      if (outputDir) {
+        await page.screenshot({
+          path: path.join(path.resolve(outputDir), `agent-settings-mcp-stop-failed-${theme}-${width}.png`),
+          animations: "disabled", fullPage: true,
+        });
+      }
+      await pane.getByRole("button", { name: "Retry Disconnect", exact: true }).click();
+      await pane.getByText("Stop Failed", { exact: true }).waitFor({ state: "hidden" });
     }
   }
 

@@ -124,6 +124,9 @@ export function useMcpAuthorization(
       if (detail && typeof detail === "object" && (detail as { code?: unknown }).code === "mcp_callback_mismatch") {
         return "The agent could not confirm its sign-in address. Restart the agent and try again.";
       }
+      if (detail && typeof detail === "object" && (detail as { code?: unknown }).code === "mcp_stop_unconfirmed") {
+        return "The agent could not confirm that the server stopped. Restart the agent and try again.";
+      }
     }
     return fallback;
   };

@@ -15,10 +15,12 @@ const session: Session = {
 
 const counters = globalThis as typeof globalThis & {
   __remoteMcpPolls: number; __remoteMcpCancels: number; __callbackMismatch: boolean;
+  __workspaceState: "connected" | "failed" | "disconnected";
 };
 counters.__remoteMcpPolls = 0;
 counters.__remoteMcpCancels = 0;
 counters.__callbackMismatch = false;
+counters.__workspaceState = "connected";
 
 const fixtureApi = {
   listMcpServers: async () => ({ servers: {} }),
@@ -27,11 +29,13 @@ const fixtureApi = {
     return {
       session_id: sessionId,
       servers: {
-        "workspace-files": {
+        "workspace-files": counters.__workspaceState === "connected" ? {
           status: "connected",
           tool_count: 3,
           tools: [{ name: "read_file" }, { name: "write_file" }, { name: "list_files" }],
-        },
+        } : counters.__workspaceState === "failed"
+          ? { status: "disconnected", error_code: "server_stop_failed" }
+          : { status: "disconnected" },
         "local-index": {
           status: "disconnected",
           error: "fixture process details stay private",
@@ -41,6 +45,14 @@ const fixtureApi = {
     };
   },
   connectMcp: async () => ({ status: "auth_required" }),
+  disconnectMcp: async () => {
+    if (counters.__workspaceState === "connected") {
+      counters.__workspaceState = "failed";
+      throw new ApiError("The server did not stop. Try disconnecting again.", 409, {});
+    }
+    counters.__workspaceState = "disconnected";
+    return { ok: true, status: "disconnected" };
+  },
   beginMcpAuthorization: async () => {
     if (counters.__callbackMismatch) {
       throw new ApiError("conflict", 409, { detail: { code: "mcp_callback_mismatch" } });

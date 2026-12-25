@@ -130,13 +130,14 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
               {names.map((name) => {
                 const server = ready.servers[name];
                 const connected = server?.status === "connected";
+                const stopFailed = server?.error_code === "server_stop_failed";
                 const signingIn = auth.authorization?.server === name;
                 const actionFailed = Boolean(error && errorServer?.name === name && errorServer.code === server?.error_code);
                 const manageable = Boolean(server || ready.definitions[name]);
                 const available = Array.isArray(server?.capabilities) ? server.capabilities.filter((item) => item === "resources" || item === "prompts") : [];
                 const tools = Array.isArray(server?.tool_details) ? server.tool_details.filter((tool) => isRecord(tool) && typeof tool.name === "string" && typeof tool.display_name === "string") : [];
                 return <div key={name} className="flex items-start justify-between gap-4 px-3 py-2.5">
-                  <div className="min-w-0 flex-1"><div className="break-words">{name}</div><div className="text-muted-foreground">{signingIn ? "Signing in…" : connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div>
+                  <div className="min-w-0 flex-1"><div className="break-words">{name}</div><div className="text-muted-foreground">{signingIn ? "Signing in…" : stopFailed ? "Stop Failed" : connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div>
                     {!signingIn && !actionFailed ? <>
                     {server?.error_code === "tool_identity_collision" ? <p role="alert" className="text-destructive">The server returned conflicting tool identities. Contact its owner before retrying.</p> : null}
                     {server?.error_code === "identity_check_unavailable" ? <p role="alert" className="text-destructive">Kollab could not check tool identities. Restart the agent and retry.</p> : null}
@@ -144,7 +145,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                     {server?.error_code === "registration_unavailable" ? <p role="alert" className="text-destructive">The saved client registration is unavailable. Unlock credential storage or configure it again in Manage Servers.</p> : null}
                     {server?.error_code === "connection_guard_busy" ? <p role="alert" className="text-destructive">Another MCP setup is in progress. Try again.</p> : null}
                     {server?.error_code === "connection_guard_unavailable" ? <p role="alert" className="text-destructive">Kollab could not access local connection storage. Check permissions and try again.</p> : null}
-                    {server?.error_code === "server_stop_failed" ? <p role="alert" className="text-destructive">The server did not stop. Check its process before retrying.</p> : null}
+                    {server?.error_code === "server_stop_failed" ? <p role="alert" className="text-destructive">The server did not stop. Retry disconnecting.</p> : null}
                     {server?.error_code === "change_notifications_unavailable" ? <p role="alert" className="text-destructive">Kollab could not monitor tool changes. Reconnect or contact the server owner.</p> : null}
                     {server?.error_code === "tool_refresh_failed" ? <p role="alert" className="text-destructive">Could not refresh the server&apos;s tools. Reconnect and try again.</p> : null}
                     {server?.error_code === "scope_revoke_pending" ? <p role="alert" className="text-destructive">Tool changes are waiting for permission cleanup. Disconnect and reconnect to retry.</p> : null}
@@ -155,7 +156,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                     {connected && available.length && !readOnly ? <McpPrimitiveBrowser key={JSON.stringify([device, sessionId, name])} api={api} sessionId={sessionId} device={device} server={name} capabilities={available} contentRevision={server?.content_revision} /> : null}
                     {connected && tools.length ? <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">View available tools</summary><ul className="mt-1 max-h-40 list-inside list-disc overflow-y-auto break-words text-muted-foreground">{tools.map((tool) => <li key={tool.name}>{tool.display_name}</li>)}</ul></details> : null}
                   </div>
-                  {!readOnly && manageable ? <Button type="button" size="sm" variant="outline" disabled={busy !== null || auth.authorization !== null} onClick={() => void toggle(name, connected)}>{connected ? "Disconnect" : "Connect"}</Button> : null}
+                  {!readOnly && manageable ? <Button type="button" size="sm" variant="outline" disabled={busy !== null || auth.authorization !== null} onClick={() => void toggle(name, connected || stopFailed)}>{stopFailed ? "Retry Disconnect" : connected ? "Disconnect" : "Connect"}</Button> : null}
                 </div>;
               })}
             </div> : null}

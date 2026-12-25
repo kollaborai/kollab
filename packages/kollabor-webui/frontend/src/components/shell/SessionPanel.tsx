@@ -440,6 +440,7 @@ export function SessionPanel({
       if (!reason) onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
     } catch (error) {
       failed(mcpAuthorization.errorMessage(error, errorText(error)));
+      if (connected) await loadMcp(session.session_id);
     } finally {
       busyWith(serverName, "");
     }
@@ -884,6 +885,7 @@ export function SessionPanel({
                     .join(", ");
                   const failure = mcpFailures[mcpKey(name)];
                   const busy = mcpBusy[mcpKey(name)];
+                  const stopFailed = info?.error_code === "server_stop_failed";
                   const toolSummary = [
                     `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`,
                     toolNameList,
@@ -934,6 +936,8 @@ export function SessionPanel({
                             ? "Signing in…"
                             : visibleSessionMcpLoad !== "success"
                             ? "Unknown"
+                            : stopFailed
+                              ? "Stop Failed"
                             : connected
                               ? "Connected"
                               : "Offline"}
@@ -975,9 +979,9 @@ export function SessionPanel({
                           size="sm"
                           variant={connected ? "outline" : "default"}
                           disabled={!!busy || mcpAuthorization.authorization !== null || visibleSessionMcpLoad !== "success"}
-                          onClick={() => void toggleMcp(name, connected)}
+                          onClick={() => void toggleMcp(name, connected || stopFailed)}
                         >
-                          {busy || (connected ? "Disconnect" : "Connect")}
+                          {busy || (stopFailed ? "Retry Disconnect" : connected ? "Disconnect" : "Connect")}
                         </Button>
                       </div>
                     </div>

@@ -111,7 +111,8 @@ async def test_failed_disconnect_keeps_lease_until_cleanup_succeeds(monkeypatch,
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", endpoint)
     try:
         await integration._connect_and_list_tools("fixture", endpoint)
-        await integration.disconnect_mcp_server("fixture")
+        with pytest.raises(ValueError, match="MCP server did not stop"):
+            await integration.disconnect_mcp_server("fixture")
         with pytest.raises(MCPConnectionBusy):
             async with registry.forget_guard():
                 pass

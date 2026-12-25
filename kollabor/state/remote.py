@@ -860,11 +860,20 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 
+    async def _require_mcp_stop_confirmation(self, message: str) -> None:
+        try:
+            result = await self._rpc.call("state.mcp_stop_capabilities", {}, timeout=self._timeout)
+        except RpcMethodNotFound:
+            raise ValueError(message) from None
+        if not isinstance(result, dict) or result.get("verified_stop") is not True:
+            raise ValueError(message)
+
     async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
         """Ask the daemon to disconnect an MCP server for this session."""
         logger.debug("state rpc: disconnect_mcp_server name=%r", name)
+        await self._require_mcp_stop_confirmation("Agent could not confirm MCP disconnect")
         result = await self._rpc.call(
-            "state.disconnect_mcp_server", {"name": name}, timeout=self._timeout
+            "state.disconnect_mcp_server", {"name": name, "verify_stop": True}, timeout=self._timeout
         )
         if not isinstance(result, dict):
             raise TypeError(
@@ -872,6 +881,8 @@ class RemoteStateService(StateService):
             )
         if "error" in result and result.get("error"):
             _raise_for_error(result)
+        if result.get("stop_confirmed") is not True:
+            raise ValueError("Agent could not confirm MCP disconnect")
         return McpSnapshot.from_dict(result)
 
     async def connect_mcp_server(self, name: str) -> McpSnapshot:
@@ -995,14 +1006,17 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
 
     async def abandon_mcp_authorization_start(self, name: str, attempt_id: str) -> None:
+        await self._require_mcp_stop_confirmation("Agent could not confirm MCP authorization cleanup")
         result = await self._rpc.call(
-            "state.abandon_mcp_authorization_start", {"name": name, "attempt_id": attempt_id},
+            "state.abandon_mcp_authorization_start", {"name": name, "attempt_id": attempt_id, "verify_stop": True},
             timeout=self._timeout,
         )
         if not isinstance(result, dict):
             raise TypeError("Invalid MCP authorization response")
         if result.get("error"):
             _raise_for_error(result)
+        if result.get("status") != "abandoned" or result.get("stop_confirmed") is not True:
+            raise ValueError("Agent could not confirm MCP authorization cleanup")
 
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Ask the daemon for an MCP server's status dict.

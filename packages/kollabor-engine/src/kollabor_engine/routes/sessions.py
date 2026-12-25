@@ -2609,7 +2609,16 @@ async def disconnect_server(session_id: str, server_name: str):
             )
 
         tools_removed = server.tool_count
-        await session.state.disconnect_mcp_server(server_name)
+        try:
+            await session.state.disconnect_mcp_server(server_name)
+        except ValueError as exc:
+            if str(exc) == "MCP server did not stop":
+                raise HTTPException(
+                    status_code=409, detail="The server did not stop. Try disconnecting again."
+                ) from None
+            if str(exc) == "Agent could not confirm MCP disconnect":
+                raise HTTPException(status_code=409, detail={"code": "mcp_stop_unconfirmed"}) from None
+            raise
         session.mcp_server_names = [
             name for name in session.mcp_server_names or [] if name != server_name
         ]

@@ -30,6 +30,7 @@ let failSession = false;
 let failDefinitions = true;
 let definitions = { "global-server": { type: "stdio", command: "global-command", description: "Global fixture" } };
 let denyDisconnect = false;
+let failStop = false;
 let callbackMismatch = false;
 let heldSessionA = null;
 let releaseSessionA = null;
@@ -84,6 +85,14 @@ try {
     }
     if (pathname === "/sessions/session-a/mcp/session-only/disconnect" && denyDisconnect) {
       return route.fulfill({ status: 403, json: { detail: "permission denied by fixture" } });
+    }
+    if (pathname === "/sessions/session-a/mcp/session-only/disconnect" && failStop) {
+      if (sessionStates["session-a"].servers["session-only"].status === "connected") {
+        sessionStates["session-a"].servers["session-only"] = { status: "disconnected", error_code: "server_stop_failed" };
+        return route.fulfill({ status: 409, json: { detail: "The server did not stop. Try disconnecting again." } });
+      }
+      sessionStates["session-a"].servers["session-only"] = { status: "disconnected" };
+      return route.fulfill({ status: 200, json: { ok: true, status: "disconnected" } });
     }
     if (pathname === "/sessions/session-a/mcp/global-server/connect") {
       return route.fulfill({ status: 200, json: { status: "auth_required" } });
@@ -220,6 +229,26 @@ try {
   await dialog.getByRole("button", { name: "Disconnect" }).click();
   assert.ok(requests.includes("/sessions/session-a/mcp/session-only/disconnect"));
   assert.equal(await dialog.getByRole("button", { name: "Disconnect" }).isEnabled(), true);
+  denyDisconnect = false;
+  failStop = true;
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await dialog.getByText("Stop Failed", { exact: true }).waitFor();
+  await dialog.getByText("The server did not stop. Try disconnecting again.", { exact: true }).waitFor();
+  for (const theme of ["dark", "light"]) for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    await page.evaluate(async () => { await document.fonts.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    const dimensions = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+    assert.ok(dimensions.page <= dimensions.viewport + 1, `stop failure overflows at ${theme} ${width}`);
+    await page.screenshot({ path: path.join(screenshotDir, `session-mcp-stop-failed-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+  }
+  await dialog.getByRole("button", { name: "Retry Disconnect" }).click();
+  await dialog.getByText("Stop Failed", { exact: true }).waitFor({ state: "hidden" });
+  failStop = false;
+  sessionStates["session-a"] = sessionServer("session-a");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await dialog.getByRole("button", { name: "Refresh" }).click();
+  await dialog.getByRole("button", { name: "Disconnect" }).waitFor();
 
   // Session-status failure leaves known global definitions visible and blocks
   // connection actions while keeping known global edit authority usable.

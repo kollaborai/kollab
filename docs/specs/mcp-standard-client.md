@@ -134,6 +134,18 @@ loading, offline device, failed, empty, connected with zero tools, authorization
 pending, rejected and stale-session states are distinct. Switching agents must
 never show or mutate the previous agent's state.
 
+If a connection cannot be stopped, the daemon must not acknowledge disconnect
+or authorization cleanup. Keep the failed connection and its lease for a
+retry; both agent settings and session controls show **Stop Failed** and offer
+**Retry Disconnect**. Retrying an abandoned authorization must not close a
+replacement connection. Controlled RPC and UI fixtures cover this path; they
+do not prove an installed agent or device. The current engine checks stop
+capability before issuing the action and requests an explicit acknowledgement
+over RPC; an older running agent that cannot
+confirm it produces restart guidance rather than a successful disconnect or
+authorization cleanup. Existing clients that do not request this acknowledgement
+retain their original RPC response shape.
+
 ### Other surfaces
 
 The existing session sidebar/dialog, TUI `/mcp`, CLI/attach flow and engine/RPC
@@ -545,6 +557,11 @@ cleanup also succeeds. If the original arm request never settles, cleanup
 remains blocked because its eventual outcome is unknown. This path has offline
 fixture coverage; recovery after engine restart still needs a durable,
 verifiable policy.
+
+The broker's non-mailbox cleanup path currently removes the attempt before
+daemon cleanup succeeds. Cleanup of a start that fails before registration also
+does not retain a failed daemon operation for retry. Both paths must retain and
+retry uncertain cleanup before they can be treated as production-ready.
 
 #### Required restart recovery contract
 

@@ -765,6 +765,8 @@ class MCPIntegration:
                 await self.cancel_mcp_authorization(attempt_id)
             async with self._server_connection_lock(server_name):
                 await self._disconnect_mcp_server_unlocked(server_name)
+                if server_name in getattr(self, "_pending_mcp_cleanup", {}):
+                    raise ValueError("MCP server did not stop")
 
     async def _disconnect_mcp_server_unlocked(self, server_name: str, *, allow_missing: bool = False) -> None:
         """Disconnect one server for this integration without changing config."""
@@ -1338,8 +1340,14 @@ class MCPIntegration:
         async with self._mcp_reload_lock():
             async with self._server_connection_lock(server_name):
                 active = self.server_connections.get(server_name)
+                closed_active = False
                 if getattr(active, "_mcp_authorization_attempt_id", None) == attempt_id:
                     await self._disconnect_mcp_server_unlocked(server_name, allow_missing=True)
+                    closed_active = True
+                pending = getattr(self, "_pending_mcp_cleanup", {}).get(server_name)
+                if getattr(pending, "_mcp_authorization_attempt_id", None) == attempt_id:
+                    if closed_active or not await self._reconcile_mcp_cleanup(server_name):
+                        raise ValueError("MCP authorization cleanup failed")
 
     async def _connect_and_list_tools(
         self, server_name: str, command: str,

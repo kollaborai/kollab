@@ -517,6 +517,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": str(e)}
         return snapshot.to_dict()
 
+    async def _mcp_stop_capabilities(_params: dict[str, Any]) -> dict[str, Any]:
+        return {"verified_stop": True}
+
     async def _disconnect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
         if not isinstance(name, str) or not name.strip():
@@ -525,7 +528,10 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             snapshot = await state_service.disconnect_mcp_server(name.strip())
         except ValueError as e:
             return {"error": str(e)}
-        return snapshot.to_dict()
+        result = snapshot.to_dict()
+        if params.get("verify_stop") is True:
+            result["stop_confirmed"] = True
+        return result
 
     async def _connect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
@@ -673,7 +679,10 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             await state_service.abandon_mcp_authorization_start(name, attempt)
         except Exception:
             return {"error": "MCP authorization cleanup failed"}
-        return {"status": "abandoned"}
+        result: dict[str, Any] = {"status": "abandoned"}
+        if params.get("verify_stop") is True:
+            result["stop_confirmed"] = True
+        return result
 
     async def _test_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
@@ -1162,6 +1171,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         # Phase 4.5 step 7: MCP writes (file-only, no hot-reload)
         "state.enable_mcp_server": _enable_mcp_server,
         "state.disable_mcp_server": _disable_mcp_server,
+        "state.mcp_stop_capabilities": _mcp_stop_capabilities,
         "state.disconnect_mcp_server": _disconnect_mcp_server,
         "state.connect_mcp_server": _connect_mcp_server,
         "state.capture_mcp_overrides": _capture_mcp_overrides,
