@@ -25,6 +25,9 @@ async def test_login_uses_state_service_for_session_only_activation(monkeypatch)
         def get_profile(self, name):
             return self._profiles.get(name)
 
+        def save_profile_values_to_config(self, _profile):
+            return True
+
     profile_manager = FakeProfileManager()
     state_service = MagicMock()
     state_service.set_active_profile = AsyncMock()
