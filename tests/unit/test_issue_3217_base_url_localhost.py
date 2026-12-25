@@ -34,9 +34,13 @@ def test_malformed_value_that_only_mentions_localhost_is_refused(base_url):
         "http://localhost:99999",
         "http://localhost:1234 junk",
         "ftp://localhost",
+        "http://me@@localhost/v1",
+        "http://%zz@localhost/v1",
+        "http://localhost/%zz",
+        "http://localhost/v1%",
     ],
 )
-def test_localhost_url_with_bad_port_or_scheme_is_refused(base_url):
+def test_localhost_url_with_a_malformed_part_is_refused(base_url):
     with pytest.raises(ConfigurationValidationError):
         validate_openai_config({"model": "gpt-4", "base_url": base_url})
 
@@ -49,6 +53,7 @@ def test_localhost_url_with_bad_port_or_scheme_is_refused(base_url):
         " http://localhost:1234 ",
         "http://localhost.:1234",
         "http://me:secret@localhost:1234",
+        "http://me%40home:secret@localhost:1234/my%20models",
         "http://ollama.localhost:8080",
         "https://api.example.com/v1",
     ],
