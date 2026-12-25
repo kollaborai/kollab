@@ -82,6 +82,18 @@ describe("gem routines never give a gem four hands (#2326)", () => {
     expect(wrong).toEqual([]);
   });
 
+  it("counts every hand of a path, whatever else is in it", () => {
+    const count = { hands: 0 };
+    const ctx = countingCanvas(count);
+    ctx.beginPath();
+    for (const x of [10, 30, 50]) ctx.ellipse(x, 10, 4.2, 2.7, 0, 0, 7);
+    ctx.ellipse(70, 10, 3, 3, 0, 0, 7);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.fill();
+    expect(count.hands).toBe(3);
+  });
+
   it("with its hands full, a gem only picks routines that draw none", () => {
     for (const mode of ROUTINE_MODES) {
       for (let k = 0; k < 200; k += 1) {

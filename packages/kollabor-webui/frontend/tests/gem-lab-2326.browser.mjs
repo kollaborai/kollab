@@ -154,6 +154,19 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 const failures = [];
 let shots = 0;
 try {
+  // The probe itself: three hands in one path are three.
+  const blank = await browser.newPage();
+  await blank.evaluate(HAND_PROBE);
+  const three = await blank.evaluate(() => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.beginPath();
+    for (const x of [10, 30, 50]) ctx.ellipse(x, 10, 4.2, 2.7, 0, 0, 7);
+    ctx.ellipse(70, 10, 3, 3, 0, 0, 7);
+    ctx.fill();
+    return window.__handsMax();
+  });
+  assert.equal(three, 3, `the probe counts ${three} of 3 hands in one path`);
+  await blank.close();
   for (const [name, query] of scenarios) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
     await context.addInitScript(HAND_PROBE);
