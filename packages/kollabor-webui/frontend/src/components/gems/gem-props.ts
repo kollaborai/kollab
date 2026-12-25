@@ -272,8 +272,11 @@ export function drawKeyHands(f: FaceFrame) {
   laptops(f, true);
 }
 
+/** How far the gem is at its desk before a laptop is drawn (`desk`, 0..1). */
+export const LAPTOP_SHOWS = 0.02;
+
 function laptops(f: FaceFrame, hands: boolean) {
-  if (f.desk < 0.02) return;
+  if (f.desk < LAPTOP_SHOWS) return;
   const side = f.deskSide ?? 1;
   const first = (f.laptopSide ?? side) >= 0 ? 1 : -1;
   const dual = f.dual ?? 0;
