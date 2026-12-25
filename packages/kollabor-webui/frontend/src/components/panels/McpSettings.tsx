@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { EngineApi, McpServerConfig } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { mcpSettingsError } from "@/components/panels/mcpSettingsErrors";
 
 type Draft = { original: string | null; name: string; type: "stdio" | "http"; target: string; description: string; env: string; enabled: boolean };
 const emptyDraft = (): Draft => ({ original: null, name: "", type: "http", target: "", description: "", env: "", enabled: true });
@@ -50,7 +51,7 @@ export function McpSettings({ api, readOnly = false }: { api: EngineApi; readOnl
       if (draft.original) await api.updateMcpServer(draft.original, definition);
       else await api.createMcpServer({ ...definition, name: draft.name });
       await load(); setDraft(null);
-    } catch { setError("The server could not be saved. Check its name and connection details."); }
+    } catch (reason) { setError(mcpSettingsError(reason, "The server could not be saved. Check its name and connection details.")); }
     finally { setBusy(false); }
   };
   const remove = async (name: string) => {
@@ -64,7 +65,7 @@ export function McpSettings({ api, readOnly = false }: { api: EngineApi; readOnl
     if (busy) return;
     setBusy(true); setError("");
     try { await api.updateMcpServer(name, { ...server, enabled: server.enabled === false }); await load(); }
-    catch { setError("The server setting could not be changed."); }
+    catch (reason) { setError(mcpSettingsError(reason, "The server setting could not be changed.")); }
     finally { setBusy(false); }
   };
 
@@ -83,7 +84,7 @@ export function McpSettings({ api, readOnly = false }: { api: EngineApi; readOnl
       <label>Transport<select className="w-full rounded-md border bg-background p-2" value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value as Draft["type"], target: "" })}><option value="http">Remote HTTP</option><option value="stdio">Local Process</option></select></label>
       <label>{draft.type === "http" ? "Server URL" : "Server Command"}<Input value={draft.target} onChange={(event) => setDraft({ ...draft, target: event.target.value })} required /></label>
       {draft.original && servers?.[draft.original]?.url_requires_reentry ? <p className="text-destructive text-xs">Re-enter the full URL without embedded credentials before saving.</p> : null}
-      {draft.type === "http" ? <p className="text-muted-foreground text-xs">URL query parameters are hidden after saving and stored in this computer's MCP settings. Use sign-in for credentials when available.</p> : null}
+      {draft.type === "http" ? <p className="text-muted-foreground text-xs">URL query parameters are hidden after saving and kept in this computer's credential storage. Use sign-in for credentials when available.</p> : null}
       <label>Description<Input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
       {draft.type === "stdio" ? <label>Environment Variables<textarea className="min-h-16 w-full rounded-md border bg-background p-2" value={draft.env} onChange={(event) => setDraft({ ...draft, env: event.target.value })} placeholder="NAME=value, one per line" /></label> : null}
       <label className="flex items-center gap-2"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} />Enabled</label>

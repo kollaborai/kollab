@@ -39,6 +39,7 @@ import type {
 } from "@/api";
 import { errorText } from "@/api";
 import { useMcpAuthorization } from "@/components/panels/useMcpAuthorization";
+import { mcpSettingsError } from "@/components/panels/mcpSettingsErrors";
 import { applyModelChoice, PickError } from "@/components/shell/model-choice";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { MENU_CARDS, MENU_COLORS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
@@ -482,7 +483,7 @@ export function SessionPanel({
           : `${mcpDraft.name}: added`,
       );
     } catch (error) {
-      fail(error);
+      onStatus(mcpSettingsError(error, error instanceof Error ? error.message : String(error)));
     }
   };
 
@@ -1023,7 +1024,7 @@ export function SessionPanel({
                 }
               />
               {mcpDraft.original && visibleMcpDefinitions[mcpDraft.original]?.url_requires_reentry ? <p className="text-destructive text-xs">Re-enter the full URL without embedded credentials before saving.</p> : null}
-              {mcpDraft.type === "http" ? <p className="text-muted-foreground text-xs">URL query parameters are hidden after saving and stored in this computer's MCP settings. Use sign-in for credentials when available.</p> : null}
+              {mcpDraft.type === "http" ? <p className="text-muted-foreground text-xs">URL query parameters are hidden after saving and kept in this computer's credential storage. Use sign-in for credentials when available.</p> : null}
               <Input
                 aria-label="Server description"
                 placeholder="description"
