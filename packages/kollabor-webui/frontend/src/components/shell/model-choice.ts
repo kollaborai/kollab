@@ -71,6 +71,7 @@ export async function applyModelChoice(
   session: Pick<Session, "session_id" | "profile" | "provider" | "model" | "effort">,
   choice: ModelChoice,
   remember = true, // false for a default or a retry: only a user's own pick is kept for the agent (#2312)
+  signal?: AbortSignal, // aborted: nothing more is sent
 ): Promise<Session> {
   if (choice.provider !== "acp") {
     const next = await switchProfile(
@@ -109,7 +110,7 @@ export async function applyModelChoice(
   // whole choice, so it alone is kept, and only for a user's own pick: a default or a retry never writes (#2312).
   const keepSwitch = remember && !(choice.model || choice.effort);
   if (switched) await switchProfile(api, session.session_id, choice.profile, undefined, undefined, ...(keepSwitch ? [] : [false]));
-  if (choice.model || choice.effort) {
+  if ((choice.model || choice.effort) && !signal?.aborted) {
     // One action: the agent takes the model and level as one change, one change at a time, and puts the
     // model back when it refuses the level, so a pick never half-applies or mixes with one made in
     // another window. It names its profile: the agent refuses it once a switch elsewhere moved the session.
@@ -153,7 +154,7 @@ export async function takeReadyProvider(api: EngineApi, sessionId: string, signa
   for (const choice of [own, startingChoice(profiles, active, default_loadout)]) {
     if (signal?.aborted) return; // the message went out without it
     if (!providerReady(profiles.find((profile) => profile.name === choice.profile), choice.model)) continue;
-    if (!(await applyModelChoice(api, session, choice, false).then(() => false, agentRefused))) return;
+    if (!(await applyModelChoice(api, session, choice, false, signal).then(() => false, agentRefused))) return;
   }
 }
 
