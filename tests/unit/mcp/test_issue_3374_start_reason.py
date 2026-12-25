@@ -126,6 +126,28 @@ def test_a_silent_server_names_the_wait(start, tmp_path, monkeypatch):
     assert reason == "It gave no answer when it started. Kollab waits up to 15 seconds."
 
 
+@pytest.mark.usefixtures("start")  # for its home folder
+def test_a_start_that_is_cancelled_says_so(tmp_path, monkeypatch):
+    """Stop in the chat ends the start of the servers too: of the one that starts now, and of the next ones."""
+    integration, send = MCPIntegration(workspace=tmp_path), MCPServerConnection._send_request
+    for name in ("memory", "notes"):
+        command = _python(tmp_path, "import sys\nsys.stdin.read()\n")
+        integration.session_servers[name] = {"type": "stdio", "command": command, "enabled": True}
+
+    async def stopped(connection, request, timeout):
+        await integration.cancel_active_connections()
+        return await send(connection, request, timeout)
+
+    async def run() -> dict:
+        try:
+            return (await integration.reload_mcp_servers())["failed_reasons"]
+        finally:
+            await integration.shutdown()
+
+    monkeypatch.setattr(MCPServerConnection, "_send_request", stopped)
+    assert asyncio.run(run()) == {"memory": "The start was cancelled.", "notes": "The start was cancelled."}
+
+
 @pytest.mark.parametrize(
     "settings",
     [

@@ -2,10 +2,12 @@
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from kollabor_engine.routes import sessions
 
+from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
 from kollabor.state.snapshots import McpServerInfo, McpSnapshot
 from kollabor_agent.mcp_integration import MCPServerConnection
@@ -44,6 +46,21 @@ async def test_the_answer_carries_the_reason(monkeypatch, summary, connected, st
     answer = await sessions.connect_server("s1", "memory")
 
     assert (answer["status"], answer["error"]) == (status, error)
+
+
+@pytest.mark.asyncio
+async def test_an_agent_with_mcp_switched_off_names_the_switch(monkeypatch):
+    """It starts no server then, so no server has a reason of its own."""
+    integration = SimpleNamespace(mcp_servers={"memory": {}}, session_servers={}, shutdown=AsyncMock())
+    agent = SimpleNamespace(mcp_integration=integration, config={"plugins.mcp.enabled": False})
+    state = LocalStateService(llm_service=agent, profile_manager=None)
+    session = SimpleNamespace(session_id="s1", state=state, _mcp_lock=asyncio.Lock(), mcp_server_names=[])
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: {"s1": session})
+
+    answer = await sessions.connect_server("s1", "memory")
+
+    assert answer["status"] == "enabled"
+    assert answer["error"] == "MCP is switched off for this agent. Its switch is in Settings > Plugins > MCP."
 
 
 @pytest.mark.asyncio
