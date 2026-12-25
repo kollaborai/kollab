@@ -37,12 +37,12 @@ class _Api:
 OPUS, SONNET, PICKED = "claude-opus-5-5", "claude-sonnet-5", "claude-opus-4-8"
 
 
-def _save(home, provider="anthropic", model="saved", effort="", **keys):
+def _save(home, provider="anthropic", model="saved", effort="", temperature=0.7, max_tokens=4096, **keys):
     """The config file: one provider for each name, with its key, and `other` as the saved choice."""
-    profiles = {
-        name: {"provider": provider, "model": model, "effort": effort, "api_key": key}
-        for name, key in keys.items()
+    settings = {
+        "provider": provider, "model": model, "effort": effort, "temperature": temperature, "max_tokens": max_tokens,
     }
+    profiles = {name: {**settings, "api_key": key} for name, key in keys.items()}
     llm = {"profiles": profiles, "active_profile": "other"}
     path = home / ".kollab" / "config.json"
     path.parent.mkdir(exist_ok=True)
@@ -106,17 +106,39 @@ async def test_the_model_saved_since_counts_unless_the_session_has_its_own(agent
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("chosen", "runs"),
+    [
+        ({}, (0.5, 5000, True)),
+        ({"temperature": 0.1, "max_tokens": 1234}, (0.1, 1234, True)),  # a Profile the agent was started with
+        ({"supports_tools": False}, (0.5, 5000, False)),
+    ],
+)
+async def test_the_other_settings_of_the_session_stay_as_well(agent, chosen, runs):
+    if chosen:
+        agent.profiles.update_profile("work", save_to_config=False, **chosen)
+    _save(agent.home, work="key", other="", temperature=0.5, max_tokens=5000)
+
+    await agent.state.set_active_profile("work")
+
+    active = agent.profiles.get_active_profile()
+    assert active.api_key == "key"
+    assert (active.temperature, active.max_tokens, active.supports_tools) == runs
+
+
+@pytest.mark.asyncio
 async def test_what_the_session_chose_gives_way_when_the_fixed_provider_does_not_take_it(agent):
     _save(agent.home, provider="openai", model="gpt-5.4", work="", other="")
     agent.profiles.reload()
     agent.profiles.set_active_profile("work", persist=False)
-    agent.profiles.update_profile("work", model="gpt-5.5", effort="none", save_to_config=False)
+    agent.profiles.update_profile("work", model="gpt-5.5", effort="none", temperature=0.1, save_to_config=False)
     _save(agent.home, model=OPUS, work="key", other="")  # a provider without that level
 
     await agent.state.set_active_profile("work")
 
     active = agent.profiles.get_active_profile()
     assert (active.provider, active.model, active.effort) == ("anthropic", OPUS, "")
+    assert active.temperature == 0.1  # which every provider takes
 
 
 @pytest.mark.asyncio
