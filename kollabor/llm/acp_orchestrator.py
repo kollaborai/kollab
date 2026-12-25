@@ -108,7 +108,9 @@ def _session_mode_for(
     """The adapter mode this approval mode asks for, or None to leave the current one."""
     if approval == "TRUST_ALL":
         # A known adapter without its bypass mode gets the "not advertised" notice.
-        return next((m for m in _TRUST_MODES if m in offered), _PROFILE_TRUST_MODE.get(profile))
+        trust = next((m for m in _TRUST_MODES if m in offered), _PROFILE_TRUST_MODE.get(profile))
+        if trust:
+            return trust
     if approval == "AUTO_APPROVE_EDITS":
         edits = next((m for m in _EDIT_MODES if m in offered), None)
         if edits:
@@ -120,6 +122,11 @@ def _session_mode_for(
     # Claude keeps the person's own default at session setup; a live change, or
     # Confirm All, takes a mode that acts without asking back to "default".
     if current in _WIDE_MODES and (live or approval == "CONFIRM_ALL"):
+        return "default"
+    # Newer Claude adapters start a session in `auto` by themselves, where the
+    # agent decides what to run and sends no cards. The default approval mode
+    # keeps asking; a profile that wants `auto` sets it as its session mode.
+    if current == "auto" and approval == "DEFAULT":
         return "default"
     return None
 
