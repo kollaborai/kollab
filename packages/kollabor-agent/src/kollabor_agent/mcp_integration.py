@@ -1121,7 +1121,7 @@ class MCPIntegration:
         async def superseded() -> bool:
             if generation == getattr(self, "_connection_generation", 0):
                 return False
-            await connection.close()
+            await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             return True
 
@@ -1144,13 +1144,20 @@ class MCPIntegration:
         try:
             connected = await connection.connect()
         except asyncio.CancelledError:
-            await connection.close()
+            await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             raise
+        except Exception:
+            errors[server_name] = "connection_failed"
+            await self._close_mcp_connection(server_name, connection)
+            self._active_connections.discard(connection)
+            logger.warning("MCP server connection failed")
+            return []
         if await superseded():
             return []
         if not connected:
             errors[server_name] = getattr(connection, "error_kind", None) or "connection_failed"
+            await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             logger.warning(f"Failed to connect to MCP server: {server_name}")
             if self.event_bus:
@@ -1167,15 +1174,21 @@ class MCPIntegration:
         try:
             initialized = await connection.initialize()
         except asyncio.CancelledError:
-            await connection.close()
+            await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             raise
+        except Exception:
+            errors[server_name] = "connection_failed"
+            await self._close_mcp_connection(server_name, connection)
+            self._active_connections.discard(connection)
+            logger.warning("MCP server initialization failed")
+            return []
         if await superseded():
             return []
         if not initialized:
             errors[server_name] = "connection_failed"
             logger.warning(f"Failed to initialize MCP server: {server_name}")
-            await connection.close()
+            await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             if self.event_bus:
                 await self.event_bus.emit_with_hooks(
@@ -1189,13 +1202,13 @@ class MCPIntegration:
         try:
             tools = await connection.list_tools()
         except asyncio.CancelledError:
-            await connection.close()
+            await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             raise
         except Exception:
             errors[server_name] = "discovery_failed"
             logger.warning("MCP tool discovery failed for %s", server_name)
-            await connection.close()
+            await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             return []
 
@@ -1206,7 +1219,7 @@ class MCPIntegration:
         # connection has already been closed and must not be registered as
         # successfully reconnected just because it returned an empty list.
         if not connection.initialized:
-            await connection.close()
+            await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             return []
 
@@ -1407,7 +1420,7 @@ class MCPIntegration:
         except BaseException:
             rollback()
             try:
-                await connection.close()
+                await self._close_mcp_connection(server_name, connection)
             finally:
                 if connected_event_started:
                     await notify_disconnect()
@@ -2070,20 +2083,21 @@ class MCPIntegration:
                     "Error emitting MCP disconnect hook for %s: %s", server_name, e
                 )
 
-            try:
-                await connection.close()
+            if await self._close_mcp_connection(server_name, connection):
                 logger.debug(f"Closed MCP server connection: {server_name}")
-            except Exception as e:
-                logger.warning(f"Error closing MCP connection {server_name}: {e}")
 
         registered_ids = {id(connection) for _, connection in connections}
         for connection in active:
             if id(connection) in registered_ids:
                 continue
-            try:
-                await connection.close()
-            except Exception as e:
-                logger.warning("Error closing in-progress MCP connection: %s", e)
+            server_name = getattr(connection, "server_name", None)
+            if _safe_mcp_name(server_name):
+                await self._close_mcp_connection(server_name, connection)
+            else:
+                try:
+                    await connection.close()
+                except Exception:
+                    logger.warning("Error closing in-progress MCP connection")
         for server_name in list(getattr(self, "_pending_mcp_cleanup", {})):
             await self._reconcile_mcp_cleanup(server_name)
         logger.info("MCP Integration shutdown complete")
