@@ -1417,8 +1417,8 @@ class ProfileManager:
             "description": "Claude Code over ACP",
             "install_guidance": (
                 "Install with: npm install --prefix "
-                "~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save "
-                "@agentclientprotocol/claude-agent-acp@0.89.0"
+                "~/.local/share/kollab/acp-adapters/claude-0.119.2 --no-save "
+                "@agentclientprotocol/claude-agent-acp@0.119.2"
             ),
         },
         "codex-cli": {
