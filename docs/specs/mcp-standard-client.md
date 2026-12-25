@@ -684,6 +684,20 @@ transport while a registration is saved is blocked. The
 user-facing forget action and cross-process session coordination remain open;
 do not ship this lifecycle until removal and recovery are complete.
 
+The draft now reserves a connection slot before an agent reads saved OAuth
+credentials and holds it until that connection closes. Pending sign-in and
+registration writes also take slots. An experimental local-only removal route
+holds the per-identity guard through credential deletion and config persistence;
+it is disabled unless `KOLLAB_MCP_FORGET_EXPERIMENTAL=1` and is not exposed in
+the UI. Offline tests cover multiple live fixture connections, a separate process,
+failed close, concurrent registration, partial deletion, and retry. Those tests
+do not prove coordination with actual daemons, older processes that do not use
+the guard, remote devices, or the OS keyring. Lock files remain in the private
+OAuth directory so an active lock is never invalidated by automatic cleanup;
+they may be removed only after all Kollab processes using that identity have
+stopped and its credentials have been removed. Do not enable or ship this route
+until those ownership and recovery gaps are resolved.
+
 The draft now keeps issuer-specific credential records beneath the server
 identity, with an active record selected only after the new client record is
 written. It copies older issuer-bound records without deleting them; records

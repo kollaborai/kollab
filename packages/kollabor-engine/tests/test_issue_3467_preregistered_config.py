@@ -48,6 +48,7 @@ async def test_registration_is_stored_protected_and_hidden_from_settings(client,
     revision = (await http.get("/mcp/servers")).json()["servers"]["server"]["connection_revision"]
     saved = await http.put("/mcp/servers/server/client-registration", json=registration(revision))
     assert saved.status_code == 200
+    assert saved.headers["cache-control"] == "no-store"
     assert "fixture-client-secret" not in saved.text
     listed = (await http.get("/mcp/servers")).json()["servers"]["server"]
     assert listed["has_client_registration"] is True
@@ -94,6 +95,7 @@ async def test_invalid_registration_never_echoes_its_input(client, payload):
     await http.post("/mcp/servers", json={"name": "server", "type": "http", "url": "https://server.example/mcp"})
     response = await http.put("/mcp/servers/server/client-registration", json=payload)
     assert response.status_code == 400
+    assert response.headers["cache-control"] == "no-store"
     assert "fixture-client-secret" not in response.text
 
 

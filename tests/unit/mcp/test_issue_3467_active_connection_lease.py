@@ -74,3 +74,50 @@ async def test_pending_authorization_holds_lease_before_reading_credentials(monk
         await integration.shutdown()
     async with registry.forget_guard():
         pass
+
+
+@pytest.mark.asyncio
+async def test_failed_disconnect_keeps_lease_until_cleanup_succeeds(monkeypatch, tmp_path):
+    endpoint = "https://fixture.test/mcp"
+    allowed = False
+
+    class Connection:
+        initialized = False
+
+        def __init__(self, name, _url):
+            self.server_name = name
+
+        async def connect(self):
+            return True
+
+        async def initialize(self):
+            self.initialized = True
+            return True
+
+        async def list_tools(self):
+            return []
+
+        async def close(self):
+            if not allowed:
+                raise RuntimeError("fixture close failed")
+            self.initialized = False
+
+    monkeypatch.setattr(integration_module, "get_config_directory", lambda: tmp_path, raising=False)
+    monkeypatch.setattr(integration_module.MCPIntegration, "_load_mcp_config", lambda self: None)
+    monkeypatch.setattr(integration_module, "MCPHttpConnection", Connection)
+    integration = integration_module.MCPIntegration(workspace=tmp_path)
+    integration.mcp_servers["fixture"] = {"type": "http", "url": endpoint, "enabled": True}
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", endpoint)
+    try:
+        await integration._connect_and_list_tools("fixture", endpoint)
+        await integration.disconnect_mcp_server("fixture")
+        with pytest.raises(MCPConnectionBusy):
+            async with registry.forget_guard():
+                pass
+        allowed = True
+        assert await integration._reconcile_mcp_cleanup("fixture")
+        async with registry.forget_guard():
+            pass
+    finally:
+        allowed = True
+        await integration.shutdown()

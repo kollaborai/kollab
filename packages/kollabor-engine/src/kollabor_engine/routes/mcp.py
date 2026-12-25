@@ -22,11 +22,13 @@ from typing import Any, Dict
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, status  # type: ignore
+from fastapi.responses import JSONResponse
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import BaseModel
 
 from kollabor_agent.mcp_config_redaction import MASKED_QUERY, redact_url
 from kollabor_agent.mcp_config_store import mcp_config_lock
+from kollabor_agent.mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry
 from kollabor_agent.mcp_oauth import validate_client_metadata_url, validate_client_registration
 from kollabor_agent.mcp_oauth_storage import MCPTokenStorage
 from kollabor_agent.mcp_url_secret import (
@@ -276,8 +278,8 @@ def _mutate_mcp_config(mutation):
         return result
 
 
-async def _mutate_mcp_config_off_thread(mutation):
-    save_task = asyncio.create_task(asyncio.to_thread(_mutate_mcp_config, mutation))
+async def _run_mcp_operation_off_thread(operation):
+    save_task = asyncio.create_task(asyncio.to_thread(operation))
     try:
         return await asyncio.shield(save_task)
     except asyncio.CancelledError:
@@ -293,6 +295,10 @@ async def _mutate_mcp_config_off_thread(mutation):
         except Exception:
             logger.exception("MCP config save failed while request was cancelled")
         raise
+
+
+async def _mutate_mcp_config_off_thread(mutation):
+    return await _run_mcp_operation_off_thread(lambda: _mutate_mcp_config(mutation))
 
 
 def _mutation_lock_for_current_loop() -> asyncio.Lock:
@@ -375,9 +381,9 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     }
 
 
-@router.put("/servers/{server_name}/client-registration")
-async def set_client_registration(server_name: str, request: Request) -> Dict[str, Any]:
-    """Store a client registration without echoing submitted values."""
+def _require_local_credential_request(
+    request: Request, detail: str = "Set up the client registration on the computer running Kollab.",
+) -> None:
     try:
         address = ipaddress.ip_address(request.client.host.split("%", 1)[0])
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
@@ -392,9 +398,15 @@ async def set_client_registration(server_name: str, request: Request) -> Dict[st
     ):
         raise HTTPException(
             status_code=403,
-            detail="Set up the client registration on the computer running Kollab.",
+            detail=detail,
             headers={"Cache-Control": "no-store"},
         )
+
+
+@router.put("/servers/{server_name}/client-registration")
+async def set_client_registration(server_name: str, request: Request) -> JSONResponse:
+    """Store a client registration without echoing submitted values."""
+    _require_local_credential_request(request)
 
     def invalid_json_pairs(pairs):
         result = {}
@@ -433,7 +445,9 @@ async def set_client_registration(server_name: str, request: Request) -> Dict[st
             {key: value for key, value in data.items() if key != "revision"}
         )
     except (ValueError, TypeError, UnicodeError, RecursionError):
-        raise HTTPException(status_code=400, detail="Invalid MCP client registration") from None
+        raise HTTPException(
+            status_code=400, detail="Invalid MCP client registration", headers={"Cache-Control": "no-store"}
+        ) from None
 
     def mutate(config):
         servers = config.get("servers", {})
@@ -451,16 +465,20 @@ async def set_client_registration(server_name: str, request: Request) -> Dict[st
             storage = MCPTokenStorage(server_name, url)
 
             async def save_registration():
-                lease = storage.lease()
-                await asyncio.wait_for(lease.__aenter__(), timeout=2)
-                try:
-                    return await storage.save_registration(client)
-                finally:
-                    await lease.__aexit__(None, None, None)
+                registry = MCPConnectionRegistry(get_config_directory() / "oauth", server_name, url)
+                async with registry.connection():
+                    lease = storage.lease()
+                    await asyncio.wait_for(lease.__aenter__(), timeout=2)
+                    try:
+                        return await storage.save_registration(client)
+                    finally:
+                        await lease.__aexit__(None, None, None)
 
             reference = asyncio.run(save_registration())
         except MCPQueryStorageUnavailable:
             raise HTTPException(status_code=503, detail="MCP credential storage is unavailable") from None
+        except MCPConnectionBusy:
+            raise HTTPException(status_code=409, detail="MCP sign-in is busy. Try again after it finishes.") from None
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid MCP client registration") from None
         except TimeoutError:
@@ -472,9 +490,91 @@ async def set_client_registration(server_name: str, request: Request) -> Dict[st
         config["servers"] = servers
         return updated
 
-    async with _mutation_lock_for_current_loop():
-        saved = await _mutate_mcp_config_off_thread(mutate)
-    return {"ok": True, "config": _redact_server(saved)}
+    try:
+        async with _mutation_lock_for_current_loop():
+            saved = await _mutate_mcp_config_off_thread(mutate)
+    except HTTPException as exc:
+        exc.headers = {**(exc.headers or {}), "Cache-Control": "no-store"}
+        raise
+    return JSONResponse({"ok": True, "config": _redact_server(saved)}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/servers/{server_name}/forget-authorization")
+async def forget_authorization(server_name: str, request: Request) -> JSONResponse:
+    """Experimental local-only removal; not yet a user-facing feature."""
+    _require_local_credential_request(request, "Remove sign-in on the computer running Kollab.")
+    if os.environ.get("KOLLAB_MCP_FORGET_EXPERIMENTAL") != "1":
+        raise HTTPException(status_code=404, detail="Not found", headers={"Cache-Control": "no-store"})
+
+    def pairs_without_duplicates(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError
+            result[key] = value
+        return result
+
+    try:
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 512:
+                raise ValueError
+            body.extend(chunk)
+        data = json.loads(body, object_pairs_hook=pairs_without_duplicates)
+        if (not isinstance(data, dict) or set(data) != {"revision"}
+                or not isinstance(data["revision"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", data["revision"])):
+            raise ValueError
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise HTTPException(
+            status_code=400, detail="Invalid MCP removal request", headers={"Cache-Control": "no-store"}
+        ) from None
+
+    def remove():
+        from kollabor_agent.mcp_oauth_storage import delete_credential_checked
+
+        with mcp_config_lock(GLOBAL_MCP_DIR):
+            config = _load_mcp_config()
+            servers = config.get("servers", {})
+            server = servers.get(server_name) if isinstance(servers, dict) else None
+            if not isinstance(server, dict) or server.get("type") != "http":
+                raise HTTPException(status_code=404, detail="Remote MCP server is not configured")
+            if not hmac.compare_digest(data["revision"], _connection_revision(server)):
+                raise HTTPException(status_code=409, detail="MCP server settings changed. Reload and try again.")
+            try:
+                url = resolve_url_query(server).get("url")
+                if not isinstance(url, str) or not url:
+                    raise ValueError
+                registry = MCPConnectionRegistry(get_config_directory() / "oauth", server_name, url)
+                storage = MCPTokenStorage(server_name, url)
+
+                async def guarded_remove():
+                    guard = registry.forget_guard()
+                    await asyncio.wait_for(guard.__aenter__(), timeout=2)
+                    try:
+                        await storage.forget(delete_credential_checked, lease_timeout=2)
+                        updated = {key: value for key, value in server.items() if key != "client_registration_ref"}
+                        servers[server_name] = updated
+                        _save_mcp_config(config)
+                        return updated
+                    finally:
+                        await guard.__aexit__(None, None, None)
+
+                return asyncio.run(guarded_remove())
+            except (MCPConnectionBusy, TimeoutError):
+                raise HTTPException(
+                    status_code=409, detail="Disconnect active MCP sessions before removing sign-in"
+                ) from None
+            except Exception:
+                raise HTTPException(status_code=503, detail="MCP credentials could not be removed") from None
+
+    try:
+        async with _mutation_lock_for_current_loop():
+            saved = await _run_mcp_operation_off_thread(remove)
+    except HTTPException as exc:
+        exc.headers = {**(exc.headers or {}), "Cache-Control": "no-store"}
+        raise
+    return JSONResponse({"ok": True, "config": _redact_server(saved)}, headers={"Cache-Control": "no-store"})
 
 
 @router.delete("/servers/{server_name}")

@@ -20,6 +20,18 @@ class MCPConnectionBusy(RuntimeError):
     """Another connection is still using this server identity."""
 
 
+class MCPConnectionLease:
+    """A process-owned slot that can be transferred to a connection."""
+
+    def __init__(self, fd: int):
+        self._fd: int | None = fd
+
+    def close(self) -> None:
+        if self._fd is not None:
+            fd, self._fd = self._fd, None
+            os.close(fd)
+
+
 class MCPConnectionRegistry:
     """Allocate process-owned slots without deleting or reusing locked files."""
 
@@ -63,21 +75,22 @@ class MCPConnectionRegistry:
         return None
 
     @asynccontextmanager
-    async def _gate(self) -> AsyncIterator[None]:
+    async def _gate(self, *, wait: bool = True) -> AsyncIterator[None]:
         self._prepare()
         fd = self._open("gate.lock")
         try:
             while not try_lock(fd):
+                if not wait:
+                    raise MCPConnectionBusy("MCP connection settings are busy")
                 await asyncio.sleep(0.05)
             yield
         finally:
             os.close(fd)
 
-    @asynccontextmanager
-    async def connection(self) -> AsyncIterator[None]:
+    async def acquire(self) -> MCPConnectionLease:
         slot = None
         try:
-            async with self._gate():
+            async with self._gate(wait=False):
                 for number in range(self.MAX_CONNECTIONS):
                     fd = self._try_open_locked(f"slot-{number:02d}.lock")
                     if fd is not None:
@@ -85,10 +98,21 @@ class MCPConnectionRegistry:
                         break
                 if slot is None:
                     raise MCPConnectionBusy("Too many active MCP connections")
-            yield
-        finally:
+            lease = MCPConnectionLease(slot)
+            slot = None
+            return lease
+        except BaseException:
             if slot is not None:
                 os.close(slot)
+            raise
+
+    @asynccontextmanager
+    async def connection(self) -> AsyncIterator[None]:
+        lease = await self.acquire()
+        try:
+            yield
+        finally:
+            lease.close()
 
     @asynccontextmanager
     async def forget_guard(self) -> AsyncIterator[None]:

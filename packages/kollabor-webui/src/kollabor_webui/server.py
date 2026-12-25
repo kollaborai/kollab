@@ -349,6 +349,16 @@ def create_app(
                 status_code=403,
                 headers=NO_STORE_HEADERS,
             )
+        if (
+            request.method == "POST"
+            and re.fullmatch(r"/mcp/servers/[^/]+/forget-authorization", routed)
+            and not _is_local(request)
+        ):
+            return JSONResponse(
+                {"detail": "Remove sign-in on the computer running Kollab."},
+                status_code=403,
+                headers=NO_STORE_HEADERS,
+            )
         if first == "plugins" and not _is_local(request):
             from kollabor_engine.routes.plugins import remote_plugin_route_allowed
 

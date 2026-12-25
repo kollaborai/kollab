@@ -3,11 +3,11 @@
 import httpx
 import pytest
 from fastapi import FastAPI
+from kollabor_engine.routes import mcp
 
 import kollabor_agent.mcp_oauth_storage as storage_module
 import kollabor_ai.oauth.token_storage as token_storage
 from kollabor_agent.mcp_connection_lease import MCPConnectionRegistry
-from kollabor_engine.routes import mcp
 
 
 @pytest.mark.asyncio

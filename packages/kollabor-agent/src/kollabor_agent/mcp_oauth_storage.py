@@ -186,14 +186,19 @@ class MCPTokenStorage:
             *(f"{entry}-{field}" for entry in entries for field in ("client", "tokens", "registration")),
         )
 
-    async def forget(self, delete_checked: Callable[[str], bool]) -> None:
+    async def forget(self, delete_checked: Callable[[str], bool], *, lease_timeout: float | None = None) -> None:
         """Remove inventoried entries using a verified, idempotent store operation.
 
         The caller must first stop all sessions and authorizations for this
         identity and ensure the callback checks every applicable secret store.
         The lease prevents concurrent credential writes while removal runs.
         """
-        async with self.lease():
+        lease = self.lease()
+        if lease_timeout is None:
+            await lease.__aenter__()
+        else:
+            await asyncio.wait_for(lease.__aenter__(), timeout=lease_timeout)
+        try:
             keys = await self.credential_keys()
             active, manifest = f"{self._prefix}-active", f"{self._prefix}-manifest"
             ordered = [key for key in keys if key not in (active, manifest)] + [active, manifest]
@@ -216,6 +221,8 @@ class MCPTokenStorage:
                     raise
                 if deleted is not True:
                     raise RuntimeError("MCP credentials could not be removed")
+        finally:
+            await lease.__aexit__(None, None, None)
 
     async def _current_prefix(self) -> str | None:
         active = await self._get(f"{self._prefix}-active")

@@ -27,12 +27,14 @@ from urllib.parse import parse_qs, urlsplit
 from mcp import types as mcp_types
 
 from kollabor_config.config_utils import (
+    get_config_directory,
     get_config_directory_candidates,
     get_local_config_directory,
 )
 from kollabor_events.models import EventType
 
 from .mcp_command import split_command
+from .mcp_connection_lease import MCPConnectionLease, MCPConnectionRegistry
 from .mcp_elicitation import MCPElicitationBroker
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
@@ -819,6 +821,25 @@ class MCPIntegration:
                 code=mcp_types.INVALID_PARAMS, message="MCP interaction is unsupported or invalid"
             )
 
+    def _remember_mcp_connection_lease(self, connection: Any, lease: MCPConnectionLease) -> None:
+        leases = getattr(self, "_connection_leases", None)
+        if leases is None:
+            leases = self._connection_leases = {}
+        leases[id(connection)] = (connection, lease)
+
+    def _release_mcp_connection_lease(self, connection: Any) -> None:
+        leases = getattr(self, "_connection_leases", {})
+        entry = leases.get(id(connection))
+        if entry is not None and entry[0] is connection:
+            leases.pop(id(connection))
+            entry[1].close()
+
+    def _release_unused_mcp_connection_lease(self, connection: Any) -> None:
+        if (connection not in getattr(self, "_active_connections", set())
+                and connection not in getattr(self, "_pending_mcp_cleanup", {}).values()
+                and connection not in getattr(self, "server_connections", {}).values()):
+            self._release_mcp_connection_lease(connection)
+
     async def _close_mcp_connection(self, server_name: str, connection: Any) -> bool:
         """Retain a failed close so a retry cannot start a second process."""
         pending = getattr(self, "_pending_mcp_cleanup", None)
@@ -845,6 +866,7 @@ class MCPIntegration:
             pending.pop(server_name, None)
         if errors.get(server_name) == "server_stop_failed":
             errors.pop(server_name, None)
+        self._release_mcp_connection_lease(connection)
         return True
 
     async def _reconcile_mcp_cleanup(self, server_name: str) -> bool:
@@ -1192,19 +1214,31 @@ class MCPIntegration:
         if any(attempt[0] == server_name for attempt in self._oauth_attempts.values()):
             raise ValueError("Authorization is already in progress for this server")
 
-        storage, auth_options = await self._mcp_authorization_inputs(server_name, url, config)
-        authorization = MCPAuthorization(url, redirect_uri, storage, **auth_options)
-        connection = MCPHttpConnection(server_name, url, auth=authorization.provider, startup_timeout=300)
+        lease = await MCPConnectionRegistry(get_config_directory() / "oauth", server_name, url).acquire()
+        try:
+            storage, auth_options = await self._mcp_authorization_inputs(server_name, url, config)
+            authorization = MCPAuthorization(url, redirect_uri, storage, **auth_options)
+            connection = MCPHttpConnection(server_name, url, auth=authorization.provider, startup_timeout=300)
+            self._remember_mcp_connection_lease(connection, lease)
+        except BaseException:
+            lease.close()
+            raise
         attempt_id = secrets.token_urlsafe(24)
         connection._mcp_authorization_attempt_id = attempt_id
+        connect_started = False
 
         async def connect_authorized() -> List[Dict[str, Any]]:
-            tools = await self._connect_and_list_tools(server_name, url, connection_override=connection)
-            await self._finish_authorized_server(server_name, tools, connection)
-            current = asyncio.current_task()
-            if current is not None:
-                setattr(current, "_kollab_mcp_finalized", True)
-            return tools
+            nonlocal connect_started
+            connect_started = True
+            try:
+                tools = await self._connect_and_list_tools(server_name, url, connection_override=connection)
+                await self._finish_authorized_server(server_name, tools, connection)
+                current = asyncio.current_task()
+                if current is not None:
+                    setattr(current, "_kollab_mcp_finalized", True)
+                return tools
+            finally:
+                self._release_unused_mcp_connection_lease(connection)
 
         task = asyncio.create_task(
             connect_authorized(),
@@ -1214,6 +1248,8 @@ class MCPIntegration:
         self._oauth_attempts[attempt_id] = (server_name, authorization, task)
 
         def finished(done: asyncio.Task) -> None:
+            if not connect_started:
+                self._release_mcp_connection_lease(connection)
             self._oauth_attempts.pop(attempt_id, None)
             getattr(self, "_remote_oauth_attempts", set()).discard(attempt_id)
             receiver = self._oauth_callbacks.pop(attempt_id, None)
@@ -1318,6 +1354,25 @@ class MCPIntegration:
         self, server_name: str, command: str,
         connection_override: MCPHttpConnection | None = None,
     ) -> List[Dict[str, Any]]:
+        config = self.mcp_servers.get(server_name, {})
+        lease = None
+        if isinstance(config, dict) and config.get("type") == "http" and connection_override is None:
+            lease = await MCPConnectionRegistry(get_config_directory() / "oauth", server_name, command).acquire()
+        try:
+            return await self._connect_and_list_tools_with_lease(server_name, command, connection_override, lease)
+        finally:
+            if lease is not None:
+                entries = getattr(self, "_connection_leases", {})
+                owner = next((item[0] for item in entries.values() if item[1] is lease), None)
+                if owner is None:
+                    lease.close()
+                else:
+                    self._release_unused_mcp_connection_lease(owner)
+
+    async def _connect_and_list_tools_with_lease(
+        self, server_name: str, command: str, connection_override: MCPHttpConnection | None,
+        lease: MCPConnectionLease | None,
+    ) -> List[Dict[str, Any]]:
         """Connect to an MCP server and list its tools.
 
         Start the configured transport, negotiate its protocol, and register
@@ -1413,6 +1468,8 @@ class MCPIntegration:
             connection = MCPServerConnection(
                 server_name, command, cwd=self.workspace, extra_env=extra_env
             )
+        if lease is not None:
+            self._remember_mcp_connection_lease(connection, lease)
         set_elicitation_callback = getattr(connection, "set_elicitation_callback", None)
         if callable(set_elicitation_callback):
             async def elicit(_context: Any, params: Any) -> Any:

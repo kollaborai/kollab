@@ -51,12 +51,16 @@ async def test_forget_guard_blocks_and_cancellation_releases_waiter(tmp_path, mo
 
     monkeypatch.setattr(lease_module, "try_lock", observe_lock)
 
-    async def connect():
-        async with registry.connection():
-            pytest.fail("Connection entered while removal held the guard")
+    async def remove_again():
+        async with registry.forget_guard():
+            pytest.fail("A second removal entered while the guard was held")
 
     async with registry.forget_guard():
-        task = asyncio.create_task(connect())
+        with pytest.raises(MCPConnectionBusy):
+            async with registry.connection():
+                pass
+        blocked.clear()
+        task = asyncio.create_task(remove_again())
         await asyncio.wait_for(blocked.wait(), timeout=30)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
