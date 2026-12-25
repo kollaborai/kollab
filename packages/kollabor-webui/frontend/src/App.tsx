@@ -1010,8 +1010,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     // The boot effect already loaded these lists. PhoneLink uses events
     // for active sessions and a slower fallback for the sidebar.
-    const poll = startBackgroundPoll(async (signal, fresh) => {
-      try {
+    const poll = startBackgroundPoll(
+      async (signal) => {
         const watched = activeIdRef.current;
         const next = await loadSessions(signal);
         // Deleted elsewhere (another tab, the CLI, a dead daemon): close it
@@ -1020,19 +1020,20 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         if (!signal.aborted && watched && watched === activeIdRef.current && !next.some((item) => item.session_id === watched)) {
           setActiveId(null);
         }
-      } finally {
+      },
+      async (signal, fresh) => {
         // Live hub state for the sidebar gems; skip the update when nothing
         // moved so the chat does not re-render every poll.
         const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), signal, fresh);
+        if (signal.aborted) return;
         const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
-        if (!signal.aborted) {
-          setRestartAgents(restartFlag === true);
-          setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
-          setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
-          applyLaunchPool(launchResult.agents || []);
-        }
-      }
-    }, inPhoneApp(location.pathname) ? 15_000 : 3_000);
+        setRestartAgents(restartFlag === true);
+        setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
+        setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
+        applyLaunchPool(launchResult.agents || []);
+      },
+      inPhoneApp(location.pathname) ? 15_000 : 3_000,
+    );
     backgroundPoll.current = poll;
     return poll.stop;
   }, [applyLaunchPool, loadSessions]);

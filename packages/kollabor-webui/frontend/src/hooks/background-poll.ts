@@ -1,11 +1,16 @@
 /**
- * The app's background poll. `ask` runs `every` ms after its last answer, later after each failure, and not while nobody sees
- * the page. `now` is for a person who opens a list: `ask` runs at once with `fresh`, and again so until it succeeds (#2161).
+ * The app's background poll: the chats, then the agents, `every` ms after the last answer, later after each failure, and not
+ * while nobody sees the page. `now` is for a person who opens a list of agents: what is on its way is dropped, and both are
+ * read at once, the agents with `fresh`, and again so until they are there (#2161).
  */
-export function startBackgroundPoll(ask: (signal: AbortSignal, fresh: boolean) => Promise<void>, every: number) {
-  const controller = new AbortController();
-  const { signal } = controller;
+export function startBackgroundPoll(
+  readChats: (signal: AbortSignal) => Promise<void>,
+  readAgents: (signal: AbortSignal, fresh: boolean) => Promise<void>,
+  every: number,
+) {
+  let stopped = false;
   let fresh = false;
+  let round = new AbortController();
   let wake = () => {};
   /** Ends after `ms`, or without `ms` only when it is woken. */
   const wait = (ms?: number) =>
@@ -16,6 +21,7 @@ export function startBackgroundPoll(ask: (signal: AbortSignal, fresh: boolean) =
         resolve();
       };
     });
+  const works = (reading: Promise<void>) => reading.then(() => true, () => false);
   const hidden = () => document.visibilityState === "hidden";
   const onVisibility = () => void (hidden() || wake());
   document.addEventListener("visibilitychange", onVisibility);
@@ -23,34 +29,35 @@ export function startBackgroundPoll(ask: (signal: AbortSignal, fresh: boolean) =
   void (async () => {
     let delay = every;
     await wait(delay);
-    while (!signal.aborted) {
+    while (!stopped) {
       if (hidden()) {
         await wait();
         continue;
       }
-      const forNew: boolean = fresh;
-      fresh = false;
-      try {
-        await ask(signal, forNew);
-        delay = every;
-        if (fresh) continue; // a list was opened meanwhile
-      } catch {
-        // What is on screen stays while the engine does not answer; the longer waits avoid storms.
-        fresh ||= forNew;
-        delay = Math.min(delay * 2, 30_000);
-      }
-      if (!signal.aborted) await wait(delay);
+      round = new AbortController();
+      const { signal } = round;
+      const chats = await works(readChats(signal));
+      const agents = await works(readAgents(signal, fresh));
+      if (signal.aborted) continue;
+      if (agents) fresh = false;
+      // What is on screen stays while the engine does not answer; the longer waits avoid storms.
+      delay = chats && agents ? every : Math.min(delay * 2, 30_000);
+      await wait(delay);
     }
   })();
 
+  const again = () => {
+    round.abort();
+    wake();
+  };
   return {
     now: () => {
       fresh = true;
-      wake();
+      again();
     },
     stop: () => {
-      controller.abort();
-      wake();
+      stopped = true;
+      again();
       document.removeEventListener("visibilitychange", onVisibility);
     },
   };
