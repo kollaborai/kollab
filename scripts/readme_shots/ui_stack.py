@@ -210,6 +210,8 @@ def wait_ready(procs, ep, url):
             socket.create_connection(("127.0.0.1", ep), timeout=2).close()  # the engine listens a few seconds later
             # /api/config answers 200 only once the web UI can read the engine's login token
             if urllib.request.urlopen(url + "/api/config", timeout=2).status == 200:
+                if time.monotonic() >= end:
+                    return f"still not ready after {READY_SECONDS} seconds"
                 return ""
         except Exception:
             pass
