@@ -3233,6 +3233,11 @@ class QueueProcessor:
                 "estimated": False,
             }
 
+            starting_costs = {
+                "total_cost_usd": self.session_stats.get("total_cost_usd", 0.0),
+                "total_estimated_cost_usd": self.session_stats.get("total_estimated_cost_usd", 0.0),
+            }
+
             def accumulate_cost_usage(usage: dict, *, estimated: bool) -> None:
                 identity = getattr(self.api_service, "last_call_identity", None)
                 if not isinstance(identity, tuple) or len(identity) != 2:
@@ -3257,11 +3262,12 @@ class QueueProcessor:
                 bucket[1] += usage.get("completion_tokens", 0)
                 bucket[2] += usage.get("cache_read_tokens", 0)
                 total_key = "total_estimated_cost_usd" if estimated else "total_cost_usd"
-                call_cost = calculate_cost(
-                    key[0], key[1], usage.get("prompt_tokens", 0),
-                    usage.get("completion_tokens", 0), usage.get("cache_read_tokens", 0),
+                turn_cost = sum(
+                    calculate_cost(provider, model, prompt, completion, cached)
+                    for (provider, model), (prompt, completion, cached)
+                    in accumulated_tokens[cost_key].items()
                 )
-                self.session_stats[total_key] = self.session_stats.get(total_key, 0.0) + call_cost
+                self.session_stats[total_key] = starting_costs[total_key] + turn_cost
 
             usage_fields_known = {"prompt_tokens": True, "completion_tokens": True}
 
