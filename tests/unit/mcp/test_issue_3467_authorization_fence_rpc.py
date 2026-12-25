@@ -13,6 +13,7 @@ from kollabor_agent.mcp_integration import MCPIntegration
 from kollabor_rpc import RpcCallerContext, RpcMethodNotFound, RpcServer
 
 OPERATION = "a" * 32
+IMAGE = "d" * 12
 CALLBACK = "https://callback.example/mcp/return"
 
 
@@ -29,7 +30,7 @@ async def test_local_rpc_fences_late_start_and_confirms_identifier(tmp_path):
     local = LocalStateService.__new__(LocalStateService)
     local._llm_service = SimpleNamespace(mcp_integration=integration)
     rpc = RpcServer()
-    register_state_handlers(rpc, local)
+    register_state_handlers(rpc, local, daemon_image=IMAGE)
 
     class Bridge:
         async def call(self, method, params, timeout=None):
@@ -40,7 +41,7 @@ async def test_local_rpc_fences_late_start_and_confirms_identifier(tmp_path):
             assert response["error"] is None
             return response["result"]
 
-    remote = RemoteStateService(Bridge())
+    remote = RemoteStateService(Bridge(), daemon_image=IMAGE)
     result = await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION)
     assert result["operation_id_confirmed"] == OPERATION
     await remote.abandon_fenced_remote_mcp_authorization("one", OPERATION)
@@ -52,7 +53,7 @@ async def test_local_rpc_fences_late_start_and_confirms_identifier(tmp_path):
 @pytest.mark.asyncio
 async def test_older_agent_cannot_start_before_capability_check():
     rpc = SimpleNamespace(call=AsyncMock(side_effect=RpcMethodNotFound("missing")))
-    remote = RemoteStateService(rpc)
+    remote = RemoteStateService(rpc, daemon_image=IMAGE)
     with pytest.raises(ValueError, match="restart the agent"):
         await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION)
     assert rpc.call.await_count == 1
@@ -61,12 +62,12 @@ async def test_older_agent_cannot_start_before_capability_check():
 @pytest.mark.asyncio
 async def test_mismatched_acknowledgements_are_rejected():
     rpc = SimpleNamespace(call=AsyncMock(side_effect=[
-        {"fenced_authorization": True},
+        {"fenced_authorization": True, "daemon_image_confirmed": IMAGE},
         {"status": "connected", "attempt_id": OPERATION, "operation_id_confirmed": "b" * 32},
-        {"fenced_authorization": True},
+        {"fenced_authorization": True, "daemon_image_confirmed": IMAGE},
         {"status": "abandoned", "operation_id_confirmed": "b" * 32},
     ]))
-    remote = RemoteStateService(rpc)
+    remote = RemoteStateService(rpc, daemon_image=IMAGE)
     with pytest.raises(ValueError):
         await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION)
     with pytest.raises(ValueError):
@@ -81,7 +82,7 @@ async def test_untrusted_rpc_cannot_start_or_fence(method):
         abandon_fenced_remote_mcp_authorization=AsyncMock(),
     )
     rpc = RpcServer()
-    register_state_handlers(rpc, state)
+    register_state_handlers(rpc, state, daemon_image=IMAGE)
     reply = await rpc.handle_wire({
         "action": "rpc_request", "request_id": "fixture",
         "method": f"state.{method}_fenced_remote_mcp_authorization",

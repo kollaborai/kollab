@@ -54,7 +54,9 @@ def _error_result(exc: Exception) -> dict[str, Any]:
     return result
 
 
-def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -> None:
+def register_state_handlers(
+    rpc_server: Any, state_service: LocalStateService, *, daemon_image: str | None = None,
+) -> None:
     """Register all StateService RPC handlers on an RpcServer instance.
 
     Handlers are idempotent with respect to double-registration: if a
@@ -521,9 +523,15 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         return {"verified_stop": True}
 
     async def _mcp_fenced_authorization_capabilities(_params: dict[str, Any]) -> dict[str, Any]:
-        return {"fenced_authorization": all(callable(getattr(state_service, name, None)) for name in (
-            "begin_fenced_remote_mcp_authorization", "abandon_fenced_remote_mcp_authorization",
-        ))}
+        supported = (isinstance(daemon_image, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", daemon_image)
+                     is not None and all(callable(getattr(state_service, name, None)) for name in (
+                         "begin_fenced_remote_mcp_authorization", "abandon_fenced_remote_mcp_authorization",
+                     )))
+        return {"fenced_authorization": supported, "daemon_image_confirmed": daemon_image if supported else None}
+
+    def _matches_fenced_image(params: dict[str, Any]) -> bool:
+        return (isinstance(daemon_image, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", daemon_image) is not None
+                and params.get("daemon_image") == daemon_image)
 
     async def _disconnect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
@@ -635,6 +643,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         caller = current_rpc_caller_context()
         if caller is None or not caller.is_local_operator or not caller.principal_id:
             return {"error": "Remote MCP authorization is unavailable"}
+        if not _matches_fenced_image(params):
+            return {"error": "Remote MCP authorization is unavailable"}
         name, operation = params.get("name"), params.get("operation_id")
         if (not isinstance(name, str) or not name or len(name) > 64
                 or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)):
@@ -645,13 +655,15 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             if (not isinstance(result, dict) or result.get("status") not in ("connected", "authorization_required")
                     or result.get("attempt_id") != operation):
                 raise ValueError
-            return {**result, "operation_id_confirmed": operation}
+            return {**result, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
         except Exception:
             return {"error": "Remote MCP authorization could not start"}
 
     async def _abandon_fenced_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
         caller = current_rpc_caller_context()
         if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        if not _matches_fenced_image(params):
             return {"error": "Remote MCP authorization is unavailable"}
         name, operation = params.get("name"), params.get("operation_id")
         if (not isinstance(name, str) or not name or len(name) > 64
@@ -661,7 +673,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             await state_service.abandon_fenced_remote_mcp_authorization(name, operation)
         except Exception:
             return {"error": "Remote MCP authorization cleanup failed"}
-        return {"status": "abandoned", "operation_id_confirmed": operation}
+        return {"status": "abandoned", "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
 
     async def _complete_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
         caller = current_rpc_caller_context()

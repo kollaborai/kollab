@@ -127,7 +127,7 @@ class RemoteStateService(StateService):
     # and small; writes go through the same path with the same budget.
     DEFAULT_TIMEOUT: float = 10.0
 
-    def __init__(self, rpc_client: Any, *, timeout: float | None = None) -> None:
+    def __init__(self, rpc_client: Any, *, timeout: float | None = None, daemon_image: str | None = None) -> None:
         """Initialize with an RpcClient instance.
 
         Args:
@@ -137,6 +137,7 @@ class RemoteStateService(StateService):
         """
         self._rpc = rpc_client
         self._timeout = timeout if timeout is not None else self.DEFAULT_TIMEOUT
+        self._daemon_image = daemon_image
 
     # === Conversation ===
 
@@ -972,11 +973,15 @@ class RemoteStateService(StateService):
         return result
 
     async def _require_mcp_fenced_authorization(self) -> None:
+        if (not isinstance(self._daemon_image, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self._daemon_image) is None):
+            raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent")
         try:
             result = await self._rpc.call("state.mcp_fenced_authorization_capabilities", {}, timeout=self._timeout)
         except RpcMethodNotFound:
             raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent") from None
-        if not isinstance(result, dict) or result.get("fenced_authorization") is not True:
+        if (not isinstance(result, dict) or result.get("fenced_authorization") is not True
+                or result.get("daemon_image_confirmed") != self._daemon_image):
             raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent")
 
     async def begin_fenced_remote_mcp_authorization(
@@ -985,21 +990,25 @@ class RemoteStateService(StateService):
         await self._require_mcp_fenced_authorization()
         result = await self._rpc.call(
             "state.begin_fenced_remote_mcp_authorization",
-            {"name": name, "callback_uri": callback_uri, "operation_id": operation_id}, timeout=45,
+            {"name": name, "callback_uri": callback_uri, "operation_id": operation_id,
+             "daemon_image": self._daemon_image}, timeout=45,
         )
         if (not isinstance(result, dict) or result.get("error") or result.get("attempt_id") != operation_id
-                or result.get("operation_id_confirmed") != operation_id):
+                or result.get("operation_id_confirmed") != operation_id
+                or result.get("daemon_image_confirmed") != self._daemon_image):
             raise ValueError("Agent could not confirm remote MCP authorization")
         return result
 
     async def abandon_fenced_remote_mcp_authorization(self, name: str, operation_id: str) -> None:
         await self._require_mcp_fenced_authorization()
         result = await self._rpc.call(
-            "state.abandon_fenced_remote_mcp_authorization", {"name": name, "operation_id": operation_id},
+            "state.abandon_fenced_remote_mcp_authorization",
+            {"name": name, "operation_id": operation_id, "daemon_image": self._daemon_image},
             timeout=self._timeout,
         )
         if (not isinstance(result, dict) or result.get("error") or result.get("status") != "abandoned"
-                or result.get("operation_id_confirmed") != operation_id):
+                or result.get("operation_id_confirmed") != operation_id
+                or result.get("daemon_image_confirmed") != self._daemon_image):
             raise ValueError("Agent could not confirm remote MCP authorization cleanup")
 
     async def complete_remote_mcp_authorization(

@@ -589,14 +589,17 @@ start request that reaches the daemon after cleanup. Implement and validate the
 whole sequence before enabling the mailbox for real use:
 
 The development branch has a standalone private POSIX journal primitive and a
-process-scoped agent fence with capability-checked RPC methods. They are not
-connected to the broker or startup recovery, so they do not yet establish this
-contract. The journal currently refuses Windows; a tested Windows persistence
-and ownership implementation is required before claiming cross-platform
-recovery. A fence survives replacement of the MCP integration in the same
-process, but cleanup through a different integration remains unresolved and
-fails closed. The bounded fence store is retained until process exit; no
-time-based fence retirement is assumed safe.
+process-scoped agent fence with capability-checked RPC methods. The engine's
+local attach now supplies the daemon image ID, and the fenced RPC validates and
+confirms that ID on each action. Offline tests cover a mismatched image and the
+Unix attach path; an actual in-place daemon replacement is not yet verified.
+These pieces are not connected to the broker or startup recovery, so they do
+not yet establish this contract. The journal currently refuses Windows; a
+tested Windows persistence and ownership implementation is required before
+claiming cross-platform recovery. A fence survives replacement of the MCP
+integration in the same process, but cleanup through a different integration
+remains unresolved and fails closed. The bounded fence store is retained until
+process exit; no time-based fence retirement is assumed safe.
 
 - The engine reserves an unguessable operation ID and durably records it
   before asking the daemon to start. The record identifies the engine owner,

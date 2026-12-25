@@ -382,11 +382,11 @@ class DaemonHandle:
                     f"daemon {self.identity} refused attach: {ack.get('msg', ack)}"
                 )
             rpc = RpcClient(writer)
-            state = RemoteStateService(rpc_client=rpc, timeout=self.state_timeout)
+            image = ack.get("agent_id")
+            state = RemoteStateService(rpc_client=rpc, timeout=self.state_timeout, daemon_image=image)
             if self._closed:
                 raise RuntimeError("daemon handle closed during attach")
 
-            image = ack.get("agent_id")
             if image != self._daemon_image:
                 self._last_seq = None  # a new daemon image starts its seq over
                 self._daemon_image = image
