@@ -777,7 +777,8 @@ class ACPOrchestrator:
                         f"{self.identity} starts with fresh context")
             else:
                 line = f"{self.identity} starts with fresh context"
-            display.display_system_message(line)
+            protocol = getattr(runner, "protocol_status", "ACP protocol: unknown")
+            display.display_system_message(f"{line}\n{protocol}")
 
     def admit(
         self, text: str, *, request_id: str, source: str, thread_id: str | None = None,

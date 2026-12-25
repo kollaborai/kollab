@@ -167,7 +167,7 @@ class ModelPanel:
             if not isinstance(protocol, str):
                 protocol = "ACP protocol: unknown"
             if getattr(service, "config_outcome_unknown", False) is True:
-                base["notice"] = "ACP configuration is unknown. Restart the harness session."
+                base["notice"] = f"ACP configuration is unknown. Restart the harness session. {protocol}"
                 base["scope_note"] = protocol
                 return base
             options = getter() if callable(getter) else []
@@ -200,6 +200,7 @@ class ModelPanel:
                 )]
             if not base["rows"] and not base["controls"]:
                 base["notice"] = "The active ACP harness advertises no model or effort options."
+            base["notice"] = f"{base['notice']} {protocol}"
             return base
         current = active.get_model() or ""
         handler = model_handler(ctx)
