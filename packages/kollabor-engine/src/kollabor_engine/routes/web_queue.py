@@ -219,6 +219,10 @@ async def enqueue_queue_batch(session_id: str, body: QueueEnqueueRequest):
                 "attachment_refs": item.attachment_refs,
             }
         )
+    session = get_session_registry().get(session_id)
+    if session is not None:
+        for item in body.items:
+            session.person_acted(item.request_id)
     return await _call_queue_rpc(
         session_id,
         "state.web_queue.enqueue_batch",
