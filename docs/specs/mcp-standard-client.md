@@ -313,8 +313,10 @@ values at rest without breaking legitimate server URLs. The HTTP transport pins
 resolved addresses for its lifetime. The explicitly selected server origin may
 be private; other discovered origins are limited to public, non-reserved
 addresses. TLS uses the original hostname, and configured proxies receive the
-pinned destination. This blocks a separate private authorization server, and
-reserved translation ranges are not supported for discovered origins. DNS is
+pinned destination. The engine must resolve destinations locally, so proxies
+that require proxy-side DNS are not supported. This blocks a separate private
+authorization server, and reserved translation ranges are not supported for
+discovered origins. DNS is
 resolved again when a connection is recreated; the device browser also resolves
 authorization URLs independently. Establish and test the browser trust boundary,
 private identity-provider opt-in and connection renewal policy before exposing

@@ -1,4 +1,4 @@
-"""MCP authorization discovery cannot redirect the engine to private hosts."""
+"""MCP discovery rejects unapproved non-public network addresses."""
 
 import asyncio
 import datetime
