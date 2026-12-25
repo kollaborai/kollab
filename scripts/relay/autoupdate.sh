@@ -45,7 +45,7 @@ flock -n 9 || exit 0  # a run is already in progress
 
 # Print the releases that a systemd unit or drop-in, a rollback or a running process names, has open or reaches through
 # a link. Fails and says why when one of them cannot be read. Runs as root: a process shows other users only its arguments.
-# usage: look <pattern of a release's name> <folders of the units, one per line>
+# usage: look <pattern of a release's name> <folders of the system's units, one per line> <folders of the user's units>
 look() {
   sudo -n "$PYTHON" -I - "$RELAY_HOME" "$PROC" "$HOME" "$@" <<'PY'
 import os, re, sys
@@ -56,7 +56,7 @@ from pathlib import Path
 from stat import S_IFDIR, S_IFMT, S_IFREG
 
 relay, proc = Path(sys.argv[1]), Path(sys.argv[2])
-home, name_of_a_release, unit_folders = sys.argv[3:]
+home, name_of_a_release, system_units, user_units = sys.argv[3:]
 used, looked = set(), set()
 
 def ask(question, path, nothing=""):
@@ -103,20 +103,17 @@ def sign(found):
         return chr(min(int(short or long, 16), 0x10FFFF)).encode(errors="replace")
     return bytes([dict(zip(b"abfnrtvs", b"\a\b\f\n\r\t\v ")).get(other[0], other[0])])
 
-def follow_unit(file):
+def follow_unit(file, home):
     """The lines as systemd.syntax(7) says: without notes, and each with the lines that go on after a backslash. Then
-    each path as it is written, as in a command, and without quotes. Of the specifiers only %h, the home folder of root
-    or of the updater's user, and %% are known here."""
+    each path as it is written, as in a command, and without quotes. Of the specifiers only %h and %% are known here."""
     text = re.sub(rb"(?m)^[ \t]*[#;].*\n?", b"", file.read_bytes())
     text = re.sub(rb"(?s)\\(\n[ \t]*|.)", lambda found: b" " if found[1][:1] == b"\n" else found[0], text)
     for line in text.split(b"\n"):
         command = re.sub(rb"(?s)\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))", sign, line)
         for read in (line, command, re.sub(b"[\"']", b"", command)):
-            for place in (home, "/root"):
-                read_there = os.fsdecode(read).replace("\0", " ")
-                follow(re.sub("%[%h]", lambda found: place if found[0] == "%h" else "%", read_there))
+            follow(re.sub("%[%h]", lambda found: {"%h": home, "%%": "%"}[found[0]], os.fsdecode(read).replace("\0", " ")))
 
-def units(path):
+def units(path, home):
     target = ask(os.readlink, path)
     if target:
         note(target)
@@ -126,18 +123,19 @@ def units(path):
     looked.add(real(path))
     if kind(path) == S_IFDIR:
         for name in os.listdir(path):
-            units(path / name)
+            units(path / name, home)
     elif kind(path) == S_IFREG:
-        follow_unit(path)
+        follow_unit(path, home)
 
 try:
-    for folder in unit_folders.splitlines():
-        units(Path(folder))
+    for folders, its_home in ((system_units, "/root"), (user_units, home)):
+        for folder in folders.splitlines():
+            units(Path(folder), its_home)
     # Each update leaves a backup and their names carry the time, so only the last one is a rollback. The folders are
     # those of deploy_relay_tarball.sh.
     kept = [folder / "dropin.conf" for folder in relay.glob("rollback-*")]
     for rollback in kept + sorted(relay.glob("dropin-backup-*"))[-1:]:
-        follow_unit(rollback)
+        follow_unit(rollback, "/root")
     processes = [path for path in proc.iterdir() if path.name.isdigit()]
     if not processes:
         sys.exit(f"no processes in {proc}")
@@ -173,9 +171,9 @@ prune() (
   old=$(printf '%s' "$made" | tail -n +4)
   [ -n "$old" ] || exit 0
 
-  units=$(systemd-analyze unit-paths && systemd-analyze --user unit-paths) \
+  units=$(systemd-analyze unit-paths) && own_units=$(systemd-analyze --user unit-paths) \
     || { echo "cannot tell the unit folders; nothing removed"; exit 1; }
-  used=$(look "$pattern" "$units" 2>&1) || { echo "${used:-cannot look as root}; nothing removed"; exit 1; }
+  used=$(look "$pattern" "$units" "$own_units" 2>&1) || { echo "${used:-cannot look as root}; nothing removed"; exit 1; }
 
   failed=0
   while IFS= read -r name; do
