@@ -19,12 +19,15 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("supports_cimd", "valid_document"), [(False, True), (True, True), (True, False)])
+@pytest.mark.parametrize(
+    ("supports_cimd", "valid_document", "has_registration"),
+    [(False, True, True), (True, True, True), (True, False, True), (False, True, False)],
+)
 async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
-    monkeypatch, tmp_path, caplog, supports_cimd, valid_document,
+    monkeypatch, tmp_path, caplog, supports_cimd, valid_document, has_registration,
 ):
     caplog.set_level(logging.DEBUG)
-    vault, registered, exchanges, fetched = {}, [], [], []
+    vault, registered, exchanges, fetched, guessed = {}, [], [], [], []
     issuer = "https://fixture.test/auth"
     metadata_url = "https://client.example/mcp/client.json?version=fixture-private-query"
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
@@ -40,7 +43,7 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
                 "issuer": issuer,
                 "authorization_endpoint": f"{issuer}/authorize",
                 "token_endpoint": f"{issuer}/token",
-                "registration_endpoint": f"{issuer}/register",
+                **({"registration_endpoint": f"{issuer}/register"} if has_registration else {}),
                 "response_types_supported": ["code"],
                 "code_challenge_methods_supported": ["S256"],
                 "token_endpoint_auth_methods_supported": ["none"],
@@ -79,6 +82,8 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
     manager = StreamableHTTPSessionManager(app=Server("fixture", version="1"), stateless=True, json_response=True)
 
     async def dispatch(scope, receive, send):
+        if scope["path"] == "/register":
+            guessed.append(True)
         if scope["path"] == "/mcp":
             if dict(scope["headers"]).get(b"authorization") != b"Bearer fixture-token":
                 return await JSONResponse(
@@ -106,6 +111,10 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
             if supports_cimd and not valid_document:
                 assert task in done and not await task
                 assert fetched == [None] and not registered and not exchanges
+                return
+            if not supports_cimd and not has_registration:
+                assert task in done and not await task
+                assert not registered and not guessed and not exchanges
                 return
             assert challenge_task in done
             challenge = parse_qs(urlsplit(await challenge_task).query)
