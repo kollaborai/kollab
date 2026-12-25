@@ -53,6 +53,10 @@ const matchesQuery = (row: AppRow, q: string) =>
     .toLowerCase()
     .includes(q);
 
+/** A form's fields to fill in, to tell whether two forms ask for the same. */
+const inputsOf = (form: PanelForm) =>
+  JSON.stringify(form.sections.flatMap((section) => section.fields).filter((field) => field.type !== "label"));
+
 /** PanelHost's formChanges: an action form (it has `context`) sends every editable, non-secret field. */
 function formChanges(panel: PanelForm, draft: Draft): Record<string, unknown> {
   const edits = serializeDraft(draft);
@@ -265,8 +269,6 @@ export function AppsDialog({
           : { ok: false, text: "That did not work." },
     );
     if (result.panel?.kind === "picker") setPicker(result.panel as AppsPicker);
-    // A refused Add sends its form as it is now, perhaps with another command to check. What was typed stays.
-    if (result.panel?.kind === "form") setForm((shown) => shown && (result.panel as PanelForm));
     if (result.open?.kind === "form") {
       setForm(result.open);
       setDraft({});
@@ -306,7 +308,16 @@ export function AppsDialog({
       });
       if (mine !== epoch.current) return;
       if (result.ok) leaveForm();
-      else setFormErrors(result.errors ?? {});
+      else {
+        setFormErrors(result.errors ?? {});
+        if (result.panel?.kind === "form") {
+          // A refused Add sends its form as it is now, perhaps with another command to check. What was typed stays,
+          // unless a field changed: a secret must not turn up in a field that shows it.
+          const next = result.panel as PanelForm;
+          setForm((shown) => shown && next);
+          if (inputsOf(next) !== inputsOf(form)) setDraft({});
+        }
+      }
       showResult(result);
     } catch (error) {
       if (mine === epoch.current) setNotice({ ok: false, text: errorText(error) });

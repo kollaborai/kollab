@@ -224,7 +224,7 @@ export function FormPanel({
         {/* Where the dialog sits on a fractional pixel, the scroller's clip edge and this box's edge snap a device
             row apart and a row of scrolled settings showed above the search; the 1px shadow in the box's own
             colour covers that row. */}
-        <div className="bg-background sticky top-0 z-10 flex flex-col gap-1 pt-3 pb-3 shadow-[0_-1px_0_var(--color-background)]">
+        <div className={flat ? "hidden" : "bg-background sticky top-0 z-10 flex flex-col gap-1 pt-3 pb-3 shadow-[0_-1px_0_var(--color-background)]"}>
           {search}
         </div>
 
