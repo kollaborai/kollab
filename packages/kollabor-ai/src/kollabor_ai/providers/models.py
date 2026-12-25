@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
+from kollabor_ai.base_url import https_or_local_base_url
+
 
 class AuthType(str, Enum):
     """Authentication type for providers."""
@@ -86,21 +88,11 @@ class ProviderConfig(BaseModel):
         Raises:
             ValueError: If URL is not HTTPS (and not localhost)
         """
-        if v is None:
-            return v
-
-        # Allow localhost without HTTPS
-        if "localhost" in v or "127.0.0.1" in v:
-            return v
-
-        # Enforce HTTPS for remote URLs
-        if not v.startswith("https://"):
-            raise ValueError(
-                f"Base URL must use HTTPS for security (got: {v}). "
-                "Localhost is the only exception to this requirement."
-            )
-
-        return v
+        return https_or_local_base_url(
+            v,
+            "Base URL",
+            "Localhost is the only exception to this requirement.",
+        )
 
     @field_validator("temperature")
     @classmethod
@@ -155,21 +147,11 @@ class OpenAIConfig(ProviderConfig):
         Raises:
             ValueError: If URL is invalid
         """
-        if v is None:
-            return v
-
-        # Allow localhost
-        if "localhost" in v or "127.0.0.1" in v:
-            return v
-
-        # Enforce HTTPS
-        if not v.startswith("https://"):
-            raise ValueError(
-                f"OpenAI base URL must use HTTPS (got: {v}). "
-                "Use https://api.openai.com/v1 or your custom HTTPS endpoint."
-            )
-
-        return v
+        return https_or_local_base_url(
+            v,
+            "OpenAI base URL",
+            "Use https://api.openai.com/v1 or your custom HTTPS endpoint.",
+        )
 
 
 class AnthropicConfig(ProviderConfig):
@@ -269,21 +251,11 @@ class OpenRouterConfig(ProviderConfig):
         Raises:
             ValueError: If URL is invalid
         """
-        if v is None:
-            return v
-
-        # Allow localhost for testing
-        if "localhost" in v or "127.0.0.1" in v:
-            return v
-
-        # Enforce HTTPS
-        if not v.startswith("https://"):
-            raise ValueError(
-                f"OpenRouter base URL must use HTTPS (got: {v}). "
-                "Use https://openrouter.ai/api/v1 or your custom HTTPS endpoint."
-            )
-
-        return v
+        return https_or_local_base_url(
+            v,
+            "OpenRouter base URL",
+            "Use https://openrouter.ai/api/v1 or your custom HTTPS endpoint.",
+        )
 
 
 class AzureOpenAIConfig(ProviderConfig):

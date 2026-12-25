@@ -777,7 +777,8 @@ async def make_folder(workspace: str, params: dict[str, Any], settings: CodeSett
     name = body.get("name")
     if not parent or not name or not isinstance(parent, str) or not isinstance(name, str):
         return _fail(400, "missing_param", "parent and name required")
-    if name in (".", "..") or "/" in name or "\\" in name or ".." in name or "\0" in name:
+    # Only dots and spaces: ".", "..", and what Windows shortens to one of them.
+    if not name.strip(". ") or "/" in name or "\\" in name or "\0" in name:
         return _fail(400, "invalid_name", "invalid folder name")
     base = os.path.join(os.path.realpath(folder), "")
     bases = _bases(folder, cfg)

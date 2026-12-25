@@ -25,6 +25,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
+from kollabor_ai.base_url import https_or_local_base_url
 from kollabor_events.models import CommandResult
 
 logger = logging.getLogger(__name__)
@@ -268,23 +269,12 @@ def validate_base_url(value: str) -> CommandResult:
     if not value:
         return CommandResult(success=True, message="", display_type="info")
 
-    # Basic URL validation
-    url_pattern = re.compile(
-        r"^(https?://)?"  # http:// or https:// (optional)
-        r"([a-zA-Z0-9-]+\.)+"  # domain
-        r"[a-zA-Z]{2,}"  # TLD
-        r"(:\d+)?"  # optional port
-        r"(/.*)?$"  # optional path
-    )
-
-    if (
-        not url_pattern.match(value)
-        and "localhost" not in value
-        and "127.0.0.1" not in value
-    ):
+    try:
+        https_or_local_base_url(value, "Base URL", "")
+    except ValueError as exc:
         return CommandResult(
             success=False,
-            message=f"\n[err] Invalid URL format: {value}",
+            message=f"\n[err] Invalid URL format: {exc}",
             display_type="error",
         )
 
