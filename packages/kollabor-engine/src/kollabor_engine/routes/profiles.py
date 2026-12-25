@@ -31,6 +31,7 @@ from kollabor_ai.profile_manager import (
 from kollabor_ai.providers import (
     AuthenticationError,
     ProviderError,
+    ProviderRegistry,
     ProviderType,
     RateLimitError,
     create_config_from_profile,
@@ -426,16 +427,21 @@ def _remember_sign_in(name: str, profile: LLMProfile, result: Dict[str, Any]) ->
 
 
 def _can_start(fields: Dict[str, Any]) -> bool:
-    """Whether this provider can start, by the rule that starts it (#3353).
+    """Whether this provider can start: its own start says so (#3353).
 
     The model is left to the caller, who knows whether a Profile names one for a
-    provider that has none.
+    provider that has none. Call it in a thread: with no event loop there, a start
+    makes its HTTP client, from the key, the address and this computer's proxies and
+    certificates, and does nothing on the network.
     """
     try:
-        create_config_from_profile({**fields, "model": fields.get("model") or "any"})
+        config = create_config_from_profile({**fields, "model": fields.get("model") or "any"})
+        ProviderRegistry.get_provider_class(config.provider)(config).initialize().send(None)
+    except StopIteration:  # it ran to its end
+        return True
     except Exception:  # noqa: BLE001 - a start fails on the same error
-        return False
-    return True
+        pass
+    return False
 
 
 def _harness_is_here(profile: LLMProfile) -> bool:
