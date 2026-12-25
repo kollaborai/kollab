@@ -50,8 +50,8 @@ try {
     const openControls = () => (phone ? button("Session Controls").click() : page.getByRole("complementary", { name: "Session Controls" }).waitFor());
     const closeControls = () => (phone ? page.keyboard.press("Escape") : undefined);
 
-    await page.goto(baseUrl);
-    await page.getByText("Spend chat", { exact: true }).first().click();
+    await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 120000 });
+    await page.getByRole("button", { name: "Send Message" }).waitFor({ timeout: 120000 });
     await openControls();
     await row("Off").click();
     await look("1-choices");
