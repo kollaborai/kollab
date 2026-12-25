@@ -47,6 +47,9 @@ async def test_disconnect_is_session_scoped_and_can_be_reconnected(monkeypatch, 
         async def enable_mcp_server(self, name, *, persist=True):
             assert persist is False
 
+        async def connect_mcp_server(self, name):
+            self.connected = True
+
         async def reload_mcp_servers(self):
             self.connected = True
 

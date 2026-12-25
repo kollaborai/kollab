@@ -569,6 +569,7 @@ def test_mentiko_attach_resumes_live_daemon_without_second_system_prompt_root(
             state=SimpleNamespace(
                 test_mcp_server=fake_test_mcp_server,
                 disable_mcp_server=fake_mcp_state_call,
+                disconnect_mcp_server=fake_mcp_state_call,
                 reload_mcp_servers=fake_mcp_state_call,
             ),
         )
@@ -706,6 +707,14 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
             self.reload_calls = 0
             self.server_connections = {}
             self.tool_registry = {}
+            self.mcp_servers = dict(mcp_manager.load_config()["servers"])
+            self.session_servers = {}
+
+        def _load_mcp_config(self):
+            self.mcp_servers.update(mcp_manager.load_config()["servers"])
+
+        async def disconnect_mcp_server(self, name):
+            self.session_servers[name] = {**self.mcp_servers[name], "enabled": False}
 
         async def reload_mcp_servers(self):
             self.reload_calls += 1
@@ -883,6 +892,8 @@ async def test_concurrent_attaches_serialize_mcp_snapshot_and_rollback(monkeypat
         async def disable_mcp_server(self, name):
             self.enabled[name] = False
 
+        disconnect_mcp_server = disable_mcp_server
+
         async def reload_mcp_servers(self):
             self.reload_calls += 1
             if self.reload_calls == 2:
@@ -975,6 +986,8 @@ async def test_cancelled_mcp_attach_finishes_rollback_before_retry(monkeypatch, 
             self.rollback_started.set()
             await self.release_rollback.wait()
             self.enabled[name] = False
+
+        disconnect_mcp_server = disable_mcp_server
 
         async def reload_mcp_servers(self):
             self.reload_calls += 1
@@ -1175,6 +1188,12 @@ async def test_connect_waits_until_attach_rollback_finishes(
             self.enabled[name] = False
             self.connected[name] = False
 
+        disconnect_mcp_server = disable_mcp_server
+
+        async def connect_mcp_server(self, name):
+            self.enabled[name] = True
+            self.connected[name] = True
+
         async def reload_mcp_servers(self):
             self.reload_calls += 1
             if self.reload_calls == 1:
@@ -1247,4 +1266,4 @@ async def test_connect_waits_until_attach_rollback_finishes(
     assert state.enabled["server-b"] is True
     assert state.connected["server-b"] is True
     assert session.mcp_server_names == ["server-b"]
-    assert state.reload_calls == 3  # failed apply, rollback, then serialized connect
+    assert state.reload_calls == 2  # failed apply and rollback; connect does not reload siblings

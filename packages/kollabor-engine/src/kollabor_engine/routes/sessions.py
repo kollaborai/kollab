@@ -59,7 +59,7 @@ async def _restore_mcp_settings(session: EngineSession, previous_settings: Dict[
             if was_enabled:
                 continue
             try:
-                await session.state.disable_mcp_server(name)
+                await session.state.disconnect_mcp_server(name)
             except asyncio.CancelledError:
                 failures.append(name)
                 logger.error(

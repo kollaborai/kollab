@@ -31,6 +31,7 @@ from kollabor.user_input_source import (
     HUMAN_USER_INPUT_SOURCES,
     UserInputSource,
 )
+from kollabor_agent.mcp_config_store import run_mcp_mutation
 from kollabor_agent.runtime import get_agent_tool_scope
 from kollabor_agent.voice_admission import validate_voice_admission_context
 from kollabor_agent.yes_approval import YesApprovals
@@ -1364,7 +1365,7 @@ class LocalStateService(StateService):
             server_names = dict.fromkeys([*session_servers, *connections])
             for name in server_names:
                 conn = connections.get(name)
-                config = server_configs.get(name, {})
+                config = session_servers.get(name, server_configs.get(name, {}))
                 is_initialized = bool(conn and getattr(conn, "initialized", False))
                 if is_initialized:
                     connected_count += 1
@@ -3410,7 +3411,7 @@ class LocalStateService(StateService):
         """Enable an MCP server persistently or for this daemon only."""
         if persist:
             mgr = self._mcp_manager()
-            result = mgr.enable_server(name)
+            result = await run_mcp_mutation(mgr.enable_server, name)
             if not result.get("success"):
                 err = result.get("error") or f"failed to enable MCP server {name!r}"
                 raise ValueError(err)
@@ -3439,7 +3440,7 @@ class LocalStateService(StateService):
         apply" in the success message.
         """
         mgr = self._mcp_manager()
-        result = mgr.disable_server(name)
+        result = await run_mcp_mutation(mgr.disable_server, name)
         if not result.get("success"):
             err = result.get("error") or f"failed to disable MCP server {name!r}"
             raise ValueError(err)

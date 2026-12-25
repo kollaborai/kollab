@@ -308,6 +308,7 @@ async def test_session_mcp_connect_endpoint_connects(app):
     mock_state = SimpleNamespace(
         get_mcp_state=AsyncMock(side_effect=[initial, connected]),
         enable_mcp_server=AsyncMock(return_value=initial),
+        connect_mcp_server=AsyncMock(return_value=connected),
         reload_mcp_servers=AsyncMock(return_value={"snapshot": connected.to_dict()}),
     )
     mock_session = SimpleNamespace(
@@ -331,8 +332,8 @@ async def test_session_mcp_connect_endpoint_connects(app):
         assert data["status"] == "connected"
         assert data["tool_count"] == 1
         assert data["tools"] == ["memory_query"]
-        mock_state.enable_mcp_server.assert_awaited_once_with("memory", persist=False)
-        mock_state.reload_mcp_servers.assert_awaited_once_with()
+        mock_state.connect_mcp_server.assert_awaited_once_with("memory")
+        mock_state.reload_mcp_servers.assert_not_awaited()
         assert mock_session.mcp_server_names == ["memory"]
     finally:
         registry.pop("sess_connect", None)

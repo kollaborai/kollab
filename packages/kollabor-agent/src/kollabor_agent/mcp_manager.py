@@ -17,9 +17,11 @@ from typing import Any, Dict, List, Optional
 from kollabor_config.config_utils import resolve_global_path
 
 from .mcp_config_redaction import redact_url, restore_masked_query
+from .mcp_config_store import mcp_config_lock
 from .mcp_integration import MCPIntegration
 
 logger = logging.getLogger(__name__)
+_UNSPECIFIED = object()
 
 
 def _masked_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
@@ -100,7 +102,7 @@ class MCPManager:
             logger.error(f"Error loading MCP config: {e}")
             return None
 
-    def save_config(self, config: Dict) -> None:
+    def save_config(self, config: Dict, *, expected: Any = _UNSPECIFIED) -> None:
         """Save configuration to file.
 
         Args:
@@ -109,7 +111,11 @@ class MCPManager:
         Raises:
             IOError: If unable to write config file
         """
-        self._write_settings(config)
+        with mcp_config_lock(self.mcp_dir):
+            current = self._read_settings() if self.config_path.exists() else None
+            if expected is not _UNSPECIFIED and current != expected:
+                raise ValueError("MCP settings changed while editing; reload and try again")
+            self._write_settings(config)
 
         logger.info(f"MCP configuration saved to {self.config_path}")
 
@@ -137,7 +143,7 @@ class MCPManager:
             raise ValueError(f"{self.config_path} must hold a JSON object")
         return config
 
-    def upsert_server(self, name: str, definition: Dict[str, Any]) -> Dict[str, Any]:
+    def upsert_server(self, name: str, definition: Dict[str, Any], *, only_if_absent: bool = False) -> Dict[str, Any]:
         """Add or replace servers.<name>. The one writer Apps uses.
 
         Validates with MCPIntegration's rules and keeps every other key.
@@ -154,32 +160,48 @@ class MCPManager:
         errors = MCPIntegration.__new__(MCPIntegration)._validate_server_config(name, definition)
         if errors:
             raise ValueError("; ".join(errors))
-        config = self._read_settings()
-        entry = dict(definition)
-        entry.pop("url_requires_reentry", None)
-        previous = config.get("servers", {}).get(name, {})
-        previous = previous if isinstance(previous, dict) else {}
-        if isinstance(entry.get("env"), dict) and isinstance(previous.get("env"), dict):
-            entry["env"] = {
-                key: previous["env"][key] if value == "***" and key in previous["env"] else value
-                for key, value in entry["env"].items()
-            }
-        if entry.get("type") == "http":
-            entry["url"] = restore_masked_query(entry["url"], previous.get("url"))
-        config.setdefault("servers", {})[name] = entry
-        self._write_settings(config)
+        with mcp_config_lock(self.mcp_dir):
+            config = self._read_settings()
+            entry = dict(definition)
+            entry.pop("url_requires_reentry", None)
+            if only_if_absent and name in config.get("servers", {}):
+                raise ValueError(f"MCP server '{name}' was added elsewhere; reload and try again")
+            previous = config.get("servers", {}).get(name, {})
+            previous = previous if isinstance(previous, dict) else {}
+            if isinstance(entry.get("env"), dict) and isinstance(previous.get("env"), dict):
+                entry["env"] = {
+                    key: previous["env"][key] if value == "***" and key in previous["env"] else value
+                    for key, value in entry["env"].items()
+                }
+            if entry.get("type") == "http":
+                entry["url"] = restore_masked_query(entry["url"], previous.get("url"))
+            config.setdefault("servers", {})[name] = entry
+            self._write_settings(config)
         logger.info(f"MCP server '{name}' saved")
         return _masked_entry(entry)
 
-    def remove_server(self, name: str) -> None:
+    def remove_server(self, name: str, *, expected: Any = _UNSPECIFIED) -> None:
         """Delete servers.<name>. Raises KeyError when it is not configured."""
-        config = self._read_settings()
-        servers = config.get("servers", {})
-        if name not in servers:
-            raise KeyError(name)
-        del servers[name]
-        self._write_settings(config)
+        with mcp_config_lock(self.mcp_dir):
+            config = self._read_settings()
+            servers = config.get("servers", {})
+            if name not in servers:
+                raise KeyError(name)
+            if expected is not _UNSPECIFIED and servers[name] != expected:
+                raise ValueError("MCP settings changed; reload and try again")
+            del servers[name]
+            self._write_settings(config)
         logger.info(f"MCP server '{name}' removed")
+
+    def insert_server_if_absent(self, name: str, definition: Dict[str, Any]) -> None:
+        """Save a setup template only if another writer has not added it."""
+        with mcp_config_lock(self.mcp_dir):
+            config = self._read_settings()
+            servers = config.setdefault("servers", {})
+            if name in servers:
+                raise ValueError(f"MCP server '{name}' was added elsewhere; reload and try again")
+            servers[name] = dict(definition)
+            self._write_settings(config)
 
     def get_server_status(self, server_name: str, mcp_integration) -> Dict[str, Any]:
         """Get status of a specific MCP server.
@@ -229,7 +251,7 @@ class MCPManager:
             "error_code": (getattr(mcp_integration, "server_errors", None) or {}).get(server_name, ""),
         }
 
-    def enable_server(self, server_name: str) -> Dict[str, Any]:
+    def enable_server(self, server_name: str, *, expected: Any = _UNSPECIFIED) -> Dict[str, Any]:
         """Enable a specific MCP server.
 
         Args:
@@ -240,21 +262,22 @@ class MCPManager:
             - success: bool - whether operation succeeded
             - error: str - error message if failed
         """
-        config = self.load_config()
-        if not config:
-            return {"success": False, "error": "No MCP configuration found"}
-
-        servers = config.get("servers", {})
-        if server_name not in servers:
-            return {"success": False, "error": f"Server '{server_name}' not found"}
-
-        servers[server_name]["enabled"] = True
-        self.save_config(config)
+        with mcp_config_lock(self.mcp_dir):
+            config = self._read_settings()
+            if not config:
+                return {"success": False, "error": "No MCP configuration found"}
+            servers = config.get("servers", {})
+            if server_name not in servers:
+                return {"success": False, "error": f"Server '{server_name}' not found"}
+            if expected is not _UNSPECIFIED and servers[server_name] != expected:
+                return {"success": False, "error": "MCP settings changed; reload and try again"}
+            servers[server_name]["enabled"] = True
+            self._write_settings(config)
 
         logger.info(f"MCP server '{server_name}' enabled")
         return {"success": True}
 
-    def disable_server(self, server_name: str) -> Dict[str, Any]:
+    def disable_server(self, server_name: str, *, expected: Any = _UNSPECIFIED) -> Dict[str, Any]:
         """Disable a specific MCP server.
 
         Args:
@@ -265,16 +288,17 @@ class MCPManager:
             - success: bool - whether operation succeeded
             - error: str - error message if failed
         """
-        config = self.load_config()
-        if not config:
-            return {"success": False, "error": "No MCP configuration found"}
-
-        servers = config.get("servers", {})
-        if server_name not in servers:
-            return {"success": False, "error": f"Server '{server_name}' not found"}
-
-        servers[server_name]["enabled"] = False
-        self.save_config(config)
+        with mcp_config_lock(self.mcp_dir):
+            config = self._read_settings()
+            if not config:
+                return {"success": False, "error": "No MCP configuration found"}
+            servers = config.get("servers", {})
+            if server_name not in servers:
+                return {"success": False, "error": f"Server '{server_name}' not found"}
+            if expected is not _UNSPECIFIED and servers[server_name] != expected:
+                return {"success": False, "error": "MCP settings changed; reload and try again"}
+            servers[server_name]["enabled"] = False
+            self._write_settings(config)
 
         logger.info(f"MCP server '{server_name}' disabled")
         return {"success": True}

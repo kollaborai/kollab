@@ -100,7 +100,7 @@ def test_writes_leave_no_temp_files(manager):
     manager.remove_server("demo")
     manager.save_config({"servers": {}})
 
-    assert _dir_names(manager) == ["mcp_settings.json"]
+    assert _dir_names(manager) == ["mcp_settings.json", "mcp_settings.lock"]
 
 
 def test_failed_replace_keeps_the_old_file_and_cleans_up(manager, monkeypatch):
@@ -115,4 +115,4 @@ def test_failed_replace_keeps_the_old_file_and_cleans_up(manager, monkeypatch):
         manager.upsert_server("other", _definition())
 
     assert manager.config_path.read_text() == before
-    assert _dir_names(manager) == ["mcp_settings.json"]
+    assert _dir_names(manager) == ["mcp_settings.json", "mcp_settings.lock"]

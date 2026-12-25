@@ -26,6 +26,7 @@ from typing import Any, Awaitable, BinaryIO, Callable, Iterator
 from kollabor_agent import MCPManager
 from kollabor_agent.agent_manager import Skill
 from kollabor_agent.mcp_config_redaction import redact_url
+from kollabor_agent.mcp_config_store import run_mcp_mutation
 from kollabor_config.config_utils import (
     get_bundled_skills_dir,
     get_local_config_directory,
@@ -739,7 +740,7 @@ class AppsService:
             reason = row["note"] if row["state"] == "unavailable" else f"{row['label']} is already {row['state']}"
             return _result(False, reason)
         if app["kind"] == "mcp":
-            return self._add_mcp(app, values or {})
+            return await run_mcp_mutation(self._add_mcp, app, values or {})
         if app["kind"] == "cli":
             return await self._add_cli(app)
         if app["kind"] == "mascot":
@@ -758,7 +759,9 @@ class AppsService:
         row = self._resolve(row_id)
         app_id = row.get("server") or row["id"].split(":", 1)[1]
         if row["kind"] == "mcp" and "remove" in row["actions"]:
-            self.mcp_manager.remove_server(app_id)
+            config = await asyncio.to_thread(self.mcp_manager.load_config)
+            expected = (config or {}).get("servers", {}).get(app_id)
+            await run_mcp_mutation(self.mcp_manager.remove_server, app_id, expected=expected)
             return _result(True, f"Removed {row['label']}.", mcp_changed=True)
         if row["kind"] == "skill" and "remove" in row["actions"]:
             shutil.rmtree(self.skills_dir / app_id)
@@ -780,13 +783,14 @@ class AppsService:
         app_id = row.get("server") or row["id"].split(":", 1)[1]
         app = self._catalog_app(row) or {}
         secrets = {inp["name"] for inp in app.get("mcp", {}).get("inputs", []) if inp.get("secret")}
-        server = (self.mcp_manager.load_config() or {}).get("servers", {}).get(app_id, {})
+        config = await asyncio.to_thread(self.mcp_manager.load_config)
+        server = (config or {}).get("servers", {}).get(app_id, {})
         # Add saves a registry server's variables only when set or required, so an empty one is a required one.
         wanted = server.get("env", {}).keys() if server.get("registry") else secrets
         empty = sorted(name for name, value in server.get("env", {}).items() if name in wanted and not value)
         if empty:
             raise ValueError(f"Set {', '.join(empty)} with /mcp setup before turning on {row['label']}.")
-        result = self.mcp_manager.enable_server(app_id)
+        result = await run_mcp_mutation(self.mcp_manager.enable_server, app_id, expected=server)
         if not result.get("success"):
             raise ValueError(result.get("error", f"could not turn on {row['label']}"))
         return _result(True, f"Turned on {row['label']}.", mcp_changed=True)
@@ -1163,7 +1167,7 @@ class AppsService:
             **(extra or {}),
         }
         try:
-            self.mcp_manager.upsert_server(app["id"], entry)
+            self.mcp_manager.upsert_server(app["id"], entry, only_if_absent=True)
         except (ValueError, OSError) as exc:
             return _result(False, str(exc))
         if unset:
@@ -1189,7 +1193,7 @@ class AppsService:
         if confirm != registry.fingerprint(app):
             return _result(False, f"This server changed in the MCP Registry. Check the {kind} again, then Add.")
         extra = {"registry": name, "title": app["name"], "homepage": app["homepage"], "version": app["version"]}
-        return self._add_mcp(app, values, extra)
+        return await run_mcp_mutation(self._add_mcp, app, values, extra)
 
     async def _add_cli(self, app: dict[str, Any]) -> dict[str, Any]:
         cli = app["cli"]

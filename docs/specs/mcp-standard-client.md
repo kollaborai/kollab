@@ -166,6 +166,14 @@ The original engine MCP list endpoint returned stored server dictionaries,
 including `env`. The current draft masks those values and URL queries across
 the configuration API and preserves unchanged values on edit; OAuth secrets
 use the protected store instead. API masking does not encrypt existing settings.
+Web settings, Apps, and the terminal manager coordinate their file mutations
+with the same cross-process lock. The long-running setup wizard rejects a save
+if the file changed while it was open. Direct manual edits and external writers
+that do not use that lock remain outside this guarantee.
+Attach rollback no longer disables the global definition, but it still needs an
+exact snapshot of whether a per-session override existed before the attach.
+Otherwise rollback can leave a disabled override where the session previously
+inherited the global setting; this remains a merge blocker.
 
 ## Authentication and safety
 

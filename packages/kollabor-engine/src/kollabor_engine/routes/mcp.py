@@ -21,8 +21,8 @@ from fastapi import APIRouter, HTTPException, status  # type: ignore
 from pydantic import BaseModel
 
 from kollabor_agent.mcp_config_redaction import MASKED_QUERY, redact_url, restore_masked_query
+from kollabor_agent.mcp_config_store import mcp_config_lock
 from kollabor_config.config_utils import get_config_directory
-from kollabor_config.file_lock import lock, unlock
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/mcp", tags=["mcp"])
@@ -182,50 +182,42 @@ def _load_mcp_config() -> Dict[str, Any]:
 
 
 def _save_mcp_config(config: Dict[str, Any]) -> None:
-    """Save global MCP config to file with atomic write and file locking.
+    """Save global MCP config atomically; caller holds the config lock.
 
     Uses write-to-temp + rename pattern for atomicity.
-    Uses file locking to prevent concurrent write corruption.
-
     Creates the directory if it doesn't exist.
     """
     GLOBAL_MCP_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Acquire file lock
-    lock_fd = None
-    locked = False
+    tmp_path = None
     try:
-        # Create/open lock file
-        lock_fd = open(GLOBAL_MCP_DIR / "mcp_settings.lock", "w")
-        lock(lock_fd.fileno())
-        locked = True
-
-        # Write to temp file first (atomic pattern)
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            dir=GLOBAL_MCP_DIR,
-            prefix=".mcp_settings_",
-            suffix=".tmp",
-            delete=False,
+            mode="w", dir=GLOBAL_MCP_DIR, prefix=".mcp_settings_", suffix=".tmp", delete=False,
         ) as tmp_file:
-            json.dump(config, tmp_file, indent=2)
             tmp_path = tmp_file.name
-
-        # Atomic rename (overwrites target if exists)
+            json.dump(config, tmp_file, indent=2)
         os.replace(tmp_path, GLOBAL_MCP_CONFIG)
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except FileNotFoundError:
+                pass
+        raise
 
-    finally:
-        # Release lock
-        if lock_fd is not None:
-            if locked:
-                unlock(lock_fd.fileno())
-            lock_fd.close()
+
+def _mutate_mcp_config(mutation):
+    with mcp_config_lock(GLOBAL_MCP_DIR):
+        config = _load_mcp_config()
+        result = mutation(config)
+        _save_mcp_config(config)
+        return result
 
 
-async def _save_mcp_config_off_thread(config: Dict[str, Any]) -> None:
-    save_task = asyncio.create_task(asyncio.to_thread(_save_mcp_config, config))
+async def _mutate_mcp_config_off_thread(mutation):
+    save_task = asyncio.create_task(asyncio.to_thread(_mutate_mcp_config, mutation))
     try:
-        await asyncio.shield(save_task)
+        return await asyncio.shield(save_task)
     except asyncio.CancelledError:
         while not save_task.done():
             try:
@@ -292,8 +284,7 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", body.name):
         raise HTTPException(status_code=400, detail="Invalid MCP server name")
 
-    async with _mutation_lock_for_current_loop():
-        config = await asyncio.to_thread(_load_mcp_config)
+    def mutate(config):
         servers = config.get("servers", {})
 
         if body.name in servers:
@@ -308,14 +299,16 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
 
         # Validate type
         servers[body.name] = _definition(body)
-
         config["servers"] = servers
-        await _save_mcp_config_off_thread(config)
+        return servers[body.name]
+
+    async with _mutation_lock_for_current_loop():
+        saved = await _mutate_mcp_config_off_thread(mutate)
 
     return {
         "ok": True,
         "name": body.name,
-        "config": _redact_server(servers[body.name]),
+        "config": _redact_server(saved),
         "file": str(GLOBAL_MCP_CONFIG),
     }
 
@@ -336,8 +329,7 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
     Raises:
         HTTPException 404: If server not found.
     """
-    async with _mutation_lock_for_current_loop():
-        config = await asyncio.to_thread(_load_mcp_config)
+    def mutate(config):
         servers = config.get("servers", {})
 
         if server_name not in servers:
@@ -351,7 +343,9 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
 
         del servers[server_name]
         config["servers"] = servers
-        await _save_mcp_config_off_thread(config)
+
+    async with _mutation_lock_for_current_loop():
+        await _mutate_mcp_config_off_thread(mutate)
 
     return {
         "ok": True,
@@ -381,8 +375,7 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
     # Validate command for safety
     _validate_definition(body)
 
-    async with _mutation_lock_for_current_loop():
-        config = await asyncio.to_thread(_load_mcp_config)
+    def mutate(config):
         servers = config.get("servers", {})
 
         if server_name not in servers:
@@ -396,8 +389,10 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
 
         # Merge with existing config, update provided fields
         servers[server_name] = _definition(body, servers[server_name])
-
         config["servers"] = servers
-        await _save_mcp_config_off_thread(config)
+        return servers[server_name]
 
-    return {"ok": True, "name": server_name, "config": _redact_server(servers[server_name])}
+    async with _mutation_lock_for_current_loop():
+        saved = await _mutate_mcp_config_off_thread(mutate)
+
+    return {"ok": True, "name": server_name, "config": _redact_server(saved)}
