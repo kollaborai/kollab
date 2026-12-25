@@ -1,0 +1,116 @@
+"""Remote MCP authorization belongs to one live session and phone context."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from kollabor_engine.mcp_remote_authorization import RemoteMCPAuthorizationBroker
+from kollabor_engine.session_context import SessionReadContext
+
+
+@pytest.fixture
+def setup():
+    attempt = "a" * 32
+    callback = "https://callback.example/mcp/return"
+    challenge = ("https://issuer.example/authorize?state=fixture-state&"
+                 "redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn")
+    state = SimpleNamespace(
+        begin_remote_mcp_authorization=AsyncMock(return_value={
+            "status": "authorization_required", "attempt_id": attempt,
+            "callback_uri": callback, "authorization_url": challenge,
+        }),
+        complete_remote_mcp_authorization=AsyncMock(return_value={"status": "connected"}),
+        mcp_authorization_status=AsyncMock(return_value="pending"),
+        abandon_mcp_authorization_start=AsyncMock(),
+    )
+    session = SimpleNamespace(state=state, _mcp_lock=asyncio.Lock())
+    registry = {"agent": session}
+    now = [1000.0]
+    broker = RemoteMCPAuthorizationBroker(callback, registry.get, clock=lambda: now[0], ttl=300)
+    owner = SessionReadContext(owner_id="local", phone_id="phone-one")
+    return broker, owner, state, registry, session, now, attempt
+
+
+@pytest.mark.asyncio
+async def test_callback_belongs_to_initiating_phone_and_is_single_use(setup):
+    broker, owner, state, _registry, _session, _now, attempt = setup
+    other = SessionReadContext(owner_id="local", phone_id="phone-two")
+    try:
+        result = await broker.start("agent", "fixture", owner)
+        assert result["attempt_id"] == attempt
+        for caller, callback_state in ((other, "fixture-state"), (owner, "wrong-state")):
+            with pytest.raises(ValueError):
+                await broker.complete("agent", "fixture", attempt, caller, callback_state, None, "code", None)
+        state.complete_remote_mcp_authorization.assert_not_awaited()
+        assert (await broker.complete("agent", "fixture", attempt, owner, "fixture-state", None, "code", None)) == {
+            "status": "connected",
+        }
+        state.complete_remote_mcp_authorization.assert_awaited_once_with(
+            "fixture", attempt, "fixture-state", None, "code", None,
+        )
+        with pytest.raises(ValueError):
+            await broker.complete("agent", "fixture", attempt, owner, "fixture-state", None, "code", None)
+    finally:
+        await broker.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cause", ["revoked", "replaced", "expired"])
+async def test_stale_attempt_is_abandoned_before_delivery(setup, cause):
+    broker, owner, state, registry, _session, now, attempt = setup
+    try:
+        await broker.start("agent", "fixture", owner)
+        if cause == "revoked":
+            owner.revoked = True
+        elif cause == "replaced":
+            registry["agent"] = object()
+        else:
+            now[0] += 301
+        with pytest.raises(ValueError):
+            await broker.complete("agent", "fixture", attempt, owner, "fixture-state", None, "code", None)
+        state.complete_remote_mcp_authorization.assert_not_awaited()
+        state.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", attempt)
+    finally:
+        await broker.close()
+
+
+@pytest.mark.asyncio
+async def test_revocation_during_exchange_abandons_the_attempt(setup):
+    broker, owner, state, _registry, _session, _now, attempt = setup
+    started = asyncio.Event()
+
+    async def completing(*_args):
+        started.set()
+        await asyncio.Event().wait()
+
+    state.complete_remote_mcp_authorization = completing
+    try:
+        await broker.start("agent", "fixture", owner)
+        task = asyncio.create_task(broker.complete("agent", "fixture", attempt, owner, "fixture-state", None, "code", None))
+        await asyncio.wait_for(started.wait(), 30)
+        owner.revoked = True
+        await broker.revoke_context(owner)
+        result = await asyncio.gather(task, return_exceptions=True)
+        assert isinstance(result[0], (ValueError, asyncio.CancelledError))
+        state.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", attempt)
+    finally:
+        await broker.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [
+    "https://issuer.example/authorize?state=fixture-state&redirect_uri=https%3A%2F%2Fwrong.example%2Freturn",
+    "https://issuer.example/authorize?state=fixture-state&state=other&redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn",
+    "http://issuer.example/authorize?state=fixture-state&redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn",
+])
+async def test_untrusted_challenge_is_abandoned(setup, url):
+    broker, owner, state, _registry, _session, _now, attempt = setup
+    state.begin_remote_mcp_authorization.return_value["authorization_url"] = url
+    try:
+        with pytest.raises(ValueError):
+            await broker.start("agent", "fixture", owner)
+        state.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", attempt)
+    finally:
+        await broker.close()
