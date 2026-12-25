@@ -37,3 +37,31 @@ def test_agents_share_file_without_overwriting_each_other(tmp_path):
     second.set(20)
     assert first.limit_usd == 1
     assert second.limit_usd == 20
+
+
+def test_conversation_snapshot_restores_both_costs():
+    from kollabor_ai.conversation_manager import ConversationManager
+
+    manager = ConversationManager.__new__(ConversationManager)
+    manager._session_stats = {
+        "total_cost_usd": 1.25,
+        "total_estimated_cost_usd": 0.75,
+    }
+    snapshot = manager._session_stats_snapshot()
+    manager._session_stats.clear()
+    manager._restore_session_stats(snapshot)
+    assert manager._session_stats["total_cost_usd"] == 1.25
+    assert manager._session_stats["total_estimated_cost_usd"] == 0.75
+
+
+def test_conversation_snapshot_discards_invalid_costs():
+    from kollabor_ai.conversation_manager import ConversationManager
+
+    manager = ConversationManager.__new__(ConversationManager)
+    manager._session_stats = {}
+    manager._restore_session_stats({
+        "total_cost_usd": float("nan"),
+        "total_estimated_cost_usd": -1,
+    })
+    assert manager._session_stats["total_cost_usd"] == 0
+    assert manager._session_stats["total_estimated_cost_usd"] == 0
