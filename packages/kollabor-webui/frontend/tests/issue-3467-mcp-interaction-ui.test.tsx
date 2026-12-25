@@ -43,3 +43,17 @@ it("shows the entire URL and opens it only after a user click", async () => {
     expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
   } finally { open.mockRestore(); await act(async () => root.unmount()); element.remove(); }
 });
+
+it("refuses URLs containing empty user information", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const element = document.createElement("div"); document.body.append(element);
+  const root = createRoot(element);
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  const api = { listMcpElicitations: vi.fn().mockResolvedValue({ requests: [{ id: "c".repeat(32), server: "docs", mode: "url", message: "Continue", url: "https://@identity.example/authorize" }] }) } as unknown as EngineApi;
+  try {
+    await act(async () => root.render(<McpInteraction api={api} sessionId="agent" />));
+    expect(element.textContent).toContain("invalid or unsafe address");
+    expect(element.textContent).not.toContain("Open Link");
+    expect(open).not.toHaveBeenCalled();
+  } finally { open.mockRestore(); await act(async () => root.unmount()); element.remove(); }
+});

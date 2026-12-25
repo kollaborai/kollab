@@ -47,6 +47,7 @@ function ViewLoading() {
 }
 import { AppsDialog } from "@/components/apps/AppsDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
+import { McpInteraction } from "@/components/panels/McpInteraction";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { knockNotice } from "@/knock-notice";
 import { KnockCard } from "@/components/shell/KnockCard";
@@ -523,6 +524,7 @@ function RuntimeShell({
             </details>
           )}
           <SupervisorAlertBanner events={supervisorEvents} />
+          <McpInteraction api={api} sessionId={session.session_id} />
           {composerNotice && shown !== "chat" ? <div className="px-3 pt-2">{composerNotice}</div> : null}
           <div className="flex min-h-0 flex-1 flex-col">
             {shown === "chat" ? (

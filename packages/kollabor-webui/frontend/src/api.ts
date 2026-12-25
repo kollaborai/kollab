@@ -817,6 +817,15 @@ export type McpServer = {
   resource_notifications_available?: boolean;
 };
 
+export type McpElicitationRequest = {
+  id: string;
+  server: string;
+  mode: "form" | "url";
+  message: string;
+  schema?: Record<string, unknown>;
+  url?: string;
+};
+
 export type McpServerConfig = {
   type?: string;
   command?: string;
@@ -2392,6 +2401,19 @@ export class EngineApi {
   getSessionMcp(sessionId: string) {
     return this.json<SessionMcp>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp`,
+    );
+  }
+
+  listMcpElicitations(sessionId: string) {
+    return this.json<{ requests: McpElicitationRequest[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/interactions`,
+    );
+  }
+
+  respondMcpElicitation(sessionId: string, server: string, requestId: string, action: "accept" | "decline" | "cancel", content: Record<string, unknown> | null) {
+    return this.json<{ ok: boolean }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(server)}/interactions/${encodeURIComponent(requestId)}`,
+      { method: "POST", body: JSON.stringify({ action, content }) },
     );
   }
 
