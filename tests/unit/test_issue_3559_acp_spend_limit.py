@@ -365,3 +365,49 @@ async def test_human_stop_during_grace_is_not_relabelled(harness, monkeypatch):
     acp.schedule_cancel.assert_not_called()
     assert acp._spend_cut_turn is None
     assert "cut_by_spend_limit" not in llm.session_stats
+
+
+@pytest.mark.asyncio
+async def test_send_now_remains_gated_until_limit_is_raised(harness, monkeypatch):
+    import asyncio
+
+    from kollabor.llm import acp_orchestrator as module
+    from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    llm.session_stats["total_cost_usd"] = 1
+    runner = ACPRunner(ACPProfile("fake", ("fake",)))
+    runner.session_id = "fake"
+    runner._connection = object()
+    runner.before_prompt = acp._wait_for_limit
+    acp._runner = runner
+    entered, release = asyncio.Event(), asyncio.Event()
+    prompts = []
+
+    async def poll(_seconds):
+        entered.set()
+        await release.wait()
+
+    async def prompt(admission, _generation):
+        prompts.append(admission.text)
+
+    monkeypatch.setattr(module, "spend_poll_sleep", poll)
+    runner._run_prompt = prompt
+    waiting = runner.admit("waiting", request_id="waiting", source="user")
+    worker = asyncio.create_task(runner._drain_queue())
+    try:
+        await entered.wait()
+        token = await runner.begin_queue_handoff_batch(("forced",))
+        assert token is not None
+        forced = runner.admit("send now", request_id="forced", source="user", queue_handoff_batch=token)
+        assert runner.finish_queue_handoff_batch(token, accepted_count=1, uncertain=False)
+        assert prompts == []
+        llm.spend_limit.set(5)
+        release.set()
+        await asyncio.gather(forced.future, waiting.future)
+        assert prompts == ["send now", "waiting"]
+    finally:
+        release.set()
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
