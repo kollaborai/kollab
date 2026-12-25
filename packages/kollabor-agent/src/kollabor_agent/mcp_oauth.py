@@ -27,6 +27,8 @@ from mcp.client.auth.utils import (
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata, OAuthMetadata, ProtectedResourceMetadata
 from pydantic import AnyUrl, ValidationError
 
+from .mcp_client_metadata import validate_client_metadata_document
+from .mcp_network import _BoundedResponseStream
 from .mcp_oauth_storage import MCPTokenStorage
 
 
@@ -127,6 +129,31 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
         ):
             raise OAuthFlowError("Original authorization issuer is unavailable")
         return raw
+
+    def _client_metadata_request(self) -> httpx2.Request:
+        if not self.context.client_metadata_url:
+            raise OAuthFlowError("MCP client metadata is unavailable")
+        return httpx2.Request(
+            "GET", self.context.client_metadata_url,
+            headers={"Accept": "application/json", "Accept-Encoding": "identity"},
+        )
+
+    async def _check_client_document(self, response: httpx2.Response) -> None:
+        try:
+            content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+            encoding = response.headers.get("content-encoding", "identity").strip().lower()
+            if (response.status_code != 200 or encoding not in ("", "identity")
+                    or not (content_type == "application/json"
+                            or content_type.startswith("application/") and content_type.endswith("+json"))):
+                raise ValueError
+            response.stream = _BoundedResponseStream(response.stream, 65536)
+            raw = await response.aread()
+            callbacks = self.context.client_metadata.redirect_uris
+            if not callbacks or not self.context.client_metadata_url:
+                raise ValueError
+            validate_client_metadata_document(self.context.client_metadata_url, raw, str(callbacks[0]))
+        except (ValueError, httpx2.StreamError):
+            raise OAuthFlowError("MCP client metadata is invalid or unavailable") from None
 
     async def _capture_issuer(self, response: httpx2.Response, *, resource: bool) -> None:
         """Retain validated metadata's original issuer spelling before SDK normalization."""
@@ -239,6 +266,16 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                     while True:
                         _validate_auth_url(str(outgoing.url), self.context.server_url)
                         response = yield outgoing
+                        cached_metadata = self.context.oauth_metadata
+                        cached_client = self.context.client_info
+                        if (outgoing.url == httpx2.URL(self.context.server_url) and response.status_code == 403
+                                and extract_field_from_www_auth(response, "error") == "insufficient_scope"
+                                and cached_metadata is not None
+                                and cached_metadata.client_id_metadata_document_supported
+                                and self.context.client_metadata_url and cached_client is not None
+                                and cached_client.client_id == self.context.client_metadata_url):
+                            document_response = yield self._client_metadata_request()
+                            await self._check_client_document(document_response)
                         needs_discovery = response.status_code == 401 or (
                             response.status_code == 403
                             and extract_field_from_www_auth(response, "error") == "insufficient_scope"
@@ -269,6 +306,25 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                             if self.context.client_info is not None and self.raw_metadata_issuer is not None:
                                 if await self._stored.bound_issuer() != self.raw_metadata_issuer:
                                     raise OAuthFlowError("MCP authorization issuer changed; sign in again")
+                            metadata_url = self.context.client_metadata_url
+                            client = self.context.client_info
+                            if (response.status_code == 200
+                                    and (client is None or metadata_url and client.client_id == metadata_url)):
+                                try:
+                                    metadata = OAuthMetadata.model_validate_json(await response.aread())
+                                    expected = self._expected_issuer()
+                                    if (self.context.auth_server_url is None
+                                            and issuers_match(str(metadata.issuer), expected)):
+                                        expected = str(metadata.issuer)
+                                    validate_metadata_issuer(metadata, expected)
+                                except (ValueError, OAuthFlowError):
+                                    raise OAuthFlowError("MCP authorization metadata is invalid") from None
+                                use_document = bool(metadata_url and metadata.client_id_metadata_document_supported)
+                                if client is None and not use_document and not metadata.registration_endpoint:
+                                    raise OAuthFlowError("MCP client registration information is required")
+                                if use_document:
+                                    document_response = yield self._client_metadata_request()
+                                    await self._check_client_document(document_response)
                         outgoing = await inner.asend(response)
                 except StopAsyncIteration:
                     pass
@@ -298,6 +354,8 @@ class MCPAuthorization:
             ) from None
         _validate_redirect_uri(redirect_uri)
         if client_metadata_url is not None:
+            if not isinstance(storage, MCPTokenStorage):
+                raise ValueError("MCP client metadata requires protected storage")
             try:
                 parsed = urlsplit(client_metadata_url)
                 if (len(client_metadata_url) > 2048

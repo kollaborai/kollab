@@ -24,7 +24,12 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
     [(False, True, True), (True, True, True), (True, False, True), (False, True, False)],
 )
 async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
-    monkeypatch, tmp_path, caplog, supports_cimd, valid_document, has_registration,
+    monkeypatch,
+    tmp_path,
+    caplog,
+    supports_cimd,
+    valid_document,
+    has_registration,
 ):
     caplog.set_level(logging.DEBUG)
     vault, registered, exchanges, fetched, guessed = {}, [], [], [], []
@@ -64,11 +69,14 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
 
     async def client_document(request):
         fetched.append(request.headers.get("authorization"))
-        return JSONResponse({
-            "client_id": metadata_url if valid_document else "https://client.example/wrong",
-            "client_name": "Kollab", "redirect_uris": ["http://127.0.0.1/callback"],
-            "token_endpoint_auth_method": "none",
-        })
+        return JSONResponse(
+            {
+                "client_id": metadata_url if valid_document else "https://client.example/wrong",
+                "client_name": "Kollab",
+                "redirect_uris": ["http://127.0.0.1/callback"],
+                "token_endpoint_auth_method": "none",
+            }
+        )
 
     app = Starlette(
         routes=[
@@ -150,9 +158,7 @@ async def test_unsafe_metadata_urls_are_rejected_without_echoing_them(url, monke
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
     store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp")
     with pytest.raises(ValueError) as error:
-        MCPAuthorization(
-            "https://fixture.test/mcp", "http://127.0.0.1:54321/callback", store, client_metadata_url=url
-        )
+        MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", store, client_metadata_url=url)
     assert "fixture-secret" not in str(error.value)
 
 
@@ -173,5 +179,9 @@ async def test_metadata_client_id_retains_its_original_spelling(monkeypatch, tmp
 @pytest.mark.asyncio
 async def test_metadata_cannot_bypass_validation_with_an_unprotected_storage():
     with pytest.raises(ValueError, match="protected"):
-        MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", object(),
-                         client_metadata_url="https://client.example/client.json")
+        MCPAuthorization(
+            "https://fixture.test/mcp",
+            "http://127.0.0.1:54321/callback",
+            object(),
+            client_metadata_url="https://client.example/client.json",
+        )
