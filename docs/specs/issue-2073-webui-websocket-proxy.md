@@ -1,8 +1,8 @@
 # LAN Web UI WebSocket proxy
 
-Issue: #2073  
-Status: Implemented  
-Owner: Web UI maintainers  
+Issue: #2073
+Status: Implemented
+Owner: Web UI maintainers
 Priority score: N/A: reach and ongoing upkeep were not measured in the issue | Blocks go-live: no
 
 ## Problem
