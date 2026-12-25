@@ -9,6 +9,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { learnPhoneMediaPlugin } from "./scripts/learn-phone-media-plugin.ts";
 import { pluginRuntimePlugin } from "./scripts/plugin-runtime-plugin.ts";
 import { nodeTestSuites } from "./scripts/vitest-skips.ts";
+import { storeChangelog } from "./src/learn/changelog.ts";
 import pkg from "./package.json" with { type: "json" };
 
 
@@ -111,7 +112,7 @@ function kollabCanonicalChangelogPlugin(): Plugin {
       if (id !== RESOLVED_KOLLAB_CHANGELOG_MODULE) return null;
       this.addWatchFile(changelogPath);
       const markdown = readFileSync(changelogPath, "utf-8");
-      return `export default ${JSON.stringify(markdown)};`;
+      return `export default ${JSON.stringify(process.env.KOLLAB_STORE_BUILD === "1" ? storeChangelog(markdown) : markdown)};`;
     },
   };
 }
