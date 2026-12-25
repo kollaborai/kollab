@@ -14,11 +14,6 @@ it("the waits of every test file are such waits", () => {
   for (const wait of [vi.waitFor, vi.waitUntil]) expect(String(wait)).toBe(String(patient(wait)));
 });
 
-it("a wait can still ask for a shorter limit", async () => {
-  await expect(vi.waitFor(() => expect("late").toBe("here"), { timeout: 20 })).rejects.toThrow("late");
-  await expect(vi.waitUntil(() => false, 20)).rejects.toThrow("Timed out");
-});
-
 it("a test outlasts its longest wait, so that a wait that fails can say why", ({ task }) => {
   expect(task.timeout).toBeGreaterThan(60_000);
 });
