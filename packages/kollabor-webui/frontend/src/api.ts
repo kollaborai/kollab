@@ -2179,9 +2179,9 @@ export class EngineApi {
   }
 
   /** Both lists for the background poll, as the engine has them: it reads the computer's agents again every few seconds.
-   * What a person does asks for new lists instead, with the two calls above. */
-  pollAgents(workspace = "", signal?: AbortSignal) {
-    return Promise.all([this.listAgentPool(false, signal), this.listLaunchPool(workspace, signal, false)]);
+   * What a person does asks for new lists instead: with `refresh`, or with the two calls above. */
+  pollAgents(workspace = "", signal?: AbortSignal, refresh = false) {
+    return Promise.all([this.listAgentPool(refresh, signal), this.listLaunchPool(workspace, signal, refresh)]);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */

@@ -183,6 +183,7 @@ export function AppSidebar({
   selectedEffort,
   onModelPick,
   onIdentityChange,
+  onAgentListOpen,
   onBundleChange,
   onWorkspaceChange,
   onApps,
@@ -250,6 +251,8 @@ export function AppSidebar({
   selectedEffort: string;
   onModelPick: (choice: ModelChoice) => void;
   onIdentityChange: (identity: string) => void;
+  /** A list of agents opens: New Session, or this whole sidebar on a phone. */
+  onAgentListOpen?: () => void;
   onBundleChange: (bundle: string) => void;
   onWorkspaceChange: (path: string) => void;
   onApps: () => void;
@@ -279,7 +282,7 @@ export function AppSidebar({
   /** A session's Agent Settings: its row menu or a right-click (long press) for Session, a double-click on its gem for Appearance. */
   onProperties: (id: string, tab?: "chat") => void;
 }) {
-  const { setOpenMobile } = useSidebar();
+  const { openMobile, setOpenMobile } = useSidebar();
   const onOpenContact = (contact: ContactPeer) => {
     setOpenMobile(false);
     onOpenKnocks(contact.folder);
@@ -304,6 +307,9 @@ export function AppSidebar({
     [agents],
   );
   const [optionsOpen, setOptionsOpen] = useState(false);
+  useEffect(() => {
+    if (openMobile || optionsOpen) onAgentListOpen?.();
+  }, [openMobile, optionsOpen, onAgentListOpen]);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 

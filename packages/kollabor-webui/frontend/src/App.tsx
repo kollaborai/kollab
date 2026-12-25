@@ -869,6 +869,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSelectedIdentity((current) => keepPick(current, launchChoices));
   }, [launchChoices]);
 
+  // A person who opens a list of agents gets the next poll at once, with new lists (#2161).
+  const nextPoll = useRef({ fresh: false, now: () => {} });
+  const onAgentListOpen = useCallback(() => {
+    nextPoll.current.fresh = true;
+    nextPoll.current.now();
+  }, []);
+
   const refreshAgentPool = useCallback(async (includeLaunchPool = true) => {
     try {
       const [result, launch] = await Promise.all([
@@ -1038,6 +1045,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         pollTimerRef.current = window.setTimeout(finish, delayMs);
         controller.signal.addEventListener("abort", finish, { once: true });
       });
+    nextPoll.current.now = () => wakeResolver?.();
     const onVisibleWake = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "hidden") {
         wakeResolver?.();
@@ -1055,6 +1063,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       while (!controller.signal.aborted) {
         await waitWhileHidden();
         if (controller.signal.aborted) break;
+        const { fresh } = nextPoll.current;
+        nextPoll.current.fresh = false;
         try {
           const watched = activeIdRef.current;
           const next = await loadSessions(controller.signal);
@@ -1068,7 +1078,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           }
           // Live hub state for the sidebar gems; skip the update when nothing
           // moved so the chat does not re-render every poll.
-          const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), controller.signal);
+          const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), controller.signal, fresh);
           const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
           if (!controller.signal.aborted) {
             setRestartAgents(restartFlag === true);
@@ -1081,7 +1091,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           // Keep the last known sidebar while the daemon is unavailable; back off to avoid storms.
           delayMs = Math.min(delayMs * 2, 30_000);
         }
-        await waitPollDelay(delayMs);
+        if (!nextPoll.current.fresh) await waitPollDelay(delayMs);
       }
     };
     void poll();
@@ -1912,6 +1922,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             setSelectedProfile(choice.profile);
             setSelectedPick(choice);
           }}
+          onAgentListOpen={onAgentListOpen}
           onIdentityChange={(ref) => {
             // A new pick brings its own Type along.
             setSelectedIdentity(ref);
