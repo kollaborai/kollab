@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // #2709: an arrow key that comes before the page has caught up with the last one still counts.
-import { act } from "react";
+import { act, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { EngineApi } from "@/api";
@@ -117,6 +117,33 @@ it("quick keys go past tabs that take no focus, and the row's own key handler st
     expect(at).toEqual(["Link", "Last", "First", "Last", "Link", "First"]);
     expect(own).toHaveBeenCalledTimes(6);
   } finally {
+    await act(async () => root.unmount());
+    element.remove();
+  }
+});
+
+it.each([
+  ["the tab", { onKeyDown: (event: ReactKeyboardEvent) => event.preventDefault() }, {}],
+  ["the row", {}, { onKeyDownCapture: (event: ReactKeyboardEvent) => event.preventDefault() }],
+])("an arrow key that %s keeps for itself moves nothing", async (_name, tab, list) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const element = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(element);
+  vi.useFakeTimers();
+  try {
+    await act(async () => root.render(
+      <Tabs defaultValue="0"><TabsList {...list}><TabsTrigger value="0" {...tab}>0</TabsTrigger><TabsTrigger value="1">1</TabsTrigger></TabsList></Tabs>,
+    ));
+    const [first] = element.querySelectorAll<HTMLElement>('[role="tab"]');
+    await act(async () => {
+      first.focus();
+      first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      vi.runAllTimers();
+    });
+    expect(document.activeElement).toBe(first);
+    expect(first.getAttribute("aria-selected")).toBe("true");
+  } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     element.remove();
   }

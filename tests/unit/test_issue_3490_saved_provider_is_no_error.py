@@ -78,6 +78,30 @@ async def test_a_chatgpt_sign_in_that_was_saved_ends_the_form(busy_agent, tmp_pa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["anthropic", "openai-oauth"])
+async def test_nothing_goes_around_an_agent_that_says_no(busy_agent, name):
+    """Such as in the middle of another change. Switching behind its back would only look like a success."""
+
+    async def refuses(*_args, **_kwargs):
+        raise ValueError("ACP conversation change is in progress; retry when ready")
+
+    busy_agent.set_active_profile = refuses
+    before = busy_agent._profile_manager.get_active_profile().name
+
+    if name == "anthropic":
+        result = await setup.SetupPanel().act(busy_agent, "finish", {"values": VALUES, "step": "model"})
+    else:
+        _, result = await _finish_chatgpt(busy_agent, "gpt-picked")
+
+    assert result["ok"] is True
+    assert result["message"] == (
+        f"Provider '{name}' is saved. The agent did not take it: ACP conversation change is in progress; "
+        "retry when ready. Check which model is shown before you send a message."
+    )
+    assert busy_agent._profile_manager.get_active_profile().name == before
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("model", ["gpt-picked", "gpt-picked-next"])
 async def test_the_model_chosen_at_the_chatgpt_sign_in_is_the_one_in_use(busy_agent, model):
     """The switch reads the providers from the settings file again."""
