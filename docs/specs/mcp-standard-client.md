@@ -474,9 +474,10 @@ disconnect and warns when it cannot monitor another. Current subscriptions retry
 after a lost stream and invalidate content across the gap. For older HTTP
 servers the SDK does not expose notification-stream liveness, so the UI warns
 that updates cannot be verified even after the subscription is accepted.
-Automatic agent use,
-interactive input requests, and full binary handling still need implementation
-and end-to-end verification.
+Automatic agent use of resources and prompts, and full binary handling, still
+need implementation and end-to-end verification. Interactive input requests
+are implemented and passed an isolated engine and browser fixture; installed
+device behavior remains unverified.
 HTTP non-SSE response bodies are limited while
 streaming; SSE is limited per event by the SDK rather than by total stream
 length. The client requests uncompressed responses and rejects unexpected
