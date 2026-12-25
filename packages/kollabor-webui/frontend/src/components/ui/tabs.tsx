@@ -5,6 +5,18 @@ import { Tabs as TabsPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
+/** Moves the focus along a row of tabs or radio buttons during the key event itself (`onKeyDownCapture` of the row).
+ * Radix does it in a timer after the event, so on a busy computer the next key still goes to the old item and is lost. */
+export function moveFocusAtOnce(event: React.KeyboardEvent<HTMLElement>) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]:enabled, [role="radio"]:enabled')]
+  const at = items.indexOf(event.target as HTMLElement)
+  const to = ({ ArrowLeft: at - 1, ArrowRight: (at + 1) % items.length, Home: 0, End: -1 } as Record<string, number>)[event.key]
+  if (at < 0 || to === undefined) return
+  event.preventDefault() // Radix leaves the key alone then
+  items.at(to)?.focus()
+}
+
 function Tabs({
   className,
   ...props
@@ -25,6 +37,7 @@ function TabsList({
   return (
     <TabsPrimitive.List
       data-slot="tabs-list"
+      onKeyDownCapture={moveFocusAtOnce}
       className={cn(
         "inline-flex min-h-9 w-fit items-center justify-center gap-1 text-muted-foreground pointer-coarse:min-h-11",
         className
