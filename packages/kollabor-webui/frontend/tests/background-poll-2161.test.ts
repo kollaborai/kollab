@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-// #2161: when the app's background poll asks, and when it asks for new lists of agents.
+// #2161: when the app's background polls ask, and when they ask for new lists.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { startBackgroundPoll } from "../src/hooks/background-poll";
 
-/** When the agents were asked for, and whether for new lists. */
+/** When the list was asked for, and whether for a new one. */
 let asked: string[];
-/** What the engine does with a request for the chats and with one for the agents. */
-let chats: (signal: AbortSignal) => Promise<void>;
-let agents: (signal: AbortSignal) => Promise<void>;
+/** What the engine does with a request. */
+let engine: (signal: AbortSignal) => Promise<void>;
 let last: AbortSignal;
 let poll: ReturnType<typeof startBackgroundPoll>;
 let start: number;
@@ -29,15 +28,12 @@ const slow = (seconds: number) => (signal: AbortSignal) =>
 beforeEach(() => {
   vi.useFakeTimers();
   page("visible");
-  [asked, start, chats, agents] = [[], Date.now(), answers, answers];
-  poll = startBackgroundPoll(
-    (signal) => chats((last = signal)),
-    (signal, fresh) => {
-      if (!signal.aborted) asked.push(`${(Date.now() - start) / 1000}s${fresh ? " new" : ""}`);
-      return agents(signal);
-    },
-    3_000,
-  );
+  [asked, start, engine] = [[], Date.now(), answers];
+  poll = startBackgroundPoll((signal, fresh) => {
+    last = signal;
+    asked.push(`${(Date.now() - start) / 1000}s${fresh ? " new" : ""}`);
+    return engine(signal);
+  }, 3_000);
 });
 afterEach(() => {
   poll.stop();
@@ -46,18 +42,16 @@ afterEach(() => {
 
 it("asks a while after each answer", async () => {
   await pass(4);
-  chats = slow(1);
-  agents = slow(2);
+  engine = slow(2);
   await pass(8);
 
   expect(asked).toEqual(["3s", "6s", "11s"]);
 });
 
-it.each(["chats", "agents"])("waits longer after each failure of the %s, for half a minute at most", async (what) => {
-  if (what === "chats") chats = down;
-  else agents = down;
+it("waits longer after each failure, for half a minute at most, until an answer comes", async () => {
+  engine = down;
   await pass(3 + 6 + 12 + 24 + 30);
-  [chats, agents] = [answers, answers];
+  engine = answers;
   await pass(30 + 3);
 
   expect(asked).toEqual(["3s", "9s", "21s", "45s", "75s", "105s", "108s"]);
@@ -73,7 +67,7 @@ it("asks nothing for a page that nobody sees, and at once when it shows again", 
   expect(asked).toEqual(["60s"]);
 });
 
-it("asks for new lists at once when a person opens one, and once", async () => {
+it("asks for a new list at once when a person opens one, and once", async () => {
   await pass(4);
   poll.now();
   await pass(4);
@@ -81,12 +75,11 @@ it("asks for new lists at once when a person opens one, and once", async () => {
   expect(asked).toEqual(["3s", "4s new", "7s"]);
 });
 
-it.each(["chats", "agents"])("asks for new lists at once also while an answer about the %s is on its way", async (what) => {
-  if (what === "chats") chats = slow(3600);
-  else agents = slow(3600);
+it("asks for a new list at once also while an answer is on its way", async () => {
+  engine = slow(3600);
   await pass(4);
   const before = last;
-  [chats, agents] = [answers, answers];
+  engine = answers;
   poll.now();
   await pass(4);
 
@@ -94,43 +87,18 @@ it.each(["chats", "agents"])("asks for new lists at once also while an answer ab
   expect(asked).toEqual(["3s", "4s new", "7s"]);
 });
 
-it("asks for new lists of agents also when no answer about the chats comes, and once", async () => {
-  chats = slow(3600);
-  await pass(4);
-  poll.now();
-  await pass(4);
-
-  expect(asked).toEqual(["3s", "4s new"]);
-
-  // They are there. The next round, after the chats' request was given up, wants no new ones.
-  page("hidden");
-  chats = down;
-  await pass(3600);
-  page("visible");
-  await pass(0);
-  expect(asked.slice(2)).toEqual(["3608s"]);
-});
-
-it("goes on asking for new lists until it has them", async () => {
-  agents = down;
+it("goes on asking for a new list until it has one", async () => {
+  engine = down;
   poll.now();
   await pass(10);
-  agents = answers;
+  engine = answers;
   await pass(12);
 
   expect(asked).toEqual(["0s new", "6s new", "18s new", "21s"]);
 });
 
-it("does not ask again for new lists that it has, also when the chats cannot be read", async () => {
-  chats = down;
-  poll.now();
-  await pass(10);
-
-  expect(asked).toEqual(["0s new", "6s"]);
-});
-
 it("ends with the page that started it", async () => {
-  chats = slow(3600);
+  engine = slow(3600);
   await pass(3);
   poll.stop();
   page("visible");

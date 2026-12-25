@@ -41,6 +41,8 @@ it("polls with the background request, and refreshes after what a person does", 
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const poll = app.slice(app.indexOf("= startBackgroundPoll("), app.indexOf("// A page served from an older"));
 
+  // The chats and the agents have a poll each: one that takes long, or never answers, does not hold up the other.
+  expect(poll.match(/= startBackgroundPoll\(async \(/g)).toHaveLength(2);
   expect(poll).toContain("await api.pollAgents(workspacePathRef.current.trim(), signal, fresh)");
   expect(poll).not.toMatch(/listAgentPool|listLaunchPool/);
   const action = app.slice(app.indexOf("const refreshAgentPool = "), app.indexOf("// Another folder lists other free agents"));
