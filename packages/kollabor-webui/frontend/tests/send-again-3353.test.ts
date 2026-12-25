@@ -219,6 +219,18 @@ describe("takeReadyProvider", () => {
     expect(setSessionProfile).not.toHaveBeenCalled();
   });
 
+  it("leaves the chat on a provider that was picked while its own one was refused", async () => {
+    const own: Profile = { name: "work", provider: "openai", ready: true };
+    const other: Profile = { name: "other", provider: "custom", base_url: "http://localhost:4321/v1", ready: true };
+    const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, { profiles: [own, other, SERVER], default_loadout: DEFAULT_JOB });
+    setSessionProfile.mockImplementationOnce(async () => {
+      vi.mocked(api.getSession).mockResolvedValue({ session_id: "s1", workspace: "/work", profile: "other", provider: "custom", model: "m" } as Session);
+      throw new ApiError("provider activation failed; previous profile was restored", 400, null);
+    });
+    await takeReadyProvider(api, "s1");
+    expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work"]);
+  });
+
   it("changes nothing while no provider can answer", async () => {
     const { api, setSessionProfile } = engine({ profile: "default" }, { profiles: [NO_KEY], active: "default", default_loadout: null });
     await takeReadyProvider(api, "s1");
