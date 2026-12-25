@@ -738,9 +738,9 @@ class LLMProfile:
     # Bumped by ProfileManager.update_profile on every edit. Not serialized: a
     # caller that awaits (such as a model lookup) compares it to see an edit.
     revision: int = field(default=0, compare=False, repr=False)
-    # The model and level chosen for this session only (a pick, a launch flag), when they are not
-    # what the config said. Not serialized; a save ends it.
-    session_choice: Dict[str, str] = field(
+    # What was chosen for this session only (a pick, a launch flag, a Profile it started with), where
+    # that is not what the config said. Not serialized; a save ends it.
+    session_choice: Dict[str, Any] = field(
         default_factory=dict, compare=False, repr=False
     )
     # Runtime history is persisted separately from profile values so recording
@@ -3518,10 +3518,13 @@ class ProfileManager:
             profile.command = tuple(command)
         if env is not None:
             profile.env = dict(env)
+        settings = ("temperature", "max_tokens", "supports_tools", "timeout", "top_p", "streaming")
+        own = {key: getattr(profile, key) for key in settings
+               if getattr(profile, key) != getattr(original_profile, key)}
         if (profile.model, profile.effort) != (original_profile.model, original_profile.effort):
-            named = {"model": model, "effort": effort}
-            named = {key: value for key, value in named.items() if value is not None}
-            profile.session_choice = {**profile.session_choice, **named}
+            named = {"model": model, "effort": effort}  # a level belongs to the model it was named with
+            own.update({key: value for key, value in named.items() if value is not None})
+        profile.session_choice = {**profile.session_choice, **own}
         profile.revision += 1
 
         # Handle rename

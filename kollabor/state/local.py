@@ -1949,6 +1949,16 @@ class LocalStateService(StateService):
             return False
         return not self._is_acp(self._profile_manager.get_active_profile())
 
+    def _override_profile(self, name: str, overrides: dict[str, Any]) -> None:
+        """Change a profile for this session only. What cannot be applied is logged, and the profile stays."""
+        if not overrides:
+            return
+        try:
+            if not self._profile_manager.update_profile(name, **overrides, save_to_config=False):
+                logger.warning("failed to apply overrides to profile %r: %s", name, overrides)
+        except Exception as e:
+            logger.warning("Failed to apply overrides to profile %r (%s)", name, type(e).__name__)
+
     async def _set_active_profile_owned(
         self,
         name: str,
@@ -1983,11 +1993,14 @@ class LocalStateService(StateService):
         """
         if self._profile_manager is None:
             raise ValueError("profile manager not available")
-        # Without a usable provider the target is read again below. A model and
-        # level chosen for this session only outlive that (#3353).
-        chosen: dict[str, str] = {}
-        if not reload_profile and not (model or effort) and self._waits_for_a_provider():
-            chosen = getattr(self._profile_manager.get_profile(name), "session_choice", {})
+        # Without a usable provider the target is read again below. What was
+        # chosen for this session only outlives that (#3353).
+        chosen: dict[str, Any] = {}
+        ran_model = None
+        if not reload_profile and self._waits_for_a_provider():
+            held = self._profile_manager.get_profile(name)
+            chosen = dict(getattr(held, "session_choice", {}))
+            ran_model = getattr(held, "model", None)
         # A client may have created or edited this profile in config while the
         # daemon's registry was already running. Reload before activation when
         # the caller explicitly asks for a hot reload (setup/model updates).
@@ -2367,26 +2380,17 @@ class LocalStateService(StateService):
         # before the provider reinitialize below so the next turn uses them,
         # and never written to config -- a launch flag must not rewrite the
         # user's saved profile (spec R3 / invariant I5).
-        if chosen:
-            model, effort = chosen.get("model"), chosen.get("effort")
-        if (model or effort or chosen) and str(target_provider).lower() != "acp":
-            overrides: dict[str, Any] = {"save_to_config": False}
-            if model:
-                overrides["model"] = model
-            if effort is not None:
-                # "" is the model's own default: it clears an earlier pick.
-                overrides["effort"] = effort
-            try:
-                if not self._profile_manager.update_profile(name, **overrides):
-                    logger.warning(
-                        "failed to apply overrides to profile %r: %s", name, overrides
-                    )
-            except Exception as e:
-                logger.warning(
-                    "Failed to apply overrides to profile %r (%s)",
-                    name,
-                    type(e).__name__,
-                )
+        own_model = {key: chosen.pop(key) for key in ("model", "effort") if key in chosen}
+        if model or effort:
+            # "" is the model's own default: it clears an earlier pick.
+            asked = {"model": model or None, "effort": effort}
+            own_model = {key: value for key, value in asked.items() if value is not None}
+        if str(target_provider).lower() != "acp":
+            # Two steps: a level that the provider refuses takes its model along, not the other settings.
+            self._override_profile(name, own_model)
+            if chosen and getattr(self._profile_manager.get_profile(name), "model", None) != ran_model:
+                chosen.pop("max_tokens", None)  # another model may not take a limit that high
+            self._override_profile(name, chosen)
 
         profile = self._profile_manager.get_active_profile()
 
