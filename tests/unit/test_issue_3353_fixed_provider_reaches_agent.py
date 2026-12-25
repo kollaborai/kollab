@@ -120,3 +120,17 @@ async def test_a_switch_that_fails_leaves_the_agent_on_what_it_ran(agent, name):
         await agent.state.set_active_profile(name)
 
     assert _runs_on(agent) == ("work", "picked")
+
+
+@pytest.mark.asyncio
+async def test_a_provider_saved_as_a_harness_since_does_not_replace_a_refused_one(agent):
+    path = agent.home / ".kollab" / "config.json"
+    saved = json.loads(path.read_text())
+    saved["kollabor"]["llm"]["profiles"]["work"] = {"provider": "acp", "command": ["harness"]}
+    path.write_text(json.dumps(saved))
+
+    with pytest.raises(ValueError):  # a harness owns its model
+        await agent.state.set_active_profile("work", model="picked")
+
+    assert _runs_on(agent) == ("work", "picked")
+    assert agent.profiles.get_active_profile().provider == "anthropic"
