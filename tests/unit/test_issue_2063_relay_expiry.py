@@ -42,7 +42,7 @@ async def test_links_at_capacity_renewal_and_expiry(monkeypatch):
     monkeypatch.setattr(relay_backend.time, "monotonic", lambda: now[0])
     backend = InMemoryBackend("node", RelayLimits())
     for i in range(relay_backend.MAX_ACTIVE_LINK_DECLARATIONS):
-        assert (await backend.sync_links(str(i), ["0"], issued_at=1, ttl_ms=1000))[0] == "stored"
+        assert (await backend.sync_links(str(i), ["1" if i == 0 else "0"], issued_at=1, ttl_ms=1000))[0] == "stored"
     backend.link_declarations = NoScan(backend.link_declarations)
     assert "1" in await backend.linked_keys("0")
     assert (await backend.sync_links("new", ["0"], issued_at=1, ttl_ms=1000))[0] == "capacity"
