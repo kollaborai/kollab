@@ -2649,7 +2649,10 @@ class ProfileManager:
             True if saved successfully
         """
         if profile.is_provisioned:
-            return self._persist_provisioned_profile(profile)
+            saved = self._persist_provisioned_profile(profile)
+            if saved:
+                profile.session_choice = {}
+            return saved
         try:
             # Look up auto-profile metadata if this profile is an
             # env-sourced auto-profile (openrouter-auto, anthropic-auto,
@@ -2841,6 +2844,7 @@ class ProfileManager:
                 except Exception as e:
                     logger.debug(f"Skipping local config update: {e}")
 
+            profile.session_choice = {}
             return True
 
         except Exception as e:
@@ -3550,6 +3554,7 @@ class ProfileManager:
                 if not saved:
                     self._profiles[original_name] = original_profile
                     return False
+                profile.session_choice = {}
             else:
                 if not self.save_profile_values_to_config(profile):
                     if new_name and new_name != original_name:
@@ -3560,7 +3565,6 @@ class ProfileManager:
                     if original_active_profile_name is not None:
                         self._active_profile_name = original_active_profile_name
                     return False
-            profile.session_choice = {}
 
         logger.info(f"Updated profile: {profile.name}")
         return True

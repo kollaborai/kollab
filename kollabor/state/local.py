@@ -1972,6 +1972,9 @@ class LocalStateService(StateService):
                 return
             from kollabor_ai.jobs import resolve
 
+            read_config_again = getattr(profiles.config, "reload", None)
+            if callable(read_config_again):
+                read_config_again()  # it does so once a second, and this message may be faster
             saved = profiles.as_saved()
             loadout = resolve(profiles.config, saved, "default")
             name = loadout.provider_profile if loadout is not None else saved.active_profile_name
@@ -2068,10 +2071,12 @@ class LocalStateService(StateService):
 
         # OAuth tokens can be refreshed/replaced while the daemon is already
         # running. Reload that registry entry before activation so an existing
-        # ``openai-oauth`` profile also picks up the new token and model.
+        # ``openai-oauth`` profile also picks up the new token and model. While
+        # no turn can run, only that profile is read again, further down.
         if (
             name == "openai-oauth"
             and not reloaded
+            and not self._waits_for_a_provider()
             and hasattr(self._profile_manager, "reload")
         ):
             try:
