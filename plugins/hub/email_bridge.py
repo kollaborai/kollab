@@ -26,6 +26,7 @@ import imaplib
 import logging
 import re
 import socket
+import threading
 import time
 from email.message import EmailMessage
 from email.policy import default as default_policy
@@ -100,6 +101,7 @@ class EmailBridge(MessagingBridge):
         self._host = host or "imap.gmail.com"
         self._search = search.strip()
         self._imap: Optional[imaplib.IMAP4] = None
+        self._reading = threading.Lock()  # held by the worker thread while it uses the connection
         self._last_uid = 0
         self._closed = False
         self._retry_at = 0.0
@@ -122,17 +124,21 @@ class EmailBridge(MessagingBridge):
         imap, self._imap = self._imap, None
         if imap is None:
             return
-        # A worker thread blocked in IDLE holds the reader's lock, so close the
-        # raw socket first: its read returns and imap.shutdown() (which closes
-        # that reader) cannot wait out the IDLE. logout() would wait too.
+        # This ends a read that waits in IDLE; logout() would wait for it.
         try:
             imap.sock.shutdown(socket.SHUT_RDWR)
         except Exception:
             pass
-        try:
-            imap.shutdown()
-        except Exception:
-            pass
+        # Close only after that read: on a Mac, a socket closed under a waiting
+        # read never wakes it, and the worker sits out the rest of its IDLE.
+        await asyncio.to_thread(self._close, imap)
+
+    def _close(self, imap: imaplib.IMAP4) -> None:
+        with self._reading:
+            try:
+                imap.shutdown()
+            except Exception:
+                pass
 
     async def send(self, text: str, metadata: Optional[Dict[str, Any]] = None) -> bool:
         return False
@@ -171,6 +177,10 @@ class EmailBridge(MessagingBridge):
         self._imap = imap
 
     def _poll_sync(self) -> List[IncomingMessage]:
+        with self._reading:
+            return self._poll_connection()
+
+    def _poll_connection(self) -> List[IncomingMessage]:
         try:
             return self._wait_and_fetch()
         except (imaplib.IMAP4.abort, OSError):

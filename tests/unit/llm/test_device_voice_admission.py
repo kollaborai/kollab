@@ -5,6 +5,7 @@ only says ``source: "voice"`` gets no tool and no way around the voice policy.
 """
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -29,7 +30,12 @@ FORGED = {
 LS = {"type": "terminal", "id": "c1", "command": "ls"}
 
 
-def test_only_an_admitted_turn_runs_a_voice_tool(tmp_path):
+def test_only_an_admitted_turn_runs_a_voice_tool(tmp_path, monkeypatch):
+    # Who owns this machine's `ls` is another rule: in a container it can be an unknown user (#1766).
+    monkeypatch.setattr(
+        "kollabor_agent.voice_tool_policy._resolve_trusted_executable",
+        lambda executable, repository_root: Path("/bin", executable),
+    )
     guard = VoiceToolExecutionGuard()
     granted = make_device_voice_context("t1")
     assert guard.evaluate(LS, granted, repository_root=tmp_path).allowed
