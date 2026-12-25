@@ -426,12 +426,14 @@ class LLMService:
         current_scope = self.tool_executor._bundle_tools
         if current_scope is not None:
             already_allowed = (
-                scope_allows_mcp_tool(current_scope, tool_name, mcp_registry)
+                scope_allows_mcp_tool(
+                    getattr(self.tool_executor, "_mcp_bundle_tools", current_scope), tool_name, mcp_registry
+                )
                 if mcp_tool is not None else tool_name in current_scope
             )
             if not already_allowed:
                 updated = list(current_scope) + [tool_name]
-                self.tool_executor.set_bundle_scope(updated)
+                self.tool_executor.update_bundle_scope(updated)
                 if mcp_tool is not None:
                     grants = getattr(self, "_dynamic_mcp_grants", None)
                     if grants is None:
@@ -505,7 +507,8 @@ class LLMService:
         ]
         current = executor._bundle_tools
         updated = list(current) if current is not None else None
-        allowed = set(updated) if updated is not None else set()
+        mcp_scope = getattr(executor, "_mcp_bundle_tools", current)
+        allowed = set(mcp_scope) if mcp_scope is not None else set()
         new_grants = []
         valid = False
         for name in dict.fromkeys(name for name in names if isinstance(name, str) and name):
@@ -517,7 +520,7 @@ class LLMService:
             ):
                 continue
             valid = True
-            if updated is not None and not index.allows(allowed, name):
+            if updated is not None and mcp_scope is not None and not index.allows(allowed, name):
                 updated.append(name)
                 allowed.add(name)
                 new_grants.append(name)
@@ -531,7 +534,7 @@ class LLMService:
             note = getattr(mcp, "note_dynamic_mcp_grant", None)
             if callable(note):
                 note(server_name)
-            executor.set_bundle_scope(updated)
+            executor.update_bundle_scope(updated)
         await self._refresh_native_tools_after_scope_change()
         await self.inject_system_message(
             "[notification] MCP tools are available in the current tool list.",
@@ -560,6 +563,7 @@ class LLMService:
         try:
             agent = manager.get_active_agent() if manager else None
             declared = get_agent_tool_scope(agent)
+            declared = getattr(declared, "mcp_bundle", declared)
         except Exception:
             # When the current declaration cannot be read, remove the
             # session-added grant instead of retaining accidental access.
@@ -576,7 +580,7 @@ class LLMService:
             grants.pop(alias, None)
         scope = self.tool_executor._bundle_tools
         if scope is not None and removable:
-            self.tool_executor.set_bundle_scope([name for name in scope if name not in removable])
+            self.tool_executor.update_bundle_scope([name for name in scope if name not in removable])
             await self.inject_system_message(
                 "[notification] MCP tools from a disconnected server are unavailable.",
                 subtype="tool_revoke",
@@ -604,7 +608,7 @@ class LLMService:
         current_scope = self.tool_executor._bundle_tools
         if current_scope is not None and tool_name in current_scope:
             updated = [t for t in current_scope if t != tool_name]
-            self.tool_executor.set_bundle_scope(updated)
+            self.tool_executor.update_bundle_scope(updated)
 
         await self._refresh_native_tools_after_scope_change()
 

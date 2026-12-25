@@ -104,6 +104,14 @@ class LaunchStrategy(Enum):
     API = "api"
 
 
+class AgentToolScope(list[str]):
+    """Literal built-in intersection with the separate MCP bundle scope."""
+
+    def __init__(self, names: List[str], mcp_bundle: List[str]):
+        super().__init__(names)
+        self.mcp_bundle = list(mcp_bundle)
+
+
 def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
     """The bundle's tool scope, narrowed to a plugin run's own tool list."""
     scope = _bundle_tool_scope(agent)
@@ -113,7 +121,9 @@ def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
     limit = json.loads(raw)
     if "*" in limit:
         return scope
-    return limit if scope is None else [name for name in scope if name in limit]
+    if scope is None:
+        return limit
+    return AgentToolScope([name for name in scope if name in limit], scope)
 
 
 def room_reply_allowed_by_run(run_tools: Optional[List[str]]) -> bool:

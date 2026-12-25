@@ -2307,7 +2307,7 @@ class MCPIntegration:
         """
         tools = []
         mcp_enabled = self._mcp_enabled()
-        bundle_scope = self._get_live_bundle_tool_scope() if mcp_enabled else None
+        bundle_scope = self._get_live_mcp_bundle_tool_scope() if mcp_enabled else None
         run_scope = getattr(self, "_run_tools", None) if mcp_enabled else None
         plugin_scope = get_agent_tool_scope(None) if mcp_enabled else None
         allowed_scopes = [set(scope) for scope in (bundle_scope, run_scope, plugin_scope) if scope is not None]
@@ -2371,6 +2371,16 @@ class MCPIntegration:
     def set_executor_bundle_scope(self, allowed_tools: Optional[List[str]]) -> None:
         """Keep provider exposure aligned with the executor's live bundle."""
         self._executor_bundle_scope = list(allowed_tools) if allowed_tools is not None else None
+
+    def set_executor_mcp_bundle_scope(self, allowed_tools: Optional[List[str]]) -> None:
+        """Preserve the agent's MCP scope separately from plugin limits."""
+        self._executor_mcp_bundle_scope = list(allowed_tools) if allowed_tools is not None else None
+
+    def _get_live_mcp_bundle_tool_scope(self) -> Optional[List[str]]:
+        if hasattr(self, "_executor_mcp_bundle_scope"):
+            return self._executor_mcp_bundle_scope
+        scope = self._get_live_bundle_tool_scope()
+        return getattr(scope, "mcp_bundle", scope)
 
     def _get_live_bundle_tool_scope(self) -> Optional[List[str]]:
         if hasattr(self, "_executor_bundle_scope"):

@@ -28,7 +28,7 @@ from kollabor_events.models import EventType
 from .file_operations_executor import FileOperationsExecutor
 from .mcp_identity import canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name, scope_allows_mcp_tool
 from .mcp_integration import MCPIntegration
-from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
+from .runtime import AgentToolScope, get_agent_tool_scope, room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
 from .shell_executor import ShellExecutor
 from .tool_output_budget import ToolOutputArtifactStore
@@ -1518,6 +1518,7 @@ class ToolExecutor:
         # Bundle scope enforcement
         self._bundle_tools: Optional[List[str]] = None
         """If set, only these tool names are allowed. None = all tools allowed."""
+        self._mcp_bundle_tools: Optional[List[str]] = None
         self._run_tools: Optional[List[str]] = None
         """Optional per-run scope, intersected with the bundle scope."""
         self._enforce_bundle_scope: bool = True
@@ -1657,12 +1658,30 @@ class ToolExecutor:
         if allowed_tools is not None and "*" in allowed_tools:
             allowed_tools = None
         self._bundle_tools = allowed_tools
+        self._mcp_bundle_tools = (
+            list(allowed_tools.mcp_bundle) if isinstance(allowed_tools, AgentToolScope)
+            else list(allowed_tools) if allowed_tools is not None else None
+        )
         sync = getattr(self.mcp_integration, "set_executor_bundle_scope", None)
         if callable(sync):
             sync(allowed_tools)
+        sync_mcp = getattr(self.mcp_integration, "set_executor_mcp_bundle_scope", None)
+        if callable(sync_mcp):
+            sync_mcp(self._mcp_bundle_tools)
         logger.debug(
             f"Bundle scope set: {len(allowed_tools) if allowed_tools is not None else 'all'} tools"
         )
+
+    def update_bundle_scope(self, allowed_tools: List[str]) -> None:
+        """Update session grants without flattening the MCP declaration."""
+        current = self._bundle_tools
+        if isinstance(current, AgentToolScope):
+            old, new = set(current), set(allowed_tools)
+            mcp = [name for name in current.mcp_bundle if name not in old - new]
+            mcp.extend(name for name in allowed_tools if name in new - old and name not in mcp)
+            self.set_bundle_scope(AgentToolScope(allowed_tools, mcp))
+        else:
+            self.set_bundle_scope(allowed_tools)
 
     def clear_bundle_scope(self) -> None:
         """Clear bundle scope, allowing all tools."""
@@ -1759,9 +1778,6 @@ class ToolExecutor:
             if plugin_limit is not None and not scope_allows_mcp_tool(plugin_limit, tool_name or "", registry):
                 return "This plugin run does not allow this MCP tool."
 
-        if not self._enforce_bundle_scope and self._run_tools is None:
-            return None
-
         # Internal dispatch types and runtime control channels bypass scope
         if tool_type in self._INTERNAL_TYPES or tool_type in self._scope_exempt_types:
             return None
@@ -1772,6 +1788,16 @@ class ToolExecutor:
         if registry_name is None:
             return None
 
+        if tool_type != "mcp_tool":
+            plugin_limit = get_agent_tool_scope(None)
+            if plugin_limit is not None and not self._scope_allows_tool(
+                plugin_limit, registry_name, tool_type, tool_name
+            ):
+                return f"This plugin run does not allow the {registry_name} tool."
+
+        if not self._enforce_bundle_scope and self._run_tools is None:
+            return None
+
         if self._run_tools is not None and not self._scope_allows_tool(
             self._run_tools, registry_name, tool_type, tool_name
         ):
@@ -1780,17 +1806,18 @@ class ToolExecutor:
                 f"tool. allowed tools: {', '.join(sorted(set(self._run_tools)))}"
             )
 
-        if self._bundle_tools is None:
+        bundle_scope = self._mcp_bundle_tools if tool_type == "mcp_tool" else self._bundle_tools
+        if bundle_scope is None:
             return None  # Legacy: all bundle tools allowed
 
         # Direct match against bundle tools
         if self._scope_allows_tool(
-            self._bundle_tools, registry_name, tool_type, tool_name
+            bundle_scope, registry_name, tool_type, tool_name
         ):
             return None
 
         # Tool not in scope
-        sorted_tools = sorted(set(self._bundle_tools))
+        sorted_tools = sorted(set(bundle_scope))
         return (
             f"[{tool_type}] this agent does not have access to the "
             f"{registry_name} tool. available tools: "
@@ -3908,11 +3935,11 @@ class ToolExecutor:
         if (
             tool_name.startswith("mcp:")
             and self._enforce_bundle_scope
-            and self._bundle_tools is not None
+            and self._mcp_bundle_tools is not None
         ):
             registry = getattr(self.mcp_integration, "tool_registry", {})
-            if not scope_allows_mcp_tool(self._bundle_tools, tool_name, registry):
-                allowed_tools = ", ".join(sorted(set(self._bundle_tools)))
+            if not scope_allows_mcp_tool(self._mcp_bundle_tools, tool_name, registry):
+                allowed_tools = ", ".join(sorted(set(self._mcp_bundle_tools)))
                 return ToolExecutionResult(
                     tool_id=tool_id,
                     tool_type="tool_load",

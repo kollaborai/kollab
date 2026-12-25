@@ -195,6 +195,10 @@ remain bounded by run and plugin limits, and still pass the normal permission
 hook. Disconnect and reload remove session-added grants while preserving
 explicit agent declarations. If the grant owner is unavailable during cleanup,
 reconnection stays blocked until the pending revocation can be reconciled.
+The agent's MCP declaration and plugin-run limit are evaluated separately by
+server-qualified identity; a generic MCP grant can therefore intersect a
+specific server tool without granting unrelated built-in tools. Session grants
+cannot enlarge the plugin-run limit.
 OAuth completion uses the same grant path, and explicit disconnect and shutdown
 invalidate successful sign-in status. This does not yet establish
 revocation when a connected server changes its tool definitions dynamically.
