@@ -12,6 +12,7 @@ import pytest
 from kollabor.panels import setup
 from kollabor.panels.base import PanelError
 from kollabor.state.local import LocalStateService
+from kollabor.state.remote import RemoteStateService
 from kollabor_ai.oauth.openai_oauth import OAuthTokens, openai_default_model
 from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 
@@ -71,15 +72,18 @@ async def test_a_chatgpt_sign_in_that_was_saved_ends_the_form(busy_agent, tmp_pa
     assert "access-secret" not in (tmp_path / ".kollab" / "config.json").read_text()
     assert result["ok"] is True
     assert result["message"] == (
-        "Provider 'openai-oauth' is saved. Could not activate 'openai-oauth': the previous profile remains active. "
-        "Check which model is shown before you send a message."
+        "Provider 'openai-oauth' is saved. The agent did not confirm the switch to it: provider activation failed; "
+        "previous profile was restored. Check which model is shown before you send a message."
     )
     assert panel._oauth_flows == {}  # done: the fresh form starts a new sign-in
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["anthropic", "openai-oauth"])
-async def test_nothing_goes_around_an_agent_that_says_no(busy_agent, name):
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [("anthropic", "The agent did not take it"), ("openai-oauth", "The agent did not confirm the switch to it")],
+)
+async def test_nothing_goes_around_an_agent_that_says_no(busy_agent, name, said):
     """Such as in the middle of another change. Switching behind its back would only look like a success."""
 
     async def refuses(*_args, **_kwargs):
@@ -95,10 +99,30 @@ async def test_nothing_goes_around_an_agent_that_says_no(busy_agent, name):
 
     assert result["ok"] is True
     assert result["message"] == (
-        f"Provider '{name}' is saved. The agent did not take it: ACP conversation change is in progress; "
+        f"Provider '{name}' is saved. {said}: ACP conversation change is in progress; "
         "retry when ready. Check which model is shown before you send a message."
     )
     assert busy_agent._profile_manager.get_active_profile().name == before
+
+
+@pytest.mark.asyncio
+async def test_an_agent_that_runs_on_the_older_sign_in_has_not_taken_the_new_one(busy_agent):
+    """Both have the same name, so the name says nothing about the model that was chosen now."""
+
+    class Attached(RemoteStateService):
+        def __init__(self):
+            self._profile_manager = busy_agent._profile_manager
+
+        async def set_active_profile(self, *_args, **_kwargs):
+            raise ValueError("ACP conversation change is in progress; retry when ready")
+
+        async def get_active_profile(self):
+            return SimpleNamespace(name="openai-oauth", model="gpt-older")
+
+    _, result = await _finish_chatgpt(Attached(), "gpt-picked")
+
+    assert "active now" not in result["message"]
+    assert result["message"].startswith("Provider 'openai-oauth' is saved. The agent did not confirm the switch to it")
 
 
 @pytest.mark.asyncio

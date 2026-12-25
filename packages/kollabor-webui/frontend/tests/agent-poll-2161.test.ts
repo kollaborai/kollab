@@ -25,8 +25,11 @@ it("asks for no new list in the background", async () => {
   expect([pool.agents, launch.agents]).toEqual([[], []]);
 });
 
-it("asks for new lists when a person does something", async () => {
-  await Promise.all([api().listAgentPool(true), api().listLaunchPool("/work")]);
+it.each([
+  ["does something", (engine: EngineApi) => Promise.all([engine.listAgentPool(true), engine.listLaunchPool("/work")])],
+  ["opens a list of agents", (engine: EngineApi) => engine.pollAgents("/work", undefined, true)],
+])("asks for new lists when a person %s", async (_what, ask) => {
+  await ask(api());
 
   expect(asked).toEqual([
     "http://engine.test/agents?scope=computer&refresh=true",
@@ -38,7 +41,7 @@ it("polls with the background request, and refreshes after what a person does", 
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const poll = app.slice(app.indexOf("const poll = async () => {"), app.indexOf("void poll();"));
 
-  expect(poll).toContain("await api.pollAgents(workspacePathRef.current.trim(), controller.signal)");
+  expect(poll).toContain("await api.pollAgents(workspacePathRef.current.trim(), controller.signal, fresh)");
   expect(poll).not.toMatch(/listAgentPool|listLaunchPool/);
   const action = app.slice(app.indexOf("const refreshAgentPool = "), app.indexOf("// Another folder lists other free agents"));
   expect(action).toContain("api.listAgentPool(true)");
