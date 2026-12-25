@@ -1,8 +1,8 @@
-"""Attach RPCs answer in the order they came, and a talk-over's cut holds none up.
+"""Turn-mutating attach RPCs stay ordered while unrelated work runs beside them.
 
-The Engine sends a chat's RPCs over one attach connection and the daemon
-answers them in order, so a Stop sent after a Send runs after it, and no
-handler may wait on a turn. Regression (#301): a talk-over's cut waited for its
+The Engine sends a chat's RPCs over one attach connection. Turn mutations stay
+in order, while a slow one cannot block unrelated state queries or permission
+answers. Regression (#301): a talk-over's cut waited for its
 turn to end, so a cancel or a permission answer sent behind it waited too: a
 turn blocked on a prompt then never ended, and the connection stayed wedged.
 The cut is now queued on its turn and answered at once.
@@ -81,9 +81,10 @@ async def replies(reader, count, timeout=5):
 
 @pytest.mark.asyncio
 async def test_a_stop_sent_after_a_send_runs_after_it(socket_dir):
-    ran, admitted = [], asyncio.Event()
+    ran, admitted, started = [], asyncio.Event(), asyncio.Event()
 
     async def send_turn(params):
+        started.set()
         await admitted.wait()  # the turn takes a moment to queue
         ran.append("send")
         return {"queued": True}
@@ -93,18 +94,24 @@ async def test_a_stop_sent_after_a_send_runs_after_it(socket_dir):
         return {"cancelled": True}
 
     rpc = RpcServer()
-    rpc.register("state.send", send_turn)
-    rpc.register("state.cancel", stop)
+    rpc.register("state.send_message", send_turn)
+    rpc.register("state.cancel_current_request", stop)
+    rpc.register("state.get_processing_state", lambda _: {"processing": True})
     async with attached(rpc) as (reader, send):
-        await send(request("r1", "state.send"), request("r2", "state.cancel"))
-        await asyncio.sleep(0.05)
+        await send(
+            request("r1", "state.send_message"),
+            request("r2", "state.cancel_current_request"),
+            request("r-state", "state.get_processing_state"),
+        )
+        await asyncio.wait_for(started.wait(), 5)
+        state_reply = (await replies(reader, 1))[0]
+        assert state_reply["request_id"] == "r-state"
         assert ran == []  # the Stop never ran ahead of its Send
         admitted.set()
         assert [r["request_id"] for r in await replies(reader, 2)] == ["r1", "r2"]
         assert ran == ["send", "stop"]
 
-        # A request sent right before a detach still gets its answer.
-        await send(request("r3", "state.cancel"), {"type": "detach"})
+        await send(request("r3", "state.cancel_current_request"))
         assert (await replies(reader, 1))[0]["result"] == {"cancelled": True}
 
 

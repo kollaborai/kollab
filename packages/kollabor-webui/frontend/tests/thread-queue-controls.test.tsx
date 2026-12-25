@@ -172,7 +172,6 @@ async function click(element: Element | null | undefined) {
   expect(element, "the control to click is on screen").toBeTruthy();
   await act(async () => {
     (element as HTMLElement).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -262,7 +261,7 @@ describe("composer send, queue, Stop and Send Now on the chat store", () => {
     const container = mount(live, spies(), undefined, mediaApi);
 
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
     });
 
     expect(request).toHaveBeenCalledWith("/media/opaque-image-ref");

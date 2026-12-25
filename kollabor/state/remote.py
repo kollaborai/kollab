@@ -397,6 +397,17 @@ class RemoteStateService(StateService):
             )
         return ProcessingSnapshot.from_dict(result)
 
+    async def is_provider_available(self) -> bool:
+        """Ask the daemon whether it has a provider that can run a turn."""
+        logger.debug("state rpc: is_provider_available")
+        result = await self._rpc.call(
+            "state.is_provider_available", {}, timeout=self._timeout
+        )
+        available = result.get("available") if isinstance(result, dict) else None
+        if not isinstance(available, bool):
+            raise TypeError("state.is_provider_available expected {available: bool}")
+        return available
+
     # === System ===
 
     async def get_system_info(self) -> SystemInfoSnapshot:
@@ -903,11 +914,14 @@ class RemoteStateService(StateService):
                 ]
         return normalized
 
+    # The agent starts one server after the other and waits up to 15 s for each answer, so this ends only a hang.
+    MCP_RELOAD_TIMEOUT: float = 1200.0
+
     async def reload_mcp_servers(self) -> dict[str, Any]:
         """Ask the daemon to hot-reload MCP config and reconnect servers."""
         logger.debug("state rpc: reload_mcp_servers")
         result = await self._rpc.call(
-            "state.reload_mcp_servers", {}, timeout=self._timeout
+            "state.reload_mcp_servers", {}, timeout=max(self._timeout, self.MCP_RELOAD_TIMEOUT)
         )
         if not isinstance(result, dict):
             raise TypeError(

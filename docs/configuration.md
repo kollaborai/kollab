@@ -19,7 +19,7 @@ Profiles define how you connect to LLM providers. Each profile specifies the pro
 | `provider` | string | `openai`, `anthropic`, `azure_openai`, `gemini`, `openai_responses`, `openrouter`, `custom`, `auto` |
 | `model` | string | Model identifier (e.g., `gpt-5.6-terra`, `claude-sonnet-5`) |
 | `api_key` | string | API authentication key |
-| `base_url` | string | Custom endpoint URL (for custom providers) |
+| `base_url` | string | Custom endpoint URL; starts with `https://`, or with `http://` for a server on this computer (`localhost`, `127.0.0.1`, `[::1]`) |
 | `temperature` | float | Sampling randomness (0.0-2.0, default: 0.7) |
 | `max_tokens` | int | Maximum output tokens to generate (default: 16384; must be an integer, not a boolean; standard Responses providers send this as `max_output_tokens`, while ChatGPT OAuth/Codex uses its backend default) |
 | `timeout` | float | Request timeout in seconds (default: 60.0) |
@@ -30,10 +30,10 @@ Create profiles on-the-fly using `KOLLAB_{NAME}_{FIELD}`:
 
 ```bash
 # Syntax: KOLLAB_<PROFILE_NAME>_<FIELD>=value
-KOLLAB_WORK_PROVIDER=anthropic
-KOLLAB_WORK_API_KEY="<your-anthropic-api-key>"
-KOLLAB_WORK_MODEL=claude-sonnet-5
-KOLLAB_WORK_TEMPERATURE=0.5
+export KOLLAB_WORK_PROVIDER=anthropic
+export KOLLAB_WORK_API_KEY="<your-anthropic-api-key>"
+export KOLLAB_WORK_MODEL=claude-sonnet-5
+export KOLLAB_WORK_TEMPERATURE=0.5
 
 kollab --llm work
 ```

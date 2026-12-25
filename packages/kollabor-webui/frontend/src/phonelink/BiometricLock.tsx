@@ -18,35 +18,28 @@ export function PhoneAppSecurityBoundary({ children }: { children: ReactNode }) 
 
 function PhoneAppSecurityBoundaryContent({ children }: { children: ReactNode }) {
   const [locked, setLocked] = useState(() => shouldLockOnPhoneAppStart());
-  const [cover, setCoverState] = useState<PhoneAppCover>(locked ? "locked" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const controller = useRef<ReturnType<typeof createPhoneAppLockController> | null>(null);
   const initiallyLocked = useRef(locked);
+  const lockScreenDrawn = useRef(false);
 
   const onCover = useCallback((next: PhoneAppCover) => {
-    if (next === "snapshot" || next === "locked") {
-      // Keep the synchronous CSS cover until React has committed the lock
-      // screen; the layout effect below then reveals only that screen.
+    // Keep the synchronous CSS cover until React has committed the lock
+    // screen; the layout effect below then reveals only that screen.
+    if (next === "snapshot" || (next === "locked" && !lockScreenDrawn.current)) {
       document.documentElement.setAttribute("data-biometric-cover", "snapshot");
-      setCoverState("snapshot");
-      return;
+    } else {
+      document.documentElement.removeAttribute("data-biometric-cover");
     }
-    document.documentElement.removeAttribute("data-biometric-cover");
-    setCoverState(null);
   }, []);
 
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    if (locked && cover === "snapshot" && document.visibilityState !== "hidden") {
-      root.removeAttribute("data-biometric-cover");
-      setCoverState("locked");
-    } else if (cover === "snapshot") {
-      root.setAttribute("data-biometric-cover", "snapshot");
-    } else {
-      root.removeAttribute("data-biometric-cover");
+    lockScreenDrawn.current = locked;
+    if (locked && document.visibilityState !== "hidden") {
+      document.documentElement.removeAttribute("data-biometric-cover");
     }
-  }, [cover, locked]);
+  }, [locked]);
 
   useEffect(() => {
     const appLock = createPhoneAppLockController({

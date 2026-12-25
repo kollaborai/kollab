@@ -13,7 +13,6 @@ import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, List, Optional
-from urllib.parse import urlparse
 
 from kollabor_ai.model_registry import openai_default_model
 
@@ -146,18 +145,14 @@ def load_model_suggestions(provider_value: str) -> List[str]:
 
 
 def valid_base_url(url: str) -> bool:
-    """https anywhere, plain http only for a loopback host."""
+    """Use the provider URL policy for setup too."""
+    from kollabor_ai.base_url import https_or_local_base_url
+
     try:
-        parsed = urlparse(url)
+        https_or_local_base_url(url, "Server address", "")
     except ValueError:
         return False
-    if parsed.scheme == "https":
-        return bool(parsed.hostname)
-    return parsed.scheme == "http" and parsed.hostname in (
-        "localhost",
-        "127.0.0.1",
-        "::1",
-    )
+    return True
 
 
 def redact_error(text: str, *secrets: str) -> str:
@@ -229,14 +224,30 @@ async def test_connection(
 test_connection.__test__ = False  # not a pytest test
 
 
-def unique_profile_name(profile_manager: Any, base: str) -> str:
-    existing = set(getattr(profile_manager, "_profiles", None) or {})
+def unique_profile_name(profile_manager: Any, base: str, taken: Any = ()) -> str:
+    existing = set(getattr(profile_manager, "_profiles", None) or {}) | set(taken)
     if base not in existing:
         return base
     i = 2
     while f"{base}-{i}" in existing:
         i += 1
     return f"{base}-{i}"
+
+
+class ActivationUnconfirmed(RuntimeError):
+    """The provider ``name`` is saved, but it is not certain that it is in use.
+
+    Neither a success nor a mistake to correct in the form: saving again would
+    add a second provider.
+    """
+
+    def __init__(self, name: str, *open_points: str) -> None:
+        self.name = name
+        super().__init__(
+            f"Provider '{name}' is saved. "
+            + " ".join(f"{point.rstrip('.')}." for point in open_points)
+            + " Check which model is shown before you send a message."
+        )
 
 
 async def create_and_activate_profile(
@@ -255,6 +266,10 @@ async def create_and_activate_profile(
 ) -> str:
     """Create a user profile for ``provider`` and make it active; returns its name.
 
+    An address that cannot work is refused before anything is saved. A provider
+    that is saved stays saved: when the switch to it fails or is not certain,
+    ``ActivationUnconfirmed`` says what is open.
+
     Never fills a provider built-in in place: an existing name gets a suffix.
     ``state_service`` (the daemon's, or the attach client's RPC bridge) activates
     through the daemon that owns the request provider. ``llm_service`` is the
@@ -268,37 +283,80 @@ async def create_and_activate_profile(
     name = (name or provider.key).strip()
     if not name or not name.isprintable():
         raise ValueError("Provider name must be printable and non-empty")
+    if (base_url or "").strip():
+        from kollabor_ai.base_url import https_or_local_base_url
+
+        base_url = https_or_local_base_url(
+            base_url, "Server address", "HTTP is only allowed for localhost."
+        )
+
+    def create(name: str) -> bool:
+        description = f"Created via Add Provider ({provider.label.strip()})"
+        if provider.provider == "acp":
+            from kollabor_ai.profile_manager import LLMProfile
+
+            profile = LLMProfile(
+                name=name,
+                provider="acp",
+                command=tuple(command),
+                env=dict(env or {}),
+                model="",
+                description=description,
+            )
+            return bool(profile_manager.add_profile(profile, save_to_config=True))
+        return bool(
+            profile_manager.create_profile(
+                name=name,
+                base_url=base_url or "",
+                model=model,
+                api_key=api_key or None,
+                api_key_env=api_key_env,
+                provider=provider.provider,
+                supports_tools=True,
+                description=description,
+                save_to_config=True,
+            )
+        )
+
+    # Another window can add a provider at any moment, also between the choice
+    # of the name and the save. The save refuses a name that is taken by then,
+    # and the names that are taken are read from the file: reloading this
+    # manager would drop what the session changed in it.
+    saved_names = getattr(profile_manager, "saved_profile_names", lambda: ())
     if profile_manager.get_profile(name) is not None:
-        name = unique_profile_name(profile_manager, provider.key)
-    if provider.provider == "acp":
-        from kollabor_ai.profile_manager import LLMProfile
+        name = unique_profile_name(profile_manager, provider.key, saved_names())
+    while not create(name):
+        taken = set(saved_names())
+        if name not in taken:
+            raise RuntimeError(f"could not create profile '{name}'")
+        name = unique_profile_name(profile_manager, provider.key, taken)
 
-        profile = LLMProfile(
-            name=name,
-            provider="acp",
-            command=tuple(command),
-            env=dict(env or {}),
-            model="",
-            description=f"Created via Add Provider ({provider.label.strip()})",
-        )
-        created = profile_manager.add_profile(profile, save_to_config=True)
-    else:
-        created = profile_manager.create_profile(
-            name=name,
-            base_url=base_url or "",
-            model=model,
-            api_key=api_key or None,
-            api_key_env=api_key_env,
-            provider=provider.provider,
-            supports_tools=True,
-            description=f"Created via Add Provider ({provider.label.strip()})",
-            save_to_config=True,
-        )
-    if not created:
-        raise RuntimeError(f"could not create profile '{name}'")
+    open_points: list[str] = []
+    try:
+        await _activate(profile_manager, name, api_key, state_service, llm_service)
+    except Exception as exc:  # noqa: BLE001 - whatever it is, the provider is saved by now
+        # It stays saved: another window may have changed it meanwhile, and
+        # taking it back would take that along.
+        open_points.append(redact_error(str(exc), api_key) or type(exc).__name__)
+    try:
+        # Also when the switch failed: without a Default the next session would
+        # start on no provider at all.
+        _use_as_first_default(profile_manager, provider, name, model)
+    except Exception as exc:  # noqa: BLE001 - saved and maybe in use by now
+        logger.warning("setup: no default after adding '%s': %s", name, exc)
+        open_points.append(f"It is not the default for new sessions ({exc})")
+    if open_points:
+        raise ActivationUnconfirmed(name, *open_points)
+    return name
 
-    # The first saved model pick becomes the shared Default job. Later
-    # connections leave a person's existing job choices intact.
+
+def _use_as_first_default(
+    profile_manager: Any, provider: ProviderChoice, name: str, model: str
+) -> None:
+    """The first saved model pick becomes the shared Default job.
+
+    Later connections leave a person's existing job choices intact.
+    """
     config = getattr(profile_manager, "config", None)
     if config is not None:
         from kollabor_ai.jobs import get_jobs, set_job
@@ -348,6 +406,15 @@ async def create_and_activate_profile(
                     )
             set_job(config, "default", use=first_profile, level="global")
 
+
+async def _activate(
+    profile_manager: Any,
+    name: str,
+    api_key: str,
+    state_service: Any,
+    llm_service: Any,
+) -> None:
+    """Make the saved profile ``name`` active, or raise with the reason."""
     activated = False
     if state_service is not None and hasattr(state_service, "set_active_profile"):
         try:
@@ -355,11 +422,6 @@ async def create_and_activate_profile(
                 name, persist=True, reload_profile=True
             )
             activated = True
-            # Keep this process's manager aligned without writing config twice.
-            try:
-                profile_manager.set_active_profile(name, persist=False)
-            except TypeError:
-                profile_manager.set_active_profile(name)
         except ProfileActivationError as exc:
             logger.warning(
                 "setup: provider activation failed (previous profile restored=%s)",
@@ -373,10 +435,40 @@ async def create_and_activate_profile(
                 message = f"Could not activate '{name}': the previous profile could not be restored."
             raise RuntimeError(message) from None
         except Exception as exc:  # noqa: BLE001 - fall through to the fallbacks
-            logger.warning(
-                "setup: state-service activation failed: %s",
-                redact_error(str(exc), api_key),
-            )
+            reason = redact_error(str(exc), api_key) or type(exc).__name__
+            logger.warning("setup: state-service activation failed: %s", reason)
+            from kollabor_rpc.errors import RpcHandlerError, RpcMethodNotFound
+
+            from ..state.remote import RemoteStateService
+
+            if isinstance(state_service, RemoteStateService):
+                # The daemon runs the turns. Switching the service of this
+                # attached window instead would only look like a success. An
+                # error can also come after the switch, so ask what it runs on.
+                try:
+                    in_use = (await state_service.get_active_profile()).name
+                except Exception:  # noqa: BLE001 - no answer, so nothing is certain
+                    in_use = ""
+                refused = isinstance(
+                    exc, (ValueError, RpcHandlerError, RpcMethodNotFound)
+                )
+                if in_use == name:
+                    activated = True
+                elif in_use and refused:
+                    raise RuntimeError(f"The agent did not take it: {reason}") from None
+                else:  # the daemon may still switch
+                    raise RuntimeError(
+                        "The agent has not confirmed the switch to it yet"
+                    ) from None
+        if activated:
+            # Keep this process's manager aligned without writing config twice.
+            try:
+                try:
+                    profile_manager.set_active_profile(name, persist=False)
+                except TypeError:
+                    profile_manager.set_active_profile(name)
+            except Exception as exc:  # noqa: BLE001 - the daemon runs on it by now
+                logger.warning("setup: this window did not follow to '%s': %s", name, exc)
     if not activated:
         if llm_service is None:
             # First-run setups without an LLM service can update the manager directly.
@@ -416,7 +508,6 @@ async def create_and_activate_profile(
                 raise RuntimeError(
                     f"Could not activate '{name}': LLM profile switch rejected it."
                 )
-    return name
 
 
 # -- the panel ----------------------------------------------------------------
@@ -472,10 +563,13 @@ def _values(payload: dict) -> tuple[ProviderChoice, str, str, str]:
             errors.setdefault("api_key", "An API key is required.")
         if choice.base_url_required and not base_url:
             errors.setdefault("base_url", "A server address is required.")
-        elif base_url and not valid_base_url(base_url):
-            errors.setdefault(
-                "base_url", "Use an https:// URL (http only for localhost)."
-            )
+        elif base_url:
+            from kollabor_ai.base_url import https_or_local_base_url
+
+            try:
+                https_or_local_base_url(base_url, "Server address", "HTTP is only allowed for localhost.")
+            except ValueError as exc:
+                errors.setdefault("base_url", str(exc))
         if not model:
             errors.setdefault("model", "Enter a model name.")
     if errors:

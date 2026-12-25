@@ -48,7 +48,8 @@ Priority score = 3 x 3 x 3 / (2 + 1) = 9.0.
 - A ringing knock has two steps. Step 1 offers **Accept**, **Decline**, and
   **Block** with explanations. Accept adds the device to the Knock List and
   advances to step 2. Step 2 lets the person choose which agents the device may
-  message; no agent is allowed until selected.
+  message; no agent is allowed until selected. Action results appear near the
+  relevant controls, with refusals distinguished from confirmations.
 - Knock text is clamped to three lines. The full text is available in a hover
   card and expands on touch. Status dots align with the first line.
 - The notice above the composer says **View**. It opens the card in a chat in

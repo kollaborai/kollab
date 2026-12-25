@@ -23,6 +23,7 @@ from .control import (
     MAX_REQUEST,
     PROTOCOL,
     RECORDING_LEASE_SECONDS,
+    ROOM_LEASE_SECONDS,
     SetupWanted,
     VoiceError,
     atomic_json,
@@ -256,8 +257,13 @@ class VoiceService:
 
     def owner_alive(self) -> bool:
         """The chat that holds voice still answers."""
-        lease = RECORDING_LEASE_SECONDS if self.gate.recording else LEASE_SECONDS
-        return bool(self.owner) and time.monotonic() - self.owner["heartbeat"] < lease
+        if not self.owner:
+            return False
+        if self.gate.recording:
+            lease = RECORDING_LEASE_SECONDS
+        else:
+            lease = LEASE_SECONDS if self.owner.get("capture", True) else ROOM_LEASE_SECONDS
+        return time.monotonic() - self.owner["heartbeat"] < lease
 
     def authorize(self, token, epoch):
         if not self.owner_alive():
@@ -632,6 +638,7 @@ class VoiceService:
         if self.recorder or not self.owner or self.setup["state"] != "ready":
             return
         if not self.owner.get("capture", True):
+            self.apply_capture_preferences()
             return  # a room lease: audio arrives over audio.sock, not this mic
         if self.speech and self.speech.status()["state"] != "ready":
             return

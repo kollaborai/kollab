@@ -43,10 +43,13 @@ which code runs, as Service code). A page that goes away without stopping voice
 (a crashed browser, a sleeping laptop, a lost network) has its voice ended
 within a minute and a half; turning voice back on within a minute rejoins the
 same room.
-Web voice also needs
-`livekit-server` (`brew install livekit`) and, to install voice support, `uv`
-(`brew install uv`); a missing one is named at once. Kollab.app opened from the
-Dock finds them on your login shell's PATH, as a terminal does.
+Web voice uses two more programs: `livekit-server` for the voice room and, to
+install voice support, `uv`. Kollab uses the copies on your login shell's PATH
+when they are there. Otherwise the first start downloads a pinned build of each,
+checks its size and checksum, and keeps it in `~/.kollab/voice/tools`, so nobody
+installs anything by hand. The Python that this `uv` gets, and its cache, stay in
+the same folder. Kollab.app opened from the Dock searches your login shell's
+PATH too, as a terminal does.
 
 Synthesized audio is clipped to the playable PCM range before it is sent to the
 voice worker. Non-finite samples still fail the speech stream.
@@ -221,11 +224,12 @@ reliably. See the [measurements](../../packages/kollabor-voice/bench/README.md#e
 
 Lines heard while voice speaks, and lines unlike the rest, are left out of the
 voiceprint. Nothing you say during the recording reaches the agent. Then turn on
-Speaker Gate. It filters what the computer's own microphone hears (`/voice`); a
-voice conversation in the browser is not filtered yet. Each line of a second or
-more is compared with your voiceprint; a line below Speaker Threshold (default
-0.45) is marked another speaker. It stays in the transcript as context for later
-turns and never reaches the agent. Lines under a second are not checked and pass.
+Speaker Gate. It filters the computer's microphone (`/voice`) and voice
+conversations in the browser and phone. Each line of a second or more is compared
+with your voiceprint; a line below Speaker Threshold (default 0.45) is marked
+another speaker and never reaches the agent. In `/voice` it stays in the
+transcript as context; in a voice conversation a notice says a line was left out.
+Lines under a second are not checked and pass.
 `/voice status` shows both filters.
 
 The speaker model (3D-Speaker ERes2Net, Apache-2.0, 26.5 MB) downloads once,
