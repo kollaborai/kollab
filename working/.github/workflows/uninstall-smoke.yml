@@ -1,0 +1,119 @@
+name: uninstall-smoke
+
+# The uninstallers against real installs (#2780), with decoys that must survive.
+# - posix: scripts/uninstall_smoke.sh installs the release binary, the desktop
+#   app (.deb / Kollab.app) and a real `kollab service`, then runs uninstall.sh.
+# - windows: uv tool, pip, the desktop app's NSIS installer, a Credential
+#   Manager entry and data folders, removed by uninstall.ps1 in Windows
+#   PowerShell 5.1, the version every Windows ships.
+# Both install the newest release. The weekly run catches a release that changed
+# what Kollab installs; the drift tests in tests/unit/test_issue_2780_* catch the
+# same change in the PR that makes it.
+
+on:
+  pull_request:
+    paths:
+      - uninstall.sh
+      - uninstall.ps1
+      - scripts/uninstall_smoke.sh
+      - .github/workflows/uninstall-smoke.yml
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Kollab for real, then uninstall.sh --yes --purge
+        run: bash scripts/uninstall_smoke.sh
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - name: Install Kollab with uv, pip and the desktop installer
+        shell: pwsh
+        run: |
+          $latest = curl.exe -fsSLI -o NUL -w '%{url_effective}' https://github.com/kollaborai/kollab/releases/latest
+          $version = $latest -replace '.*/v', ''
+          "Kollab $version"
+          uv tool install "kollab==$version"
+          python -m pip install --quiet "kollab==$version"
+          $setup = "https://github.com/kollaborai/kollab/releases/download/v$version/kollab-desktop-windows-x86_64-$version-setup.exe"
+          Invoke-WebRequest $setup -OutFile "$env:RUNNER_TEMP\kollab-setup.exe"
+          Start-Process "$env:RUNNER_TEMP\kollab-setup.exe" -ArgumentList '/S' -Wait
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.kollab", "$env:APPDATA\ai.kollabor.kollab" | Out-Null
+          '{}' | Set-Content "$env:USERPROFILE\.kollab\config.json"
+          cmdkey /generic:openai@kollab /user:openai /pass:not-a-key | Out-Null
+          cmdkey /generic:keep-me /user:x /pass:not-a-key | Out-Null
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object DisplayName -eq 'Kollab' | Format-List DisplayName, DisplayVersion, UninstallString
+
+      - name: Dry run lists everything and changes nothing (PowerShell 7)
+        shell: pwsh
+        run: |
+          ./uninstall.ps1 -DryRun
+          if ($LASTEXITCODE) { throw "uninstall.ps1 -DryRun exited $LASTEXITCODE" }
+          if (-not (Test-Path "$env:USERPROFILE\.kollab")) { throw 'the dry run deleted data' }
+
+      - name: Uninstall with -Purge (Windows PowerShell 5.1) and check what is left
+        shell: pwsh
+        run: |
+          # A process named kollab.exe must be stopped; one named kollab-helper.exe and a
+          # python that only mentions kollab must not.
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\probe" | Out-Null
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP\probe\kollab.exe"
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP\probe\kollab-helper.exe"
+          $kollab = Start-Process "$env:RUNNER_TEMP\probe\kollab.exe" -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+          $helper = Start-Process "$env:RUNNER_TEMP\probe\kollab-helper.exe" -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+          $decoy = Start-Process python -ArgumentList '-c', '"import time; time.sleep(900)  # -m kollabor_cli_main"' -PassThru -WindowStyle Hidden
+
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -Yes -Purge
+          $code = $LASTEXITCODE
+
+          $fail = @()
+          if ($code) { $fail += "uninstall.ps1 exited $code" }
+          if ((uv tool list) -match '^kollab ') { $fail += 'uv tool install' }
+          python -m pip show kollab *> $null
+          if ($LASTEXITCODE -eq 0) { $fail += 'pip install' }
+          $global:LASTEXITCODE = 0
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+              Where-Object DisplayName -eq 'Kollab') { $fail += 'desktop app' }
+          if (Test-Path "$env:USERPROFILE\.kollab") { $fail += '.kollab' }
+          if (Test-Path "$env:APPDATA\ai.kollabor.kollab") { $fail += 'app data' }
+          $creds = cmdkey /list | Out-String
+          if ($creds -match 'openai@kollab') { $fail += 'kollab credential' }
+          if ($creds -notmatch 'keep-me') { $fail += 'decoy credential was deleted' }
+          if (Get-Process -Id $kollab.Id -ErrorAction SilentlyContinue) { $fail += 'kollab.exe probe still running' }
+          if (-not (Get-Process -Id $helper.Id -ErrorAction SilentlyContinue)) { $fail += 'kollab-helper.exe was stopped' }
+          Stop-Process -Id $helper.Id -Force -ErrorAction SilentlyContinue
+          if (-not (Get-Process -Id $decoy.Id -ErrorAction SilentlyContinue)) { $fail += 'decoy python was stopped' }
+          Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue
+          if ($fail) { throw "wrong after uninstall: $($fail -join ', ')" }
+          'uninstall.ps1 removed every install and left the decoys alone'

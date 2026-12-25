@@ -1,0 +1,383 @@
+name: Mobile apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload signed builds to TestFlight and the Play internal track
+        required: false
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      upload:
+        description: Upload signed builds to TestFlight and the Play internal track
+        required: false
+        type: boolean
+        default: false
+      source_ref:
+        description: Immutable source commit selected by the release controller
+        required: false
+        type: string
+    secrets:
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_PRIVATE_KEY:
+        required: false
+      IOS_DIST_CERTIFICATE:
+        required: false
+      IOS_DIST_CERTIFICATE_PASSWORD:
+        required: false
+      IOS_APPSTORE_PROFILE:
+        required: false
+      ANDROID_UPLOAD_KEYSTORE:
+        required: false
+      ANDROID_UPLOAD_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_UPLOAD_KEY_ALIAS:
+        required: false
+      ANDROID_UPLOAD_KEY_PASSWORD:
+        required: false
+      PLAY_SERVICE_ACCOUNT_JSON:
+        required: false
+  pull_request:
+    paths:
+      - desktop/src-tauri/**
+      - desktop/mobile/**
+      - packages/kollabor-webui/frontend/src/phonelink/**
+      - .github/workflows/mobile.yml
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: iOS archive
+    # Store build numbers come from the clock, so this platform's store builds queue one at a
+    # time; pull request rehearsals upload nothing and keep their own group.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('mobile-rehearsal-ios-{0}', github.run_id) || 'mobile-store-ios' }}
+      cancel-in-progress: false
+    # Xcode 26 or later: App Store Connect refuses builds made with an older iOS SDK.
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      IOS_SIGNING_AVAILABLE: ${{ secrets.IOS_DIST_CERTIFICATE != '' && secrets.IOS_DIST_CERTIFICATE_PASSWORD != '' && secrets.IOS_APPSTORE_PROFILE != '' }}
+      APPLE_UPLOAD_AVAILABLE: ${{ secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_PRIVATE_KEY != '' }}
+    steps:
+      # One clock for every entry point (direct dispatch or publish.yml): seconds since
+      # 2026-01-01 UTC only grow, fit Android's versionCode limit until 2092, and differ per run.
+      - name: Pick store build number
+        run: echo "KOLLAB_BUILD_NUMBER=$(( $(date -u +%s) - 1767225600 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+            ~/.npm
+          # The image name keeps a target dir built against another image's Xcode out.
+          key: ${{ runner.os }}-macos-26-mobile-ios-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'packages/kollabor-webui/frontend/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-macos-26-mobile-ios-
+
+      - name: Check release version parity
+        run: python scripts/check_version_parity.py
+
+      - name: Install frontend dependencies
+        working-directory: packages/kollabor-webui/frontend
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Put the pinned Tauri CLI behind cargo tauri
+        run: echo "$GITHUB_WORKSPACE/scripts/ci" >> "$GITHUB_PATH"
+
+      - name: Install Rust iOS target
+        run: rustup target add aarch64-apple-ios
+
+      # Tauri 2.12.0 reads these IOS_* values, imports the certificate into a
+      # temporary keychain, and installs the provisioning profile for signing.
+      - name: Build signed App Store IPA
+        if: >-
+          github.event_name != 'pull_request' &&
+          env.IOS_SIGNING_AVAILABLE == 'true'
+        working-directory: desktop
+        env:
+          CI: "true"
+          IOS_CERTIFICATE: ${{ secrets.IOS_DIST_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DIST_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_APPSTORE_PROFILE }}
+        run: >-
+          cargo tauri ios build --target aarch64 --export-method app-store-connect
+          --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"$KOLLAB_BUILD_NUMBER\"}}}"
+
+      # --no-sign still archives and emits an unsigned device IPA with this
+      # locked Tauri CLI; it proves the iOS device target compiles on PRs.
+      - name: Build unsigned iOS rehearsal IPA
+        if: >-
+          github.event_name == 'pull_request' ||
+          env.IOS_SIGNING_AVAILABLE != 'true'
+        working-directory: desktop
+        env:
+          CI: "true"
+        run: >-
+          cargo tauri ios build --target aarch64 --no-sign
+          --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"$KOLLAB_BUILD_NUMBER\"}}}"
+
+      - name: Collect iOS IPA and verify release version
+        run: |
+          python - <<'PY'
+          import os
+          import plistlib
+          import shutil
+          import tomllib
+          import zipfile
+          from pathlib import Path
+
+          ipa_candidates = list(Path("desktop/src-tauri/gen/apple/build").rglob("*.ipa"))
+          if not ipa_candidates:
+              raise SystemExit("Tauri did not produce an iOS IPA")
+          ipa = ipa_candidates[0]
+          with zipfile.ZipFile(ipa) as package:
+              info_plists = [
+                  name for name in package.namelist()
+                  if name.startswith("Payload/")
+                  and name.count("/") == 2
+                  and name.endswith(".app/Info.plist")
+              ]
+              if len(info_plists) != 1:
+                  raise SystemExit(f"expected one app Info.plist in {ipa}, found {info_plists}")
+              app_info = plistlib.loads(package.read(info_plists[0]))
+
+          with Path("pyproject.toml").open("rb") as project_file:
+              release_version = tomllib.load(project_file)["project"]["version"]
+          actual_version = app_info.get("CFBundleShortVersionString")
+          if actual_version != release_version:
+              raise SystemExit(
+                  f"iOS bundle version {actual_version!r} does not match release {release_version!r}"
+              )
+          sdk = app_info.get("DTPlatformVersion", "0")
+          if int(sdk.split(".")[0]) < 26:
+              raise SystemExit(f"iOS SDK {sdk} is older than 26; App Store Connect refuses it")
+          # App Store Connect takes at most three integers here; the build number is one.
+          bundle_version = app_info.get("CFBundleVersion")
+          if bundle_version != os.environ["KOLLAB_BUILD_NUMBER"]:
+              raise SystemExit(
+                  f"iOS CFBundleVersion {bundle_version!r} is not the build number {os.environ['KOLLAB_BUILD_NUMBER']!r}"
+              )
+          artifact_dir = Path(os.environ["RUNNER_TEMP"]) / "mobile-ios"
+          artifact_dir.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(ipa, artifact_dir / "Kollab.ipa")
+          print(f"iOS CFBundleShortVersionString matches release {release_version}")
+          PY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mobile-ios
+          path: ${{ runner.temp }}/mobile-ios/Kollab.ipa
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload IPA to TestFlight
+        if: >-
+          github.event_name != 'pull_request' &&
+          inputs.upload == true &&
+          env.IOS_SIGNING_AVAILABLE == 'true' &&
+          env.APPLE_UPLOAD_AVAILABLE == 'true'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key_dir="$HOME/.appstoreconnect/private_keys"
+          key_file="$key_dir/AuthKey_${APPLE_API_KEY}.p8"
+          mkdir -p "$key_dir"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key_file"
+          trap 'rm -f "$key_file"' EXIT
+          xcrun altool --upload-app --type ios \
+            -f "$RUNNER_TEMP/mobile-ios/Kollab.ipa" \
+            --apiKey "$APPLE_API_KEY" \
+            --apiIssuer "$APPLE_API_ISSUER"
+
+  android:
+    name: Android app bundle
+    # Store build numbers come from the clock, so this platform's store builds queue one at a
+    # time; pull request rehearsals upload nothing and keep their own group.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('mobile-rehearsal-android-{0}', github.run_id) || 'mobile-store-android' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: 29.0.14206865
+      ANDROID_SIGNING_AVAILABLE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE != '' && secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD != '' && secrets.ANDROID_UPLOAD_KEY_ALIAS != '' && secrets.ANDROID_UPLOAD_KEY_PASSWORD != '' }}
+      PLAY_UPLOAD_AVAILABLE: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    steps:
+      # One clock for every entry point (direct dispatch or publish.yml): seconds since
+      # 2026-01-01 UTC only grow, fit Android's versionCode limit until 2092, and differ per run.
+      - name: Pick store build number
+        run: echo "KOLLAB_BUILD_NUMBER=$(( $(date -u +%s) - 1767225600 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: desktop/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+            ~/.npm
+          key: ${{ runner.os }}-mobile-android-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'packages/kollabor-webui/frontend/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-mobile-android-
+
+      - name: Install Android SDK and pinned NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "platforms;android-37.0" "ndk;$ANDROID_NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Put the pinned Tauri CLI behind cargo tauri
+        run: echo "$GITHUB_WORKSPACE/scripts/ci" >> "$GITHUB_PATH"
+
+      - name: Install Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Check release version parity
+        run: |
+          python scripts/check_version_parity.py
+          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          echo "KOLLAB_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install frontend dependencies
+        working-directory: packages/kollabor-webui/frontend
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build signed Android AAB
+        if: >-
+          github.event_name != 'pull_request' &&
+          env.ANDROID_SIGNING_AVAILABLE == 'true'
+        working-directory: desktop
+        env:
+          ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+          KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
+          KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore="$RUNNER_TEMP/kollab-upload.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_UPLOAD_KEYSTORE" | base64 --decode > "$keystore"
+          export KOLLAB_ANDROID_UPLOAD_KEYSTORE_PATH="$keystore"
+          export KOLLAB_ANDROID_UPLOAD_KEYSTORE_PASSWORD="$ANDROID_UPLOAD_KEYSTORE_PASSWORD"
+          export KOLLAB_ANDROID_UPLOAD_KEY_ALIAS="$ANDROID_UPLOAD_KEY_ALIAS"
+          export KOLLAB_ANDROID_UPLOAD_KEY_PASSWORD="$ANDROID_UPLOAD_KEY_PASSWORD"
+          cargo tauri android build --target aarch64 --aab --ci
+
+      - name: Build unsigned Android AAB rehearsal
+        if: >-
+          github.event_name == 'pull_request' ||
+          env.ANDROID_SIGNING_AVAILABLE != 'true'
+        working-directory: desktop
+        env:
+          KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
+          KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
+        run: cargo tauri android build --target aarch64 --aab --ci
+
+      - name: Collect AAB and enforce 16 KB native page alignment
+        run: |
+          set -euo pipefail
+          aab="$(find desktop/src-tauri/gen/android/app/build/outputs/bundle -type f -name '*.aab' -print -quit)"
+          test -n "$aab"
+          mkdir -p "$RUNNER_TEMP/mobile-android"
+          cp "$aab" "$RUNNER_TEMP/mobile-android/Kollab.aab"
+          python scripts/check_android_page_size.py \
+            "$RUNNER_TEMP/mobile-android/Kollab.aab" \
+            --llvm-readelf "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+
+      - name: Build unsigned Android APK rehearsal
+        if: >-
+          github.event_name == 'pull_request' ||
+          env.ANDROID_SIGNING_AVAILABLE != 'true'
+        working-directory: desktop
+        env:
+          KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
+          KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
+        run: cargo tauri android build --target aarch64 --apk --debug --ci
+
+      - name: Collect APK and enforce 16 KB native page alignment
+        if: >-
+          github.event_name == 'pull_request' ||
+          env.ANDROID_SIGNING_AVAILABLE != 'true'
+        run: |
+          set -euo pipefail
+          apk="$(find desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+          cp "$apk" "$RUNNER_TEMP/mobile-android/Kollab-rehearsal.apk"
+          python scripts/check_android_page_size.py \
+            "$RUNNER_TEMP/mobile-android/Kollab-rehearsal.apk" \
+            --llvm-readelf "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mobile-android
+          path: ${{ runner.temp }}/mobile-android/
+          if-no-files-found: error
+          retention-days: 3
+
+      # This pinned action handles the Play Developer API edit lifecycle and
+      # targets only the internal track; production rollout remains manual.
+      - name: Upload AAB to Play internal track
+        if: >-
+          github.event_name != 'pull_request' &&
+          inputs.upload == true &&
+          env.ANDROID_SIGNING_AVAILABLE == 'true' &&
+          env.PLAY_UPLOAD_AVAILABLE == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ai.kollabor.kollab
+          releaseFiles: ${{ runner.temp }}/mobile-android/Kollab.aab
+          track: internal
+          status: completed
