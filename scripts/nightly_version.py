@@ -66,18 +66,21 @@ def stamp(root: Path, version: str) -> None:
         project_text, count = pattern.subn(
             rf"\g<prefix>\g<quote>{version}\g<quote>\g<suffix>", project_text
         )
-        if count != 1:
-            raise SystemExit(f"{ios_project} does not carry exactly one {key} at {release}")
+        if count != 2:
+            raise SystemExit(f"{ios_project} does not carry both {key} entries at {release}")
     stamped.append((ios_project, project_text))
 
-    ios_plist = root / "desktop/src-tauri/gen/apple/kollab-desktop_iOS/Info.plist"
-    plist_text = ios_plist.read_text(encoding="utf-8")
-    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
-        pattern = re.compile(rf"(<key>{key}</key>\s*<string>){release}(</string>)")
-        plist_text, count = pattern.subn(rf"\g<1>{version}\g<2>", plist_text)
-        if count != 1:
-            raise SystemExit(f"{ios_plist} does not carry exactly one {key} at {release}")
-    stamped.append((ios_plist, plist_text))
+    for ios_plist in (
+        root / "desktop/src-tauri/gen/apple/kollab-desktop_iOS/Info.plist",
+        root / "desktop/src-tauri/gen/apple/NotificationService/Info.plist",
+    ):
+        plist_text = ios_plist.read_text(encoding="utf-8")
+        for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+            pattern = re.compile(rf"(<key>{key}</key>\s*<string>){release}(</string>)")
+            plist_text, count = pattern.subn(rf"\g<1>{version}\g<2>", plist_text)
+            if count != 1:
+                raise SystemExit(f"{ios_plist} does not carry exactly one {key} at {release}")
+        stamped.append((ios_plist, plist_text))
 
     for path, text in stamped:
         path.write_text(text, encoding="utf-8")
