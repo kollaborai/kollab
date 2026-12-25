@@ -14,7 +14,11 @@ from kollabor_engine.session_context import SessionReadContext
 @pytest.mark.asyncio
 async def test_engine_enables_broker_only_for_valid_local_configuration(monkeypatch):
     monkeypatch.delenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", raising=False)
+    monkeypatch.delenv("KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL", raising=False)
     assert getattr(create_app().state, "mcp_remote_authorization", None) is None
+    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/mcp/return")
+    assert getattr(create_app().state, "mcp_remote_authorization", None) is None
+    monkeypatch.setenv("KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL", "1")
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "http://insecure.example/return")
     assert getattr(create_app().state, "mcp_remote_authorization", None) is None
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/mcp/return")
