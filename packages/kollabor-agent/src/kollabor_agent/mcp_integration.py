@@ -144,16 +144,8 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
     return schema
 
 
-# The programs most MCP servers run on, by the name people know them by.
-_PROGRAM_NAMES = {
-    "node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "bun": "Bun",
-    "python": "Python", "python3": "Python", "docker": "Docker",
-}
-
-
-def _missing_program(program: str) -> str:
-    name = Path(program).name
-    return f"{_PROGRAM_NAMES.get(name, f'The program {name}')} is not installed on this computer."
+# What a person installs to get a program that MCP servers start with.
+_PART_OF = {"node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "uvx": "uv"}
 
 
 class MCPServerConnection:
@@ -201,15 +193,12 @@ class MCPServerConnection:
             return "Its program could not be started."
         if self.cwd and error.filename == str(self.cwd):
             return "The folder it starts in is missing or cannot be opened."
-        if isinstance(error, FileNotFoundError):
-            # Also raised for a script that is there, when the program named in its first line is not.
-            if os.path.dirname(program):
-                found = os.path.exists(os.path.join(self.cwd or "", program))
-            else:
-                found = shutil.which(program, path=self.extra_env.get("PATH"))
-            return "A program it needs is not installed on this computer." if found else _missing_program(program)
+        name = Path(program).name
+        if isinstance(error, FileNotFoundError):  # also for a script that is there, when what it runs on is not
+            part_of = f" {name} is part of {_PART_OF[name]}." if name in _PART_OF else ""
+            return f"This computer is missing {name} or a program that it needs.{part_of}"
         if isinstance(error, PermissionError):
-            return f"This computer does not let Kollab run the program {Path(program).name}."
+            return f"This computer does not let Kollab run the program {name}."
         return f"Its program could not be started: {(error.strerror or type(error).__name__).rstrip('.')}."
 
     async def connect(self) -> bool:
@@ -267,7 +256,9 @@ class MCPServerConnection:
             response = None
 
         if response is None:
-            self.start_error = f"It did not answer within {self.startup_timeout:g} seconds."
+            self.start_error = (
+                f"It gave no answer when it started. Kollab waits up to {self.startup_timeout:g} seconds."
+            )
             logger.warning(
                 f"MCP server {self.server_name} initialization failed: "
                 f"No response (timeout, connection lost, or process crashed)"
@@ -286,11 +277,9 @@ class MCPServerConnection:
                     pass
             # Check if process is still running
             if self.process and self.process.returncode is not None:
-                self.start_error = (
-                    "A program it needs is not installed on this computer."
-                    if self.process.returncode == 127
-                    else f"It stopped while it was starting (exit code {self.process.returncode})."
-                )
+                self.start_error = f"It stopped while it was starting (exit code {self.process.returncode})."
+                if self.process.returncode == 127:  # a shell's code for a command that it cannot find
+                    self.start_error += " Mostly that means that a program it needs is missing."
                 logger.error(
                     f"MCP server {self.server_name} process exited with code {self.process.returncode}. "
                     f"Check if the server command is correct and the MCP server binary exists."
@@ -1455,7 +1444,7 @@ class MCPIntegration:
         # connection has already been closed and must not be registered as
         # successfully reconnected just because it returned an empty list.
         if not connection.initialized:
-            self.start_errors[server_name] = "It did not list its tools in time."
+            self.start_errors[server_name] = "It started, but did not list its tools."
             await connection.close()
             self._active_connections.discard(connection)
             return []
