@@ -442,13 +442,14 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     """Return profile metadata safe for list/get/create/update API responses."""
     result = profile.to_dict()
     # The provider that runs: the environment can name another one than the saved one.
-    harness = str(result.get("provider", "")).lower() == "acp"
+    provider = str(result.get("provider", "")).lower()
+    harness = provider == "acp"
     if harness:
         result["choices_fingerprint"] = _launch_digest(profile)
         checked = _HARNESS_SIGN_IN.get(profile.name)
         if checked and checked[0] == result["choices_fingerprint"]:
             result["sign_in_status"] = checked[1]
-    elif str(getattr(profile, "auth_type", "")).lower() == "oauth":
+    elif provider in ("openai", "openai_responses") and str(getattr(profile, "auth_type", "")).lower() == "oauth":
         from kollabor_ai.oauth.token_storage import stored_login_mark
 
         login_name = None if profile.name == "openai-oauth" else profile.name
