@@ -206,6 +206,19 @@ describe("takeReadyProvider", () => {
     expect(setSessionProfile.mock.calls).toEqual([["s1", "work", "gpt", "", false], ["s1", "work", undefined, undefined, false]]);
   });
 
+  it("leaves the chat on a provider that was picked while it looked for one", async () => {
+    const own: Profile = { name: "work", provider: "openai", ready: true };
+    const listed = { profiles: [own, SERVER], default_loadout: null };
+    const { api, listProfiles, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, listed);
+    listProfiles.mockImplementationOnce(async () => {
+      const picked = { session_id: "s1", workspace: "/work", profile: "My Server", provider: "custom", model: "echo-1" } as Session;
+      vi.mocked(api.getSession).mockResolvedValue(picked);
+      return listed;
+    });
+    await takeReadyProvider(api, "s1");
+    expect(setSessionProfile).not.toHaveBeenCalled();
+  });
+
   it("changes nothing while no provider can answer", async () => {
     const { api, setSessionProfile } = engine({ profile: "default" }, { profiles: [NO_KEY], active: "default", default_loadout: null });
     await takeReadyProvider(api, "s1");
