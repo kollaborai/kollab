@@ -31,6 +31,7 @@ const held = () => {
 };
 const later = Object.fromEntries(["/work/slow", "/work/slow-too", "/work/slow-unreadable"].map((path) => [path, held()]));
 let refuseStart = false;
+let start = null; // holds the answer to a start back
 let chatGone = false; // the open chat was closed elsewhere: the engine lists it no longer
 // Opening a team's sheet reads the providers again.
 const persona = {
@@ -63,6 +64,7 @@ const fixture = {
       return route.fulfill({ json: { sessions: [], hidden: [] } });
     }
     if (endpoint === "/sessions" && route.request().method() === "POST" && refuseStart) {
+      await start?.sent;
       return route.fulfill({ status: 500, json: { detail: "The session could not start." } });
     }
     if (endpoint === "/teams") return route.fulfill({ json: { teams: [team], problems: [] } });
@@ -97,11 +99,12 @@ try {
     await page.keyboard.press("Escape");
     await page.locator("#new-session-workspace").waitFor({ state: "hidden" });
   };
-  const chooseFolder = (folder) => options(async () => {
+  const pickFolder = async (folder) => {
     await page.locator("#new-session-workspace").click();
     await page.getByTitle(folder, { exact: true }).first().click();
     await page.getByLabel("Folder path").waitFor({ state: "hidden" });
-  });
+  };
+  const chooseFolder = (folder) => options(() => pickFolder(folder));
 
   // The page asks again when its first request fails, says why when that fails too, and claims nothing until then.
   await home.getByText("The providers cannot be read.").waitFor();
@@ -238,6 +241,20 @@ try {
   await startFailsThenAnswer("/work/slow-unreadable", home.getByText("This folder cannot be read."));
   await startFailsThenAnswer("/work/slow-too", home.getByRole("button", { name: "Add Provider" }));
 
+  // The form stays open while a session starts. A folder left in it and picked again is asked about again.
+  await chooseFolder("/work/with-key");
+  await home.getByRole("button", { name: "Start Session", includeHidden: true }).waitFor();
+  await options(async () => {
+    start = held();
+    const starts = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/sessions"));
+    await page.getByRole("dialog").getByRole("button", { name: "Start Session" }).click();
+    await starts;
+    folders["/work/with-key"] = { profiles: [provider("default", false)] };
+    await pickFolder("/work/no-model");
+    await pickFolder("/work/with-key");
+    start.send();
+    await page.getByRole("dialog").getByText("The session could not start.").waitFor();
+  });
   await home.getByRole("button", { name: "Add Provider" }).click();
   await page.getByRole("dialog").getByText("Add Provider").first().waitFor();
   assert.deepEqual(pageErrors, []);
