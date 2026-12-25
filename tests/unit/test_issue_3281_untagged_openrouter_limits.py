@@ -24,7 +24,7 @@ INKLING = "thinkingmachines/inkling-2-small"
 INKLING_TEE = INKLING + ":tee"
 
 # (context_window, max_output) the shipped registry must hold: the documented
-# caps on untagged ids, and the lower :tee caps from the 2026-12-23 catalog.
+# caps on untagged ids, and the lower caps of tagged ids from the catalog.
 SHIPPED_LIMITS = {
     "deepseek/deepseek-v4.1-flash-1017": (1048576, 393216),
     "deepseek/deepseek-v4.1-flash-1017:tee": (1048576, 65536),
@@ -34,6 +34,13 @@ SHIPPED_LIMITS = {
     "~deepseek/deepseek-flash-latest:tee": (1048576, 65536),
     "thinkingmachines/inkling-2-small": (1048576, 943718),
     "thinkingmachines/inkling-2-small:tee": (524288, 471859),
+    "moonshotai/kimi-k3": (1048576, 943718),
+    "moonshotai/kimi-k3:batch": (1048576, 16384),
+    "moonshotai/kimi-k3:tee": (1048576, 65535),
+    "~moonshotai/kimi-latest": (1048576, 943718),
+    "~moonshotai/kimi-latest:tee": (1048576, 65535),
+    "qwen/qwen3.7-plus": (1000000, 131072),
+    "qwen/qwen3.7-plus:batch": (262144, 131072),
 }
 
 
