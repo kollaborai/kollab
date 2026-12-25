@@ -739,7 +739,7 @@ class AppsService:
         if app["kind"] == "mcp":
             return await self._add_mcp(app, values or {})
         if app["kind"] == "cli":
-            return await self._install(app)
+            return await self._install(app, self._install_method(app["cli"]))
         if app["kind"] == "mascot":
             return await asyncio.to_thread(self._add_mascot, app)
         installed, failed = await self._install_tools(app)
@@ -1143,8 +1143,10 @@ class AppsService:
     async def _install_tools(self, app: dict[str, Any]) -> tuple[list[str], dict[str, Any] | None]:
         """Install the tools ``app`` needs first: what to say about them, and the result of the one that failed."""
         installed: list[str] = []
-        for tool in self._tools_first(app)[0]:
-            result = await self._install(tool)
+        # Every command is chosen here, before the first wait: these are the ones the confirm step showed.
+        chosen = [(tool, self._install_method(tool["cli"])) for tool in self._tools_first(app)[0]]
+        for tool, method in chosen:
+            result = await self._install(tool, method)
             if not result["ok"]:
                 return installed, result
             installed.append(result["message"])
@@ -1225,16 +1227,15 @@ class AppsService:
         extra = {"registry": name, "title": app["name"], "homepage": app["homepage"], "version": app["version"]}
         return await self._add_mcp(app, values, extra)
 
-    async def _install(self, app: dict[str, Any]) -> dict[str, Any]:
+    async def _install(self, app: dict[str, Any], method: dict[str, Any] | None) -> dict[str, Any]:
         """Add a CLI tool, one install of it at a time: Homebrew refuses a second one while the first runs."""
         async with _installs.setdefault(app["cli"]["bin"], asyncio.Lock()):
             if self.which(app["cli"]["bin"]):  # by another Add, meanwhile
                 return _result(True, f"Installed {app['name']}.")
-            return await self._add_cli(app)
+            return await self._add_cli(app, method)
 
-    async def _add_cli(self, app: dict[str, Any]) -> dict[str, Any]:
+    async def _add_cli(self, app: dict[str, Any], method: dict[str, Any] | None) -> dict[str, Any]:
         cli = app["cli"]
-        method = self._install_method(cli)
         if method is None:
             return _result(False, self._cli_state(app)[1])
         argv = _install_argv(method)
