@@ -546,6 +546,51 @@ remains blocked because its eventual outcome is unknown. This path has offline
 fixture coverage; recovery after engine restart still needs a durable,
 verifiable policy.
 
+#### Required restart recovery contract
+
+The following is a target contract, not implemented behavior. A durable digest
+alone does not cover a crash before the daemon returns an attempt ID, or a
+start request that reaches the daemon after cleanup. Implement and validate the
+whole sequence before enabling the mailbox for real use:
+
+- The engine reserves an unguessable operation ID and durably records it
+  before asking the daemon to start. The record identifies the engine owner,
+  session, server, exact daemon generation and callback service identity. The
+  daemon must confirm and use that operation ID; an older daemon that cannot
+  do so cannot start this remote flow. Do not write callback responses, raw
+  state, retrieval secrets, authorization codes, tokens or PKCE verifiers to
+  the journal. Record the state digest before sending an arm request.
+- Use a private, bounded, atomically updated journal with exclusive ownership
+  across engine processes. Check file type, ownership and permissions and reject
+  symlink substitution, malformed records and incomplete writes. A journal
+  error or uncertain owner blocks affected starts rather than discarding the
+  record or assuming cleanup. A callback service credential stays in protected
+  storage and is bound to its exact service identity, not copied into a record.
+- Cleanup is generation-bound and idempotent. The daemon must acknowledge that
+  the reserved operation is stopped or fenced even if cleanup arrives before
+  start, and must not touch a newer operation or another connection. The fence
+  must remain effective against late requests for that daemon generation; if
+  the daemon cannot establish this or its bounded fence storage is exhausted,
+  return an actionable failure and keep the journal entry. A timeout, lost RPC
+  response or absent session is not a cleanup acknowledgement.
+- Recovery takes exclusive ownership before acting and independently confirms
+  the exact daemon generation and callback service. Cancel the daemon operation
+  and obtain a mailbox cleanup acknowledgement when an arm could have been
+  sent; retain the record until both obligations are verified. A missing or
+  changed daemon, inaccessible remote computer, changed service credential,
+  capacity error, restart of the mailbox or uncertain in-flight arm must have
+  a documented safe recovery path; none counts as success by itself. Keep new
+  sign-ins for the affected server blocked while the outcome is uncertain,
+  without blocking unrelated servers.
+- Specify how old records and daemon fences are retired only after late starts
+  and arms are impossible, including service restart, multiple engines, clock
+  changes and the case where the previous engine died before receiving an RPC
+  result. A fixed tombstone TTL alone is insufficient. Test each crash point
+  with actual separate processes and controlled message ordering, including
+  repeated recovery, a replacement daemon, a concurrent live engine, storage
+  failure, service unavailability and capacity exhaustion. Inspect the journal,
+  errors and logs for credentials and verify unaffected sessions keep working.
+
 The installed Python SDK 2.3.0 loads a stored token and client record without
 reconstructing `token_expiry_time` or discovered authorization-server metadata.
 Its refresh request falls back to the resource origin's `/token` when metadata
