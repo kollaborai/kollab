@@ -1,6 +1,7 @@
 """OAuth issuer comparison uses the exact string published by the issuer."""
 
 import asyncio
+import json
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -89,6 +90,8 @@ async def test_oauth_preserves_published_issuer_spelling(monkeypatch, tmp_path, 
                 auth.complete(code="fixture-code", state=query["state"][0], issuer=published)
                 assert await asyncio.wait_for(task, timeout=30)
                 assert registered == [True]
+                active = next(value for key, value in saved.items() if key.endswith("-active"))
+                assert json.loads(active)["issuer"] == published
         finally:
             auth.cancel()
             await connection.close()
