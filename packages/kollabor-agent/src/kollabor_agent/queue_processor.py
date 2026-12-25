@@ -866,7 +866,7 @@ class QueueProcessor:
 
     @property
     def _cut_by_limit(self) -> bool:
-        """The limit ended a turn that still owed the model a call. Kept with the chat's counters: a new chat has none."""
+        """The limit ended a turn that still owed the model a call. Kept with the chat's counters."""
         return bool(self.session_stats.get("cut_by_spend_limit"))
 
     def _wait_for_limit(self) -> None:
