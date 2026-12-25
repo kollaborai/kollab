@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from kollabor_engine import phone_link as phone_link_module
 from kollabor_engine.phone_link import MAX_PHONES, PhoneLink, management_route_allowed
 from kollabor_engine.phone_notify import PhoneNotifier
-from kollabor_engine.routes import web_queue
+from kollabor_engine.routes import stream
 from kollabor_engine.routes.phonelink import router
 from kollabor_engine.session import EngineSession
 from kollabor_engine.session_context import SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
@@ -63,7 +63,7 @@ class Relay:
 def link(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(router)
-    app.include_router(web_queue.router)
+    app.include_router(stream.router)
     link = PhoneLink(app, tmp_path / "phonelink")
     app.state.phone_link = link
     link.directory.mkdir()
@@ -408,12 +408,34 @@ async def test_the_loop_sends_what_is_due_and_survives_a_failure(running, monkey
         await sleep(0)
 
 
-def test_a_message_a_phone_queues_is_the_phones(link, monkeypatch):
+@pytest.mark.parametrize("phone", [ONE, None])
+def test_the_chat_page_says_who_sent_a_message_sent_it_now_or_took_it_back(link, monkeypatch, phone):
     told = []
-    session = SimpleNamespace(
-        person_acted=lambda act: told.append((act, phone_link_module.current_phone.get())), daemon=None)
-    monkeypatch.setattr(web_queue, "get_session_registry", lambda: {"chat": session})
-    as_phone(link, ONE).post("/sessions/chat/web-message-queue/batches", json={
-        "conversation_uid": "c", "operation_id": "o", "batch_id": "b",
-        "items": [{"request_id": "one", "text": "Next"}]})
-    assert told == [("one", ONE)]
+
+    class Agent:
+        async def call(self, method, params, timeout):
+            return {
+                "add_input": {"id": "web-1", "state": "queued"},
+                "send_now": {"found": True, "accepted": True, "state": "started", "turn_id": "turn"},
+                "cancel_queued_input": {"found": True, "cancelled": True},
+                "room_reply": {"reply": "Hello"},
+                "add_room_input": {"id": params.get("id"), "state": "started"},
+            }[method.rpartition(".")[2]]
+
+    chats = {name: SimpleNamespace(daemon=SimpleNamespace(rpc=Agent())) for name in ("chat", "other")}
+    monkeypatch.setattr(stream, "get_session_registry", lambda: chats)
+    monkeypatch.setattr(EngineSession, "phone_notifier", SimpleNamespace(
+        person_acted=lambda chat, act: told.append((chat, act, phone_link_module.current_phone.get()))))
+    page = as_phone(link, phone)
+    assert page.post("/sessions/chat/inputs", json={"id": "web-1", "text": "Next"}).status_code == 202
+    assert page.post("/sessions/chat/inputs/web-1/send-now").status_code == 202
+    assert page.post("/sessions/chat/inputs/web-1/cancel").status_code == 200
+    assert told == [("chat", "web-1", phone or "")] * 3
+
+    room = {"text": "Hello", "room_peer": "other", "room_exchange": "exchange-" + "4" * 24}
+    post = "web-room-" + "5" * 24 + "-" + "6" * 24
+    assert page.post("/sessions/chat/inputs", json={"id": post, **room}).status_code == 202
+    assert told.pop() == ("chat", post, phone or "")
+    # The page passes the other agent's reply on by itself.
+    assert page.post("/sessions/chat/inputs", json={"id": post + "-reply-1", **room}).status_code == 202
+    assert len(told) == 3
