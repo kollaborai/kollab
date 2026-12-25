@@ -828,6 +828,7 @@ class OpenAIResponsesProvider(LLMProvider):
                     tool_content = serialize_tool_image_content(
                         tool_content, serialize_openai_responses_content,
                         self.resolve_media, self.supports_vision,
+                        supports_audio=self.model == "gpt-6.3-astra" and not self._requires_streaming,
                     )
                 if isinstance(tool_content, str):
                     tool_content = _cap_function_call_output(tool_content)

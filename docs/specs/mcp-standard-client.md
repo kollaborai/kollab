@@ -288,8 +288,8 @@ text in a tool message; do not send an invalid image block or silently promote
 untrusted tool content to a user instruction. Other providers and models need
 their own verified capability handling. When a provider cannot consume a
 media type, tell the model and the user rather than claiming it saw the data.
-Audio, non-image binary resources, persistence across restart, and every
-provider's exact wire contract remain open until implemented and tested.
+Non-image binary resources, persistence across restart, and every provider's
+exact wire contract remain open until implemented and tested.
 The draft now retains supported image blocks in bounded session memory for
 native tool calls, passing opaque references through history. Known vision
 models using Responses or Anthropic receive image parts; Chat Completions and
@@ -308,10 +308,14 @@ limits a clip to 20 minutes and the data URL to 50 MiB; raw PCM also requires a
 declared sample rate and format. Model support must be verified separately:
 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
 advertises audio input, but an image-capable model must not be assumed to accept
-audio. Extend the bounded ephemeral store and diagnostic redaction before
-passing audio through. Reject unsupported formats, clips whose duration cannot
-be safely checked, over-limit input, and unavailable provider capabilities
-with a clear notice rather than sending malformed data.
+audio. The draft retains validated uncompressed WAV clips in a separate bounded
+session store and forwards them to GPT-6.3 Astra on the Responses API outside
+the Codex OAuth backend.
+Other models, XML tool calls, other audio formats, malformed WAV, clips longer
+than 20 minutes, and clips above the session limits receive a text notice. The
+stored audio is ephemeral and is redacted from provider diagnostics. Support
+for the remaining standard audio formats and real-provider interoperability
+still needs implementation and verification.
 
 Verify mixed text/image order, embedded text and binary resources, invalid
 base64, resource limits, unsupported providers, model capability failures,
@@ -504,8 +508,8 @@ length. The client requests uncompressed responses and rejects unexpected
 content encoding so decompression cannot bypass those limits. The state
 boundary also applies its own response limit.
 Structured tool results reach the agent as JSON text alongside any text content.
-Supported images have a native tool-result path; audio and other binary content
-still need implementation and proof.
+Supported images and WAV audio have a native tool-result path. Other audio and
+binary content still need implementation and proof.
 
 The current provider alias binds the server name, command or URL, and raw tool
 name. Local environment changes do not rotate that alias; permission persistence

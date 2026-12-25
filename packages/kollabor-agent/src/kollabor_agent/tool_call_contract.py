@@ -8,7 +8,7 @@ from typing import Any, Mapping
 logger = logging.getLogger(__name__)
 
 _NATIVE_DISPATCH_ALIASES: dict[str, str] = {}
-native_mcp_images: ContextVar[bool] = ContextVar("native_mcp_images", default=False)
+native_mcp_media: ContextVar[bool] = ContextVar("native_mcp_media", default=False)
 
 
 def _get_tool_call_field(tool_call: Any, key: str, default: Any = None) -> Any:

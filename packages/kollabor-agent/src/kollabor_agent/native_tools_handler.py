@@ -9,7 +9,7 @@ import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
-from .tool_call_contract import native_mcp_images, normalize_native_tool_call
+from .tool_call_contract import native_mcp_media, normalize_native_tool_call
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +163,7 @@ class NativeToolsHandler:
                 mcp_tool_names=set(self.mcp_integration.tool_registry.keys()),
                 plugin_handler_names=set(tool_executor.plugin_handlers.keys()),
             )
-            token = native_mcp_images.set(True)
+            token = native_mcp_media.set(True)
             try:
                 if execution_context is None:
                     result = await tool_executor.execute_tool(tool_data)
@@ -173,7 +173,7 @@ class NativeToolsHandler:
                         execution_context=execution_context,
                     )
             finally:
-                native_mcp_images.reset(token)
+                native_mcp_media.reset(token)
             results.append(result)
 
             logger.debug(

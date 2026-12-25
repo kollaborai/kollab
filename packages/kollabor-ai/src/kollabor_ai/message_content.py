@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import io
 import re
 import uuid
+import wave
 from typing import Any, Callable, Iterable, Mapping, Optional
 
 MessagePart = dict[str, Any]
@@ -119,6 +121,54 @@ class EphemeralImageStore:
     @property
     def total_bytes(self) -> int:
         return self._total_bytes
+
+
+class EphemeralAudioStore:
+    """Bounded session storage for validated, uncompressed WAV tool results."""
+
+    def __init__(self, max_audio_bytes: int = 10 * 1024 * 1024, max_total_bytes: int = 20 * 1024 * 1024):
+        self.max_audio_bytes = max_audio_bytes
+        self.max_total_bytes = max_total_bytes
+        self._clips: dict[str, bytes] = {}
+        self._total_bytes = 0
+
+    def add_base64(self, encoded: str, media_type: str) -> str:
+        if not isinstance(media_type, str) or media_type.lower() != "audio/wav" or not isinstance(encoded, str):
+            raise MessageContentError("unsupported MCP audio format")
+        if len(encoded) > 4 * ((self.max_audio_bytes + 2) // 3):
+            raise MessageContentError("audio exceeds the session limit")
+        try:
+            data = base64.b64decode(encoded, validate=True)
+            if not data or len(data) > self.max_audio_bytes:
+                raise ValueError
+            with wave.open(io.BytesIO(data), "rb") as clip:
+                rate, frames = clip.getframerate(), clip.getnframes()
+                channels, width = clip.getnchannels(), clip.getsampwidth()
+                if rate <= 0 or frames <= 0 or channels <= 0 or width <= 0 or frames > rate * 1200:
+                    raise ValueError
+                decoded_size = frames * channels * width
+                if decoded_size > len(data) or len(clip.readframes(frames)) != decoded_size:
+                    raise ValueError
+        except (binascii.Error, EOFError, ValueError, wave.Error) as exc:
+            raise MessageContentError("invalid or overlong MCP WAV audio") from exc
+        if self._total_bytes + len(data) > self.max_total_bytes or self.count >= 64:
+            raise MessageContentError("audio exceeds the session limit")
+        media_id = f"aud_{uuid.uuid4().hex}"
+        self._clips[media_id] = data
+        self._total_bytes += len(data)
+        return media_id
+
+    def resolve(self, media_id: str) -> Optional[str]:
+        data = self._clips.get(media_id)
+        return f"data:audio/wav;base64,{base64.b64encode(data).decode('ascii')}" if data else None
+
+    def clear(self) -> None:
+        self._clips.clear()
+        self._total_bytes = 0
+
+    @property
+    def count(self) -> int:
+        return len(self._clips)
 
 
 def _canonical_source(source: Mapping[str, Any]) -> MessagePart:
@@ -255,16 +305,19 @@ def content_to_text(content: Any) -> str:
 
 
 def tool_result_text(content: Any) -> str:
-    """Describe images that cannot be sent in this provider's tool result."""
+    """Describe media that cannot be sent in this provider's tool result."""
     if not isinstance(content, list):
         return content_to_text(content)
     text = "\n".join(
         str(part.get("text") or "") if part.get("type") == "text"
+        else "[MCP audio unavailable to this model.]" if part.get("type") == "audio"
         else "[MCP image unavailable to this model.]"
         for part in content if isinstance(part, Mapping)
     )
     if contains_image_content(content):
-        return "[image unavailable]\n" + text
+        text = "[image unavailable]\n" + text
+    if any(isinstance(part, Mapping) and part.get("type") == "audio" for part in content):
+        text = "[audio unavailable]\n" + text
     return text
 
 
@@ -273,20 +326,32 @@ def serialize_tool_image_content(
     serializer: Callable[[MessageContent, Optional[MediaResolver]], str | list[MessagePart]],
     resolver: Optional[MediaResolver],
     supports_images: bool,
+    supports_audio: bool = False,
 ) -> str | list[MessagePart]:
-    """Resolve tool images only for compatible providers, degrading expired refs safely."""
+    """Resolve tool media only for compatible providers, degrading expired refs safely."""
     if not isinstance(content, list):
         return content_to_text(content)
-    if not supports_images:
+    if not supports_images and not supports_audio:
         return tool_result_text(content)
     output: list[MessagePart] = []
     for part in content:
         try:
             if not isinstance(part, Mapping):
                 raise MessageContentError("unsupported tool content part")
-            serialized = serializer([part], resolver)
+            if part.get("type") == "audio":
+                if not supports_audio:
+                    raise MessageContentError("audio is unsupported")
+                reference, _ = _resolve_image_reference(part, resolver)
+                if not isinstance(reference, str) or not reference.startswith("data:audio/wav;base64,"):
+                    raise MessageContentError("audio is unavailable")
+                serialized = [{"type": "input_audio", "audio_url": reference, "format": {"type": "audio/wav"}}]
+            elif part.get("type") == "image" and not supports_images:
+                raise MessageContentError("image is unsupported")
+            else:
+                serialized = serializer([part], resolver)
         except MessageContentError:
-            serialized = serializer([{"type": "text", "text": "[MCP image unavailable to this model.]"}], resolver)
+            media = "audio" if isinstance(part, Mapping) and part.get("type") == "audio" else "image"
+            serialized = serializer([{"type": "text", "text": f"[MCP {media} unavailable to this model.]"}], resolver)
         if isinstance(serialized, list):
             output.extend(serialized)
     return output

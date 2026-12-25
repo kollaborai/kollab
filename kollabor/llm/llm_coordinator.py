@@ -44,6 +44,7 @@ from kollabor_ai.context_service import ContextService
 from kollabor_ai.conversation_logger import utc_stamp
 from kollabor_ai.goal_image_scope import current_goal_image_scope
 from kollabor_ai.message_content import (
+    EphemeralAudioStore,
     EphemeralImageStore,
     MessageContent,
     MessageContentError,
@@ -784,6 +785,7 @@ class LLMService:
         # Conversation state
         self.conversation_history: List[ConversationMessage] = []
         self._image_store = EphemeralImageStore()
+        self._audio_store = EphemeralAudioStore()
         self._pending_agent_hud: List[AgentHudEntry] = []
         # Note: max_queue_size is now owned by QueueProcessor, accessed via property
 
@@ -1482,6 +1484,7 @@ class LLMService:
             config=config,  # Tool guards read tools.block_kollab_terminal_spawn (#1147)
             renderer=renderer,  # Pass renderer for tool execution state
             image_store=getattr(self, "_image_store", None),
+            audio_store=getattr(self, "_audio_store", None),
         )
         # Wire up cancellation callback so tool executor can check for user cancellation
         self.tool_executor.set_cancel_callback(lambda: self.cancel_processing)
@@ -1799,8 +1802,8 @@ class LLMService:
             )
 
     def resolve_media(self, media_id: str) -> Optional[str]:
-        """Resolve one live pasted image for a provider request."""
-        store = getattr(self, "_image_store", None)
+        """Resolve one live session media reference for a provider request."""
+        store = getattr(self, "_audio_store" if media_id.startswith("aud_") else "_image_store", None)
         return store.resolve(media_id) if store is not None else None
 
     def _persist_managed_upload_for_chat_stream(self, media_id: str) -> str | None:
@@ -5344,6 +5347,9 @@ class LLMService:
         image_store = getattr(self, "_image_store", None)
         if image_store is not None:
             image_store.clear()
+        audio_store = getattr(self, "_audio_store", None)
+        if audio_store is not None:
+            audio_store.clear()
 
         # Shutdown MCP integration
         try:

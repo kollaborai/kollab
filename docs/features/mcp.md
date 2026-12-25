@@ -101,8 +101,10 @@ the active chat. Automatic agent use of browsed content remains under developmen
 For native tool calls, supported vision models on the Responses and Anthropic
 providers can receive PNG, JPEG, GIF, and WebP images returned by MCP tools.
 Images are held in bounded session memory and expire when that session ends.
-Other provider paths and XML tool calls receive a text notice instead. Audio
-and other binary results are not yet passed to models.
+Native tool calls can also pass validated WAV audio to GPT-6.3 Astra through
+the Responses API. Other provider paths and XML tool calls receive a text notice
+for unsupported media. Other audio formats and binary results are not yet passed
+to models.
 
 An anonymous remote server can also be configured as:
 

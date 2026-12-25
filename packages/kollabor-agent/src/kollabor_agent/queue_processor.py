@@ -3982,7 +3982,7 @@ class QueueProcessor:
                                 # A result budget replaced its text with a bounded pointer.
                                 # Do not reintroduce the unbounded original via image parts.
                                 model_content = [{"type": "text", "text": output_text}, *[
-                                    part for part in model_content if part.get("type") == "image"
+                                    part for part in model_content if part.get("type") in {"image", "audio"}
                                 ]]
                             native_msg = ConversationMessage(
                                 role=msg.get("role", "tool"),

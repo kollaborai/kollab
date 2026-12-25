@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List, Optional
 from urllib.parse import unquote
 
-from kollabor_ai.message_content import EphemeralImageStore, MessageContentError
+from kollabor_ai.message_content import EphemeralAudioStore, EphemeralImageStore, MessageContentError
 from kollabor_events.models import EventType
 
 from .file_operations_executor import FileOperationsExecutor
@@ -33,7 +33,7 @@ from .mcp_integration import MCPIntegration
 from .runtime import AgentToolScope, get_agent_tool_scope, room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
 from .shell_executor import ShellExecutor
-from .tool_call_contract import native_mcp_images
+from .tool_call_contract import native_mcp_media
 from .tool_output_budget import ToolOutputArtifactStore
 from .voice_admission import is_voice_origin
 from .voice_tool_policy import (
@@ -1445,6 +1445,7 @@ class ToolExecutor:
         tmux_plugin=None,
         workspace=None,
         image_store: Optional[EphemeralImageStore] = None,
+        audio_store: Optional[EphemeralAudioStore] = None,
     ):
         """Initialize tool executor.
 
@@ -1467,6 +1468,7 @@ class ToolExecutor:
         self._config = config
         self.workspace = Path(workspace).expanduser().resolve() if workspace else None
         self._image_store = image_store
+        self._audio_store = audio_store
 
         # Create own shell executor instance (fallback if tmux_plugin not available)
         # Check config for interactive shell mode (sources .zshrc/.bashrc for aliases)
@@ -2323,7 +2325,7 @@ class ToolExecutor:
                         logger.debug(f"About to call _execute_mcp_tool for {tool_id}")
                         mark_tool_execution()
                         result = await self._execute_mcp_tool(
-                            tool_data, capture_images=native_mcp_images.get()
+                            tool_data, capture_media=native_mcp_media.get()
                         )
                         logger.debug(f"_execute_mcp_tool completed for {tool_id}")
                     elif tool_type in ("web_fetch", "web-fetch"):
@@ -3356,7 +3358,7 @@ class ToolExecutor:
             )
 
     async def _execute_mcp_tool(
-        self, tool_data: Dict[str, Any], *, capture_images: bool = True
+        self, tool_data: Dict[str, Any], *, capture_media: bool = True
     ) -> ToolExecutionResult:
         """Execute an MCP tool call.
 
@@ -3410,10 +3412,15 @@ class ToolExecutor:
                         error=output or "MCP tool reported an error",
                     )
 
-                model_parts = self._mcp_image_content(mcp_result) if capture_images else None
+                model_parts = self._mcp_media_content(mcp_result) if capture_media else None
                 if model_parts:
                     output = re.sub(
                         r"(\[MCP image \([^\]]+\)); binary content is not available to the model\.\]",
+                        r"\1; model availability depends on support.]",
+                        output,
+                    )
+                    output = re.sub(
+                        r"(\[MCP audio \([^\]]+\)); binary content is not available to the model\.\]",
                         r"\1; model availability depends on support.]",
                         output,
                     )
@@ -3437,26 +3444,52 @@ class ToolExecutor:
                 error=f"MCP execution error: {str(e)}",
             )
 
-    def _mcp_image_content(self, result: Dict[str, Any]) -> Optional[list[dict[str, Any]]]:
-        """Keep supported image bytes in the bounded session store, never history."""
+    def _mcp_media_content(self, result: Dict[str, Any]) -> Optional[list[dict[str, Any]]]:
+        """Keep supported media bytes in bounded session stores, never history."""
         store = self._image_store
+        audio_store = self._audio_store
         blocks = result.get("content")
-        if store is None or not isinstance(blocks, list):
+        if (store is None and audio_store is None) or not isinstance(blocks, list):
             return None
         parts: list[dict[str, Any]] = []
         stored = False
         stored_count = 0
+        audio_count = 0
         for block in blocks:
             image = block if isinstance(block, dict) and block.get("type") == "image" else None
+            audio = block if isinstance(block, dict) and block.get("type") == "audio" else None
             if isinstance(block, dict) and block.get("type") == "resource":
                 resource = block.get("resource")
                 if (isinstance(resource, dict) and "blob" in resource
                     and str(resource.get("mimeType") or "").lower().startswith("image/")):
                     image = {"mimeType": resource.get("mimeType"), "data": resource.get("blob")}
+                elif (isinstance(resource, dict) and "blob" in resource
+                      and str(resource.get("mimeType") or "").lower().startswith("audio/")):
+                    audio = {"mimeType": resource.get("mimeType"), "data": resource.get("blob")}
+            if audio is not None:
+                media_type, encoded = audio.get("mimeType"), audio.get("data")
+                if audio_store is not None and audio_count < 16:
+                    try:
+                        media_id = audio_store.add_base64(encoded, media_type)
+                    except MessageContentError:
+                        pass
+                    else:
+                        parts.append({"type": "audio", "source": {
+                            "kind": "managed_upload", "media_id": media_id, "media_type": "audio/wav",
+                        }})
+                        stored = True
+                        audio_count += 1
+                        continue
+                parts.append({
+                    "type": "text",
+                    "text": "[MCP audio unavailable: invalid, unsupported, or over the session limit.]",
+                })
+                continue
             if image is not None:
                 media_type, encoded = image.get("mimeType"), image.get("data")
                 if (
-                    isinstance(media_type, str)
+                    store is not None
+                    and isinstance(media_type, str)
                     and media_type.lower() in {"image/png", "image/jpeg", "image/gif", "image/webp"}
                     and isinstance(encoded, str)
                     and len(encoded) <= 4 * ((store.max_image_bytes + 2) // 3)
