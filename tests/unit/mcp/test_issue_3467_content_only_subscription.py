@@ -46,7 +46,11 @@ async def test_content_only_server_opens_its_advertised_subscription():
     notifier.set_tools_changed_handler(changed)
     try:
         await notifier._start_tools_subscription(Client(), 10)
-        assert requested == [{"tools_list_changed": False, "resources_list_changed": True, "prompts_list_changed": True}]
+        assert requested == [{
+            "tools_list_changed": False,
+            "resources_list_changed": True,
+            "prompts_list_changed": True,
+        }]
         assert notifier.change_notifications_available is True
     finally:
         notifier._stop_tools_changed()
