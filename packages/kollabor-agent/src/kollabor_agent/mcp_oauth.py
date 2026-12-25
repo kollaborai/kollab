@@ -13,6 +13,7 @@ from mcp.client.auth.utils import (
     build_oauth_authorization_server_metadata_discovery_urls,
     build_protected_resource_metadata_discovery_urls,
     create_oauth_metadata_request,
+    extract_field_from_www_auth,
     extract_resource_metadata_from_www_auth,
     handle_auth_metadata_response,
     handle_protected_resource_response,
@@ -169,7 +170,12 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                     while True:
                         _validate_auth_url(str(outgoing.url), self.context.server_url)
                         response = yield outgoing
-                        if response.status_code == 401 and outgoing.url == httpx2.URL(self.context.server_url):
+                        needs_discovery = response.status_code == 401 or (
+                            response.status_code == 403
+                            and extract_field_from_www_auth(response, "error") == "insufficient_scope"
+                            and self.context.oauth_metadata is None
+                        )
+                        if needs_discovery and outgoing.url == httpx2.URL(self.context.server_url):
                             self.raw_advertised_issuer = None
                             self.raw_metadata_issuer = None
                             challenge_url = extract_resource_metadata_from_www_auth(response)
