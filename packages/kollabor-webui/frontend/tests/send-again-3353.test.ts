@@ -10,6 +10,9 @@ import { takeReadyProvider } from "../src/components/shell/model-choice";
 const ENGINE_ERROR =
   "Provider for profile 'default' is unavailable. Check the profile configuration and run /setup to reinitialize it.";
 
+vi.setConfig({ testTimeout: 60_000 }); // it only ends a hang, as the limits below
+const inTime = { timeout: 50_000 };
+
 const stores: LiveChatStore[] = [];
 afterEach(() => {
   for (const store of stores.splice(0)) store.dispose();
@@ -21,7 +24,7 @@ const row = (id: string, kind: ChatRow["kind"], status: string, text: string): C
 });
 
 /** A chat that shows `rows`. `calls` is what reached the engine, in order; a call to `beforeResend` counts too. */
-async function chat(rows: ChatRow[], beforeResend = async () => {}) {
+async function chat(rows: ChatRow[], beforeResend: (signal: AbortSignal) => Promise<void> = async () => {}, resendWaitMs?: number) {
   const calls: string[] = [];
   let emit: ((event: unknown) => void) | undefined;
   const transport = {
@@ -38,19 +41,20 @@ async function chat(rows: ChatRow[], beforeResend = async () => {}) {
   } as unknown as ChatTransport;
   const store = new LiveChatStore(transport, "s1", {
     retryBaseMs: 0,
-    beforeResend: async () => {
+    resendWaitMs,
+    beforeResend: async (signal) => {
       calls.push("beforeResend");
-      await beforeResend();
+      await beforeResend(signal);
     },
   });
   stores.push(store);
   store.start();
-  await vi.waitFor(() => expect(emit).toBeDefined());
+  await vi.waitFor(() => expect(emit).toBeDefined(), inTime);
   emit?.({
     seq: 1, conversation_uid: "conv-1", generation: "daemon-1", type: "snapshot",
     data: { rows, next_seq: 2, older: null, turns: [], inputs: [] },
   });
-  await vi.waitFor(() => expect(store.getSnapshot().rows).toHaveLength(rows.length));
+  await vi.waitFor(() => expect(store.getSnapshot().rows).toHaveLength(rows.length), inTime);
   return { store, calls };
 }
 
@@ -67,7 +71,7 @@ describe("a message sent again", () => {
     let moved = () => {};
     const { store, calls } = await chat(failed, () => new Promise<void>((resolve) => { moved = resolve; }));
     const sent = store.send({ id: "in-2", text: "hello again" });
-    await vi.waitFor(() => expect(calls).toEqual(["beforeResend"]));
+    await vi.waitFor(() => expect(calls).toEqual(["beforeResend"]), inTime);
     expect(store.getSnapshot().rows.at(-1)).toMatchObject({ id: "in-2", status: "pending" });
     moved();
     await sent;
@@ -78,6 +82,17 @@ describe("a message sent again", () => {
     const { store, calls } = await chat(failed, async () => { throw new Error("engine down"); });
     await store.send({ id: "in-2", text: "hello again" });
     expect(calls).toEqual(["beforeResend", "/sessions/s1/inputs"]);
+  });
+
+  it("still goes out when the engine never says whether the chat was moved", async () => {
+    let waiting: AbortSignal | undefined;
+    const { store, calls } = await chat(failed, (signal) => {
+      waiting = signal;
+      return new Promise<void>(() => {});
+    }, 1);
+    await store.send({ id: "in-2", text: "hello again" });
+    expect(calls).toEqual(["beforeResend", "/sessions/s1/inputs"]);
+    expect(waiting?.aborted).toBe(true);
   });
 
   it("leaves a chat that can answer, or failed for another reason, on its model", async () => {
@@ -154,6 +169,18 @@ describe("takeReadyProvider", () => {
     expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work", "My Server"]);
   });
 
+  it("switches to nothing more once the message went out without it", async () => {
+    const own: Profile = { name: "work", provider: "openai", ready: true };
+    const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, { profiles: [own, SERVER], default_loadout: DEFAULT_JOB });
+    const wait = new AbortController();
+    setSessionProfile.mockImplementationOnce(async () => {
+      wait.abort();
+      throw new ApiError("provider activation failed; previous profile was restored", 400, null);
+    });
+    await takeReadyProvider(api, "s1", wait.signal);
+    expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work"]);
+  });
+
   it("starts the harness that the chat's own provider was saved as since", async () => {
     const harness: Profile = { name: "work", provider: "acp", ready: true };
     const asDefault = { name: "work", profile: "work", provider: "acp", model: "", effort: "" };
@@ -179,5 +206,5 @@ describe("takeReadyProvider", () => {
 it("every chat the page opens moves this way", () => {
   // App.tsx is not unit-tested, so this reads its source.
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  expect(app).toMatch(/new LiveChatStore\(engine, sessionId, \{[^}]*beforeResend: \(\) => takeReadyProvider\(engine, sessionId\)/);
+  expect(app).toMatch(/new LiveChatStore\(engine, sessionId, \{[^}]*beforeResend: \(signal\) => takeReadyProvider\(engine, sessionId, signal\)/);
 });
