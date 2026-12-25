@@ -57,6 +57,7 @@ def test_localhost_url_with_a_malformed_part_is_refused(base_url):
         "http://me:secret@localhost:1234",
         "http://me%40home:secret@localhost:1234/my%20models",
         "http://localhost:1234/my models",
+        "http://my name:pass word@localhost:1234",
         "http://ollama.localhost:8080",
         "https://api.example.com/v1",
     ],
