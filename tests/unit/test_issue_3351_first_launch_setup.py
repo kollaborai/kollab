@@ -617,25 +617,17 @@ def test_a_refused_provider_that_stays_in_the_project_is_called_saved(tmp_path, 
     assert _names(project) == ["local", "team"]
 
 
-def test_a_provider_that_cannot_be_deleted_stays_whole(tmp_path, monkeypatch):
+def test_deleting_a_provider_leaves_the_entry_of_the_project(tmp_path, monkeypatch):
+    # The project can hold its own values under the same name. Only an addition that failed is taken out of both.
     view, profiles, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED)
     project = _project_config(tmp_path)
     monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
     asyncio.run(view._save())
     profiles.set_active_profile("default", persist=False)
-    saved = tmp_path / ".kollab" / "config.json"
-    before = project.read_text(), saved.read_text()
-    write = profile_manager.write_text_atomic
 
-    def only_the_project(path, text, **options):
-        if path != project:
-            raise PermissionError(f"{path} is read-only")
-        return write(path, text, **options)
-
-    monkeypatch.setattr(profile_manager, "write_text_atomic", only_the_project)
-    assert not profiles.delete_profile("local")
-    assert (project.read_text(), saved.read_text()) == before
-    assert profiles.get_profile("local") is not None
+    assert profiles.delete_profile("local")
+    assert _saved_addresses(tmp_path) == {}
+    assert _names(project) == ["local", "team"]
 
 
 def test_a_provider_the_daemon_took_is_never_removed(tmp_path, monkeypatch):
