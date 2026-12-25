@@ -21,9 +21,9 @@ def _install(home: Path, managed_dir: str, command: str) -> Path:
 @pytest.mark.parametrize(
     "name, command, managed_dir",
     [
-        ("Claude Code", "claude-agent-acp", "claude-0.89.0"),
+        ("Claude Code", "claude-agent-acp", "claude-0.119.2"),
         ("Codex", "codex-acp", "codex-2.5.0"),
-        ("claude-code", "claude-agent-acp", "claude-0.89.0"),
+        ("claude-code", "claude-agent-acp", "claude-0.119.2"),
     ],
 )
 def test_managed_adapter_found_by_command(monkeypatch, tmp_path, name, command, managed_dir):
