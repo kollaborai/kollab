@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 from collections.abc import AsyncGenerator
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote_to_bytes, urlsplit, urlunsplit
 
 import httpx2
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError
@@ -286,7 +286,10 @@ class MCPAuthorization:
     SDK validates OAuth state, issuer, PKCE, and token exchange.
     """
 
-    def __init__(self, server_url: str, redirect_uri: str, storage: TokenStorage, *, interactive: bool = True):
+    def __init__(
+        self, server_url: str, redirect_uri: str, storage: TokenStorage, *, interactive: bool = True,
+        client_metadata_url: str | None = None,
+    ):
         try:
             _validate_redirect_uri(server_url)
         except ValueError:
@@ -294,6 +297,19 @@ class MCPAuthorization:
                 "OAuth server must use HTTPS or a loopback HTTP address"
             ) from None
         _validate_redirect_uri(redirect_uri)
+        if client_metadata_url is not None:
+            try:
+                parsed = urlsplit(client_metadata_url)
+                if (len(client_metadata_url) > 2048
+                        or any(ord(char) <= 32 or ord(char) >= 127 for char in client_metadata_url)
+                        or "#" in client_metadata_url or "\\" in client_metadata_url
+                        or re.search(r"%(?![0-9A-Fa-f]{2})", client_metadata_url)
+                        or parsed.path in ("", "/")
+                        or any(segment in (b".", b"..") for segment in unquote_to_bytes(parsed.path).split(b"/"))):
+                    raise ValueError
+                validate_remote_callback_uri(urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", "")))
+            except (TypeError, ValueError):
+                raise ValueError("MCP client metadata URL is invalid") from None
         self._server_url = server_url
         self._interactive = interactive
         loop = asyncio.get_running_loop()
@@ -314,6 +330,7 @@ class MCPAuthorization:
             storage=storage,
             redirect_handler=self._redirect,
             callback_handler=self._receive_callback,
+            client_metadata_url=client_metadata_url,
         )
 
     async def _redirect(self, url: str) -> None:

@@ -1,6 +1,7 @@
 """The SDK selects URL-based client metadata when the issuer supports it."""
 
 import asyncio
+import logging
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -19,10 +20,11 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("supports_cimd", [False, True])
-async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkeypatch, tmp_path, supports_cimd):
+async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkeypatch, tmp_path, caplog, supports_cimd):
+    caplog.set_level(logging.DEBUG)
     vault, registered, exchanges = {}, [], []
     issuer = "https://fixture.test/auth"
-    metadata_url = "https://client.example/mcp/client.json"
+    metadata_url = "https://client.example/mcp/client.json?version=fixture-private-query"
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
     monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
@@ -31,43 +33,60 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkey
         return JSONResponse({"resource": "https://fixture.test/mcp", "authorization_servers": [issuer]})
 
     async def metadata(_request):
-        return JSONResponse({
-            "issuer": issuer, "authorization_endpoint": f"{issuer}/authorize", "token_endpoint": f"{issuer}/token",
-            "registration_endpoint": f"{issuer}/register", "response_types_supported": ["code"],
-            "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["none"],
-            "client_id_metadata_document_supported": supports_cimd,
-        })
+        return JSONResponse(
+            {
+                "issuer": issuer,
+                "authorization_endpoint": f"{issuer}/authorize",
+                "token_endpoint": f"{issuer}/token",
+                "registration_endpoint": f"{issuer}/register",
+                "response_types_supported": ["code"],
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none"],
+                "client_id_metadata_document_supported": supports_cimd,
+            }
+        )
 
     async def register(request):
         registered.append(True)
-        return JSONResponse({**await request.json(), "client_id": "dynamic-client", "token_endpoint_auth_method": "none"},
-                            status_code=201)
+        return JSONResponse(
+            {**await request.json(), "client_id": "dynamic-client", "token_endpoint_auth_method": "none"},
+            status_code=201,
+        )
 
     async def token(request):
         exchanges.append(parse_qs((await request.body()).decode()))
         return JSONResponse({"access_token": "fixture-token", "token_type": "Bearer"})
 
-    app = Starlette(routes=[
-        Route("/.well-known/oauth-protected-resource/mcp", resource),
-        Route("/.well-known/oauth-authorization-server/auth", metadata),
-        Route("/auth/register", register, methods=["POST"]), Route("/auth/token", token, methods=["POST"]),
-    ])
+    app = Starlette(
+        routes=[
+            Route("/.well-known/oauth-protected-resource/mcp", resource),
+            Route("/.well-known/oauth-authorization-server/auth", metadata),
+            Route("/auth/register", register, methods=["POST"]),
+            Route("/auth/token", token, methods=["POST"]),
+        ]
+    )
     manager = StreamableHTTPSessionManager(app=Server("fixture", version="1"), stateless=True, json_response=True)
 
     async def dispatch(scope, receive, send):
         if scope["path"] == "/mcp":
             if dict(scope["headers"]).get(b"authorization") != b"Bearer fixture-token":
-                return await JSONResponse({"error": "unauthorized"}, status_code=401, headers={
-                    "WWW-Authenticate": 'Bearer resource_metadata="https://fixture.test/.well-known/oauth-protected-resource/mcp"',
-                })(scope, receive, send)
+                return await JSONResponse(
+                    {"error": "unauthorized"},
+                    status_code=401,
+                    headers={
+                        "WWW-Authenticate": 'Bearer resource_metadata="https://fixture.test/.well-known/oauth-protected-resource/mcp"',
+                    },
+                )(scope, receive, send)
             return await manager.handle_request(scope, receive, send)
         return await app(scope, receive, send)
 
     store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp")
-    auth = MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", store,
-                            client_metadata_url=metadata_url)
-    connection = MCPHttpConnection("fixture", "https://fixture.test/mcp", auth=auth.provider,
-                                   http_transport=httpx2.ASGITransport(app=dispatch))
+    auth = MCPAuthorization(
+        "https://fixture.test/mcp", "http://127.0.0.1:54321/callback", store, client_metadata_url=metadata_url
+    )
+    connection = MCPHttpConnection(
+        "fixture", "https://fixture.test/mcp", auth=auth.provider, http_transport=httpx2.ASGITransport(app=dispatch)
+    )
     async with manager.run():
         task = asyncio.create_task(connection.connect())
         try:
@@ -78,6 +97,7 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkey
             auth.complete(code="fixture-code", state=challenge["state"][0])
             assert await asyncio.wait_for(task, 30)
             assert exchanges[0]["client_id"] == [expected]
+            assert "fixture-private-query" not in caplog.text
         finally:
             auth.cancel()
             await connection.close()
@@ -85,24 +105,33 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("url", [
-    "http://client.example/mcp.json", "https://user:fixture-secret@client.example/mcp.json",
-    "https://client.example/mcp.json#fragment", "https://client.example/../mcp.json",
-    "https://client.example/a/%2e%2e/mcp.json", "https://client.example/a/%2e%2e%2fmcp.json",
-    "https://client.example/", "https://client.example:bad/mcp.json",
-])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://client.example/mcp.json",
+        "https://user:fixture-secret@client.example/mcp.json",
+        "https://client.example/mcp.json#fragment",
+        "https://client.example/../mcp.json",
+        "https://client.example/a/%2e%2e/mcp.json",
+        "https://client.example/a/%2e%2e%2fmcp.json",
+        "https://client.example/",
+        "https://client.example:bad/mcp.json",
+    ],
+)
 async def test_unsafe_metadata_urls_are_rejected_without_echoing_them(url):
     with pytest.raises(ValueError) as error:
-        MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", object(),
-                         client_metadata_url=url)
+        MCPAuthorization(
+            "https://fixture.test/mcp", "http://127.0.0.1:54321/callback", object(), client_metadata_url=url
+        )
     assert "fixture-secret" not in str(error.value)
 
 
 @pytest.mark.asyncio
 async def test_metadata_client_id_retains_its_original_spelling():
     metadata_url = "https://CLIENT.example:443/mcp/client.json?version=public"
-    auth = MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", object(),
-                            client_metadata_url=metadata_url)
+    auth = MCPAuthorization(
+        "https://fixture.test/mcp", "http://127.0.0.1:54321/callback", object(), client_metadata_url=metadata_url
+    )
     try:
         assert auth.provider.context.client_metadata_url == metadata_url
     finally:

@@ -617,6 +617,14 @@ URL, validate the document and callback contract, and test advertised support,
 fallback, malformed metadata, and unavailable or mismatched redirects. A live
 metadata document is a separate deployment step.
 
+The internal authorization wrapper can now accept a metadata URL and the SDK
+fixture selects it when advertised, with dynamic registration as a fallback.
+The exact identifier is retained, dot path segments are rejected, and allowed
+query strings are treated as public client-identifier data: the UI must state
+that they are sent to authorization servers and must never contain credentials.
+This option is not yet wired to server settings, document validation, or a
+published metadata endpoint, so it is not a user-facing CIMD implementation.
+
 For pre-registration, provide a user-facing way to configure the client ID and
 any issuer-required credentials, keep secrets in protected storage, and bind
 stored credentials to the exact validated issuer and configured server. Test
