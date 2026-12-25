@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from kollabor_ai import model_registry
+from plugins import context_compaction_plugin as compaction
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "update_model_directory.py"
@@ -170,6 +171,19 @@ def test_a_persons_own_entry_counts_for_the_tagged_ids_too(tmp_path, monkeypatch
     assert window({INKLING: mine}) == 200000
     assert window({INKLING: mine, INKLING_TEE: {**mine, "context_window": 9000}}) == 9000
     assert window({"acme/other": mine}) == 524288
+
+
+def test_compaction_reads_a_persons_own_entry_the_same_way(tmp_path, monkeypatch):
+    mine = {"provider": "openrouter", "context_window": 200000}
+    (tmp_path / "models.json").write_text(json.dumps({"models": {INKLING: mine}}))
+    monkeypatch.setattr(
+        compaction, "resolve_global_path", lambda *parts: tmp_path.joinpath(*parts)
+    )
+
+    models = compaction._load_model_registry()["models"]
+
+    assert models[INKLING] == mine
+    assert INKLING_TEE not in models
 
 
 def test_lookup_reports_the_tagged_window_and_the_untagged_window(monkeypatch):
