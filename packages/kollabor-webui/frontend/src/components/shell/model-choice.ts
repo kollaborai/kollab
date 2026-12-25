@@ -146,16 +146,16 @@ function agentRefused(reason: unknown): boolean {
  * is not kept as the agent's own model (#3353).
  */
 export async function takeReadyProvider(api: EngineApi, sessionId: string, signal?: AbortSignal): Promise<void> {
-  const before = await api.getSession(sessionId);
-  const { profiles, active, default_loadout } = await api.listProfiles(before.workspace ?? "", before.device ? sessionId : "");
   const session = await api.getSession(sessionId);
-  if (!sameChoice(session, before)) return; // the person picked one meanwhile
+  const { profiles, active, default_loadout } = await api.listProfiles(session.workspace ?? "", session.device ? sessionId : "");
   const own: ModelChoice = {
     profile: session.profile ?? "", provider: session.provider ?? "", model: session.model ?? "", effort: session.effort ?? "",
   };
   for (const choice of [own, startingChoice(profiles, active, default_loadout)]) {
-    if (signal?.aborted) return; // the message went out without it
     if (!providerReady(profiles.find((profile) => profile.name === choice.profile), choice.model)) continue;
+    // The person may have picked one meanwhile: the list, and a switch that is refused, take their time.
+    if (!sameChoice(await api.getSession(sessionId), session)) return;
+    if (signal?.aborted) return; // the message went out without it
     if (!(await applyModelChoice(api, session, choice, false, signal).then(() => false, agentRefused))) return;
   }
 }
