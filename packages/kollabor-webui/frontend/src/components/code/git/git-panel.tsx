@@ -238,9 +238,11 @@ export interface GitPanelProps {
   onOpenFile: (absPath: string) => void;
   /** Open a diff tab: the file's absolute path and its HEAD content (null when the file is new). */
   onOpenDiff: (absPath: string, headContent: string | null) => void;
+  /** A commit's patch opens in the editor. */
+  onOpenCommit?: () => void;
 }
 
-export function GitPanel({ sessionId, workspace, active = true, daemonNotice, onOpenFile, onOpenDiff }: GitPanelProps) {
+export function GitPanel({ sessionId, workspace, active = true, daemonNotice, onOpenFile, onOpenDiff, onOpenCommit }: GitPanelProps) {
   // A commit's patch is a read-only tab with no file on disk behind it, and the diff props
   // cannot open one, so that tab goes to the editor store directly.
   const openVirtualFile = useEditorStore((s) => s.openVirtualFile);
@@ -393,6 +395,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
 
       const owner = editorOwner();
       const epoch = editorOwnerEpoch();
+      onOpenCommit?.();
       openVirtualFile(activePaneId, virtualPath, name, "diff", "");
       setFileLoading(virtualPath, true);
       const bufferId = useEditorStore.getState().fileCache.get(virtualPath)?.bufferId;
@@ -418,7 +421,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
         if (isCurrent()) setFileLoading(virtualPath, false);
       }
     },
-    [activePaneId, gitPost, openVirtualFile, setFileLoading],
+    [activePaneId, gitPost, onOpenCommit, openVirtualFile, setFileLoading],
   );
 
   if (loading) {

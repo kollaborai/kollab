@@ -308,6 +308,7 @@ function CodeEditorFolder({
                 picked();
                 void openWorkspaceDiff(workspace, absPath, headContent);
               }}
+              onOpenCommit={picked}
             />
           ) : (
             <>
@@ -333,7 +334,7 @@ function CodeEditorFolder({
                 filterOpen={fileFilterOpen}
                 onFileSelect={picked}
               />}
-              {sidebarView === "search" && <SearchPanel workspace={workspace} />}
+              {sidebarView === "search" && <SearchPanel workspace={workspace} onFileSelect={picked} />}
               {sidebarView === "config" && <EditorConfigPanel />}
             </>
           )}
