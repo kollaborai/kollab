@@ -178,9 +178,10 @@ if the file changed while it was open. Direct manual edits and external writers
 that do not use that lock remain outside this guarantee.
 Attach rollback captures whether each per-session override was absent, enabled,
 or disabled without sending its credentials to the engine, and restores those
-overrides without changing global settings. Attach still reloads all enabled
-servers and the full transaction is not isolated from changes made directly in
-the daemon; targeted connection and concurrent-edit handling remain open.
+overrides without changing global settings. Attach connects only the requested
+servers and rollback closes only newly connected servers. The full transaction
+is not isolated from changes made directly in the daemon; concurrent-edit
+handling remains open.
 
 ## Authentication and safety
 

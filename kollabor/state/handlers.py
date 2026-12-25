@@ -545,7 +545,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         overrides = params.get("overrides")
         if not isinstance(overrides, dict) or len(overrides) > 128 or any(
             not isinstance(name, str) or not name or len(name) > 64
-            or (value is not None and not isinstance(value, bool))
+            or not isinstance(value, dict) or set(value) != {"override", "connected"}
+            or (value["override"] is not None and not isinstance(value["override"], bool))
+            or not isinstance(value["connected"], bool)
             for name, value in overrides.items()
         ):
             return {"error": "Invalid MCP session settings"}

@@ -1408,7 +1408,7 @@ class LocalStateService(StateService):
             for server in snapshot.servers
         }
 
-    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, bool | None]:
+    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
         if len(names) > 128 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names):
             raise ValueError("Invalid MCP server names")
         integration = getattr(self._llm_service, "mcp_integration", None)
@@ -1416,15 +1416,23 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         async with integration._mcp_reload_lock():
             return {
-                name: bool(integration.session_servers[name].get("enabled", True))
-                if name in integration.session_servers else None
+                name: {
+                    "override": bool(integration.session_servers[name].get("enabled", True))
+                    if name in integration.session_servers else None,
+                    "connected": bool(
+                        (connection := integration.server_connections.get(name))
+                        and connection.initialized
+                    ),
+                }
                 for name in names
             }
 
-    async def restore_mcp_overrides(self, overrides: dict[str, bool | None]) -> None:
+    async def restore_mcp_overrides(self, overrides: dict[str, dict[str, bool | None]]) -> None:
         if len(overrides) > 128 or any(
             not isinstance(name, str) or not name or len(name) > 64
-            or (value is not None and not isinstance(value, bool))
+            or not isinstance(value, dict) or set(value) != {"override", "connected"}
+            or (value["override"] is not None and not isinstance(value["override"], bool))
+            or not isinstance(value["connected"], bool)
             for name, value in overrides.items()
         ):
             raise ValueError("Invalid MCP session settings")
@@ -1433,7 +1441,12 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         async with integration._mcp_reload_lock():
             restored = dict(integration.session_servers)
-            for name, enabled in overrides.items():
+            incomplete = False
+            for name, previous in overrides.items():
+                enabled = previous["override"]
+                connection = integration.server_connections.get(name)
+                if previous["connected"] and not (connection and connection.initialized):
+                    incomplete = True
                 if enabled is None:
                     restored.pop(name, None)
                     continue
@@ -1441,8 +1454,22 @@ class LocalStateService(StateService):
                 if not isinstance(config, dict):
                     raise ValueError("MCP session setting is no longer available")
                 restored[name] = {**config, "enabled": enabled}
+            for name, previous in overrides.items():
+                if not previous["connected"] and integration.server_connections.get(name):
+                    try:
+                        async with integration._server_connection_lock(name):
+                            await integration._disconnect_mcp_server_unlocked(name)
+                    except Exception:
+                        incomplete = True
             integration.session_servers.clear()
             integration.session_servers.update(restored)
+            for name, previous in overrides.items():
+                if previous["override"] is None:
+                    integration.mcp_servers.pop(name, None)
+            integration._load_mcp_config()
+            integration.mcp_servers.update(restored)
+            if incomplete:
+                raise RuntimeError("MCP connection state could not be fully restored")
 
     # === Hub ===
 

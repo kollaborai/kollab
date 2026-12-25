@@ -47,7 +47,7 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 
 async def _restore_mcp_settings(
-    session: EngineSession, previous_settings: Dict[str, bool | None]
+    session: EngineSession, previous_settings: Dict[str, Dict[str, bool | None]]
 ) -> tuple[List[str], bool]:
     """Restore session overrides without letting cancellation abort rollback.
 
@@ -66,24 +66,6 @@ async def _restore_mcp_settings(
             failures.append("session settings")
             logger.error("session %s: failed to restore MCP session settings", session.session_id)
 
-        if failures:
-            return failures
-
-        try:
-            await session.state.reload_mcp_servers()
-        except asyncio.CancelledError:
-            failures.append("reload")
-            logger.error(
-                "session %s: canceled while reloading MCP servers after rollback",
-                session.session_id,
-            )
-        except Exception as error:
-            failures.append("reload")
-            logger.exception(
-                "session %s: failed to reload MCP servers after rollback: %s",
-                session.session_id,
-                error,
-            )
         return failures
 
     rollback_task = asyncio.create_task(restore(), name=f"mcp-rollback-{session.session_id}")
@@ -93,7 +75,7 @@ async def _restore_mcp_settings(
             await asyncio.shield(rollback_task)
         except asyncio.CancelledError:
             # Shield keeps the rollback task alive; defer propagation until all
-            # best-effort state restoration and its reload have finished.
+            # best-effort state restoration has finished.
             cancellation_during_rollback = True
 
     if rollback_task.cancelled():
@@ -468,7 +450,10 @@ async def create_session(body: CreateSessionRequest, request: Request):
                             new_mcp_servers
                         )
                         if set(previous_overrides) != set(new_mcp_servers) or any(
-                            value is not None and not isinstance(value, bool)
+                            not isinstance(value, dict)
+                            or set(value) != {"override", "connected"}
+                            or (value["override"] is not None and not isinstance(value["override"], bool))
+                            or not isinstance(value["connected"], bool)
                             for value in previous_overrides.values()
                         ):
                             raise ValueError("Invalid MCP session settings snapshot")

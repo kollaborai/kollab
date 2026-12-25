@@ -215,11 +215,11 @@ class StateService(Protocol):
         """Return optional capability, authorization and tool-label metadata."""
         ...
 
-    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, bool | None]:
+    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
         """Capture session-only settings without exposing server secrets."""
         ...
 
-    async def restore_mcp_overrides(self, overrides: dict[str, bool | None]) -> None:
+    async def restore_mcp_overrides(self, overrides: dict[str, dict[str, bool | None]]) -> None:
         """Restore captured session-only settings without changing global config."""
         ...
 
