@@ -151,12 +151,31 @@ def test_a_start_that_is_cancelled_says_so(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "settings",
     [
-        {"command": ""}, {"command": None}, {"command": "server", "args": "--stdio"}, {"type": "http"}, {"type": None},
+        {"command": ""}, {"command": None}, {"type": "http"}, {"type": None},
         {"command": "''"}, {"command": "'' --stdio"}, {"command": "' '"}, {"command": "''", "args": ["--stdio"]},
     ],
 )
 def test_settings_without_a_program_to_start_say_so(start, settings):
     assert start("server", settings) == "Its settings do not name a program that Kollab can start."
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"),
+    [
+        ({"args": "--stdio"}, "Its arguments are not a list of texts."),
+        ({"args": ["--port", 8080]}, "Its arguments are not a list of texts."),
+        ({"args": None}, "Its arguments are not a list of texts."),
+        ({"env": ["TOKEN=secret"]}, "Its environment variables are not names with values."),
+        ({"env": "TOKEN=secret"}, "Its environment variables are not names with values."),
+        ({"env": None}, "Its environment variables are not names with values."),
+    ],
+)
+def test_a_program_whose_settings_cannot_be_used_is_not_started(start, tmp_path, settings, reason):
+    """The program is there; without its arguments or variables it would run as something that nobody configured."""
+    started = tmp_path / "started"
+    program = _python(tmp_path, f"open({str(started)!r}, 'w').close()\n")
+    assert start(program, settings) == reason
+    assert not started.exists()
 
 
 def test_a_server_that_starts_has_no_reason(start, tmp_path):
