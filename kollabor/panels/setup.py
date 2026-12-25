@@ -922,6 +922,10 @@ class SetupPanel:
             try:
                 if hasattr(ctx, "set_active_profile"):
                     await ctx.set_active_profile(name, persist=True, reload_profile=True)
+                    # A project's own copy of it comes first, and may not have been writable.
+                    running = (await ctx.get_active_profile()).model
+                    if running != model:
+                        raise RuntimeError(f"it runs on {running}")
                 else:
                     ctx._profile_manager.set_active_profile(name, persist=True)
             except Exception as exc:  # noqa: BLE001 - whatever it is, the sign-in is saved by now
