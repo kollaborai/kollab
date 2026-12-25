@@ -82,3 +82,28 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkey
             auth.cancel()
             await connection.close()
             await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [
+    "http://client.example/mcp.json", "https://user:fixture-secret@client.example/mcp.json",
+    "https://client.example/mcp.json#fragment", "https://client.example/../mcp.json",
+    "https://client.example/a/%2e%2e/mcp.json", "https://client.example/a/%2e%2e%2fmcp.json",
+    "https://client.example/", "https://client.example:bad/mcp.json",
+])
+async def test_unsafe_metadata_urls_are_rejected_without_echoing_them(url):
+    with pytest.raises(ValueError) as error:
+        MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", object(),
+                         client_metadata_url=url)
+    assert "fixture-secret" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_metadata_client_id_retains_its_original_spelling():
+    metadata_url = "https://CLIENT.example:443/mcp/client.json?version=public"
+    auth = MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", object(),
+                            client_metadata_url=metadata_url)
+    try:
+        assert auth.provider.context.client_metadata_url == metadata_url
+    finally:
+        auth.cancel()
