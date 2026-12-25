@@ -178,12 +178,38 @@ def test_a_program_whose_settings_cannot_be_used_is_not_started(start, tmp_path,
     assert not started.exists()
 
 
-def test_a_server_that_starts_has_no_reason(start, tmp_path):
-    assert start(_python(tmp_path, (
+def _lists(tmp_path, tools) -> str:
+    """A server that starts as it should and then answers the question for its tools with this."""
+    return _python(tmp_path, (
         "import json, sys\n"
+        f"answers = {{'initialize': {{'result': {{}}}}, 'tools/list': {tools!r}}}\n"
         "for line in sys.stdin:\n"
         "    request = json.loads(line)\n"
         "    if 'id' in request:\n"
-        "        tools = [{'name': 'remember', 'inputSchema': {'type': 'object'}}]\n"
-        "        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': {'tools': tools}}), flush=True)\n"
-    ))) == ""
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], **answers[request['method']]}), flush=True)\n"
+    ))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"result": {"tools": [{"name": "remember", "inputSchema": {"type": "object"}}]}},
+        {"result": {"tools": []}},
+        {"result": {}},
+        {"error": {"code": -32601, "message": "Method not found"}},  # it offers something else than tools
+    ],
+)
+def test_a_server_that_starts_has_no_reason(start, tmp_path, answer):
+    assert start(_lists(tmp_path, answer)) == ""
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        *({"result": odd} for odd in (None, [], SECRET, 7, [SECRET])),
+        *({"result": {"tools": odd}} for odd in (None, {}, SECRET, 7, {"name": SECRET})),
+        {"error": {"code": 1, "message": SECRET}},
+    ],
+)
+def test_a_server_that_lists_no_tools_says_so_and_ends(start, tmp_path, answer):
+    assert start(_lists(tmp_path, answer)) == "It started, but did not list its tools."
