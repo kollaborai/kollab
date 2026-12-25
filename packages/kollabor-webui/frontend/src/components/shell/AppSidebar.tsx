@@ -282,18 +282,6 @@ export function AppSidebar({
 }) {
   const { setOpenMobile, openMobile, isMobile } = useSidebar();
   const phoneApp = inPhoneApp(window.location.pathname);
-  const snapshot = useRef<Map<string, string[]> | null>(null);
-  const [, refreshSnapshot] = useState(0);
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "visible" && phoneApp && !isMobile) {
-        snapshot.current = null;
-        refreshSnapshot((value) => value + 1);
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [phoneApp, isMobile]);
   const onOpenContact = (contact: ContactPeer) => {
     setOpenMobile(false);
     onOpenKnocks(contact.folder);
@@ -409,20 +397,28 @@ export function AppSidebar({
     () => groupByFolder<LocalRow>(buildLocalOrderRows(visibleSessions, visibleOffline, [...sidebarOrder.order, ...dock.pins]), sidebarOrder.order),
     [visibleSessions, visibleOffline, sidebarOrder.order, dock.pins],
   );
-  if (!phoneApp || (isMobile && !openMobile)) snapshot.current = null;
-  if (phoneApp && (!isMobile || openMobile) && !snapshot.current && savedGroups.some((group) => group.rows.length)) {
-    snapshot.current = new Map(newestFirst(savedGroups, (row) => row.session?.last_activity ?? row.offline?.last_activity)
+  // The phone app starts with the agent who did something last. The order is taken when the list opens and stays until it closes, so no row
+  // moves under a finger. A list that is always open takes it again with the first news after the app came back.
+  const taken = useRef<Map<string, string[]> | null>(null);
+  const known = useRef(savedGroups);
+  const before = useRef<typeof savedGroups | null>(null);
+  known.current = savedGroups;
+  useEffect(() => {
+    const onVisibility = () => { if (!isMobile && document.visibilityState === "visible") before.current = known.current; };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [isMobile]);
+  if ((isMobile && !openMobile) || (before.current && before.current !== savedGroups)) taken.current = before.current = null;
+  if (phoneApp && !taken.current && (!isMobile || openMobile) && savedGroups.some((group) => group.rows.length)) {
+    taken.current = new Map(newestFirst(savedGroups, (row) => row.session?.last_activity ?? row.offline?.last_activity)
       .map((group) => [group.folder, group.rows.map((row) => row.key)]));
   }
-  const folderGroups = phoneApp && snapshot.current ? savedGroups.map((group) => {
-    const keys = snapshot.current?.get(group.folder) ?? [];
-    for (const row of group.rows) if (!keys.includes(row.key)) keys.push(row.key);
-    snapshot.current?.set(group.folder, keys);
-    const rank = new Map(keys.map((key, index) => [key, index]));
-    return { ...group, rows: group.rows.map((row, index) => ({ row, index }))
-      .sort((a, b) => (rank.get(a.row.key) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.row.key) ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
-      .map(({ row }) => row) };
-  }) : savedGroups;
+  const folderGroups = !taken.current ? savedGroups : savedGroups.map((group) => {
+    const keys = taken.current!.get(group.folder) ?? [];
+    keys.push(...group.rows.map((row) => row.key).filter((key) => !keys.includes(key))); // who came since then is at the end
+    taken.current!.set(group.folder, keys);
+    return { ...group, rows: [...group.rows].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key)) };
+  });
   const pickedAgent = launchChoices.find((choice) => choice.ref === selectedIdentity);
   const identityLabel = pickedAgent ? choiceLabel(pickedAgent) : "Next Free Agent";
   const modelLabel =
@@ -831,7 +827,7 @@ export function AppSidebar({
                   count={groupCount(group.folder, group.rows.length)} previews={members}
                   collapsed={!!folded[id]} onToggle={toggle(id)} folderCount={members.length}>
                   <AgentSidebarList id={id} beginDrag={sidebarOrder.beginDrag} onReorder={moveRow} onDockDrop={drop} pinRows={rows}>
-                    {members.map((agent, index) => dockRow(agent, index, false, phoneApp ? { ...actions, options: { ...actions.options, activity: true } } : actions, undefined, undefined, phoneApp))}
+                    {members.map((agent, index) => dockRow(agent, index, false, actions, undefined, undefined, phoneApp))}
                   </AgentSidebarList>
                 </DockFolder>;
               })}

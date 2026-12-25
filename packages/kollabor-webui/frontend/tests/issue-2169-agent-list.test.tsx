@@ -29,7 +29,7 @@ describe("the agent list of the phone app (#2169)", () => {
   const show = (times: Times) => act(async () => {
     const props = {
       sessions: agents(times), offline: [], agents: [], liveAgents: [], launchChoices: [], profiles: [], bundles: [],
-      api: { listProfiles: async () => ({ profiles: [] }) }, network: { networks: [], device: "Local", remote: [] },
+      api: { listProfiles: async () => ({ profiles: [] }), listAgentBundles: async () => ({ bundles: [] }) }, network: { networks: [], device: "Local", remote: [] },
       hiddenAgents: { hidden: [], error: null, hide() {}, show() {}, showAll() {} },
       sidebarOrder: { order: [], warning: null, error: null, save() {}, beginDrag() {} },
       selectedProfile: "", selectedIdentity: "", selectedBundle: "", workspacePath: "", selectedModel: "", selectedEffort: "",

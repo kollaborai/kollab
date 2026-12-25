@@ -216,9 +216,7 @@ export function reorderWithinFolder<T extends OrderRow>(
   return [...shown, ...saved.filter((savedKey) => !shownKeys.has(savedKey))];
 }
 
-/** Sort each folder by activity, preserving the order of ties. */
+/** Each folder with its newest row first. Rows without a time come last, in the order they had. */
 export function newestFirst<T extends OrderRow>(groups: FolderGroup<T>[], time: (row: T) => number | null | undefined): FolderGroup<T>[] {
-  return groups.map((group) => ({ ...group, rows: group.rows.map((row, index) => ({ row, index }))
-    .sort((a, b) => (time(b.row) ?? -Infinity) - (time(a.row) ?? -Infinity) || a.index - b.index)
-    .map(({ row }) => row) }));
+  return groups.map((group) => ({ ...group, rows: [...group.rows].sort((a, b) => (time(b) ?? 0) - (time(a) ?? 0)) }));
 }
