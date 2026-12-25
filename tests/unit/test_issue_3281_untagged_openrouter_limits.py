@@ -137,6 +137,18 @@ def test_a_tagged_entry_keeps_what_its_own_row_does_not_state():
     assert data["models"]["acme/model:tee"] == tagged
 
 
+def test_a_tagged_entry_suggests_no_more_output_than_it_takes():
+    # The loadout form proposes default_output and refuses a value above max_output.
+    entry = {"provider": "openrouter", "context_window": 1000, "max_output": 1000, "default_output": 500}
+    data = {"models": {"acme/model": entry}}
+    rows = [_row("acme/model", 1000, 1000), _row("acme/model:tee", 1000, 100)]
+
+    upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+
+    assert data["models"]["acme/model"]["default_output"] == 500
+    assert data["models"]["acme/model:tee"]["default_output"] == 100
+
+
 def test_a_price_that_the_tagged_row_no_longer_names_is_cleared():
     entry = {"provider": "openrouter", "context_window": 1000, "max_output": 1000, "pricing_in": 5.0}
     data = {"models": {"acme/model": dict(entry), "acme/model:tee": {**entry, "max_output": 100}}}
@@ -221,6 +233,16 @@ def test_compaction_counts_on_a_persons_own_entry(tmp_path, monkeypatch, spell):
     for model in (INKLING, INKLING_TEE):
         _wire_profile(plugin, model, "openrouter")
         assert plugin._resolve_context_window() == 200000, model
+
+
+@pytest.mark.parametrize("own", [[], {"models": []}, {"models": None}, {"provider_defaults": []}])
+def test_compaction_starts_with_a_malformed_own_file(tmp_path, monkeypatch, own):
+    (tmp_path / "models.json").write_text(json.dumps(own))
+    monkeypatch.setattr(
+        compaction, "resolve_global_path", lambda *parts: tmp_path.joinpath(*parts)
+    )
+
+    assert compaction._load_model_registry()["models"][INKLING]["max_output"] == 943718
 
 
 @pytest.mark.parametrize("spell", [str.lower, str.upper])
