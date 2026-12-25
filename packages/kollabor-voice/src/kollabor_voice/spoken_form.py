@@ -88,8 +88,10 @@ _NOUNS = "file|folder|link|commit|ID"
 _SEGMENT = (
     r"/(?:\.{3}|\.?[\w@+*-]+(?:\.[\w@+*-]+)*)"  # /cart, /a.py, /.env, /*; no full stop
 )
+_WINDOWS_SEGMENT = r"\.?[\w@+-]+(?:\.[\w@+-]+)*"
 _PATH = re.compile(
-    rf"(?<![\w/.~@+-])(?:(?:~|\.{{1,2}})(?:{_SEGMENT})+|(?:{_SEGMENT}){{2,}}"  # ~/a, ./a, /a/b
+    rf"(?<![\w/.~@+-])(?:[A-Za-z]:\\(?:{_WINDOWS_SEGMENT}\\)+{_WINDOWS_SEGMENT}\\?"  # C:\\Users\\a.py
+    rf"|(?:~|\.{{1,2}})(?:{_SEGMENT})+|(?:{_SEGMENT}){{2,}}"  # ~/a, ./a, /a/b
     rf"|[\w@+-][\w.@+-]*(?:{_SEGMENT})*/[\w@+-][\w.@+-]*\.[A-Za-z]\w{{0,7}}\b)"  # a/b.py
     r"/?(?::\d+(?:[:-]\d+)?)?"  # :42, :42-50
 )
@@ -106,7 +108,8 @@ _COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
 
 
 def _path(match: re.Match[str]) -> str:
-    last = re.sub(r":[\d:-]+$", "", match[0]).rsplit("/", 1)[-1]
+    last = re.sub(r":[\d:-]+$", "", match[0]).rstrip("/\\").rsplit("/", 1)[-1]
+    last = last.rsplit("\\", 1)[-1]
     a_file = re.search(
         r"[\w*]\.[A-Za-z]\w{0,7}$|^\.(?:env|git(?:ignore|config)|\w+rc)$", last
     )
