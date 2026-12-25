@@ -255,6 +255,21 @@ class InMemoryBackend:
     async def list_room(self, room_hash: str) -> tuple[list[PeerRecord], bool]:
         return list(self.rooms.get(room_hash, {}).values()), False
 
+    async def get_peer(self, room_hash: str, key: str) -> PeerRecord | None:
+        return self.rooms.get(room_hash, {}).get(key)
+
+    async def linked_online_many(
+        self, keys: list[str]
+    ) -> dict[str, list[tuple[PeerRecord, str]]]:
+        result = {}
+        for key in keys:
+            result[key] = [
+                located
+                for other in await self.linked_keys(key)
+                if (located := await self.locate(other)) is not None
+            ]
+        return result
+
     async def remove_peer(
         self, room_hash: str, member: PeerRecord
     ) -> tuple[bool, list[PeerRecord]]:
@@ -806,6 +821,14 @@ local roster = redis.call('HGETALL', KEYS[1])
 local result = {'ok', #expired}
 for _, value in ipairs(roster) do table.insert(result, value) end
 return result
+"""
+
+_GET_PEER = """
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local expiry = redis.call('ZSCORE', KEYS[2], ARGV[1])
+if not expiry or tonumber(expiry) <= now then return nil end
+return redis.call('HGET', KEYS[1], ARGV[1])
 """
 
 _LIST_ROOM = """
@@ -1585,6 +1608,24 @@ class RedisRelayBackend:
                 raise
             raise RelayBackendError("shared room roster is unavailable") from exc
 
+    async def get_peer(self, room_hash: str, key: str) -> PeerRecord | None:
+        try:
+            raw = await self._redis.eval(_GET_PEER, 2, *self._room_keys(room_hash), key)
+            return self._single_peer(raw, key)
+        except RelayBackendError:
+            raise
+        except Exception as exc:
+            raise RelayBackendError("shared peer lookup is unavailable") from exc
+
+    @classmethod
+    def _single_peer(cls, raw: Any, key: str) -> PeerRecord | None:
+        if raw is None:
+            return None
+        peer = cls._parse_record(raw)
+        if peer.key != key:
+            raise RelayBackendError("shared room roster key mismatch")
+        return peer
+
     async def remove_peer(
         self, room_hash: str, member: PeerRecord
     ) -> tuple[bool, list[PeerRecord]]:
@@ -1741,9 +1782,52 @@ class RedisRelayBackend:
             raise RelayBackendError("link presence lookup is unavailable") from exc
         if not _is_room_hash(room_hash):
             return None
-        records, _ = await self.list_room(room_hash)
-        record = next((item for item in records if item.key == key), None)
+        record = await self.get_peer(room_hash, key)
         return (record, room_hash) if record is not None else None
+
+    async def linked_online_many(
+        self, keys: list[str]
+    ) -> dict[str, list[tuple[PeerRecord, str]]]:
+        keys = list(dict.fromkeys(keys))
+        result = {key: [] for key in keys}
+        if not keys:
+            return result
+        mine = dict(zip(keys, await self._declared(keys)))
+        candidates = sorted(set().union(*mine.values()))
+        if not candidates:
+            return result
+        theirs = dict(zip(candidates, await self._declared(candidates)))
+        mutual = {
+            key: sorted(other for other in mine[key] if key in theirs[other])
+            for key in keys
+        }
+        targets = sorted({other for values in mutual.values() for other in values})
+        if not targets:
+            return result
+        try:
+            rooms = await self._redis.mget([self._presence_key(key) for key in targets])
+            live = [
+                (key, room) for key, room in zip(targets, rooms) if _is_room_hash(room)
+            ]
+            if not live:
+                return result
+            pipeline = self._redis.pipeline(transaction=False)
+            for key, room in live:
+                pipeline.eval(_GET_PEER, 2, *self._room_keys(room), key)
+            rows = await pipeline.execute()
+            located = {}
+            for (key, room), raw in zip(live, rows):
+                peer = self._single_peer(raw, key)
+                if peer is not None:
+                    located[key] = (peer, room)
+            return {
+                key: [located[other] for other in mutual[key] if other in located]
+                for key in keys
+            }
+        except RelayBackendError:
+            raise
+        except Exception as exc:
+            raise RelayBackendError("linked presence lookup is unavailable") from exc
 
     async def renew(
         self,
@@ -2185,8 +2269,6 @@ class RedisRelayBackend:
 
     async def forward(self, destination: PeerRecord, route: dict[str, str]) -> bool:
         if destination.node_id == self.node_id:
-            if not await self.owner_valid():
-                return False
             return await self._state.deliver_local(
                 {
                     **route,

@@ -186,8 +186,8 @@ async def test_disconnect_wakes_the_blocked_display_queue_reader(socket_dir):
     tap = DisplayTap(history_size=10)
     subscribe = tap.subscribe
 
-    def tracked_subscribe(client_id):
-        sub_queue = subscribe(client_id)
+    def tracked_subscribe(client_id, **options):
+        sub_queue = subscribe(client_id, **options)
         read = sub_queue.get
 
         def tracked_read(*args, **kwargs):
