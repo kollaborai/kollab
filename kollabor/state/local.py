@@ -3405,7 +3405,8 @@ class LocalStateService(StateService):
             integration = getattr(self._llm_service, "mcp_integration", None)
             # The agent can have left it out when it read its servers: its program was
             # missing, or it was added since. Starting it says what is wrong.
-            if integration is None or not (name in integration.mcp_servers or integration.configured_server(name)):
+            known = integration is not None and name in integration.mcp_servers
+            if integration is None or not (known or integration.configured_server(name) is not None):
                 raise ValueError(f"MCP server {name!r} is not configured")
             # Only that it is on: what it runs is read again at each start, since it can be edited meanwhile.
             integration.session_servers[name] = {**integration.session_servers.get(name, {}), "enabled": True}
