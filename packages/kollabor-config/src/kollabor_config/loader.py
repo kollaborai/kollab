@@ -4,12 +4,12 @@ import hashlib
 import json
 import logging
 import os
-import re
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as get_version
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from kollabor_ai.base_url import https_or_local_base_url
 from kollabor_ai.prompt_renderer import render_system_prompt
 from kollabor_events.dict_utils import deep_merge
 from kollabor_events.error_utils import log_and_continue, safe_execute
@@ -150,22 +150,10 @@ def validate_openai_config(config: Dict[str, Any]) -> None:
         if not isinstance(base_url, str):
             raise ConfigurationValidationError("base_url must be a string")
 
-        # Validate URL format
-        url_pattern = re.compile(
-            r"^(https?://)?"  # http:// or https:// (optional)
-            r"([a-zA-Z0-9-]+\.)+"  # domain
-            r"[a-zA-Z]{2,}"  # TLD
-            r"(:\d+)?"  # optional port
-            r"(/.*)?$"  # optional path
-        )
-        if (
-            not url_pattern.match(base_url)
-            and "localhost" not in base_url
-            and "127.0.0.1" not in base_url
-        ):
-            raise ConfigurationValidationError(
-                f"base_url must be a valid URL, got: {base_url}"
-            )
+        try:
+            https_or_local_base_url(base_url, "base_url", "")
+        except ValueError as exc:
+            raise ConfigurationValidationError(f"base_url must be a valid URL: {exc}") from exc
 
     # Validate organization if present
     if "organization" in config and config["organization"]:

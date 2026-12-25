@@ -23,6 +23,7 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   await page.addInitScript(() => {
+    localStorage.setItem("kollab.phone.ai-consent", "1"); // agreed before, so the link screen opens (#3380)
     window.__phoneLinkProbeAborted = false;
     window.fetch = (_url, init) => new Promise((_resolve, reject) => {
       init.signal.addEventListener("abort", () => {
@@ -32,6 +33,7 @@ try {
     });
   });
   await page.goto(indexUrl);
+  await page.getByRole("button", { name: "Pair a Computer" }).click();
   await page.getByRole("button", { name: "Paste Link Instead" }).click();
   await page.getByRole("textbox", { name: "PhoneLink link" }).fill(invite);
   await page.getByRole("button", { name: "Link This Phone" }).click();
