@@ -25,8 +25,8 @@ const RELINK: &str = "tauri://localhost/?relink";
 fn open_outside(app: &tauri::AppHandle, url: &tauri::Url) {
     let (app, url) = (app.clone(), url.clone());
     std::thread::spawn(move || {
-        if let Err(error) = app.opener().open_url(url.as_str(), None::<&str>) {
-            eprintln!("kollab-phone: could not open {url} externally: {error}");
+        if app.opener().open_url(url.as_str(), None::<&str>).is_err() {
+            eprintln!("kollab-phone: could not open the link externally");
         }
     });
 }

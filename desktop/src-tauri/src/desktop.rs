@@ -1304,7 +1304,7 @@ fn quit_on_signals(app: &AppHandle) {
 /// Http(s) and mailto links open in the default browser; other schemes are dropped.
 pub(crate) fn open_external(url: &Url) {
     if matches!(url.scheme(), "http" | "https" | "mailto") {
-        eprintln!("kollab-desktop: opening {url} in the default browser");
+        eprintln!("kollab-desktop: opening a link in the default browser");
         let url = url.to_string();
         #[cfg(target_os = "macos")]
         let opener = "open";
