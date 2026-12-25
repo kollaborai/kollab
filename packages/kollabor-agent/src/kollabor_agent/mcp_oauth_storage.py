@@ -19,7 +19,7 @@ from kollabor_config.config_utils import get_config_directory
 def delete_credential_checked(key: str) -> bool:
     """Delete an MCP entry only after checking both supported secret stores."""
     if not isinstance(key, str) or not re.fullmatch(
-        r"mcp-oauth-[0-9a-f]{64}-(?:client|tokens|active|manifest|issuer-[0-9a-f]{64}-[0-9a-f]{32}-(?:client|tokens))",
+        r"mcp-oauth-[0-9a-f]{64}-(?:client|tokens|active|manifest|issuer-[0-9a-f]{64}-[0-9a-f]{32}-(?:client|tokens|registration))",
         key,
     ):
         return False
@@ -131,6 +131,32 @@ class MCPTokenStorage:
         # discoverable for a later explicit credential removal operation.
         await self._set(f"{self._prefix}-manifest", json.dumps([*entries, prefix]))
 
+    async def save_registration(self, client: OAuthClientInformationFull) -> str:
+        """Reserve and store a registration while the caller holds the lease."""
+        if (not isinstance(client, OAuthClientInformationFull) or not isinstance(client.issuer, str)
+                or not client.issuer or len(client.issuer) > 8192 or not client.client_id):
+            raise ValueError("MCP client registration is invalid")
+        prefix = self._issuer_prefix(client.issuer, secrets.token_hex(16))
+        await self._reserve_prefix(prefix)
+        await self._set(f"{prefix}-registration", client.model_dump_json())
+        return prefix
+
+    async def get_registration(self, prefix: str) -> OAuthClientInformationFull:
+        """Read only a registration inventoried for this exact server identity."""
+        try:
+            if not isinstance(prefix, str) or prefix not in await self._credential_prefixes():
+                raise ValueError
+            raw = await self._get(f"{prefix}-registration")
+            if raw is None:
+                raise ValueError
+            client = OAuthClientInformationFull.model_validate_json(raw)
+            if (not isinstance(client.issuer, str) or not client.issuer or len(client.issuer) > 8192
+                    or self._issuer_prefix(client.issuer, prefix[-32:]) != prefix):
+                raise ValueError
+            return client
+        except (ValueError, TypeError):
+            raise RuntimeError("MCP client registration is unavailable") from None
+
     async def credential_keys(self) -> tuple[str, ...]:
         """List owned vault entries for an eventual explicit forget operation."""
         entries = await self._credential_prefixes()
@@ -157,7 +183,7 @@ class MCPTokenStorage:
             f"{self._prefix}-tokens",
             f"{self._prefix}-active",
             f"{self._prefix}-manifest",
-            *(f"{entry}-{field}" for entry in entries for field in ("client", "tokens")),
+            *(f"{entry}-{field}" for entry in entries for field in ("client", "tokens", "registration")),
         )
 
     async def forget(self, delete_checked: Callable[[str], bool]) -> None:

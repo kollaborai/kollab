@@ -1,10 +1,14 @@
 """Registered-client secrets use the server's protected credential inventory."""
 
+import sys
+from types import SimpleNamespace
+
 import pytest
 from mcp.shared.auth import OAuthClientInformationFull
 
 import kollabor_agent.mcp_oauth_storage as storage_module
 import kollabor_ai.oauth.token_storage as token_storage
+import kollabor_ai.providers.security as security
 from kollabor_config import config_utils
 
 
@@ -34,6 +38,12 @@ async def test_registration_is_private_to_server_and_in_forget_inventory(monkeyp
     async with other.lease():
         with pytest.raises(RuntimeError, match="registration"):
             await other.get_registration(ref)
+    vault[f"{ref}-registration"] = registration().model_copy(
+        update={"issuer": "https://other.example/auth"},
+    ).model_dump_json()
+    async with store.lease():
+        with pytest.raises(RuntimeError, match="registration"):
+            await store.get_registration(ref)
     await store.forget(lambda key: vault.pop(key, None) is not False)
     assert all("fixture-registration-secret" not in value for value in vault.values())
 
@@ -70,3 +80,10 @@ async def test_registration_is_encrypted_in_the_isolated_vault(monkeypatch, tmp_
         ref = await store.save_registration(registration())
         assert (await store.get_registration(ref)).client_secret == "fixture-registration-secret"
     assert b"fixture-registration-secret" not in (tmp_path / "vault" / "secrets.enc").read_bytes()
+    monkeypatch.setattr(security, "keyring_enabled", lambda: True)
+    monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(
+        get_password=lambda _service, _key: None,
+        delete_password=lambda _service, _key: None,
+    ))
+    await store.forget(storage_module.delete_credential_checked)
+    assert storage_module._vault_op(f"{ref}-registration")[0] is None

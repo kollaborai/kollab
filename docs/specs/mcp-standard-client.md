@@ -662,6 +662,25 @@ send the appropriate OIDC `application_type`; the pinned SDK defaults to
 assuming the default applies to every callback. Publishing a callback service is
 also a separate deployment step and is not implied by this draft PR.
 
+Use a dedicated, bounded registration input that never returns submitted
+values in validation errors. Store the registration under the exact server
+identity in the protected credential inventory and save only an opaque reference
+in configuration. Each replacement must use a new reference so a changed client
+or secret cannot select an old token. Loading must verify the server identity,
+issuer and registration record before a token or client secret can leave the
+computer. A definition change must not attach the old registration to a new
+server URL. Save and replacement must be serialized with configuration changes,
+hold the credential lease while writing, and remain recoverable if a write or
+request is interrupted. Settings may report that a registration exists but must
+not return its secret. Keep retired records discoverable for explicit removal;
+do not present disconnect or configuration removal as provider-side revocation.
+The internal store can now reserve an issuer-scoped registration record before
+writing it, validate that a reference belongs to the server's inventory, and
+include it in the existing checked-deletion routine. An isolated encrypted-vault
+fixture covers storage and removal with a simulated keyring. No settings or
+agent path uses these records yet, and the user-facing forget action and
+cross-process session coordination remain open.
+
 The draft now keeps issuer-specific credential records beneath the server
 identity, with an active record selected only after the new client record is
 written. It copies older issuer-bound records without deleting them; records
