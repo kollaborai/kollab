@@ -1,7 +1,9 @@
 // The Vite servers that the browser suites start: each has a cache folder of its own (#2968), and the chat store
 // harness opens its page only when Vite has done its work for it (#2363).
-import { existsSync } from "node:fs";
-import { expect, it } from "vitest";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, it, vi } from "vitest";
 import { startChatStoreVite } from "./acceptance/chat-store-browser.mjs";
 import { openVite } from "./learn-browser-acceptance.mjs";
 
@@ -12,6 +14,21 @@ it("two servers at once share no cache folder, and each removes its own", async 
 
   expect(folders[0]).not.toBe(folders[1]);
   expect(folders.filter(existsSync)).toEqual([]);
+});
+
+it.each([
+  ["whose settings are refused", () => openVite({ configLoader: "no such loader" as never })],
+  ["whose page does not exist", () => startChatStoreVite("no-such-page")],
+])("a server %s leaves no folder behind", async (_, start) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "kollab-vite-test-"));
+  vi.stubEnv("TMPDIR", folder);
+  try {
+    await expect(start()).rejects.toThrow();
+    expect(readdirSync(folder)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 it("the chat store page finds every dependency bundled and its script transformed", async () => {
