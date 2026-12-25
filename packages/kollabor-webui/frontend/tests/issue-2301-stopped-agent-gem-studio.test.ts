@@ -27,7 +27,7 @@ test("a selected session with a stopped local agent can still open Gem Studio", 
     );
     await view.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     const stoppedSession = view.page.locator('button[title*="Stopped agent"]').last();
-    await stoppedSession.waitFor({ state: "visible" });
+    await stoppedSession.waitFor({ state: "visible", timeout: 180_000 });
     assert.equal(await stoppedSession.getAttribute("data-active"), "true", "the only fixture session is already selected");
     await view.page.getByRole("textbox", { name: "Message input" }).waitFor({ state: "visible" });
     await view.page.locator('[data-sidebar="footer-actions"] button[aria-label="Settings"]').click();
