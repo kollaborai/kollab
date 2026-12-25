@@ -160,13 +160,16 @@ async def test_one_missed_renewal_does_not_end_the_stream(room, monkeypatch):
     await speech.aclose()
 
 
-async def test_a_worker_that_came_back_keeps_voice_mode_when_its_old_stream_closes(room):
+@pytest.mark.parametrize("closes_first", [True, False])
+async def test_a_worker_that_came_back_keeps_voice_mode_when_its_old_stream_closes(room, closes_first):
     old = await room.control.speech(room.sid)
     await line(old)
+    if closes_first:
+        await old.aclose()
     new = await room.control.speech(room.sid)
     await line(new)
     await old.aclose()
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0.15)  # longer than the worker has to come back
     assert (False, "") not in room.session.modes
     await new.aclose()
     await wait_for(lambda: (False, "") in room.session.modes)
@@ -183,6 +186,25 @@ async def test_a_stream_that_drops_for_a_moment_loses_nothing(room, monkeypatch)
     assert await line(new) == {"busy": False}
     assert [await line(new), await line(new)] == [{"say": ["Two files."]}, {"say": ["Both are small."]}]
     assert (False, "") not in room.session.modes and len(room.session.queues) == 1
+    await new.aclose()
+
+
+async def test_an_agent_that_restarted_meanwhile_starts_afresh(room, monkeypatch):
+    monkeypatch.setattr(voice_control, "SPEECH_GAP_S", 30, raising=False)
+    monkeypatch.setattr(voice_control, "VOICE_MODE_RENEW_S", 0.02)
+    old = await room.control.speech(room.sid)
+    await line(old)
+    tell(room, {"type": "daemon_closed"})
+    room.control._registry()["s1"] = back = type(room.session)()
+    new = await room.control.speech(room.sid)
+    assert await line(new) == {"busy": False}
+    renewed = len(room.session.modes)
+    for queue in back.queues:
+        queue.put_nowait({"type": "voice_say", "text": "I am back."})
+    assert await line(new) == {"say": ["I am back."]}
+    await asyncio.sleep(0.1)
+    assert len(room.session.modes) == renewed and not room.session.queues  # the old agent is let go
+    await old.aclose()
     await new.aclose()
 
 

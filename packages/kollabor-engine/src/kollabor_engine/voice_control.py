@@ -19,6 +19,7 @@ import time
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -50,6 +51,7 @@ MAX_TERMINAL_SESSIONS = 128
 CHUNK_BYTES = 1500
 VOICE_MODE_RENEW_S = 20.0  # the agent's voice mode ends by itself after 60 s (VoiceMode.LEASE_S)
 SPEECH_KEEPALIVE_S = 15.0
+SPEECH_GAP_S = 15.0  # a worker whose connection broke has this long to come back, and misses nothing
 MAX_SPOKEN_CHARS = 600
 MAX_NOTE_CHARS = 1000  # of a line the user talked over, heard and not heard
 TERMINAL_STATES = {"stopped", "error", "resource_shortage"}
@@ -439,6 +441,16 @@ class _ClosableVoiceEventStream:
 # --- control ------------------------------------------------------------------
 
 
+@dataclass(eq=False)
+class _Speech:
+    """What a room is still to hear from its agent."""
+
+    binding: VoiceSessionBinding
+    session: Any
+    events: asyncio.Queue[dict[str, Any]]
+    renewing: asyncio.Task[Any]
+
+
 class VoiceControl:
     def __init__(
         self,
@@ -469,7 +481,7 @@ class VoiceControl:
         self._terminal_at: dict[str, float] = {}
         self._terminal_eviction_tasks: dict[str, asyncio.Task[None]] = {}
         self._latency: dict[str, dict[str, int]] = {}
-        self._speaking: dict[str, asyncio.Queue] = {}  # each room's open /speech stream
+        self._speaking: dict[str, _Speech] = {}  # by room
         # The engine issues voice capabilities; the daemon runs the turn. A revoke
         # here (stop, session switch, barge-in) is mirrored into the daemon.
         self._unlisten = add_voice_admission_revoke_listener(self._mirror_revoke)
@@ -491,6 +503,7 @@ class VoiceControl:
             },
         )
         if view.state in TERMINAL_STATES:
+            self._hang_up(view.voice_session_id)
             self.hub.close(view.voice_session_id)
             self._terminal_at.setdefault(view.voice_session_id, time.monotonic())
             self._schedule_terminal_eviction(view.voice_session_id)
@@ -679,7 +692,8 @@ class VoiceControl:
     async def speech(self, voice_session_id: str) -> AsyncGenerator[dict[str, Any], None]:
         """Everything this room says out loud, for as long as the caller listens.
 
-        The agent is in voice mode from here until the stream closes. It yields
+        The agent is in voice mode from here until the room is over, or the stream closed
+        and none came in its place. It yields
         {"say": [sentences]} for each line the agent says, {"busy": bool} as its turns
         start and end, and {} now and then, so a worker that is gone is noticed.
         """
@@ -710,12 +724,34 @@ class VoiceControl:
         with suppress(Exception):  # the agent is gone, or its voice mode ends by itself
             await self._voice_mode(binding, session, on=False)
 
+    def _hang_up(self, room: str, speech: _Speech | None = None) -> None:
+        """Nobody listens to the agent any more. With `speech`: unless a newer stream does."""
+        current = self._speaking.get(room)
+        if current is None or speech not in (None, current):
+            return
+        del self._speaking[room]
+        current.renewing.cancel()
+        current.session.unsubscribe(current.events)
+        self._spawn(self._end_voice_mode(current.binding, current.session))
+
+    async def _wait_for_the_worker(self, room: str, speech: _Speech) -> None:
+        await asyncio.sleep(SPEECH_GAP_S)
+        self._hang_up(room, speech)
+
     async def _speech(
         self, binding: VoiceSessionBinding, session: Any
     ) -> AsyncGenerator[dict[str, Any], None]:
         room = binding.voice_session_id
-        queue = self._speaking[room] = session.subscribe()
-        renewing = self._spawn(self._renew_voice_mode(binding, session))
+        queue = session.subscribe()
+        if before := self._speaking.get(room):
+            before.renewing.cancel()
+            before.session.unsubscribe(before.events)
+            # Said while the connection was broken. An agent that restarted meanwhile starts afresh.
+            while before.session is session and not before.events.empty():
+                queue.put_nowait(before.events.get_nowait())
+        speech = self._speaking[room] = _Speech(
+            binding, session, queue, self._spawn(self._renew_voice_mode(binding, session))
+        )
         running = set(session.running_turns())
         busy = None
         try:
@@ -744,13 +780,12 @@ class VoiceControl:
                     yield {"say": [PROBLEM_LINE]}
                 elif kind == "daemon_closed":
                     await self._publish_error(binding, "runtime_unavailable", "The agent exited.", True)
+                    self._hang_up(room, speech)
                     return  # the worker asks again until the agent is back or the room closes
         finally:
-            renewing.cancel()
-            session.unsubscribe(queue)
-            if self._speaking.get(room) is queue:  # else the worker is back on a newer stream
-                del self._speaking[room]
-                self._spawn(self._end_voice_mode(binding, session))
+            if self._speaking.get(room) is speech:  # a busy computer, or the worker is gone
+                speech.renewing.cancel()
+                self._spawn(self._wait_for_the_worker(room, speech))
 
     async def _publish_error(
         self, binding: VoiceSessionBinding, code: str, message: str, retryable: bool

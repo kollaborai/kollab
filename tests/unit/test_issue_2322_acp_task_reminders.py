@@ -127,6 +127,7 @@ async def test_acp_reply_does_not_show_unexecuted_task_markup_in_history(raw, to
     orchestrator.event_bus = SimpleNamespace(get_service=lambda _name: llm)
     orchestrator._turn_parents = {}
     orchestrator._turn_conversations = {}
+    orchestrator._observed_turns = {}
     orchestrator._profile_name = ""
     result = ACPResult(
         1,
