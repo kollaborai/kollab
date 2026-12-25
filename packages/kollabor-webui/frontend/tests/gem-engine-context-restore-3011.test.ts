@@ -203,7 +203,7 @@ describe("gemEngine WebGL context loss and restore", () => {
 
     gemEngine.unmount(c1);
     gemEngine.unmount(c2);
-  }, 15_000);
+  });
 
   it("skips rendering and atlas flush when getContext().isContextLost() is true synchronously", async () => {
     let clock = 1000;
@@ -234,5 +234,5 @@ describe("gemEngine WebGL context loss and restore", () => {
     expect(c1.ctx.clearRect).not.toHaveBeenCalled();
 
     gemEngine.unmount(c1);
-  }, 15_000);
+  });
 });
