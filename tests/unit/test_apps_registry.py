@@ -623,11 +623,8 @@ def test_add_on_a_registry_row_always_opens_the_confirm_form(panel_service):
     result = asyncio.run(apps_panel.AppsPanel().act(None, "add", {"id": "registry:com.acme/mcp"}))
 
     form = result["open"]
-    assert [(section["id"], section["title"]) for section in form["sections"]] == [
-        ("command", "Command"),
-        ("s0", "Settings"),
-    ]
-    runs = form["sections"][0]["fields"][0]
+    [section] = form["sections"]  # one: a form with more gets a search box
+    runs, header = section["fields"]
     assert (runs["path"], runs["type"], runs["value"]) == (
         "_runs",
         "label",
@@ -635,7 +632,7 @@ def test_add_on_a_registry_row_always_opens_the_confirm_form(panel_service):
     )
     assert registry.NOT_REVIEWED in runs["help"]
     assert form["context"] == {"id": "registry:com.acme/mcp", "fingerprint": _fp(HOSTED)}
-    assert [field["path"] for field in form["sections"][1]["fields"]] == ["MCP_HEADER_AUTHORIZATION"]
+    assert header["path"] == "MCP_HEADER_AUTHORIZATION"
     assert _servers(panel_service) == {}  # nothing saved or run before the confirm
 
 

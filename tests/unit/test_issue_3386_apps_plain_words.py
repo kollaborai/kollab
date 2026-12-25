@@ -226,15 +226,16 @@ def test_the_form_shows_what_is_installed_first(env):  # noqa: F811
     folder = {"name": "FOLDER", "label": "Folder", "to": "arg", "required": True}
     catalog = _with_node(_mcp("web", requires=["npx"], inputs=[folder]))
 
-    def sections(*on_computer):
+    def fields(*on_computer):
         svc = _service(env, available=on_computer, catalog=catalog)
-        return apps_panel._install_form(svc, _rows(svc)["mcp:web"], catalog["apps"][1])["sections"]
+        form = apps_panel._install_form(svc, _rows(svc)["mcp:web"], catalog["apps"][1])
+        [section] = form["sections"]  # one: a form with more gets a search box
+        return section["fields"]
 
-    command, settings = sections("brew")
-    [runs] = command["fields"]
+    runs, folder_field = fields("brew")
     assert (runs["help"], runs["value"]) == ("Installs Node.js first", f"brew install node; {PY} -m server")
-    assert [field["path"] for field in settings["fields"]] == ["FOLDER"]
-    assert [section["title"] for section in sections("node", "npx")] == ["Settings"]  # nothing to install: as before
+    assert folder_field["path"] == "FOLDER"
+    assert [field["path"] for field in fields("node", "npx")] == ["FOLDER"]  # nothing to install: as before
 
 
 def test_the_confirm_step_says_what_is_installed_first(tmp_path):
@@ -243,7 +244,7 @@ def test_the_confirm_step_says_what_is_installed_first(tmp_path):
     svc.catalog = _with_node()
     app, row = asyncio.run(svc.registry_app(registry_case.NOTES["name"]))
 
-    [runs] = apps_panel._install_form(svc, row, app)["sections"][0]["fields"]
+    runs = apps_panel._install_form(svc, row, app)["sections"][0]["fields"][0]
 
     assert runs["value"].startswith("brew install node; npx ")
     assert runs["help"] == f"Installs Node.js first. {NOT_REVIEWED} Add saves it and starts it in this session."

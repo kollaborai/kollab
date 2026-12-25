@@ -94,10 +94,14 @@ const confirmForm = (runs: string, fingerprint: string): PanelForm => ({
   panel: "apps-install",
   kind: "form",
   title: "Add Notes",
-  sections: [
-    { id: "command", title: "Command", fields: [{ path: "_runs", label: "Runs", type: "label", value: runs, editable: false }] },
-    { id: "s0", title: "Settings", fields: [{ path: "TOKEN", label: "Token", type: "text_input", value: null, editable: true }] },
-  ],
+  sections: [{
+    id: "s0",
+    title: "Settings",
+    fields: [
+      { path: "_runs", label: "Runs", type: "label", value: runs, editable: false },
+      { path: "TOKEN", label: "Token", type: "text_input", value: null, editable: true },
+    ],
+  }],
   actions: [{ id: "install", label: "Add" }],
   context: { id: "registry:notes", fingerprint },
 } as unknown as PanelForm);
