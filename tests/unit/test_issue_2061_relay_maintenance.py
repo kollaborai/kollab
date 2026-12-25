@@ -34,8 +34,7 @@ async def test_room_sync_updates_healthy_sibling_while_disconnect_stalls(monkeyp
     state._room_sync_users = {}
     state._peer_update_semaphore = asyncio.Semaphore(32)
     state.config = SimpleNamespace(node_id="node")
-    state.backend = SimpleNamespace()
-    state.linked_entries = _empty_links
+    state.backend = SimpleNamespace(linked_online_many=_empty_links)
 
     disconnected = asyncio.Event()
     release_disconnect = asyncio.Event()
@@ -138,8 +137,8 @@ async def test_disconnect_refreshes_a_linked_peer_snapshot(monkeypatch):
         await client.close()
 
 
-async def _empty_links(_key: str, _room_keys: frozenset[str]):
-    return []
+async def _empty_links(keys: list[str]):
+    return {key: [] for key in keys}
 
 
 async def _release_peer(_peer: PeerConnection) -> None:
