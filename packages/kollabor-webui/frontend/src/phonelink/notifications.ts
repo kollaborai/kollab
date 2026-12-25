@@ -29,15 +29,15 @@ export function nativeNotifications(): NativeNotifications | null {
     async forget() { const { invoke } = await import("@tauri-apps/api/core"); await invoke("plugin:kollab-notifications|forget"); },
     async onOpen(callback) {
       const { invoke, addPluginListener } = await import("@tauri-apps/api/core");
-      let duringSetup: string | null = null;
-      let ready = false;
-      const listener = await addPluginListener<{ session: string }>("kollab-notifications", "opened", ({ session }) => {
-        if (!ready) duringSetup = session;
-        callback(session);
-      });
-      const { session } = await invoke<{ session: string | null }>("plugin:kollab-notifications|take_opened");
-      ready = true;
-      if (session && session !== duringSetup) callback(session);
+      let pending = Promise.resolve();
+      const consume = () => {
+        pending = pending.then(async () => {
+          const { session } = await invoke<{ session: string | null }>("plugin:kollab-notifications|take_opened");
+          if (session) callback(session);
+        }).catch(() => undefined);
+      };
+      const listener = await addPluginListener<{ session: string }>("kollab-notifications", "opened", consume);
+      consume();
       return () => { void listener.unregister(); };
     },
   };
