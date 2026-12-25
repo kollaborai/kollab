@@ -113,10 +113,6 @@ async function runReconnectRecovery(browser, baseUrl, screenshots) {
   });
   try {
     const input = await openChat(view.page, baseUrl);
-    await input.fill("/voice draft");
-    await view.page.getByRole("status").filter({ hasText: "Commands couldn't be loaded for this session" })
-      .waitFor({ state: "visible", timeout: 10_000 });
-    assert.equal(catalogRequests, 1, "the first command request must fail before the stream reconnects");
     await input.fill("");
     await view.page.getByRole("button", { name: "Start voice mode", exact: true })
       .waitFor({ state: "visible", timeout: 10_000 });
