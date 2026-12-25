@@ -1,0 +1,304 @@
+"""MCP SDK client over owned, bounded stdio streams."""
+
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from mcp.client import Client
+
+from .mcp_command import split_command
+from .mcp_log_redaction import protected_mcp_diagnostics
+from .mcp_stdio_transport import WRITE_STATE, MCPStdioTransport, MCPWriteState
+
+logger = logging.getLogger(__name__)
+
+
+class MCPServerConnection:
+    """Connect one local process without forced termination or request replay."""
+
+    DEFAULT_REQUEST_TIMEOUT = 300.0
+    DEFAULT_STARTUP_TIMEOUT = 15.0
+    MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+
+    def __init__(
+        self,
+        server_name: str,
+        command: str,
+        cwd: Path | None = None,
+        extra_env: dict[str, str] | None = None,
+        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
+    ):
+        self.server_name = server_name
+        self.command = command
+        self.cwd = cwd
+        self.extra_env = extra_env if extra_env is not None else {}
+        self.request_timeout = request_timeout
+        self.startup_timeout = startup_timeout
+        self.initialized = False
+        self.capabilities: list[str] = []
+        self.protocol_version: str | None = None
+        self.error_kind: str | None = None
+        self._client: Client | None = None
+        self._transport: MCPStdioTransport | None = None
+        self._task: asyncio.Task | None = None
+        self._started: asyncio.Future | None = None
+        self._ready: asyncio.Future | None = None
+        self._stop = asyncio.Event()
+        self._close_lock = asyncio.Lock()
+        self._closing = False
+        self._timeout_factory = asyncio.timeout
+        self._pending_requests: set[asyncio.Task] = set()
+
+    @property
+    def process(self):
+        return self._transport.process if self._transport else None
+
+    async def connect(self) -> bool:
+        if self._task is not None or self._closing:
+            return False
+        try:
+            command = split_command(self.command)
+        except ValueError:
+            return False
+        if not command:
+            return False
+        self._transport = MCPStdioTransport(
+            command, cwd=self.cwd, env={**os.environ, **self.extra_env}, max_message_bytes=self.MAX_MESSAGE_BYTES
+        )
+        loop = asyncio.get_running_loop()
+        self._started, self._ready = loop.create_future(), loop.create_future()
+        self._task = asyncio.create_task(self._run(), name=f"mcp_stdio:{self.server_name}")
+        try:
+            return await asyncio.wait_for(asyncio.shield(self._started), self.startup_timeout)
+        except TimeoutError:
+            self.error_kind = "startup_timeout"
+            await self.close()
+            return False
+        except asyncio.CancelledError:
+            await self.close()
+            raise
+
+    @asynccontextmanager
+    async def _streams(self) -> AsyncIterator[tuple[Any, Any]]:
+        assert self._transport and self._started
+        async with self._transport.streams() as streams:
+            if not self._started.done():
+                self._started.set_result(True)
+            yield streams
+
+    async def _run(self) -> None:
+        with protected_mcp_diagnostics():
+            await self._run_protected()
+
+    async def _run_protected(self) -> None:
+        assert self._started and self._ready
+        try:
+            async with Client(self._streams(), raise_exceptions=True, cache=None) as client:
+                self._client = client
+                capabilities = client.session.server_capabilities
+                self.capabilities = [
+                    name for name in ("tools", "resources", "prompts")
+                    if capabilities is not None and getattr(capabilities, name, None) is not None
+                ]
+                self.protocol_version = client.session.protocol_version
+                self.initialized = True
+                self.error_kind = None
+                if not self._ready.done():
+                    self._ready.set_result(True)
+                assert self._transport is not None
+                stop = asyncio.create_task(self._stop.wait())
+                ended = asyncio.create_task(self._transport.wait_output_closed())
+                try:
+                    await asyncio.wait((stop, ended), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    stop.cancel()
+                    ended.cancel()
+                    await asyncio.gather(stop, ended, return_exceptions=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Server messages and process diagnostics can contain secrets.
+            self.error_kind = "connection_failed"
+            logger.warning("MCP stdio connection failed for %s", self.server_name)
+        finally:
+            self.initialized = False
+            self._client = None
+            if not self._started.done():
+                self._started.set_result(False)
+            if not self._ready.done():
+                self._ready.set_result(False)
+
+    async def initialize(self) -> bool:
+        if self._ready is None:
+            return False
+        try:
+            initialized = await asyncio.wait_for(asyncio.shield(self._ready), self.startup_timeout)
+            if not initialized:
+                await self.close()
+            return initialized
+        except TimeoutError:
+            self.error_kind = "initialization_timeout"
+            await self.close()
+            return False
+        except asyncio.CancelledError:
+            await self.close()
+            raise
+
+    async def _list(self, method: str, field: str) -> list[dict[str, Any]]:
+        with protected_mcp_diagnostics():
+            return await self._list_protected(method, field)
+
+    async def _list_protected(self, method: str, field: str) -> list[dict[str, Any]]:
+        if self._client is None or not self.initialized:
+            return []
+        task = asyncio.current_task()
+        if task is not None:
+            self._pending_requests.add(task)
+        try:
+            values: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            cursor = None
+            while True:
+                async with asyncio.timeout(self.startup_timeout):
+                    result = await getattr(self._client, method)(cursor=cursor)
+                values.extend(item.model_dump(by_alias=True, exclude_none=True) for item in getattr(result, field))
+                if len(values) > 10000:
+                    raise ValueError("MCP server returned too many entries")
+                cursor = result.next_cursor
+                if cursor is None:
+                    return values
+                if cursor in seen or len(seen) >= 1000:
+                    raise ValueError("MCP server returned invalid pagination")
+                seen.add(cursor)
+        finally:
+            if task is not None:
+                self._pending_requests.discard(task)
+
+    async def list_tools(self) -> list[dict[str, Any]]:
+        if "tools" not in self.capabilities:
+            return []
+        return await self._list("list_tools", "tools")
+
+    async def list_resources(self) -> list[dict[str, Any]]:
+        return await self._list("list_resources", "resources")
+
+    async def list_resource_templates(self) -> list[dict[str, Any]]:
+        return await self._list("list_resource_templates", "resource_templates")
+
+    async def list_prompts(self) -> list[dict[str, Any]]:
+        return await self._list("list_prompts", "prompts")
+
+    async def _get_primitive(self, method: str, *args: Any) -> dict[str, Any]:
+        with protected_mcp_diagnostics():
+            return await self._get_primitive_protected(method, *args)
+
+    async def _get_primitive_protected(self, method: str, *args: Any) -> dict[str, Any]:
+        if not self._client or not self.initialized:
+            raise RuntimeError("MCP server is not connected")
+        task = asyncio.current_task()
+        if task is not None:
+            self._pending_requests.add(task)
+        try:
+            async with self._timeout_factory(self.request_timeout):
+                result = await getattr(self._client, method)(*args)
+            return result.model_dump(by_alias=True, exclude_none=True)
+        except TimeoutError:
+            try:
+                await self.close()
+            except RuntimeError:
+                raise TimeoutError("MCP request timed out; the server process is still running") from None
+            raise TimeoutError("MCP request timed out") from None
+        except asyncio.CancelledError:
+            try:
+                await self.close()
+            except RuntimeError:
+                logger.warning("MCP server %s did not stop after cancellation", self.server_name)
+            raise
+        finally:
+            if task is not None:
+                self._pending_requests.discard(task)
+
+    async def read_resource(self, uri: str) -> dict[str, Any]:
+        return await self._get_primitive("read_resource", uri)
+
+    async def get_prompt(self, name: str, arguments: dict[str, str]) -> dict[str, Any]:
+        return await self._get_primitive("get_prompt", name, arguments)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+        with protected_mcp_diagnostics():
+            return await self._call_tool_protected(name, arguments, timeout)
+
+    async def _call_tool_protected(self, name: str, arguments: dict[str, Any], timeout: float | None) -> dict[str, Any]:
+        if not self._client or not self.initialized:
+            return {"error": "Server not initialized"}
+        task = asyncio.current_task()
+        if task is not None:
+            self._pending_requests.add(task)
+        state = MCPWriteState()
+        token = WRITE_STATE.set(state)
+        try:
+            async with self._timeout_factory(self.request_timeout if timeout is None else timeout):
+                result = await self._client.call_tool(name, arguments)
+            return result.model_dump(by_alias=True, exclude_none=True)
+        except TimeoutError:
+            shutdown_failed = False
+            try:
+                await self.close()
+            except RuntimeError:
+                shutdown_failed = True
+            detail = "the outcome may be unknown" if state.started.is_set() else "the request was not written"
+            suffix = "; the server process is still running" if shutdown_failed else ""
+            return {"error": f"MCP request timed out; {detail}{suffix}"}
+        except asyncio.CancelledError:
+            try:
+                await self.close()
+            except RuntimeError:
+                logger.warning("MCP server %s did not stop after cancellation", self.server_name)
+            raise
+        except Exception:
+            if self._closing or (self._transport and self._transport.output_closed.is_set()):
+                shutdown_failed = False
+                try:
+                    await self.close()
+                except RuntimeError:
+                    shutdown_failed = True
+                detail = "the outcome may be unknown" if state.started.is_set() else "the request was not written"
+                suffix = "; the server process is still running" if shutdown_failed else ""
+                return {"error": f"MCP request interrupted; {detail}{suffix}"}
+            return {"error": "MCP tool call failed"}
+        finally:
+            WRITE_STATE.reset(token)
+            if task is not None:
+                self._pending_requests.discard(task)
+
+    async def close(self) -> None:
+        async with self._close_lock:
+            task = self._task
+            if task is None:
+                if (
+                    self._transport and self._transport.shutdown_incomplete
+                    and self.process and self.process.poll() is None
+                ):
+                    raise RuntimeError("MCP server did not stop; its process is still running")
+                return
+            self._closing = True
+            self._stop.set()
+            if not self.initialized:
+                task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                caller = asyncio.current_task()
+                if not task.cancelled() or (caller is not None and caller.cancelling()):
+                    raise
+            finally:
+                self._task = None
+            if (
+                self._transport and self._transport.shutdown_incomplete
+                and self.process and self.process.poll() is None
+            ):
+                raise RuntimeError("MCP server did not stop; its process is still running")
