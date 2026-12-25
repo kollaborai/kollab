@@ -9,6 +9,7 @@ from typing import Any, AsyncIterator
 
 from mcp.client import Client
 
+from .mcp_change_notifier import MCPToolChangeNotifier
 from .mcp_command import split_command
 from .mcp_log_redaction import protected_mcp_diagnostics
 from .mcp_stdio_transport import WRITE_STATE, MCPStdioTransport, MCPWriteState
@@ -16,7 +17,7 @@ from .mcp_stdio_transport import WRITE_STATE, MCPStdioTransport, MCPWriteState
 logger = logging.getLogger(__name__)
 
 
-class MCPServerConnection:
+class MCPServerConnection(MCPToolChangeNotifier):
     """Connect one local process without forced termination or request replay."""
 
     DEFAULT_REQUEST_TIMEOUT = 300.0
@@ -32,6 +33,7 @@ class MCPServerConnection:
         request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
         startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
     ):
+        super().__init__()
         self.server_name = server_name
         self.command = command
         self.cwd = cwd
@@ -97,7 +99,9 @@ class MCPServerConnection:
     async def _run_protected(self) -> None:
         assert self._started and self._ready
         try:
-            async with Client(self._streams(), raise_exceptions=True, cache=None) as client:
+            async with Client(
+                self._streams(), raise_exceptions=True, cache=None, message_handler=self._mcp_message_handler
+            ) as client:
                 self._client = client
                 capabilities = client.session.server_capabilities
                 self.capabilities = [
@@ -276,6 +280,7 @@ class MCPServerConnection:
                 self._pending_requests.discard(task)
 
     async def close(self) -> None:
+        self._stop_tools_changed()
         async with self._close_lock:
             task = self._task
             if task is None:

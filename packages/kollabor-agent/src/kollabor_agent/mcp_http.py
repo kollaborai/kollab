@@ -8,13 +8,14 @@ import httpx2
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from .mcp_change_notifier import MCPToolChangeNotifier
 from .mcp_log_redaction import protected_mcp_diagnostics
 from .mcp_network import MCPBoundedTransport, MCPNetworkTransport
 
 logger = logging.getLogger(__name__)
 
 
-class MCPHttpConnection:
+class MCPHttpConnection(MCPToolChangeNotifier):
     """Keep an SDK client alive in the task that owns its async context.
 
     The SDK's transport uses an AnyIO task group, so entering and exiting it
@@ -34,6 +35,7 @@ class MCPHttpConnection:
         http_transport: httpx2.AsyncBaseTransport | None = None,
         startup_timeout: float = 30,
     ):
+        super().__init__()
         self.server_name = server_name
         self.url = url
         self.auth = auth
@@ -105,7 +107,7 @@ class MCPHttpConnection:
             ) as http:
                 transport = streamable_http_client(self.url, http_client=http)
                 async with Client(
-                    transport, raise_exceptions=True, cache=None
+                    transport, raise_exceptions=True, cache=None, message_handler=self._mcp_message_handler
                 ) as client:
                     self._client = client
                     capabilities = client.session.server_capabilities
@@ -254,6 +256,7 @@ class MCPHttpConnection:
         return await self._get_primitive("get_prompt", name, arguments)
 
     async def close(self) -> None:
+        self._stop_tools_changed()
         async with self._close_lock:
             task = self._task
             if task is None:
