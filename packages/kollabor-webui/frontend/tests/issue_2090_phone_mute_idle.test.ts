@@ -189,5 +189,5 @@ describe("PhoneLink mute keeps the engine call alive", () => {
       await audio.stop();
       await exited;
     }
-  }, 15000);
+  });
 });
