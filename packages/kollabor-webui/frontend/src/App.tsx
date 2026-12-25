@@ -818,13 +818,21 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [activeId]);
 
   // Startup, another folder and a change in Settings each read the providers, and those reads can overlap: an answer
-  // for a folder that is no longer chosen, or older than the one shown, does not count (#3353).
-  const providerReads = useRef({ asked: 0, shown: 0 });
+  // for a folder that is no longer chosen, or older than the last one that counted, does not count. A failed read
+  // counts too: what home knew may be out of date, so the folder has no answer again (#3353).
+  const providerReads = useRef({ asked: 0, last: 0 });
   const readProviders = useCallback(async (folder: string) => {
     const read = ++providerReads.current.asked;
-    const result = await api.listProfiles(folder);
-    if (folder !== workspacePathRef.current.trim() || read < providerReads.current.shown) return;
-    providerReads.current.shown = read;
+    const counts = () => {
+      if (folder !== workspacePathRef.current.trim() || read < providerReads.current.last) return false;
+      providerReads.current.last = read;
+      return true;
+    };
+    const result = await api.listProfiles(folder).catch((reason) => {
+      if (counts()) setStartedFor(null);
+      throw reason;
+    });
+    if (!counts()) return;
     setProfiles((current) => reuseIfEqual(current, result.profiles || []));
     setProfilesLoaded(true);
     // New Session starts on the default loadout when there is one, else the active profile's own model. A model picked
@@ -863,7 +871,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [stampHidden, syncHidden, stampOrder, syncOrder, syncDock, sessionGate]);
 
   const loadProfiles = useCallback(async () => {
-    // Keep last known profiles if unavailable.
+    // Keep last known profiles if unavailable: the folder effect below asks again and shows why.
     await readProviders(workspacePathRef.current.trim()).catch(() => {});
     try {
       const result = await api.listLoadouts();
@@ -1431,7 +1439,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   // The providers and the default loadout belong to the folder a session starts in: that folder's own project and
   // local config can set them. An idle page without an answer for that folder asks: the Workspace field changed, or
-  // startup got none (#957, #3353).
+  // the last read failed (#957, #3353).
   useEffect(() => {
     const folder = workspacePath.trim();
     if (busy || folder === startedFor) return;
