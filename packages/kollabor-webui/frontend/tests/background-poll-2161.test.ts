@@ -91,7 +91,7 @@ it.each(["chats", "agents"])("asks for new lists at once also while an answer ab
   await pass(4);
 
   expect(before.aborted).toBe(true); // an old answer cannot come in after the new one
-  expect(asked).toEqual([...(what === "chats" ? [] : ["3s"]), "4s new", "7s"]);
+  expect(asked).toEqual(["3s", "4s new", "7s"]);
 });
 
 it("asks for new lists of agents also when no answer about the chats comes, and once", async () => {
@@ -138,6 +138,6 @@ it("ends with the page that started it", async () => {
   await pass(60);
 
   expect(last.aborted).toBe(true);
-  expect(asked).toEqual([]);
+  expect(asked).toEqual(["3s"]);
   expect(vi.getTimerCount()).toBe(0);
 });
