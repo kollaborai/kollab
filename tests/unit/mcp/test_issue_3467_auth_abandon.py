@@ -70,6 +70,15 @@ async def test_abandon_does_not_close_a_replacement(integration, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_abandon_closes_owned_connection_after_configuration_removal(integration, monkeypatch):
+    result, connection = await immediate_connection(integration, monkeypatch)
+    integration.mcp_servers.pop("fixture")
+    await integration.abandon_mcp_authorization_start("fixture", result["attempt_id"])
+    connection.close.assert_awaited_once()
+    assert "fixture" not in integration.server_connections
+
+
+@pytest.mark.asyncio
 async def test_abandon_rejects_wrong_server_or_attempt(integration, monkeypatch):
     result, connection = await immediate_connection(integration, monkeypatch)
     await integration.abandon_mcp_authorization_start("other", result["attempt_id"])
@@ -134,3 +143,36 @@ async def test_abandon_rpc_targets_the_requested_server_and_attempt():
 
     await RemoteStateService(Bridge()).abandon_mcp_authorization_start("fixture", "attempt")
     abandon.assert_awaited_once_with("fixture", "attempt")
+
+
+@pytest.mark.asyncio
+async def test_abandon_immediate_start_through_local_and_remote_state(integration, monkeypatch):
+    from kollabor.state.handlers import register_state_handlers
+    from kollabor.state.local import LocalStateService
+    from kollabor.state.remote import RemoteStateService
+
+    monkeypatch.setattr(mcp_integration, "MCPAuthorization", Authorization)
+    monkeypatch.setattr(mcp_integration, "MCPHttpConnection", Connection)
+
+    async def connect(server, _url, connection_override=None):
+        integration.server_connections[server] = connection_override
+        integration._active_connections.add(connection_override)
+        return []
+
+    integration._connect_and_list_tools = connect
+    local = LocalStateService.__new__(LocalStateService)
+    local._llm_service = SimpleNamespace(mcp_integration=integration)
+    handlers = {}
+    register_state_handlers(SimpleNamespace(register=handlers.__setitem__), local)
+
+    class Bridge:
+        async def call(self, name, params, timeout=None):
+            return await handlers[name](params)
+
+    remote = RemoteStateService(Bridge())
+    result = await remote.begin_mcp_authorization("fixture")
+    connection = integration.server_connections["fixture"]
+    assert result["status"] == "connected"
+    await remote.abandon_mcp_authorization_start("fixture", result["attempt_id"])
+    connection.close.assert_awaited_once()
+    assert "fixture" not in integration.server_connections
