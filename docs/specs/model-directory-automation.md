@@ -49,7 +49,8 @@ does not write the registry.
   valid context window.
 - OpenRouter IDs that differ only by a `:free`, `:nitro` or `:tee` style tag
   share one registry key. The untagged row keeps its own `context_window` and
-  `max_output`, and other variants fill missing fields. A tagged ID with a
+  `max_output` (one that its row leaves out stays as the registry has it), and
+  other variants fill missing fields. A tagged ID with a
   lower window or cap gets its own entry under its full ID, so the lookup
   reports that lower value for it (an exact entry is found before the untagged
   prefix). That entry starts as a copy of the untagged one, and a refresh
