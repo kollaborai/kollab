@@ -38,6 +38,8 @@ def test_malformed_value_that_only_mentions_localhost_is_refused(base_url):
         "http://%zz@localhost/v1",
         "http://localhost/%zz",
         "http://localhost/v1%",
+        "http://[v1.localhost]/v1",
+        "https://256.0.0.1/v1",
     ],
 )
 def test_localhost_url_with_a_malformed_part_is_refused(base_url):
