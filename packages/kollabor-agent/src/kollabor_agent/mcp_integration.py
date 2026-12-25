@@ -58,6 +58,13 @@ def _mcp_tool_id(server: str, endpoint: str, name: str) -> str:
     return f"mcp_{digest}_{readable}"
 
 
+def _tool_monitor_lost(connection: Any) -> bool:
+    return (
+        getattr(connection, "change_notifications_available", None) is False
+        and getattr(connection, "tool_notifications_required", True)
+    )
+
+
 def _get_loop():
     """Return the running event loop, or create one if none is running."""
     try:
@@ -1218,7 +1225,7 @@ class MCPIntegration:
                 )
             return []
 
-        if getattr(connection, "change_notifications_available", None) is False:
+        if _tool_monitor_lost(connection):
             errors[server_name] = "change_notifications_unavailable"
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
@@ -1256,6 +1263,8 @@ class MCPIntegration:
             async with self._server_connection_lock(server_name):
                 if self.server_connections.get(server_name) is not connection:
                     return False
+                if not getattr(connection, "tool_notifications_required", True):
+                    return True
                 old_tools = {
                     name: record for name, record in self.tool_registry.items()
                     if record.get("server") == server_name
@@ -1289,6 +1298,8 @@ class MCPIntegration:
         async with self._mcp_reload_lock():
             async with self._server_connection_lock(server_name):
                 if self.server_connections.get(server_name) is not connection:
+                    return
+                if not getattr(connection, "tool_notifications_required", True):
                     return
                 self.server_connections.pop(server_name, None)
                 for record in self.tool_registry.values():
@@ -1365,7 +1376,7 @@ class MCPIntegration:
                     return
                 if (
                     generation != getattr(self, "_connection_generation", 0)
-                    or getattr(connection, "change_notifications_available", None) is False
+                    or _tool_monitor_lost(connection)
                 ):
                     return
                 remote = self.mcp_servers.get(server_name, {}).get("type") == "http"
@@ -1583,7 +1594,7 @@ class MCPIntegration:
                 if connected_event_started:
                     await notify_disconnect()
                 return []
-            if getattr(connection, "change_notifications_available", None) is False:
+            if _tool_monitor_lost(connection):
                 await report_subscription_loss()
                 return []
             error_code = identity_error()
@@ -1603,7 +1614,7 @@ class MCPIntegration:
             if staged:
                 logger.info("Registered %s MCP tools", len(staged))
             for event in events:
-                if getattr(connection, "change_notifications_available", None) is False:
+                if _tool_monitor_lost(connection):
                     await report_subscription_loss()
                     return []
                 if self.event_bus:
@@ -1859,7 +1870,7 @@ class MCPIntegration:
             or tool_info != tool_snapshot
             or self.server_connections.get(server_name) is not connection
             or not tool_info.get("enabled", False)
-            or getattr(connection, "change_notifications_available", None) is False
+            or _tool_monitor_lost(connection)
             or not self._mcp_tool_allowed_now(tool_name)
         ):
             return {"error": f"Tool '{tool_name}' is no longer available"}

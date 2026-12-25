@@ -369,8 +369,10 @@ the text to the matching open agent draft without sending it automatically.
 The draft refreshes tool definitions after 2025 notifications and current
 tool-change subscriptions. When a current subscription drops, it retires the
 affected server's tools while retrying, then refetches after re-subscription;
-exhausted retries disconnect the server. Resource and prompt change notifications,
-resource subscriptions, automatic agent use, interactive input requests, and
+exhausted retries disconnect the server. Resource and prompt list changes mark
+open content views stale for both 2025 notifications and current subscriptions;
+a content-only monitoring failure leaves tools connected and warns the user.
+Resource-specific subscriptions, automatic agent use, interactive input requests, and
 full binary handling still need implementation and end-to-end verification.
 HTTP non-SSE response bodies are limited while
 streaming; SSE is limited per event by the SDK rather than by total stream

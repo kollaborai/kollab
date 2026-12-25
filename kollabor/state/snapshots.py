@@ -259,6 +259,8 @@ class McpServerInfo(Snapshot):
     capabilities: list[str] = field(default_factory=list)
     protocol_version: str | None = None
     tool_details: list[dict[str, str]] = field(default_factory=list)
+    content_revision: str = ""
+    content_notifications_available: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         # Older attached clients construct this DTO strictly. New details use

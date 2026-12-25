@@ -23,8 +23,8 @@ function resultText(value: unknown): { label: string; text: string }[] {
   return [...resources, ...messages];
 }
 
-export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capabilities }: {
-  api: EngineApi; sessionId: string; device?: string; server: string; capabilities: string[];
+export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capabilities, contentRevision = "" }: {
+  api: EngineApi; sessionId: string; device?: string; server: string; capabilities: string[]; contentRevision?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -36,8 +36,17 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
   const [arguments_, setArguments] = useState<Record<string, string>>({});
   const [result, setResult] = useState<unknown>(null);
   const [draftNotice, setDraftNotice] = useState("");
+  const [stale, setStale] = useState(false);
   const serial = useRef(0);
+  const revision = useRef(contentRevision);
   useEffect(() => () => { serial.current += 1; }, []);
+  useEffect(() => {
+    if (revision.current === contentRevision) return;
+    revision.current = contentRevision;
+    serial.current += 1;
+    if (items !== null || result !== null || prompt !== null || busy) setStale(true);
+    setBusy(false);
+  }, [busy, contentRevision, items, prompt, result]);
 
   async function request(action: Action, inputs: Record<string, unknown> = {}) {
     const token = ++serial.current;
@@ -47,6 +56,7 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
     try {
       const response = await api.accessMcpPrimitive(sessionId, server, action, inputs);
       if (token !== serial.current) return;
+      setStale(false);
       if (action.startsWith("list_")) {
         if (!Array.isArray(response.items)) throw new Error("Invalid MCP list response");
         setItems(itemsFrom(response.items));
@@ -85,6 +95,7 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
       </div>
       {busy ? <span role="status" className="text-muted-foreground">Loading MCP content…</span> : null}
       {error ? <span role="alert" className="text-destructive">{error}</span> : null}
+      {stale ? <span role="status" className="text-muted-foreground">Server content changed. Refresh before using it.</span> : null}
       {items ? <div className="max-h-44 overflow-y-auto">
         {items.length === 0 ? <p className="text-muted-foreground">No entries found.</p> : null}
         {items.slice(0, visibleCount).map((item, index) => {
@@ -93,28 +104,28 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
           const template = typeof item.uriTemplate === "string" ? item.uriTemplate : "";
           return <div key={`${name}-${index}`} className="flex flex-wrap items-center gap-2 py-1">
             <span className="break-all">{name}{template ? ` · ${template}` : ""}</span>
-            {kind === "resources" && itemUri ? <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setUri(itemUri); void request("read_resource", { uri: itemUri }); }}>Read</Button> : null}
-            {kind === "prompts" && typeof item.name === "string" ? <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setPrompt(item); setArguments({}); setResult(null); }}>Select</Button> : null}
+            {kind === "resources" && itemUri ? <Button type="button" size="sm" variant="outline" disabled={busy || stale} onClick={() => { setUri(itemUri); void request("read_resource", { uri: itemUri }); }}>Read</Button> : null}
+            {kind === "prompts" && typeof item.name === "string" ? <Button type="button" size="sm" variant="outline" disabled={busy || stale} onClick={() => { setPrompt(item); setArguments({}); setResult(null); }}>Select</Button> : null}
           </div>;
         })}
         {items.length > visibleCount ? <div className="flex items-center gap-2"><span className="text-muted-foreground">Showing {visibleCount} of {items.length} entries.</span><Button type="button" size="sm" variant="outline" onClick={() => setVisibleCount((count) => count + 200)}>Show More</Button></div> : null}
       </div> : null}
-      {kind === "templates" && capabilities.includes("resources") ? <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (uri) void request("read_resource", { uri }); }}>
+      {kind === "templates" && capabilities.includes("resources") ? <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (uri && !stale) void request("read_resource", { uri }); }}>
         <label className="min-w-0 flex-1">Resource URI<Input value={uri} onChange={(event) => setUri(event.target.value)} maxLength={4096} /></label>
-        <Button type="submit" size="sm" variant="outline" disabled={busy || !uri}>Read Resource</Button>
+        <Button type="submit" size="sm" variant="outline" disabled={busy || stale || !uri}>Read Resource</Button>
       </form> : null}
-      {promptName ? <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void request("get_prompt", { name: promptName, arguments: arguments_ }); }}>
+      {promptName ? <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (!stale) void request("get_prompt", { name: promptName, arguments: arguments_ }); }}>
         <span className="break-all">{promptName}</span>
         {promptArguments.map((argument, index) => {
           const name = argument.name as string;
           return <label key={`${name}-${index}`} className="break-all">{name}{argument.required === true ? " (required)" : ""}<Input value={arguments_[name] ?? ""} required={argument.required === true} maxLength={8192} onChange={(event) => setArguments((previous) => ({ ...previous, [name]: event.target.value }))} /></label>;
         })}
-        <Button type="submit" size="sm" variant="outline" className="self-start" disabled={busy}>Get Prompt</Button>
+        <Button type="submit" size="sm" variant="outline" className="self-start" disabled={busy || stale}>Get Prompt</Button>
       </form> : null}
       {result !== null ? <div className="min-w-0 space-y-2">
         {readable.map((item, index) => <div key={index}><p className="break-all text-muted-foreground">{item.label}</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 font-sans">{item.text}</pre></div>)}
         {!readable.length ? <p className="text-muted-foreground">This result has no text content. Open the full response to inspect it.</p> : null}
-        {readable.length ? <><p className="text-muted-foreground">Review server content before sharing it with an agent.</p><Button type="button" size="sm" variant="outline" onClick={addToDraft}>Add to Draft</Button></> : null}
+        {readable.length ? <><p className="text-muted-foreground">Review server content before sharing it with an agent.</p><Button type="button" size="sm" variant="outline" disabled={stale} onClick={addToDraft}>Add to Draft</Button></> : null}
         {draftNotice ? <p role="status">{draftNotice}</p> : null}
         <details><summary className="cursor-pointer text-muted-foreground">View full response</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-background p-2">{JSON.stringify(result, null, 2)}</pre></details>
       </div> : null}

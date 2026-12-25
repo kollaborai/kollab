@@ -1380,6 +1380,8 @@ class LocalStateService(StateService):
                         capabilities=list(getattr(conn, "capabilities", []) or []),
                         protocol_version=getattr(conn, "protocol_version", None),
                         tool_details=sorted(details_by_server.get(str(name), []), key=lambda tool: tool["name"]),
+                        content_revision=str(getattr(conn, "content_revision", "") or ""),
+                        content_notifications_available=getattr(conn, "content_notifications_available", None),
                         tools=tool_names,
                     )
                 )
@@ -1404,6 +1406,8 @@ class LocalStateService(StateService):
                 "capabilities": server.capabilities,
                 "protocol_version": server.protocol_version,
                 "tool_details": server.tool_details,
+                "content_revision": server.content_revision,
+                "content_notifications_available": server.content_notifications_available,
             }
             for server in snapshot.servers
         }

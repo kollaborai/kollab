@@ -2,12 +2,13 @@
 
 import asyncio
 import logging
+import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
-from mcp.client.subscriptions import ToolsListChanged
-from mcp.types import ToolListChangedNotification
+from mcp.client.subscriptions import PromptsListChanged, ResourcesListChanged, ToolsListChanged
+from mcp.types import PromptListChangedNotification, ResourceListChangedNotification, ToolListChangedNotification
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,18 @@ class MCPToolChangeNotifier:
         self._subscription_retry_timeout = 30.0
         self._subscription_timeout_factory = asyncio.timeout
         self.change_notifications_available: bool | None = None
+        self.content_notifications_available: bool | None = None
+        self.tool_notifications_required = False
+        self._content_epoch = uuid.uuid4().hex
+        self._content_version = 0
+        self._subscription_filter: dict[str, bool] = {}
+
+    @property
+    def content_revision(self) -> str:
+        return f"{self._content_epoch}:{self._content_version}"
+
+    def _invalidate_content(self) -> None:
+        self._content_version += 1
 
     def set_tools_changed_handler(self, handler: Callable[[], Awaitable[None]]) -> None:
         self._tools_changed_handler = handler
@@ -37,16 +50,24 @@ class MCPToolChangeNotifier:
         self._tools_subscription_paused_handler = handler
 
     async def _mcp_message_handler(self, message: Any) -> None:
-        if isinstance(message, ToolListChangedNotification) and self.protocol_version != "2026-07-28":
-            self._queue_tools_changed()
+        if self.protocol_version != "2026-07-28":
+            if isinstance(message, ToolListChangedNotification):
+                self._queue_tools_changed()
+            elif isinstance(message, (ResourceListChangedNotification, PromptListChangedNotification)):
+                self._invalidate_content()
 
     async def _start_tools_subscription(self, client: Any, timeout: float) -> None:
         capabilities = client.session.server_capabilities
-        tools = getattr(capabilities, "tools", None)
+        self._subscription_filter = {
+            "tools_list_changed": bool(getattr(getattr(capabilities, "tools", None), "list_changed", False)),
+            "resources_list_changed": bool(getattr(getattr(capabilities, "resources", None), "list_changed", False)),
+            "prompts_list_changed": bool(getattr(getattr(capabilities, "prompts", None), "list_changed", False)),
+        }
+        self.tool_notifications_required = self._subscription_filter["tools_list_changed"]
         if (
             self._tools_changed_handler is None
             or client.session.protocol_version != "2026-07-28"
-            or not getattr(tools, "list_changed", False)
+            or not any(self._subscription_filter.values())
         ):
             return
         ready = asyncio.get_running_loop().create_future()
@@ -62,6 +83,11 @@ class MCPToolChangeNotifier:
                 )
         except TimeoutError:
             self.change_notifications_available = False
+            if (
+                self._subscription_filter.get("resources_list_changed")
+                or self._subscription_filter.get("prompts_list_changed")
+            ):
+                self.content_notifications_available = False
             self._tools_subscription_task.cancel()
             await asyncio.gather(self._tools_subscription_task, return_exceptions=True)
             logger.warning("MCP tool change subscription could not start")
@@ -80,8 +106,16 @@ class MCPToolChangeNotifier:
                 try:
                     async with AsyncExitStack() as stack:
                         async with self._subscription_timeout_factory(self._subscription_retry_timeout):
-                            subscription = await stack.enter_async_context(client.listen(tools_list_changed=True))
-                        honored = bool(subscription.honored.tools_list_changed)
+                            subscription = await stack.enter_async_context(client.listen(**self._subscription_filter))
+                        honored = (
+                            not self.tool_notifications_required
+                            or bool(getattr(subscription.honored, "tools_list_changed", False))
+                        )
+                        self.content_notifications_available = all(
+                            not requested or bool(getattr(subscription.honored, name, False))
+                            for name, requested in self._subscription_filter.items()
+                            if name != "tools_list_changed"
+                        )
                         if not honored:
                             if not ready.done():
                                 ready.set_result(False)
@@ -92,11 +126,16 @@ class MCPToolChangeNotifier:
                             started = True
                             ready.set_result(True)
                         else:
-                            self._queue_tools_changed()
+                            self._invalidate_content()
+                            if self.tool_notifications_required:
+                                self._queue_tools_changed()
                         async for event in subscription:
                             if isinstance(event, ToolsListChanged):
                                 retries = 0
                                 self._queue_tools_changed()
+                            elif isinstance(event, (ResourcesListChanged, PromptsListChanged)):
+                                retries = 0
+                                self._invalidate_content()
                 except asyncio.CancelledError:
                     raise
                 except Exception:
@@ -108,6 +147,12 @@ class MCPToolChangeNotifier:
                 if asyncio.get_running_loop().time() - opened_at >= 30:
                     retries = 0
                 self.change_notifications_available = False
+                if (
+                    self._subscription_filter.get("resources_list_changed")
+                    or self._subscription_filter.get("prompts_list_changed")
+                ):
+                    self.content_notifications_available = False
+                self._invalidate_content()
                 pause = self._tools_subscription_paused_handler
                 if pause is None or not await pause():
                     break
@@ -118,6 +163,11 @@ class MCPToolChangeNotifier:
                 self.change_notifications_available = False
                 logger.warning("MCP tool change recovery failed")
         finally:
+            if not started and (
+                self._subscription_filter.get("resources_list_changed")
+                or self._subscription_filter.get("prompts_list_changed")
+            ):
+                self.content_notifications_available = False
             if not ready.done():
                 ready.set_result(False)
             elif not self._tools_changed_closed:

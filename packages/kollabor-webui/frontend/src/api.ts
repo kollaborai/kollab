@@ -812,6 +812,8 @@ export type McpServer = {
   protocol_version?: string | null;
   error?: string;
   error_code?: string;
+  content_revision?: string;
+  content_notifications_available?: boolean;
 };
 
 export type McpServerConfig = {
