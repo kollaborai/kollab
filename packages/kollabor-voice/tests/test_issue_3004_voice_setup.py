@@ -224,8 +224,8 @@ def test_all_packages_come_first_and_a_model_as_soon_as_one_is_done(tmp_path, se
     together, asked, order = threading.Barrier(3, timeout=20), threading.Event(), []
 
     def installing(name):
-        together.wait()  # until all three packages install
         order.append(name)
+        together.wait()  # until all three packages install
         assert name == "ears" or asked.wait(20)  # the others go on while the first model comes
 
     def before(path):
