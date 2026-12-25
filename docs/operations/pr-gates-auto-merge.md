@@ -29,7 +29,8 @@ the run summary names the reason.
 - The PR is open, not a draft, targets the default branch, and is not from a fork.
 - It has no hold label (`PR_GATES_HOLD_LABELS`). When `PR_GATES_OPT_IN_LABEL` is
   set, it has that label.
-- It touches no manual-merge path (`PR_GATES_MANUAL_PATHS`, default `.github/`).
+- It touches no manual-merge path (`PR_GATES_MANUAL_PATHS`, default `.github/`,
+  `desktop/src-tauri/` and the Dockerfiles, which no required check builds).
 - Every required check in the default branch's rules is green. Finding no
   required checks means no merge.
 - The commit status `review/independent` (`PR_GATES_REVIEW_CONTEXT`) is `success`,

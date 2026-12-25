@@ -64,7 +64,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       # Hash test files across the matrix. Files whose tests run multi-second
       # each are hashed by test item so one file can't dominate a shard (#1022).
@@ -180,7 +180,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run sandbox tests under bash, zsh, and sh
         run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
@@ -243,7 +243,7 @@ jobs:
 
       - name: Install workspace
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run Seatbelt sandbox tests under zsh, bash, and sh
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
@@ -297,7 +297,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run this lane's network membership tests
         env:
@@ -388,7 +388,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run telemetry default-off structural baseline
         run: uv run python -m pytest tests/integration/test_telemetry_default_off*.py -q -m "not quarantine" -n auto || [ "$?" -eq 5 ]
@@ -567,7 +567,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Repeat changed Python test files
         env:
@@ -616,7 +616,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run quarantined tests
         run: uv run python -m pytest tests -m quarantine -q -rs -p no:cacheprovider
@@ -681,7 +681,7 @@ jobs:
           cache-dependency-path: packages/kollabor-webui/frontend/package-lock.json
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Install frontend dependencies
         working-directory: packages/kollabor-webui/frontend
@@ -855,7 +855,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Check lint rules
         run: |

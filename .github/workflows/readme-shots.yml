@@ -124,7 +124,7 @@ jobs:
 
       - name: Install workspace
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Install frontend dependencies
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/packages/kollabor-webui/frontend
