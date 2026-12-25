@@ -10,8 +10,24 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from jsonschema import Draft202012Validator, FormatChecker
+import regex
+from jsonschema import Draft202012Validator, FormatChecker, validators
+from jsonschema.exceptions import ValidationError
 from mcp import types
+
+
+def _bounded_pattern(_validator: Any, pattern: str, instance: Any, _schema: Any):
+    if not isinstance(instance, str):
+        return
+    try:
+        matched = regex.search(pattern, instance, flags=regex.ASCII, timeout=0.025)
+    except (regex.error, TimeoutError):
+        matched = None
+    if matched is None:
+        yield ValidationError("The value does not match the requested pattern")
+
+
+_FormValidator = validators.extend(Draft202012Validator, {"pattern": _bounded_pattern})
 
 
 @dataclass
@@ -61,7 +77,15 @@ def _form_schema(raw: Any) -> dict[str, Any]:
             raise ValueError("Unsupported MCP form schema")
         allowed = common.copy()
         if kind == "string":
-            allowed |= {"minLength", "maxLength", "format", "enum", "enumNames", "oneOf"}
+            allowed |= {"minLength", "maxLength", "format", "enum", "enumNames", "oneOf", "pattern"}
+            if "pattern" in field:
+                pattern = field["pattern"]
+                if not isinstance(pattern, str) or len(pattern) > 512:
+                    raise ValueError("Unsupported MCP form pattern")
+                try:
+                    regex.compile(pattern, flags=regex.ASCII)
+                except regex.error:
+                    raise ValueError("Unsupported MCP form pattern") from None
             if "format" in field and (not isinstance(field["format"], str)
                                       or field["format"] not in {"email", "uri", "date", "date-time"}):
                 raise ValueError("Unsupported MCP form format")
@@ -127,7 +151,7 @@ def _safe_url(value: Any) -> str:
 class MCPElicitationBroker:
     """Keep untrusted requests and user answers in memory for one integration."""
 
-    def __init__(self, *, timeout: float = 300.0, max_pending: int = 16):
+    def __init__(self, *, timeout: float = 120.0, max_pending: int = 16):
         self.timeout = timeout
         self.max_pending = max_pending
         self.changed = asyncio.Event()
@@ -198,7 +222,7 @@ class MCPElicitationBroker:
             _bounded_json(content, 65536)
             if not isinstance(content, dict):
                 raise ValueError("Invalid MCP form response")
-            validator = Draft202012Validator(item.schema, format_checker=FormatChecker())
+            validator = _FormValidator(item.schema, format_checker=FormatChecker())
             if not validator.is_valid(content):
                 raise ValueError("Invalid MCP form response")
             result = types.ElicitResult(action="accept", content=content)

@@ -5,10 +5,12 @@ import logging
 from typing import Any
 
 import httpx2
-from mcp.client import Client
+from mcp import types as mcp_types
 from mcp.client.session import ElicitationFnT
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 
+from .mcp_bounded_client import MCPBoundedClient as Client
 from .mcp_change_notifier import MCPToolChangeNotifier
 from .mcp_log_redaction import protected_mcp_diagnostics
 from .mcp_network import MCPBoundedTransport, MCPNetworkTransport
@@ -197,10 +199,19 @@ class MCPHttpConnection(MCPToolChangeNotifier):
             self._pending_requests.add(task)
         try:
             with self._elicitation_operation():
-                async with self._timeout_factory(self._request_timeout if timeout is None else timeout):
-                    result = await self._client.call_tool(
-                        tool_name, arguments, read_timeout_seconds=timeout
-                    )
+                async with self._interaction_timeout(self._request_timeout if timeout is None else timeout):
+                    sdk_timeout = timeout
+                    if (timeout is not None and self._elicitation_callback is not None
+                            and self.protocol_version != "2026-07-28"):
+                        sdk_timeout = timeout + 120
+                    try:
+                        result = await self._client.call_tool(
+                            tool_name, arguments, read_timeout_seconds=sdk_timeout
+                        )
+                    except MCPError as error:
+                        if error.code == mcp_types.URL_ELICITATION_REQUIRED and self.protocol_version != "2026-07-28":
+                            return await self._offer_required_url_interactions(error)
+                        raise
             return result.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)
         finally:
             if task is not None:
@@ -256,12 +267,18 @@ class MCPHttpConnection(MCPToolChangeNotifier):
                 self._pending_requests.add(task)
             try:
                 with self._elicitation_operation():
-                    async with self._timeout_factory(self._request_timeout):
+                    async with self._interaction_timeout(self._request_timeout):
                         if method == "read_resource":
                             await self._subscribe_resource_changes(client, args[0], min(self._startup_timeout, 10))
                             if self._tools_changed_closed or self._client is not client or not self.initialized:
                                 raise RuntimeError("MCP server is not connected")
-                        result = await getattr(client, method)(*args)
+                        try:
+                            result = await getattr(client, method)(*args)
+                        except MCPError as error:
+                            if (error.code == mcp_types.URL_ELICITATION_REQUIRED
+                                    and self.protocol_version != "2026-07-28"):
+                                return await self._offer_required_url_interactions(error)
+                            raise
                 return result.model_dump(by_alias=True, exclude_none=True)
             finally:
                 if task is not None:

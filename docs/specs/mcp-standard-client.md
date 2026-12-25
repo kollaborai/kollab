@@ -254,6 +254,18 @@ rather than assigned to an arbitrary concurrent call. Verify both modes over
 current and older HTTP/stdio peers, including concurrent requests, stale replies,
 denial, timeout, cancellation and device handoff.
 
+The in-progress implementation caps each current-protocol input batch at 16
+before the SDK dispatches callbacks, limits human input to a total additional
+two minutes per operation, and preserves the normal network deadline outside
+that interval. Legacy `-32042` URL requirements are shown for consent and do
+not automatically replay the original call. The user must decide whether to
+retry after finishing the external step. The legacy completion notification,
+session-switch cancellation and installed-device browser handoff still need
+end-to-end proof. The older specification's optional string `pattern` is
+checked using a bounded matcher; compatibility with every ECMAScript pattern
+still needs investigation, and unsupported patterns must fail closed. No
+capability should be advertised until these remaining paths are handled.
+
 ## Authentication and safety
 
 Use the SDK's OAuth authorization-code flow with PKCE, protected-resource and

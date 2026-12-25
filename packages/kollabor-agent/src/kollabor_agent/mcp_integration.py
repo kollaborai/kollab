@@ -696,7 +696,8 @@ class MCPIntegration:
         if owner is None:
             return mcp_types.ElicitResult(action="cancel")
         try:
-            return await self.elicitation_broker.request(server_name, connection, params, operation=owner)
+            with connection._pause_interaction_timeouts(owner):
+                return await self.elicitation_broker.request(server_name, connection, params, operation=owner)
         except ValueError:
             return mcp_types.ErrorData(
                 code=mcp_types.INVALID_PARAMS, message="MCP interaction is unsupported or invalid"
@@ -1162,6 +1163,11 @@ class MCPIntegration:
             connection = MCPServerConnection(
                 server_name, command, cwd=self.workspace, extra_env=extra_env
             )
+        set_elicitation_callback = getattr(connection, "set_elicitation_callback", None)
+        if callable(set_elicitation_callback):
+            async def elicit(_context: Any, params: Any) -> Any:
+                return await self._handle_mcp_elicitation(server_name, connection, params)
+            set_elicitation_callback(elicit)
         set_change_handler = getattr(connection, "set_tools_changed_handler", None)
         if callable(set_change_handler):
             async def tools_changed() -> None:

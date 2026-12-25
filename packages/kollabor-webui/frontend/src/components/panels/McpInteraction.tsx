@@ -122,6 +122,7 @@ function InteractionCard({ api, sessionId, request, onDone }: {
         const inputType = numeric ? "number" : field.format === "email" ? "email" : field.format === "date" ? "date" : "text";
         return <label key={name} className="block space-y-1"><span>{label}{isRequired ? " (required)" : ""}</span>
           {description ? <span className="text-muted-foreground block whitespace-pre-wrap">{description}</span> : null}
+          {typeof field.pattern === "string" ? <span className="text-muted-foreground block break-all">Must match: {field.pattern}</span> : null}
           <Input type={inputType} value={typeof selected === "string" || typeof selected === "number" ? selected : ""} aria-required={isRequired} disabled={busy}
             minLength={typeof field.minLength === "number" ? field.minLength : undefined} maxLength={typeof field.maxLength === "number" ? field.maxLength : 8192}
             min={typeof field.minimum === "number" ? field.minimum : undefined} max={typeof field.maximum === "number" ? field.maximum : undefined}

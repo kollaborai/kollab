@@ -3581,7 +3581,9 @@ class LocalStateService(StateService):
             raise ValueError("This MCP capability is unavailable")
         revision_before = getattr(connection, "content_revision", None)
         try:
-            async with asyncio.timeout(30):
+            interactive_timeout = getattr(connection, "_interaction_timeout", None)
+            timeout_context = interactive_timeout(30) if callable(interactive_timeout) else asyncio.timeout(30)
+            async with timeout_context:
                 result = await operation(*args)
         except Exception:
             raise ValueError("MCP operation could not be completed") from None

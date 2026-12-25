@@ -58,6 +58,10 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
       const response = await api.accessMcpPrimitive(sessionId, server, action, inputs);
       if (token !== serial.current) return;
       setStale(false);
+      if (typeof response.error === "string") {
+        setError(response.error.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, " ").slice(0, 512));
+        return;
+      }
       if (action.startsWith("list_")) {
         if (!Array.isArray(response.items)) throw new Error("Invalid MCP list response");
         setItems(itemsFrom(response.items));

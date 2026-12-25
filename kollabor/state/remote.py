@@ -906,7 +906,7 @@ class RemoteStateService(StateService):
 
     async def access_mcp_primitive(self, name: str, action: str, inputs: dict[str, Any]) -> dict[str, Any]:
         result = await self._rpc.call(
-            "state.access_mcp_primitive", {"name": name, "action": action, "inputs": inputs}, timeout=45,
+            "state.access_mcp_primitive", {"name": name, "action": action, "inputs": inputs}, timeout=165,
         )
         if not isinstance(result, dict):
             raise TypeError("Invalid MCP response")

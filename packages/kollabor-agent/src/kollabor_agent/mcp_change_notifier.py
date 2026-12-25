@@ -5,16 +5,20 @@ import contextvars
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from typing import Any
 
+from mcp import types as mcp_types
 from mcp.client.subscriptions import PromptsListChanged, ResourcesListChanged, ResourceUpdated, ToolsListChanged
+from mcp.shared.exceptions import MCPError
 from mcp.types import (
     PromptListChangedNotification,
     ResourceListChangedNotification,
     ResourceUpdatedNotification,
     ToolListChangedNotification,
 )
+
+from .mcp_elicitation import _bounded_json, _safe_url
 
 logger = logging.getLogger(__name__)
 _elicitation_owner: contextvars.ContextVar[tuple[Any, asyncio.Task] | None] = contextvars.ContextVar(
@@ -48,6 +52,53 @@ class MCPToolChangeNotifier:
         self._resource_monitor_attempted = False
         self._legacy_resource_stream_observable = True
         self._elicitation_operations: dict[asyncio.Task, int] = {}
+        self._interaction_deadlines: dict[asyncio.Task, list[dict[str, Any]]] = {}
+        self._interaction_pauses: dict[asyncio.Task, int] = {}
+
+    @asynccontextmanager
+    async def _interaction_timeout(self, seconds: float):
+        """Enforce a network deadline with at most two minutes for user input."""
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("MCP interaction has no owning operation")
+        async with self._timeout_factory(seconds) as timer:
+            entry = {"timer": timer, "ceiling": None, "remaining": None}
+            if isinstance(timer, asyncio.Timeout) and timer.when() is not None:
+                entry["ceiling"] = timer.when() + 120
+            self._interaction_deadlines.setdefault(task, []).append(entry)
+            try:
+                yield timer
+            finally:
+                deadlines = self._interaction_deadlines[task]
+                deadlines.remove(entry)
+                if not deadlines:
+                    self._interaction_deadlines.pop(task, None)
+
+    @contextmanager
+    def _pause_interaction_timeouts(self, task: asyncio.Task):
+        count = self._interaction_pauses.get(task, 0)
+        self._interaction_pauses[task] = count + 1
+        if count == 0:
+            now = asyncio.get_running_loop().time()
+            for entry in self._interaction_deadlines.get(task, []):
+                timer = entry["timer"]
+                if isinstance(timer, asyncio.Timeout) and timer.when() is not None and not timer.expired():
+                    entry["remaining"] = max(0.0, timer.when() - now)
+                    timer.reschedule(entry["ceiling"])
+        try:
+            yield
+        finally:
+            remaining_count = self._interaction_pauses[task] - 1
+            if remaining_count:
+                self._interaction_pauses[task] = remaining_count
+            else:
+                self._interaction_pauses.pop(task, None)
+                now = asyncio.get_running_loop().time()
+                for entry in self._interaction_deadlines.get(task, []):
+                    timer, remaining = entry["timer"], entry["remaining"]
+                    if isinstance(timer, asyncio.Timeout) and remaining is not None and not timer.expired():
+                        timer.reschedule(min(entry["ceiling"], now + remaining))
+                        entry["remaining"] = None
 
     def set_elicitation_callback(self, callback: Any) -> None:
         if getattr(self, "_task", None) is not None:
@@ -79,6 +130,42 @@ class MCPToolChangeNotifier:
             return None
         live = [task for task in self._elicitation_operations if not task.done()]
         return live[0] if len(live) == 1 else None
+
+    async def _offer_required_url_interactions(self, error: MCPError) -> dict[str, str]:
+        """Offer legacy URL requirements; never replay the original operation."""
+        invalid = {"error": "The MCP server requested an unsupported external interaction."}
+        callback = getattr(self, "_elicitation_callback", None)
+        data = error.data
+        requests = data.get("elicitations") if isinstance(data, dict) else None
+        if not callable(callback) or not isinstance(requests, list) or not 0 < len(requests) <= 16:
+            return invalid
+        try:
+            _bounded_json(data, 65536)
+        except ValueError:
+            return invalid
+        parsed = []
+        seen = set()
+        for raw in requests:
+            if not isinstance(raw, dict) or raw.get("mode") != "url":
+                return invalid
+            identifier = raw.get("elicitationId")
+            if not isinstance(identifier, str) or not identifier or len(identifier) > 256 or identifier in seen:
+                return invalid
+            seen.add(identifier)
+            try:
+                params = mcp_types.ElicitRequestURLParams.model_validate(raw)
+                if len(params.message) > 4096:
+                    return invalid
+                _safe_url(params.url)
+                parsed.append(params)
+            except Exception:
+                return invalid
+        for params in parsed:
+            result = await callback(None, params)
+            if not isinstance(result, mcp_types.ElicitResult) or result.action != "accept":
+                return {"error": "The external interaction was declined or canceled. "
+                                 "Retry only if you want to continue."}
+        return {"error": "Complete the external interaction, then ask to retry this MCP request."}
 
     @property
     def resource_notifications_available(self) -> bool | None:

@@ -7,9 +7,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from mcp.client import Client
+from mcp import types as mcp_types
 from mcp.client.session import ElicitationFnT
+from mcp.shared.exceptions import MCPError
 
+from .mcp_bounded_client import MCPBoundedClient as Client
 from .mcp_change_notifier import MCPToolChangeNotifier
 from .mcp_command import split_command
 from .mcp_log_redaction import protected_mcp_diagnostics
@@ -215,12 +217,17 @@ class MCPServerConnection(MCPToolChangeNotifier):
             self._pending_requests.add(task)
         try:
             with self._elicitation_operation():
-                async with self._timeout_factory(self.request_timeout):
+                async with self._interaction_timeout(self.request_timeout):
                     if method == "read_resource":
                         await self._subscribe_resource_changes(client, args[0], min(self.startup_timeout, 10))
                         if self._tools_changed_closed or self._client is not client or not self.initialized:
                             raise RuntimeError("MCP server is not connected")
-                    result = await getattr(client, method)(*args)
+                    try:
+                        result = await getattr(client, method)(*args)
+                    except MCPError as error:
+                        if error.code == mcp_types.URL_ELICITATION_REQUIRED and self.protocol_version != "2026-07-28":
+                            return await self._offer_required_url_interactions(error)
+                        raise
             return result.model_dump(by_alias=True, exclude_none=True)
         except TimeoutError:
             try:
@@ -258,8 +265,13 @@ class MCPServerConnection(MCPToolChangeNotifier):
         token = WRITE_STATE.set(state)
         try:
             with self._elicitation_operation():
-                async with self._timeout_factory(self.request_timeout if timeout is None else timeout):
-                    result = await self._client.call_tool(name, arguments)
+                async with self._interaction_timeout(self.request_timeout if timeout is None else timeout):
+                    try:
+                        result = await self._client.call_tool(name, arguments)
+                    except MCPError as error:
+                        if error.code == mcp_types.URL_ELICITATION_REQUIRED and self.protocol_version != "2026-07-28":
+                            return await self._offer_required_url_interactions(error)
+                        raise
             return result.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)
         except TimeoutError:
             shutdown_failed = False
