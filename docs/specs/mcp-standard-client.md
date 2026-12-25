@@ -237,6 +237,11 @@ ambiguous hosts and reject unsafe schemes or embedded credentials. Accept means
 the person consented to the external interaction, not that it succeeded. Provide
 separate Continue, Decline and Cancel actions, and permit retry when the server
 still needs input.
+The 2025-11-25 URL flow may signal completion with
+`notifications/elicitation/complete` and its `elicitationId`; correlate that
+signal to the exact pending interaction and handle cancellation and timeouts.
+The current multi-round-trip flow has no such completion notification and
+resumes by sending the response and server-provided request state.
 
 Pending requests and answers remain ephemeral, scoped to the exact session,
 server connection and originating operation. A session switch, connection
