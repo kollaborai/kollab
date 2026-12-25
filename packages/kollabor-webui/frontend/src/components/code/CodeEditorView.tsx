@@ -331,7 +331,8 @@ function CodeEditorFolder({
           )}
         </FloatingFileSidebar>
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* On a phone the open list lies over the editor: the ends of the empty editor's text would show beside it. */}
+        <div className={cn("flex min-w-0 flex-1 flex-col overflow-hidden", sidebar.narrow && sidebar.visible && "[&_[data-empty-editor]]:invisible")}>
           <SplitContainer workspace={workspace} showFilePicker={sidebar.narrow && !sidebar.visible} onOpenFiles={sidebar.toggle} />
         </div>
       </div>
