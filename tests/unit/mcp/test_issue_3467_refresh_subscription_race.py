@@ -16,7 +16,11 @@ async def test_subscription_loss_during_refresh_does_not_publish_new_tools(monke
 
     class EventBus:
         async def emit_with_hooks(self, event, payload, **_kwargs):
-            if event == EventType.MCP_TOOL_REGISTER and connection and connection.change_notifications_available is False:
+            if (
+                event == EventType.MCP_TOOL_REGISTER
+                and connection
+                and connection.change_notifications_available is False
+            ):
                 published_after_loss.append(payload["tool_name"])
 
         def get_service(self, _name):
