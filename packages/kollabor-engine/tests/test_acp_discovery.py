@@ -17,6 +17,15 @@ import kollabor_ai.loadout_manager as loadout_manager_module
 from kollabor.llm import acp_discovery
 from kollabor_ai import acp_options as acp_options_module
 
+# Only a hang reaches this limit. A busy machine must not.
+HANG_SECONDS = 60.0
+
+
+@pytest.fixture(autouse=True)
+def _no_resolve_deadline_under_load(monkeypatch):
+    """The 4 s product limit turns a slow test machine into an "unavailable" profile (#2392)."""
+    monkeypatch.setattr(acp_discovery, "_RESOLVE_TIMEOUT_SECONDS", HANG_SECONDS)
+
 
 class FakeProfile:
     def __init__(self, name: str, *, command: tuple[str, ...] | None = None) -> None:
@@ -573,7 +582,7 @@ async def test_cancelling_one_shared_waiter_does_not_cancel_the_other(monkeypatc
     first = asyncio.create_task(acp_discovery.discover_profile(FakeProfile("shared-cancel")))
     await started.wait()
     second = asyncio.create_task(acp_discovery.discover_profile(FakeProfile("shared-cancel")))
-    async with asyncio.timeout(4.0):
+    async with asyncio.timeout(HANG_SECONDS):
         while not any(flight.waiters == 2 for flight in acp_discovery._inflight.values()):
             await asyncio.sleep(0.01)
     first.cancel()
@@ -777,7 +786,7 @@ def _warmable(name: str, **env: str) -> FakeProfile:
     return profile
 
 
-async def _until(predicate, timeout: float = 5.0) -> None:
+async def _until(predicate, timeout: float = HANG_SECONDS) -> None:
     async with asyncio.timeout(timeout):
         while not predicate():
             await asyncio.sleep(0.005)
