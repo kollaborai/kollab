@@ -516,6 +516,38 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": str(e)}
         return snapshot.to_dict()
 
+    async def _begin_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        try:
+            return await state_service.begin_mcp_authorization(name)
+        except Exception:
+            return {"error": "MCP authorization could not start"}
+
+    async def _mcp_authorization_status(params: dict[str, Any]) -> dict[str, Any]:
+        attempt, name = params.get("attempt_id"), params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        if not isinstance(attempt, str) or not attempt or len(attempt) > 128:
+            return {"error": "Invalid MCP authorization attempt"}
+        try:
+            return {"status": await state_service.mcp_authorization_status(name, attempt)}
+        except Exception:
+            return {"error": "MCP authorization status is unavailable"}
+
+    async def _cancel_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        attempt, name = params.get("attempt_id"), params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        if not isinstance(attempt, str) or not attempt or len(attempt) > 128:
+            return {"error": "Invalid MCP authorization attempt"}
+        try:
+            await state_service.cancel_mcp_authorization(name, attempt)
+        except Exception:
+            return {"error": "MCP authorization could not be cancelled"}
+        return {"status": "cancelled"}
+
     async def _test_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
         if not isinstance(name, str) or not name.strip():
@@ -1002,6 +1034,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.enable_mcp_server": _enable_mcp_server,
         "state.disable_mcp_server": _disable_mcp_server,
         "state.disconnect_mcp_server": _disconnect_mcp_server,
+        "state.begin_mcp_authorization": _begin_mcp_authorization,
+        "state.mcp_authorization_status": _mcp_authorization_status,
+        "state.cancel_mcp_authorization": _cancel_mcp_authorization,
         "state.test_mcp_server": _test_mcp_server,
         "state.get_mcp_tools": _get_mcp_tools,
         "state.reload_mcp_servers": _reload_mcp_servers,

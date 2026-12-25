@@ -1350,7 +1350,7 @@ requires-dist = [
     { name = "kollabor-ai", editable = "packages/kollabor-ai" },
     { name = "kollabor-config", editable = "packages/kollabor-config" },
     { name = "kollabor-events", editable = "packages/kollabor-events" },
-    { name = "mcp", specifier = ">=2.3.0,<3" },
+    { name = "mcp", specifier = "==2.3.0" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
 

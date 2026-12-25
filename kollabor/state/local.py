@@ -1338,6 +1338,7 @@ class LocalStateService(StateService):
             server_configs = getattr(mcp_integration, "mcp_servers", None) or {}
             session_servers = getattr(mcp_integration, "session_servers", None) or {}
             tool_registry = getattr(mcp_integration, "tool_registry", None) or {}
+            server_errors = getattr(mcp_integration, "server_errors", None) or {}
 
             # Build per-server tool name lists in a single pass instead of
             # N^2 scanning the registry for each server.
@@ -1368,6 +1369,7 @@ class LocalStateService(StateService):
                         enabled=bool(config.get("enabled", True)),
                         connected=is_initialized,
                         tool_count=len(tool_names),
+                        error_code=str(server_errors.get(name, "")),
                         tools=tool_names,
                     )
                 )
@@ -3429,6 +3431,23 @@ class LocalStateService(StateService):
         await integration.disconnect_mcp_server(name)
         logger.info("MCP server %r disconnected for this session", name)
         return await self.get_mcp_state()
+
+    async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.begin_local_mcp_authorization(name)
+
+    async def mcp_authorization_status(self, name: str, attempt_id: str) -> str:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration.mcp_authorization_status(name, attempt_id)
+
+    async def cancel_mcp_authorization(self, name: str, attempt_id: str) -> None:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is not None and integration.mcp_authorization_status(name, attempt_id) == "pending":
+            await integration.cancel_mcp_authorization(attempt_id)
 
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Return live status for an MCP server.

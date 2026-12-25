@@ -34,6 +34,7 @@ class MCPHttpConnection:
         self._http_transport = http_transport
         self._startup_timeout = startup_timeout
         self.initialized = False
+        self.error_kind: str | None = None
         self._pending_requests: set[asyncio.Task[Any]] = set()
         self._client: Client | None = None
         self._task: asyncio.Task[None] | None = None
@@ -65,12 +66,25 @@ class MCPHttpConnection:
 
     async def _run(self) -> None:
         assert self._ready is not None
+
+        async def observe(response: httpx2.Response) -> None:
+            if str(response.request.url) != self.url:
+                return
+            if response.status_code == 401 or (
+                response.status_code == 403
+                and "insufficient_scope" in response.headers.get("www-authenticate", "")
+            ):
+                self.error_kind = "auth_required"
+            elif response.status_code < 400:
+                self.error_kind = None
+
         try:
             async with httpx2.AsyncClient(
                 auth=self.auth,
                 follow_redirects=False,
                 transport=self._http_transport,
                 timeout=httpx2.Timeout(300, connect=30),
+                event_hooks={"response": [observe]},
             ) as http:
                 transport = streamable_http_client(self.url, http_client=http)
                 async with Client(

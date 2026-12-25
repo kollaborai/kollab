@@ -53,3 +53,61 @@ describe("MCP settings (#3467)", () => {
     expect(element.textContent).not.toContain("Connected ·");
   });
 });
+
+it("opens authorization only after a protected server requests sign-in", async () => {
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  const api = {
+    listMcpServers: vi.fn().mockResolvedValue({ servers: { protected: { type: "http" } } }),
+    getSessionMcp: vi.fn().mockResolvedValue({ servers: {} }),
+    connectMcp: vi.fn().mockResolvedValue({ status: "auth_required" }),
+    beginMcpAuthorization: vi.fn().mockResolvedValue({ status: "authorization_required", attempt_id: "attempt", authorization_url: "https://auth.example/authorize" }),
+    mcpAuthorizationStatus: vi.fn().mockResolvedValue({ status: "pending" }),
+    cancelMcpAuthorization: vi.fn().mockResolvedValue({ status: "cancelled" }),
+  } as unknown as EngineApi;
+  await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-a" />));
+  expect(open).not.toHaveBeenCalled();
+  const connect = [...element.querySelectorAll("button")].find((button) => button.textContent === "Connect");
+  await act(async () => connect?.click());
+  expect(api.beginMcpAuthorization).toHaveBeenCalledWith("agent-a", "protected");
+  expect(open).toHaveBeenCalledWith("https://auth.example/authorize", "_blank", "noopener,noreferrer");
+  expect(element.textContent).toContain("Waiting for sign-in");
+  const cancel = [...element.querySelectorAll("button")].find((button) => button.textContent === "Cancel");
+  await act(async () => cancel?.click());
+  expect(api.cancelMcpAuthorization).toHaveBeenCalledWith("agent-a", "protected", "attempt");
+  open.mockRestore();
+});
+
+it("cancels an in-progress sign-in when the selected agent changes", async () => {
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  const api = {
+    listMcpServers: vi.fn().mockResolvedValue({ servers: { protected: { type: "http" } } }),
+    getSessionMcp: vi.fn().mockResolvedValue({ servers: {} }),
+    connectMcp: vi.fn().mockResolvedValue({ status: "auth_required" }),
+    beginMcpAuthorization: vi.fn().mockResolvedValue({ status: "authorization_required", attempt_id: "attempt", authorization_url: "https://auth.example/authorize" }),
+    mcpAuthorizationStatus: vi.fn().mockResolvedValue({ status: "pending" }),
+    cancelMcpAuthorization: vi.fn().mockResolvedValue({ status: "cancelled" }),
+  } as unknown as EngineApi;
+  await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-a" />));
+  const connect = [...element.querySelectorAll("button")].find((button) => button.textContent === "Connect");
+  await act(async () => connect?.click());
+  await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-b" />));
+  expect(api.cancelMcpAuthorization).toHaveBeenCalledWith("agent-a", "protected", "attempt");
+  expect(element.textContent).not.toContain("Waiting for sign-in");
+  open.mockRestore();
+});
+
+it("does not start sign-in for a different agent after a slow connect", async () => {
+  let finish: (value: { status: string }) => void = () => undefined;
+  const api = {
+    listMcpServers: vi.fn().mockResolvedValue({ servers: { protected: { type: "http" } } }),
+    getSessionMcp: vi.fn().mockResolvedValue({ servers: {} }),
+    connectMcp: vi.fn().mockReturnValue(new Promise((resolve) => { finish = resolve; })),
+    beginMcpAuthorization: vi.fn(),
+  } as unknown as EngineApi;
+  await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-a" />));
+  const connect = [...element.querySelectorAll("button")].find((button) => button.textContent === "Connect");
+  await act(async () => { connect?.click(); });
+  await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-b" />));
+  await act(async () => finish({ status: "auth_required" }));
+  expect(api.beginMcpAuthorization).not.toHaveBeenCalled();
+});

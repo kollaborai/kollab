@@ -15,7 +15,7 @@ dependencies = [
     "kollabor-ai>=0.35.0",
     "pyyaml>=6.0",
     "beautifulsoup4>=4.12",
-    "mcp>=2.3.0,<3",
+    "mcp==2.3.0",
     "httpx2>=2.17.0,<3",
 ]
 

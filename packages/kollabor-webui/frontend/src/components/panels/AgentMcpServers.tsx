@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EngineApi, McpServer, McpServerConfig } from "@/api";
+import { type EngineApi, type McpServer, type McpServerConfig } from "@/api";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Button } from "@/components/ui/button";
+import { useMcpAuthorization } from "@/components/panels/useMcpAuthorization";
 
 type McpState =
   | { sessionId: string; status: "sessionless" | "loading" | "empty" | "error" }
@@ -55,6 +56,11 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly 
     return () => { request.current += 1; };
   }, [load, sessionId]);
 
+  const auth = useMcpAuthorization(api, sessionId, async (id) => {
+    setError("");
+    await load(id, false);
+  }, setError);
+
   const toggle = async (name: string, connected: boolean) => {
     const id = sessionId;
     setBusy(name); setError("");
@@ -62,12 +68,16 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly 
       if (connected) await api.disconnectMcp(id, name);
       else {
         const result = await api.connectMcp(id, name);
+        if (result.status === "auth_required") {
+          await auth.begin(name, id);
+          return;
+        }
         if (result.status !== "connected") throw new Error("Connection failed");
       }
       if (activeSession.current === id) await load(id, false);
-    } catch {
+    } catch (reason) {
       if (activeSession.current === id) {
-        setError(`Could not ${connected ? "disconnect" : "connect"} ${name}.`);
+        setError(auth.errorMessage(reason, `Could not ${connected ? "disconnect" : "connect"} ${name}.`));
         await load(id, false);
       }
     } finally { if (activeSession.current === id) setBusy(null); }
@@ -79,6 +89,11 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly 
   return <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4 text-sm sm:px-6">
     {onManage ? <Button type="button" size="sm" variant="outline" className="self-start" onClick={onManage}>Manage Servers</Button> : null}
     {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+    {auth.authorization ? <div role="status" className="flex flex-wrap items-center gap-2">
+      <span>Waiting for sign-in to {auth.authorization.server}.</span>
+      <a href={auth.authorization.url} target="_blank" rel="noreferrer" className="underline">Open Sign-In Page</a>
+      <Button type="button" size="sm" variant="outline" onClick={() => void auth.cancel()}>Cancel</Button>
+    </div> : null}
     {status === "sessionless" ? <p className="text-muted-foreground">{START}</p>
       : status === "loading" ? <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} label="Loading MCP servers" /></div>
         : status === "empty" ? <p className="text-muted-foreground">{EMPTY}</p>
@@ -90,7 +105,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly 
                 const manageable = Boolean(server || ready.definitions[name]);
                 return <div key={name} className="flex items-center justify-between gap-4 px-3 py-2.5">
                   <div className="min-w-0"><div className="break-words">{name}</div><div className="text-muted-foreground">{connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div></div>
-                  {!readOnly && manageable ? <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => void toggle(name, connected)}>{connected ? "Disconnect" : "Connect"}</Button> : null}
+                  {!readOnly && manageable ? <Button type="button" size="sm" variant="outline" disabled={busy !== null || auth.authorization !== null} onClick={() => void toggle(name, connected)}>{connected ? "Disconnect" : "Connect"}</Button> : null}
                 </div>;
               })}
             </div> : null}

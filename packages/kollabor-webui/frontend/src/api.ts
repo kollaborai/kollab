@@ -808,6 +808,7 @@ export type McpServer = {
   tool_count?: number;
   tools?: unknown[];
   error?: string;
+  error_code?: string;
 };
 
 export type McpServerConfig = {
@@ -2391,6 +2392,26 @@ export class EngineApi {
     return this.json<{ ok: boolean; status?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/connect`,
       { method: "POST" },
+    );
+  }
+
+  beginMcpAuthorization(sessionId: string, serverName: string) {
+    return this.json<{ status: string; attempt_id?: string; authorization_url?: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization`,
+      { method: "POST" },
+    );
+  }
+
+  mcpAuthorizationStatus(sessionId: string, serverName: string, attemptId: string) {
+    return this.json<{ status: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/${encodeURIComponent(attemptId)}`,
+    );
+  }
+
+  cancelMcpAuthorization(sessionId: string, serverName: string, attemptId: string) {
+    return this.json<{ status: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/${encodeURIComponent(attemptId)}`,
+      { method: "DELETE" },
     );
   }
 

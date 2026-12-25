@@ -15,13 +15,14 @@ import json
 import logging
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from kollabor_config.config_utils import (
     get_config_directory_candidates,
@@ -30,6 +31,9 @@ from kollabor_config.config_utils import (
 from kollabor_events.models import EventType
 
 from .mcp_http import MCPHttpConnection
+from .mcp_oauth import MCPAuthorization
+from .mcp_oauth_callback import MCPLoopbackCallback
+from .mcp_oauth_storage import MCPTokenStorage
 from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
 
 if TYPE_CHECKING:
@@ -763,6 +767,10 @@ class MCPIntegration:
         self.session_servers: Dict[str, Dict[str, Any]] = {}
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
         self.server_connections: Dict[str, MCPServerConnection | MCPHttpConnection] = {}
+        self.server_errors: Dict[str, str] = {}
+        self._oauth_attempts: Dict[str, tuple[str, MCPAuthorization, asyncio.Task]] = {}
+        self._oauth_callbacks: Dict[str, MCPLoopbackCallback] = {}
+        self._oauth_results: Dict[str, tuple[str, str]] = {}
         # Connections are tracked while they are being established as well as
         # after they are registered.  ESC cancellation must be able to close a
         # server that is still blocked in initialize/tools-list.
@@ -1157,6 +1165,7 @@ class MCPIntegration:
             raise ValueError(f"MCP server {server_name!r} is not configured")
 
         connection = self.server_connections.pop(server_name, None)
+        getattr(self, "server_errors", {}).pop(server_name, None)
         try:
             if connection is not None and self.event_bus:
                 await self.event_bus.emit_with_hooks(
@@ -1323,8 +1332,140 @@ class MCPIntegration:
                     f"_auto_grant_mcp_tools: failed to grant {name}: {e}"
                 )
 
+    async def begin_local_mcp_authorization(self, server_name: str) -> Dict[str, Any]:
+        """Start browser authorization when the client and daemon share a host."""
+        attempt_id = ""
+
+        async def callback(code: str | None, state: str, issuer: str | None, denial: str | None) -> None:
+            try:
+                if denial:
+                    await self.cancel_mcp_authorization(attempt_id)
+                    self._oauth_results[attempt_id] = (server_name, "denied")
+                else:
+                    await self.complete_mcp_authorization(attempt_id, code or "", state, issuer)
+                    self._oauth_results[attempt_id] = (server_name, "connected")
+            except Exception:
+                self._oauth_results[attempt_id] = (server_name, "failed")
+
+        receiver = MCPLoopbackCallback(callback)
+        redirect_uri = await receiver.start()
+        try:
+            result = await self.begin_mcp_authorization(server_name, redirect_uri)
+            if result.get("status") != "authorization_required":
+                await receiver.close()
+                return result
+            attempt_id = result["attempt_id"]
+            state = parse_qs(urlsplit(result["authorization_url"]).query).get("state", [])
+            if len(state) != 1 or not state[0].isascii():
+                await self.cancel_mcp_authorization(attempt_id)
+                raise ValueError("MCP authorization challenge is invalid")
+            receiver.expect_state(state[0])
+            self._oauth_callbacks[attempt_id] = receiver
+            return result
+        except BaseException:
+            await receiver.close()
+            raise
+
+    def mcp_authorization_status(self, server_name: str, attempt_id: str) -> str:
+        attempt = self._oauth_attempts.get(attempt_id)
+        if attempt and attempt[0] == server_name:
+            return "pending"
+        result = self._oauth_results.get(attempt_id)
+        return result[1] if result and result[0] == server_name else "expired"
+
+    async def begin_mcp_authorization(self, server_name: str, redirect_uri: str) -> Dict[str, Any]:
+        """Start one authorization attempt; caller must bind the redirect to its device."""
+        config = self.mcp_servers.get(server_name)
+        if not isinstance(config, dict) or config.get("type") != "http":
+            raise ValueError("Remote MCP server is not configured")
+        url = config.get("url")
+        if not isinstance(url, str) or self._validate_server_config(server_name, config):
+            raise ValueError("Remote MCP server URL is invalid")
+        if any(attempt[0] == server_name for attempt in self._oauth_attempts.values()):
+            raise ValueError("Authorization is already in progress for this server")
+
+        storage = MCPTokenStorage(server_name, url)
+        authorization = MCPAuthorization(url, redirect_uri, storage)
+        connection = MCPHttpConnection(server_name, url, auth=authorization.provider, startup_timeout=300)
+        attempt_id = secrets.token_urlsafe(24)
+        task = asyncio.create_task(
+            self._connect_and_list_tools(server_name, url, connection_override=connection),
+            name=f"mcp_oauth:{server_name}",
+        )
+        self._oauth_attempts[attempt_id] = (server_name, authorization, task)
+
+        def finished(done: asyncio.Task) -> None:
+            self._oauth_attempts.pop(attempt_id, None)
+            receiver = self._oauth_callbacks.pop(attempt_id, None)
+            if receiver is not None:
+                asyncio.create_task(receiver.close())
+            active = self.server_connections.get(server_name)
+            self._oauth_results.setdefault(
+                attempt_id, (server_name, "connected" if active and active.initialized else "failed")
+            )
+            while len(self._oauth_results) > 256:
+                self._oauth_results.pop(next(iter(self._oauth_results)))
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(finished)
+        challenge = asyncio.create_task(authorization.challenge())
+        try:
+            done, _ = await asyncio.wait((task, challenge), return_when=asyncio.FIRST_COMPLETED)
+            if task in done:
+                await task
+                active = self.server_connections.get(server_name)
+                if active and active.initialized:
+                    return {"status": "connected"}
+                raise ValueError("MCP authorization could not start")
+            return {"status": "authorization_required", "attempt_id": attempt_id, "authorization_url": await challenge}
+        except BaseException:
+            authorization.cancel()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+        finally:
+            if not challenge.done():
+                challenge.cancel()
+                await asyncio.gather(challenge, return_exceptions=True)
+
+    async def complete_mcp_authorization(
+        self, attempt_id: str, code: str, state: str, issuer: str | None = None,
+    ) -> Dict[str, Any]:
+        attempt = self._oauth_attempts.get(attempt_id)
+        if attempt is None:
+            raise ValueError("MCP authorization expired or was cancelled")
+        server_name, authorization, task = attempt
+        authorization.complete(code=code, state=state, issuer=issuer)
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=60)
+        except TimeoutError:
+            authorization.cancel()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise ValueError("MCP authorization timed out") from None
+        active = self.server_connections.get(server_name)
+        if not active or not active.initialized:
+            raise ValueError("MCP authorization failed")
+        await self._refresh_native_tools_after_reload()
+        return {"status": "connected", "server_name": server_name}
+
+    async def cancel_mcp_authorization(self, attempt_id: str) -> None:
+        attempt = self._oauth_attempts.get(attempt_id)
+        if attempt is None:
+            return
+        _, authorization, task = attempt
+        self._oauth_results[attempt_id] = (attempt[0], "cancelled")
+        receiver = self._oauth_callbacks.pop(attempt_id, None)
+        if receiver is not None:
+            await receiver.close()
+        authorization.cancel()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
     async def _connect_and_list_tools(
-        self, server_name: str, command: str
+        self, server_name: str, command: str,
+        connection_override: MCPHttpConnection | None = None,
     ) -> List[Dict[str, Any]]:
         """Connect to an MCP server and list its tools.
 
@@ -1343,6 +1484,10 @@ class MCPIntegration:
         """
         server_config = self.mcp_servers.get(server_name, {})
         remote = server_config.get("type") == "http"
+        errors = getattr(self, "server_errors", None)
+        if errors is None:
+            errors = self.server_errors = {}
+        errors.pop(server_name, None)
         # Emit server connection attempt event without leaking endpoint query data.
         if self.event_bus:
             await self.event_bus.emit_with_hooks(
@@ -1374,11 +1519,20 @@ class MCPIntegration:
         }
 
         # Create new connection, injecting session auth into subprocess env
-        connection = (
-            MCPHttpConnection(server_name, command)
-            if remote
-            else MCPServerConnection(server_name, command, cwd=self.workspace, extra_env=extra_env)
-        )
+        if remote and connection_override is not None:
+            connection = connection_override
+        elif remote and MCPTokenStorage.has_prior_attempt(server_name, command):
+            storage = MCPTokenStorage(server_name, command)
+            authorization = MCPAuthorization(
+                command, "http://127.0.0.1:1/callback", storage, interactive=False
+            )
+            connection = MCPHttpConnection(server_name, command, auth=authorization.provider)
+        elif remote:
+            connection = MCPHttpConnection(server_name, command)
+        else:
+            connection = MCPServerConnection(
+                server_name, command, cwd=self.workspace, extra_env=extra_env
+            )
         self._active_connections.add(connection)
 
         # Fall back to the ambient env when the caller didn't pass an explicit
@@ -1404,6 +1558,7 @@ class MCPIntegration:
             self._active_connections.discard(connection)
             raise
         if not connected:
+            errors[server_name] = getattr(connection, "error_kind", None) or "connection_failed"
             self._active_connections.discard(connection)
             logger.warning(f"Failed to connect to MCP server: {server_name}")
             if self.event_bus:
@@ -1418,6 +1573,7 @@ class MCPIntegration:
             return []
 
         if not await connection.initialize():
+            errors[server_name] = "connection_failed"
             logger.warning(f"Failed to initialize MCP server: {server_name}")
             await connection.close()
             self._active_connections.discard(connection)
@@ -1437,6 +1593,7 @@ class MCPIntegration:
             self._active_connections.discard(connection)
             raise
         except Exception:
+            errors[server_name] = "discovery_failed"
             logger.warning("MCP tool discovery failed for %s", server_name)
             await connection.close()
             self._active_connections.discard(connection)
@@ -2065,6 +2222,12 @@ class MCPIntegration:
 
     async def shutdown(self):
         """Shutdown MCP integration and close all server connections."""
+        attempts = list(getattr(self, "_oauth_attempts", {}))
+        if attempts:
+            await asyncio.gather(
+                *(self.cancel_mcp_authorization(attempt) for attempt in attempts),
+                return_exceptions=True,
+            )
         for server_name, connection in self.server_connections.items():
             try:
                 # Emit MCP_SERVER_DISCONNECT for config hooks

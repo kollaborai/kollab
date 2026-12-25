@@ -2211,6 +2211,7 @@ async def get_session_mcp(session_id: str):
             result["servers"][server.name] = {
                 "status": "disconnected",
                 "error": "Connection not attempted or failed",
+                "error_code": getattr(server, "error_code", ""),
             }
         else:
             result["servers"][server.name] = {
@@ -2258,11 +2259,51 @@ async def connect_server(session_id: str, server_name: str):
         return {
             "ok": True,
             "server_name": server_name,
-            "status": "connected" if server and server.connected else "enabled",
+            "status": "connected" if server and server.connected else (
+                "auth_required" if server and getattr(server, "error_code", "") == "auth_required" else "enabled"
+            ),
             "tool_count": server.tool_count if server else 0,
             "tools": server.tools if server else [],
             "session_id": session_id,
         }
+
+
+@router.post("/{session_id}/mcp/{server_name}/authorization")
+async def begin_mcp_authorization(session_id: str, server_name: str, request: Request):
+    """Start a loopback browser sign-in for a session on this computer."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if getattr(session, "device", None) or request.headers.get("x-kollab-plugin-remote") == "1":
+        raise HTTPException(status_code=403, detail="Start this sign-in on the computer running the agent")
+    try:
+        async with session._mcp_lock:
+            result = await session.state.begin_mcp_authorization(server_name)
+    except Exception:
+        raise HTTPException(status_code=502, detail="MCP authorization could not start") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{session_id}/mcp/{server_name}/authorization/{attempt_id}")
+async def mcp_authorization_status(session_id: str, server_name: str, attempt_id: str):
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise HTTPException(status_code=400, detail="Invalid authorization attempt")
+    status = await session.state.mcp_authorization_status(server_name, attempt_id)
+    return JSONResponse({"status": status}, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/{session_id}/mcp/{server_name}/authorization/{attempt_id}")
+async def cancel_mcp_authorization(session_id: str, server_name: str, attempt_id: str):
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise HTTPException(status_code=400, detail="Invalid authorization attempt")
+    await session.state.cancel_mcp_authorization(server_name, attempt_id)
+    return JSONResponse({"status": "cancelled"}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{session_id}/mcp/{server_name}/disconnect")

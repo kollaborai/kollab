@@ -38,6 +38,7 @@ import type {
   SessionMcp,
 } from "@/api";
 import { errorText } from "@/api";
+import { useMcpAuthorization } from "@/components/panels/useMcpAuthorization";
 import { applyModelChoice, PickError } from "@/components/shell/model-choice";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { MENU_CARDS, MENU_COLORS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
@@ -393,6 +394,11 @@ export function SessionPanel({
     void loadMcp(session.session_id);
   }, [loadMcp, session.session_id]);
 
+  const mcpAuthorization = useMcpAuthorization(api, session.session_id, async (id) => {
+    await loadMcp(id);
+    onStatus("MCP server connected");
+  }, onStatus);
+
 
   const changeMode = async (next: string) => {
     // Optimistic so the Select reflects the click immediately; reconciled with
@@ -415,12 +421,16 @@ export function SessionPanel({
       if (connected) await api.disconnectMcp(session.session_id, serverName);
       else {
         const result = await api.connectMcp(session.session_id, serverName);
+        if (result.status === "auth_required") {
+          await mcpAuthorization.begin(serverName, session.session_id);
+          return;
+        }
         if (result.status !== "connected") throw new Error(`${serverName}: connection failed`);
       }
       await loadMcp();
       onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
     } catch (error) {
-      fail(error);
+      onStatus(mcpAuthorization.errorMessage(error, errorText(error)));
     } finally {
       setMcpBusy(null);
     }
@@ -807,6 +817,11 @@ export function SessionPanel({
               Tool access is scoped to this session.
             </DialogDescription>
           </DialogHeader>
+          {mcpAuthorization.authorization ? <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+            <span>Waiting for sign-in to {mcpAuthorization.authorization.server}.</span>
+            <a href={mcpAuthorization.authorization.url} target="_blank" rel="noreferrer" className="underline">Open Sign-In Page</a>
+            <Button type="button" size="sm" variant="outline" onClick={() => void mcpAuthorization.cancel()}>Cancel</Button>
+          </div> : null}
           <div className="flex flex-col gap-2" aria-live="polite">
             {visibleSessionMcpLoad === "loading" ? (
               <p className="text-muted-foreground text-sm">Loading session MCP status…</p>
@@ -942,7 +957,7 @@ export function SessionPanel({
                           type="button"
                           size="sm"
                           variant={connected ? "outline" : "default"}
-                          disabled={mcpBusy === name || visibleSessionMcpLoad !== "success"}
+                          disabled={mcpBusy === name || mcpAuthorization.authorization !== null || visibleSessionMcpLoad !== "success"}
                           onClick={() => void toggleMcp(name, connected)}
                         >
                           {mcpBusy === name

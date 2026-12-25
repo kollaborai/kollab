@@ -619,6 +619,18 @@ class StateService(Protocol):
         """
         ...
 
+    async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
+        """Begin a device-bound remote MCP authorization attempt."""
+        ...
+
+    async def mcp_authorization_status(self, name: str, attempt_id: str) -> str:
+        """Return a pending authorization attempt's state."""
+        ...
+
+    async def cancel_mcp_authorization(self, name: str, attempt_id: str) -> None:
+        """Cancel one pending authorization attempt."""
+        ...
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Test connection to an MCP server and return its status.
 

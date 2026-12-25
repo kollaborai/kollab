@@ -94,3 +94,45 @@ async def test_session_can_connect_server_added_after_agent_started(monkeypatch)
     result = await sessions.connect_server("session", "new")
     assert result["status"] == "connected"
     assert integration.session_servers["new"]["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_authorization_start_is_restricted_to_local_agent_and_phone_is_denied(
+    monkeypatch,
+):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from kollabor_engine.routes import sessions
+
+    begin = AsyncMock(
+        return_value={"status": "authorization_required", "attempt_id": "attempt-id"}
+    )
+    session = SimpleNamespace(
+        state=SimpleNamespace(begin_mcp_authorization=begin),
+        _mcp_lock=asyncio.Lock(),
+        device=None,
+    )
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: {"session": session})
+    with pytest.raises(HTTPException) as exc:
+        await sessions.begin_mcp_authorization(
+            "session",
+            "server",
+            SimpleNamespace(headers={"x-kollab-plugin-remote": "1"}),
+        )
+    assert exc.value.status_code == 403
+    session.device = "remote-device"
+    with pytest.raises(HTTPException) as exc:
+        await sessions.begin_mcp_authorization(
+            "session", "server", SimpleNamespace(headers={})
+        )
+    assert exc.value.status_code == 403
+    begin.assert_not_awaited()
+    session.device = None
+    response = await sessions.begin_mcp_authorization(
+        "session", "server", SimpleNamespace(headers={})
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    begin.assert_awaited_once_with("server")

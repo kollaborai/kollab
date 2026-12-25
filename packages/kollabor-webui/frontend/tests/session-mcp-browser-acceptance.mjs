@@ -81,6 +81,15 @@ try {
     if (pathname === "/sessions/session-a/mcp/session-only/disconnect" && denyDisconnect) {
       return route.fulfill({ status: 403, json: { detail: "permission denied by fixture" } });
     }
+    if (pathname === "/sessions/session-a/mcp/global-server/connect") {
+      return route.fulfill({ status: 200, json: { status: "auth_required" } });
+    }
+    if (pathname === "/sessions/session-a/mcp/global-server/authorization") {
+      return route.fulfill({ status: 200, json: { status: "authorization_required", attempt_id: "attempt", authorization_url: "https://auth.example/authorize" } });
+    }
+    if (pathname === "/sessions/session-a/mcp/global-server/authorization/attempt") {
+      return route.fulfill({ status: 200, json: { status: route.request().method() === "DELETE" ? "cancelled" : "pending" } });
+    }
     return route.fulfill({ status: 200, json: {} });
   });
 
@@ -127,6 +136,16 @@ try {
   assert.equal(await dialog.getByRole("button", { name: "Edit global-server" }).isEnabled(), true);
   assert.equal(await dialog.getByRole("button", { name: "Delete global-server" }).isEnabled(), true);
   assert.equal(await dialog.getByRole("button", { name: "Disconnect" }).isEnabled(), true);
+
+  // The session control uses the same authorization flow as agent settings.
+  await page.evaluate(() => { window.open = () => null; });
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await dialog.getByText("Waiting for sign-in to global-server.").waitFor();
+  assert.equal(await dialog.getByRole("link", { name: "Open Sign-In Page" }).getAttribute("href"), "https://auth.example/authorize");
+  assert.equal(await dialog.getByRole("button", { name: "Connect", exact: true }).isDisabled(), true);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByText("Waiting for sign-in to global-server.").waitFor({ state: "hidden" });
+  assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/attempt"));
 
   // A screenshot taken right after a resize and a theme change must show the
   // settled page, not a frame halfway between two colors or two widths.
