@@ -1572,6 +1572,7 @@ class QueueProcessor:
                 await self._end_dropped_persisted(message)
                 raise asyncio.QueueFull
             self.processing_queue.put_nowait(message)
+            self._list_waiting_words(message)
             return True
         self._queue_metrics["total_enqueue_attempts"] += 1
 
@@ -1624,6 +1625,29 @@ class QueueProcessor:
             return False
         await self._publish_plugin_stream_input(message)
         return True
+
+    def _list_waiting_words(self, item: QueuedInput) -> None:
+        """While a turn runs, the chat lists spoken words that wait for its next step (#3506)."""
+        origin = item.origin_context
+        if (
+            not self.is_processing
+            or len(item.request_ids) != 1
+            or not isinstance(origin, dict)
+            or not is_voice_origin(origin)
+            or origin.get("voice_hidden") is True
+        ):
+            return
+        words = content_to_text(item.content)
+        publish_semantic(
+            self.renderer,
+            "user_message",
+            role="user",
+            text=words,
+            display_text=words,
+            request_id=item.request_ids[0],
+            input_id=item.request_ids[0],
+            chat_stream_trigger_llm=True,
+        )
 
     async def _publish_plugin_stream_input(self, item: Any) -> None:
         """Publish a triggered plugin row only after its queue outcome is known."""
@@ -1759,8 +1783,8 @@ class QueueProcessor:
             ),
         }
 
-    def _queued_plugin_input(self, request_id: str) -> TaggedInput | None:
-        """Find one exact plugin input still held by the native queue."""
+    def _queued_plugin_input(self, request_id: str) -> TaggedInput | QueuedInput | None:
+        """Find one exact input the chat lists as queued: a plugin's, or spoken words."""
         queue = getattr(self, "processing_queue", None)
         entries = getattr(queue, "_queue", None)
         if entries is None:
@@ -1769,16 +1793,15 @@ class QueueProcessor:
             (
                 item
                 for item in entries
-                if isinstance(item, TaggedInput)
+                if getattr(item, "request_ids", None) == (request_id,)
                 and not isinstance(item, QueueHandoffInput)
-                and item.stream_origin == "plugin"
-                and item.request_ids == (request_id,)
+                and (isinstance(item, QueuedInput) or item.stream_origin == "plugin")
             ),
             None,
         )
 
     async def cancel_queued_plugin_input(self, request_id: str) -> bool:
-        """Cancel one exact, queued plugin input and persist its outcome."""
+        """Cancel one exact, queued input (_queued_plugin_input) and persist its outcome."""
         if not isinstance(request_id, str) or not request_id:
             return False
         item = self._queued_plugin_input(request_id)
@@ -1788,6 +1811,8 @@ class QueueProcessor:
         queue._queue.remove(item)
         queue.task_done()
         queue._wakeup_next(queue._putters)
+        if isinstance(item, QueuedInput):
+            revoke_voice_admission_context(item.origin_context)
         await self._persist_native_input_outcomes((request_id,), "cancelled")
         return True
 
