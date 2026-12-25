@@ -409,9 +409,22 @@ they require both the configured callback URI and
 `KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL=1`. Offline fixtures cover registration,
 PKCE, token exchange, ownership, revocation, rejection and cleanup. There is no
 public callback service or browser handoff yet. The routes have not been tested
-over the real PhoneLink transport or an installed device, and the existing phone
+through a real relay or an installed device, and the existing phone
 route must not be used as a public callback substitute. Off-computer agent RPC
 also needs an authenticated caller model.
+
+An isolated integration fixture now sends the experimental route over the
+PhoneLink encrypted request path for two separately approved phone identities,
+using an in-memory relay and in-process state RPC. It checks wrong state, a
+different phone, replay, and revocation of a pending attempt, and checks that
+the synthetic state and code do not appear in captured relay frames or logs.
+Another fixture crosses that phone path and the state RPC to a disposable
+in-process issuer and MCP server: the SDK registers a client, completes a
+PKCE exchange, discovers a tool, and invokes it through the agent registry.
+The issuer checks the verifier against the challenge. Captured relay frames and
+logs do not contain the synthetic code, token, state, or verifier.
+Neither fixture exercises a real relay, browser callback, separate daemon, installed
+device, or external authorization server.
 
 The deployed DSK authorization-server metadata observed on 2026-12-25
 advertised only the `query` response mode and the authorization-code and refresh
