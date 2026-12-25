@@ -309,6 +309,21 @@ async def test_a_default_profile_with_a_value_of_a_wrong_kind_gives_way(agent, w
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("level", ["none", "minimal"])
+async def test_a_level_that_its_provider_never_sends_is_left_out_as_when_a_new_agent_starts(agent, level):
+    # loadout_sendable_effort: the Default Profile counts all the same.
+    _save(agent.home, effort="high", work="", other="key", third="key")
+    _save_default(agent.home, "third", SONNET, effort=level)
+    agent.profiles.config = _Config(agent.home)
+
+    await _send(agent)
+    await _send(agent)
+
+    assert _runs_on(agent) == ("third", SONNET)
+    assert agent.profiles.get_active_profile().effort == "high"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("default", "runs_on"),
     [
