@@ -50,6 +50,7 @@ import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { knockNotice } from "@/knock-notice";
 import { KnockCard } from "@/components/shell/KnockCard";
+import { SpendLimitNotice } from "@/components/shell/SpendLimit";
 import { knockCounts, requestKnocksOpen } from "@/knocks-card";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
 import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
@@ -403,7 +404,6 @@ function RuntimeShell({
   const [status, setStatus] = useState<string | null>(null);
   const [panelSheetOpen, setPanelSheetOpen] = useState(false);
   const [spendOpenSignal, setSpendOpenSignal] = useState(0);
-  const [spendNoticeError, setSpendNoticeError] = useState(false);
   const workspace = session.workspace ?? "";
   const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
@@ -436,18 +436,19 @@ function RuntimeShell({
     session,
     targets.agents.find((agent) => agent.name === session.identity)?.display_name,
   );
-  const spend = session.spend_limit;
-  const spendNotice = spend?.paused ? (
-    <div data-slot="spend-limit-notice" role="status" className="bg-muted text-foreground flex min-w-0 items-center gap-2 rounded-md px-3 py-2 text-sm">
-      <span className="min-w-0 flex-1 truncate">{spend.price_known ? `${sessionLabel} paused at its $${spend.limit_usd} limit.` : `${sessionLabel} paused. Kollab doesn't know what this model costs.`}</span>
-      <Button type="button" size="sm" className="shrink-0 pointer-coarse:min-h-11" onClick={() => {
-        if (spend.price_known) setSpendOpenSignal(value => value + 1);
-        else void api.setSpendLimit(session.session_id, null).then(result => { setSpendNoticeError(false); onSessionUpdated({ ...session, spend_limit: result }); }).catch(() => setSpendNoticeError(true));
-      }}>{spend.price_known ? "Raise Limit" : "Turn Off Limit"}</Button>
-      {spendNoticeError && <span>Couldn't change the limit. Try again.</span>}
+  const setSpendLimit = async (limitUsd: number | null) =>
+    onSessionUpdated({ ...session, spend_limit: await api.setSpendLimit(session.session_id, limitUsd) });
+  const notices = session.spend_limit?.paused ? (
+    <div className="flex flex-col gap-1">
+      {composerNotice}
+      <SpendLimitNotice
+        spend={session.spend_limit}
+        agent={sessionLabel}
+        onRaise={() => setSpendOpenSignal((signal) => signal + 1)}
+        onChange={setSpendLimit}
+      />
     </div>
-  ) : null;
-  const combinedNotice = composerNotice || spendNotice ? <div className="flex flex-col gap-1">{composerNotice}{spendNotice}</div> : null;
+  ) : composerNotice;
   // The agent's latest todo list, for the card under the session panel: the last block of the agent's own text.
   const todo = useMemo(() => latestTodoBlock(store.rows), [store.rows]);
   const [commandCatalog, setCommandCatalog] = useState<{
@@ -537,7 +538,7 @@ function RuntimeShell({
             </details>
           )}
           <SupervisorAlertBanner events={supervisorEvents} />
-          {combinedNotice && shown !== "chat" ? <div className="px-3 pt-2">{combinedNotice}</div> : null}
+          {notices && shown !== "chat" ? <div className="px-3 pt-2">{notices}</div> : null}
           <div className="flex min-h-0 flex-1 flex-col">
             {shown === "chat" ? (
               <Thread
@@ -561,7 +562,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                composerNotice={combinedNotice}
+                composerNotice={notices}
                 queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
             ) : null}
@@ -587,6 +588,7 @@ function RuntimeShell({
           sheetOpen={panelSheetOpen}
           onSheetOpenChange={setPanelSheetOpen}
           knocks={knocks}
+          onSpendLimit={setSpendLimit}
           spendOpenSignal={spendOpenSignal}
         />
         <MobileDrawerHandles sessionOpen={panelSheetOpen} onSessionOpenChange={setPanelSheetOpen} />

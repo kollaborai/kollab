@@ -1,162 +1,94 @@
-// Screenshots of Settings > PhoneLink: local setup, the remote 403 note, and the paired phone
-// app (#3081), both the browser phone app and the store app with its Paired Computer section.
-// The engine is a fixture; the UI is the built app.
-//   node tests/phonelink-panel-shots.mjs <screenshot-directory>
+// The spend limit (#2168) in a real browser, phone, tablet and desktop: set it in Session Controls, see the agent pause, raise
+// it from the notice, and turn it off for a model without a price. The engine is a fixture that keeps the limit it is told.
+//   node tests/issue-2168-spend-limit.browser-proof.mjs [folder for pictures]
+// Browser resolution: CHROME_PATH if set, else the Chrome app on macOS, else playwright's own chromium.
+import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { launchAcceptanceBrowser, makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist");
-const out = process.argv[2] ?? "/tmp/phonelink-panel";
-fs.mkdirSync(out, { recursive: true });
-const types = {
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".html": "text/html",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
+const pictures = process.argv[2];
+if (pictures) fs.mkdirSync(pictures, { recursive: true });
+const SESSION = {
+  session_id: "spend-chat", name: "Spend chat", agent: "coder", identity: "local-coder", profile: "default", workspace: "/spend", external: false,
 };
-const server = http
-  .createServer((req, res) => {
-    // The phone app path serves the same build (#3081).
-    const file = path.join(root, new URL(req.url, "http://x").pathname.replace(/^\/relay\/v1\/phone(?=\/)/, ""));
-    const target =
-      file.startsWith(root) && fs.existsSync(file) && fs.statSync(file).isFile()
-        ? file
-        : path.join(root, "index.html");
-    res.writeHead(200, {
-      "content-type": types[path.extname(target)] ?? "application/octet-stream",
-    });
-    fs.createReadStream(target).pipe(res);
-  })
-  .listen(0, "127.0.0.1");
-await new Promise((resolve) => server.on("listening", resolve));
-const base = `http://127.0.0.1:${server.address().port}`;
-const remoteMessage = "Phones can only be managed on the computer running Kollab.";
-const corsHeaders = {
-  "access-control-allow-origin": base,
-  "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "access-control-allow-headers": "authorization, content-type",
-};
-const now = Math.floor(Date.now() / 1000);
-const fingerprint = "25BD-160D-DC0A-C32E-60E6";
-const qr = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29" fill="#fff"/><path d="M2 2h7v7H2zM20 2h7v7h-7zM2 20h7v7H2zM12 4h3v3h-3zM12 12h5v5h-5zM20 14h7v3h-7zM14 22h6v3h-6z" fill="#000"/></svg>';
-const state = {
-  state: "ready",
-  message: "",
-  network: "home",
-  device: "mac",
-  phones: [
-    {
-      id: "a".repeat(32),
-      name: "My iPhone",
-      linked: true,
-      connected: false,
-      expires_at: now,
-      last_seen: now - 7 * 60,
-      fingerprint,
-      pending: [],
-    },
-    {
-      id: "b".repeat(32),
-      name: "Work Android",
-      linked: false,
-      connected: false,
-      expires_at: now + 240,
-      last_seen: null,
-      fingerprint,
-      pending: [{ key: "c".repeat(64), code: "6C18-4AD3-00A4" }],
-    },
-  ],
-};
-globalThis.fixtureSpend = null;
-const answer = (url, method) => {
-  const pathname = url.pathname.replace(/^\/relay\/v1\/phone(?=\/)/, "").replace(/^\/api(?=\/)/, "");
-  if (pathname === "/phonelink" || pathname === "/phonelink/refresh") return state;
-  if (pathname === "/phonelink/phones" && method === "POST") {
-    return {
-      id: "d".repeat(32),
-      name: "Tablet",
-      expires_at: now + 290,
-      fingerprint,
-      qr_svg: qr,
-    };
-  }
-  const live = {
-    session_id: "demo-session",
-    name: "Demo",
-    agent: "coder",
-    identity: "local-coder",
-    profile: "default",
-    workspace: "/demo",
-    external: false,
-    spend_limit: globalThis.fixtureSpend,
-  };
-  if (pathname === "/sessions") {
-    return {
-      sessions: [live],
-      network: {
-        device: "mac",
-        folder: "/demo",
-        live: true,
-        remote: [],
-        contacts: [],
-        networks: [],
-      },
-      offline: [],
-      hidden: [],
-    };
-  }
-  if (pathname === "/sessions/demo-session") return live;
-  if (pathname.endsWith("/history")) {
-    return { history: [], source: "mirror", stale: false, last_turn_error: null };
-  }
-  if (pathname.endsWith("/permissions")) {
-    return { pending_prompts: [], approval_mode: "trust_all" };
-  }
-  if (pathname === "/profiles") {
-    return {
-      active: "default",
-      providers: [],
-      profiles: [{ name: "default", provider: "openai_responses", model: "gpt-6-luna" }],
-    };
-  }
-  if (pathname === "/plugins") return { plugins: [] };
-  if (pathname === "/prompts/libraries") return { libraries: [], roles: ["default"] };
-  if (pathname.startsWith("/prompts/") && pathname.endsWith("/sections")) return { sections: [] };
-  if (pathname.startsWith("/prompts/") && pathname.endsWith("/composition")) return { variants: {} };
-  return {};
-};
+const history = [
+  { role: "user", content: "Fix the failing checkout test", thinking: null, timestamp: "2026-12-25T10:00:00.000000", metadata: {} },
+  { role: "assistant", content: "The total is rounded twice. I am changing `checkout.py` now.", thinking: null, timestamp: "2026-12-25T10:00:09.000000", metadata: {} },
+];
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
+const { server, baseUrl } = await openVite();
+const browser = await launchAcceptanceBrowser();
 try {
-  for (const width of [390, 1440]) {
-    for (const [name, state] of Object.entries({off:{limit_usd:null,used_usd:0,price_known:true,paused:false}, amount:{limit_usd:5,used_usd:1.2,price_known:true,paused:false}, choices:{limit_usd:5,used_usd:1.2,price_known:true,paused:false}, other:{limit_usd:5,used_usd:1.2,price_known:true,paused:false}, paused:{limit_usd:5,used_usd:5.12,price_known:true,paused:true}, unknownPaused:{limit_usd:5,used_usd:1,price_known:false,paused:true}, unknown:{limit_usd:null,used_usd:0,price_known:false,paused:false}})) {
-      globalThis.fixtureSpend = state;
-      const context = await browser.newContext({viewport:{width,height:844}});
-      await context.addInitScript(() => { localStorage.setItem("kollab.setup-guide.v1", JSON.stringify({step:"done",dismissed:true})); localStorage.setItem("kollab.whats-new.v1", JSON.stringify({seenVersion:"999.999.999"})); });
-      const page = await context.newPage();
-      await page.route("**/*", route => {
-        const request = route.request(); const url = new URL(request.url());
-        if (url.origin === base && !["fetch", "xhr"].includes(request.resourceType())) return route.continue();
-        if (url.pathname.endsWith("/events")) return route.fulfill({status:200,contentType:"text/event-stream",body:""});
-        return route.fulfill({status:200,contentType:"application/json",headers:{"access-control-allow-origin":"*"},body:JSON.stringify(answer(url,request.method()))});
-      });
-      await page.goto(base);
-      if (width < 1024) await page.getByRole("button", {name:/sidebar/i}).first().click().catch(() => {});
-      await page.getByText("Demo", {exact:false}).first().click();
-      if (width < 1024) await page.getByRole("button", {name:"Session Controls"}).click();
-      const row = page.getByRole("button", {name:/Spend Limit:/});
-      await row.waitFor();
-      if (name === "choices" || name === "other") { await row.click(); if (name === "other") await page.getByRole("button", {name:"Other…"}).click(); }
-      if (state.paused) await page.locator('[data-slot="spend-limit-notice"]').waitFor();
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-      if (overflow) throw new Error(`${width} ${name}: horizontal overflow`);
-      await page.screenshot({path:path.join(out, `${name}-${width}.png`)});
-      console.log(`${width} ${name}: no horizontal overflow`);
-      await context.close();
+  for (const width of [390, 820, 1440]) {
+    const phone = width < 1024;
+    const session = { ...SESSION, spend_limit: { limit_usd: null, used_usd: 1.2, price_known: true, paused: false } };
+    const fixtures = makeFixtures({ sessions: [session], history });
+    const asked = [];
+    const respond = fixtures.respond;
+    fixtures.respond = (route) => {
+      const request = route.request();
+      if (request.method() !== "PUT" || !request.url().endsWith("/sessions/spend-chat/spend-limit")) return respond(route);
+      const { limit_usd: limit } = request.postDataJSON();
+      asked.push(limit);
+      const { used_usd: used, price_known: known } = session.spend_limit;
+      session.spend_limit = { limit_usd: limit, used_usd: used, price_known: known, paused: limit !== null && (!known || used >= limit) };
+      return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(session.spend_limit) });
+    };
+    const view = await openPage(browser, baseUrl, fixtures, { viewport: { width, height: width === 390 ? 844 : 1000 }, isMobile: phone });
+    const { page } = view;
+    const row = (label) => page.getByRole("button", { name: `Spend limit: ${label}`, exact: true });
+    const notice = page.locator('[data-slot="spend-limit-notice"]');
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const look = async (name) => {
+      await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity));
+      const size = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+      assert.ok(size[0] <= size[1], `${width} ${name}: the page is ${size[0]} wide in a window of ${size[1]}`);
+      if (pictures) await page.screenshot({ path: path.join(pictures, `${name}-${width}.png`) });
+    };
+    const openControls = () => (phone ? button("Session Controls").click() : page.getByRole("complementary", { name: "Session Controls" }).waitFor());
+    const closeControls = () => (phone ? page.keyboard.press("Escape") : undefined);
+
+    await page.goto(baseUrl);
+    await openControls();
+    await row("Off").click();
+    await look("1-choices");
+    if (phone) {
+      for (const name of ["$5", "Other…"]) assert.ok((await button(name).boundingBox()).height >= 44, `${width}: ${name} is too small for a finger`);
     }
+    await button("$5").click();
+    await row("$1.20 of $5").waitFor();
+    await look("2-amount");
+    await closeControls();
+
+    session.spend_limit = { limit_usd: 5, used_usd: 5.12, price_known: true, paused: true };
+    await notice.getByText("paused at its $5 limit.").waitFor();
+    await look("3-paused");
+    await notice.getByRole("button", { name: "Raise Limit" }).click();
+    await button("Other…").click();
+    await page.getByLabel("Limit in whole dollars from 1 to 1000").fill("25");
+    await look("4-other");
+    await page.keyboard.press("Enter");
+    await row("$5.12 of $25").waitFor();
+    await notice.waitFor({ state: "detached" });
+    await closeControls();
+
+    session.spend_limit = { limit_usd: 25, used_usd: 5.12, price_known: false, paused: true };
+    await notice.getByText("Kollab doesn't know what this model costs.").waitFor();
+    await look("5-no-price");
+    await notice.getByRole("button", { name: "Turn Off Limit" }).click();
+    await notice.waitFor({ state: "detached" });
+    await openControls();
+    assert.ok(await row("No price known").isDisabled());
+    await look("6-off-no-price");
+
+    assert.deepEqual(asked, [5, 25, null]);
+    assert.deepEqual(view.pageErrors, []);
+    await view.context.close();
+    console.log(`ok ${width}`);
   }
-} finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+  console.log("spend limit browser proof: PASS");
+} finally {
+  await browser.close();
+  await server.close();
+}

@@ -6,6 +6,7 @@ import {
   Code1Filled,
   CodeFilled,
   CpuFilled,
+  DollarCircleFilled,
   ElectricityFilled,
   EyeSlashFilled,
   GalleryFilled,
@@ -90,6 +91,12 @@ export const MENU_CARDS = {
     description: "Trust All: this agent runs every tool without asking you first. Pick another mode to have it ask again.",
     icon: ShieldSlashFilled,
     color: "#f59e0b",
+  },
+  spendLimit: {
+    title: "Spend Limit",
+    description: "The most this agent may spend in one chat. It pauses there until you raise the limit.",
+    icon: DollarCircleFilled,
+    color: MENU_COLORS.session,
   },
   mcp: {
     title: "MCP Servers",
