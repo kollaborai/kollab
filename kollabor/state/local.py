@@ -24,7 +24,6 @@ import os
 import re
 from contextlib import asynccontextmanager, nullcontext
 from copy import deepcopy
-from dataclasses import replace
 from datetime import datetime
 from typing import Any, Callable, List
 
@@ -1980,14 +1979,8 @@ class LocalStateService(StateService):
             if callable(read_config_again):
                 read_config_again()  # it does so once a second, and this message may be faster
             saved, own = profiles.as_saved(), profiles.active_profile_name
-            held = profiles.get_profile(own)
-            if saved.get_profile(own) is not None:
-                if await self._takes(own):
-                    return
-            elif held is not None:
-                # Deleted since: when another one cannot be used, this one must not start with a key of its own.
-                no_key = {"api_key": "", "api_key_env": "", "api_key_invalidated": True, "auth_type": ""}
-                profiles.hold_profile(replace(held, **no_key))
+            if saved.get_profile(own) is not None and await self._takes(own):
+                return
             if not self._waits_for_a_provider():
                 return  # a switch that fails starts the old provider again, and that can work by now
             if not self._llm_service.api_service.refused_without_provider:
@@ -2072,7 +2065,8 @@ class LocalStateService(StateService):
         # chosen for this session only outlives that (#3353).
         chosen: dict[str, Any] = {}
         ran_model = None
-        if loadout is None and not reload_profile and self._waits_for_a_provider():
+        waited = self._waits_for_a_provider()
+        if loadout is None and not reload_profile and waited:
             held = self._profile_manager.get_profile(name)
             chosen = dict(getattr(held, "session_choice", {}))
             ran_model = held.get_model() if chosen else None  # the environment can name another one
@@ -2247,6 +2241,10 @@ class LocalStateService(StateService):
 
                 api_service = getattr(self._llm_service, "api_service", None)
                 reinitialize = getattr(api_service, "reinitialize_provider", None)
+                if waited and self._profile_manager.as_saved().get_profile(previous_profile_name) is None:
+                    # Deleted since: it is shown as before, but no key that turns up later may start it again.
+                    api_service.update_from_profile(current_profile)
+                    return True
                 if callable(reinitialize):
                     return await reinitialize(current_profile) is not False
                 return True
