@@ -74,7 +74,7 @@ describe("Settings, Notifications (#3534)", () => {
     await open();
     await press("Notifications");
     expect(switches()).toEqual({ Notifications: false });
-    expect(problem()).toBe("Allow notifications for Kollab in your phone's settings.");
+    expect(problem()).toBe("Notifications are off for Kollab in the iPhone's settings.");
     expect(sent).toEqual([]);
   });
 

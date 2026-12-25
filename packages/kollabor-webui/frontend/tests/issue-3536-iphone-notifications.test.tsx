@@ -15,8 +15,8 @@ it("routes native commands to the iPhone plugin", async () => {
   invoke.mockResolvedValue(null);
   const native = nativeNotifications()!;
   await native.enable();
-  await native.openSettings();
-  await native.forget();
+  await native.openSettings!();
+  await native.forget!();
   expect(invoke.mock.calls.map(([name]) => name)).toEqual([
     "plugin:kollab-notifications|enable", "plugin:kollab-notifications|open_settings", "plugin:kollab-notifications|forget",
   ]);

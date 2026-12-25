@@ -43,7 +43,7 @@ export function NotificationSettingsPanel({ api, native }: { api: NotificationsA
       } catch {
         return "Your phone could not start notifications. Try again.";
       }
-      if (!address) return "Allow notifications for Kollab in your phone's settings.";
+      if (!address) return `Notifications are off for Kollab in the ${native.platform === "ios" ? "iPhone's" : "phone's"} settings.`;
     }
     const { finished, approval, show_text } = next;
     try {
@@ -93,6 +93,9 @@ export function NotificationSettingsPanel({ api, native }: { api: NotificationsA
           </>
         )}
         {error ? <p role="alert" className="text-destructive px-1 text-sm break-words">{error}</p> : null}
+        {error.startsWith("Notifications are off for Kollab") && native.openSettings ? (
+          <Button size="sm" variant="outline" className="mt-2 justify-self-start" onClick={() => void native.openSettings?.()}>Open Settings</Button>
+        ) : null}
         {error && !saved ? (
           <Button size="sm" variant="outline" className="mt-2 justify-self-start" onClick={() => void load()}>Try Again</Button>
         ) : null}

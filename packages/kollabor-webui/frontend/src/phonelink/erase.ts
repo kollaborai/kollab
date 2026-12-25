@@ -1,3 +1,4 @@
+import { nativeNotifications } from "./notifications";
 import { appRelink, phoneAppLinkBridge } from "./loader/app-shell";
 
 /** Shown before an offline unpair: the computer keeps its record of this phone. */
@@ -55,6 +56,8 @@ export async function erasePhoneData(online: boolean): Promise<void> {
     if (!bridge) throw new Error("PhoneLink is not ready to unpair this phone.");
     await bridge.unpair();
   }
+
+  try { await nativeNotifications()?.forget?.(); } catch { /* Continue erasing the phone. */ }
 
   const failures: unknown[] = [];
   try {
