@@ -934,6 +934,9 @@ class SetupPanel:
                 state_service=ctx,
                 llm_service=getattr(ctx, "_llm_service", None),
             )
+        except ActivationUnconfirmed as exc:
+            # Saved. An error would keep the filled form, and its button would add the provider once more.
+            return ok_result(str(exc), panel=await self.describe(ctx, {}))
         except Exception as exc:  # noqa: BLE001 - shown to the person, redacted
             logger.error("setup: save failed: %s", redact_error(str(exc), api_key))
             return error_result(redact_error(str(exc), api_key))

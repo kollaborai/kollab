@@ -7,9 +7,9 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from kollabor_ai.profile_manager import ProfileManager
 
 from kollabor.panels import setup
+from kollabor_ai.profile_manager import ProfileManager
 
 VALUES = {"provider": "anthropic", "api_key": "sk-not-a-real-key", "base_url": "", "model": "claude-sonnet-5"}
 
@@ -37,7 +37,10 @@ async def test_a_provider_that_was_saved_ends_the_form(busy_agent, tmp_path):
 
     assert _saved(tmp_path) == ["anthropic"]
     assert result["ok"] is True
-    assert result["message"].startswith("Provider 'anthropic' is saved. Could not activate 'anthropic'")
+    assert result["message"] == (
+        "Provider 'anthropic' is saved. Could not activate 'anthropic': the previous profile remains active. "
+        "Check which model is shown before you send a message."
+    )
     assert result["panel"]["kind"] == "wizard"  # the page puts this fresh form in place of the filled one
 
 

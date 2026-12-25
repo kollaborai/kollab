@@ -398,7 +398,7 @@ async def test_setup_finish_reports_failed_llm_switch_and_preserves_previous_pro
     ctx = SimpleNamespace(_profile_manager=profiles, _llm_service=llm)
     result = await SETUP.act(ctx, "finish", PAYLOAD)
 
-    assert result["ok"] is False
+    assert result["ok"] is True and " is saved. " in result["message"]  # saved, so no error (#3490)
     assert "activat" in result["message"].lower()
     assert profiles.active == "openai"
     assert profiles.activation_calls == []
@@ -420,7 +420,7 @@ async def test_setup_finish_redacts_other_provider_key_from_switch_exception(cap
     ctx = SimpleNamespace(_profile_manager=profiles, _llm_service=FailingLLM())
     result = await SETUP.act(ctx, "finish", PAYLOAD)
 
-    assert result["ok"] is False
+    assert result["ok"] is True and " is saved. " in result["message"]  # saved, so no error (#3490)
     assert "Could not activate" in result["message"]
     assert other_provider_key not in json.dumps(result)
     assert other_provider_key not in caplog.text
@@ -515,7 +515,7 @@ async def test_setup_finish_rolls_back_state_service_provider_activation_failure
 
     result = await SETUP.act(ctx, "finish", PAYLOAD)
 
-    assert result["ok"] is False
+    assert result["ok"] is True and " is saved. " in result["message"]  # saved, so no error (#3490)
     assert "Could not activate" in result["message"]
     assert profiles.active == "openai"
     assert profiles.activation_calls == [("anthropic", True), ("openai", True)]
