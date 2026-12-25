@@ -136,6 +136,7 @@ Permissions:
 | `GET` | `/sessions/{session_id}/permissions` | current approval mode and full pending prompts, each with its `permission_id`, from the engine (never waits on the agent) |
 | `POST` | `/sessions/{session_id}/permission` | approve or deny one prompt; requires its `tool_id` and `permission_id`, and returns 409 for a stale owner |
 | `POST` | `/sessions/{session_id}/permissions/mode` | set approval mode |
+| `PUT` | `/sessions/{session_id}/spend-limit` | set the most the agent may spend in one chat (`{"limit_usd": 5}`, `null` = no limit) |
 
 Profiles, MCP, and hub routes:
 

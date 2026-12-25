@@ -2907,7 +2907,7 @@ class LLMService:
         return resolve_pricing(api.effective_provider_type, api.effective_model) is not None
 
     def go_on_after_limit(self) -> None:
-        """Finish the turn that the spend limit cut and take the waiting messages, once the agent is not paused anymore."""
+        """Once the agent is not paused anymore: finish the turn that the limit cut, then take the waiting messages."""
         if self._spend_limit_wait is None or self._spend_limit_wait.done():
             self._spend_limit_wait = self.create_background_task(
                 lambda: self._go_on_after_limit(), name="spend_limit"
