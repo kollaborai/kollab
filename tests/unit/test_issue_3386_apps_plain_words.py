@@ -155,6 +155,51 @@ def test_an_installed_program_that_is_not_found_yet(env):  # noqa: F811
     assert result["message"] == "Installed Node.js, but Kollab does not find it yet. Restart Kollab, then try again."
 
 
+def test_a_program_that_lacks_the_needed_part_after_its_install(env):  # noqa: F811
+    available = {"brew"}
+    run = FakeRun(after=lambda: available.add("node"))  # npx did not come with it
+    svc = _service(env, available=available, run=run, catalog=_with_node(_mcp("web", requires=["npx"])))
+
+    result = asyncio.run(svc.add("mcp:web"))
+
+    assert result["ok"] is False
+    assert result["message"] == "Installed Node.js. Kollab does not find npx yet. Restart Kollab, then try again."
+    assert svc.mcp_manager.load_config() is None
+    assert _rows(svc)["mcp:web"]["note"] == "npx is not installed on this computer."
+
+
+def test_a_server_whose_key_is_set_later_has_its_program(env):  # noqa: F811
+    """/mcp add cannot ask for a key, so it saves the server turned off. Turning it on installs nothing."""
+    available = {"brew"}
+    run = FakeRun(after=lambda: available.update({"node", "npx"}))
+    key = {"name": "KEY", "label": "API Key", "to": "env", "secret": True, "required": True}
+    svc = _service(env, available=available, run=run, catalog=_with_node(_mcp("web", ["npx"], inputs=[key])))
+
+    result = asyncio.run(svc.add("mcp:web"))
+
+    assert result["ok"] is True
+    assert result["message"] == "Installed Node.js. Added Web off. Set KEY with /mcp setup, then turn it on."
+    assert svc.mcp_manager.load_config()["servers"]["web"]["enabled"] is False
+
+
+def test_the_confirm_step_covers_the_install_before_it(tmp_path):
+    clear_cache()
+    available = {"brew"}
+    svc = registry_case._service(tmp_path, registry_case.FakeRegistry([registry_case.NOTES]), on_path=available)
+    svc.catalog = _with_node()
+    svc.catalog["apps"][0]["cli"]["install"].append({"manager": "pipx", "package": "node"})
+    svc.run = FakeRun()
+    app, row = asyncio.run(svc.registry_app(registry_case.NOTES["name"]))
+    assert row["preview"].startswith("brew install node; ")
+
+    available.clear()
+    available.add("pipx")  # Homebrew is gone meanwhile: Add would run another command than the one shown
+    result = asyncio.run(svc.add(row["id"], {"NOTES_TOKEN": "t"}, fingerprint(app)))
+
+    assert result["ok"] is False and svc.run.calls == []
+    assert result["message"] == "What Add runs for this server has changed. Check the command again, then Add."
+
+
 def test_a_registry_server_installs_its_program_first(tmp_path, monkeypatch):
     clear_cache()
     available = {"brew"}
