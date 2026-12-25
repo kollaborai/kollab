@@ -553,6 +553,9 @@ def test_mentiko_attach_resumes_live_daemon_without_second_system_prompt_root(
     async def fake_mcp_state_call(*_args):
         return None
 
+    async def fake_capture_mcp_overrides(names):
+        return {name: None for name in names}
+
     async def fake_adopt(cls, found, **kwargs):
         adopted.append(found["session_id"])
         session = cls(
@@ -570,6 +573,8 @@ def test_mentiko_attach_resumes_live_daemon_without_second_system_prompt_root(
                 test_mcp_server=fake_test_mcp_server,
                 disable_mcp_server=fake_mcp_state_call,
                 disconnect_mcp_server=fake_mcp_state_call,
+                capture_mcp_overrides=fake_capture_mcp_overrides,
+                restore_mcp_overrides=fake_mcp_state_call,
                 reload_mcp_servers=fake_mcp_state_call,
             ),
         )
@@ -709,6 +714,10 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
             self.tool_registry = {}
             self.mcp_servers = dict(mcp_manager.load_config()["servers"])
             self.session_servers = {}
+            self._reload_lock = asyncio.Lock()
+
+        def _mcp_reload_lock(self):
+            return self._reload_lock
 
         def _load_mcp_config(self):
             self.mcp_servers.update(mcp_manager.load_config()["servers"])
@@ -886,6 +895,12 @@ async def test_concurrent_attaches_serialize_mcp_snapshot_and_rollback(monkeypat
                 await self.release_server_b_snapshot.wait()
             return status
 
+        async def capture_mcp_overrides(self, names):
+            return {name: self.enabled[name] for name in names}
+
+        async def restore_mcp_overrides(self, overrides):
+            self.enabled.update(overrides)
+
         async def enable_mcp_server(self, name, *, persist=True):
             self.enabled[name] = True
 
@@ -978,6 +993,14 @@ async def test_cancelled_mcp_attach_finishes_rollback_before_retry(monkeypatch, 
 
         async def test_mcp_server(self, name):
             return {"found": True, "enabled": self.enabled[name]}
+
+        async def capture_mcp_overrides(self, names):
+            return {name: self.enabled[name] for name in names}
+
+        async def restore_mcp_overrides(self, overrides):
+            self.rollback_started.set()
+            await self.release_rollback.wait()
+            self.enabled.update(overrides)
 
         async def enable_mcp_server(self, name, *, persist=True):
             self.enabled[name] = True
@@ -1085,6 +1108,12 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
         async def test_mcp_server(self, name):
             return {"found": True, "enabled": self.enabled[name]}
 
+        async def capture_mcp_overrides(self, names):
+            return {name: self.enabled[name] for name in names}
+
+        async def restore_mcp_overrides(self, overrides):
+            self.enabled.update(overrides)
+
         async def enable_mcp_server(self, name, *, persist=True):
             self.enabled[name] = True
 
@@ -1181,6 +1210,12 @@ async def test_connect_waits_until_attach_rollback_finishes(
         async def test_mcp_server(self, name):
             return {"found": True, "enabled": self.enabled[name]}
 
+        async def capture_mcp_overrides(self, names):
+            return {name: self.enabled[name] for name in names}
+
+        async def restore_mcp_overrides(self, overrides):
+            self.enabled.update(overrides)
+
         async def enable_mcp_server(self, name, *, persist=True):
             self.enabled[name] = True
 
@@ -1267,3 +1302,37 @@ async def test_connect_waits_until_attach_rollback_finishes(
     assert state.connected["server-b"] is True
     assert session.mcp_server_names == ["server-b"]
     assert state.reload_calls == 2  # failed apply and rollback; connect does not reload siblings
+
+
+@pytest.mark.asyncio
+async def test_attach_rejects_an_old_daemon_before_changing_mcp(monkeypatch, tmp_path, registry):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    from kollabor_rpc.errors import RpcMethodNotFound
+
+    state = SimpleNamespace(
+        test_mcp_server=AsyncMock(return_value={"found": True, "enabled": False}),
+        capture_mcp_overrides=AsyncMock(side_effect=RpcMethodNotFound("state.capture_mcp_overrides")),
+        enable_mcp_server=AsyncMock(),
+        reload_mcp_servers=AsyncMock(),
+    )
+    session = EngineSession(session_id="old-mcp-daemon", profile=None, workspace=str(tmp_path), mcp_server_names=[])
+    session.daemon = SimpleNamespace(
+        state=state, identity="old", agent_name="default", pid=5155, alive=True, launcher=None
+    )
+    registry[session.session_id] = session
+    _mock_named_session(monkeypatch, session)
+    app = server.create_app()
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/sessions", headers={"x-mentiko-session-token": "test-session-token"},
+                json=_attach_payload(session.session_id, ["server"]),
+            )
+    assert response.status_code == 409
+    assert "Restart this agent" in response.json()["detail"]
+    assert session.mcp_server_names == []
+    state.enable_mcp_server.assert_not_awaited()
+    state.reload_mcp_servers.assert_not_awaited()

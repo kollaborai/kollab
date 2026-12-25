@@ -170,10 +170,11 @@ Web settings, Apps, and the terminal manager coordinate their file mutations
 with the same cross-process lock. The long-running setup wizard rejects a save
 if the file changed while it was open. Direct manual edits and external writers
 that do not use that lock remain outside this guarantee.
-Attach rollback no longer disables the global definition, but it still needs an
-exact snapshot of whether a per-session override existed before the attach.
-Otherwise rollback can leave a disabled override where the session previously
-inherited the global setting; this remains a merge blocker.
+Attach rollback captures whether each per-session override was absent, enabled,
+or disabled without sending its credentials to the engine, and restores those
+overrides without changing global settings. Attach still reloads all enabled
+servers and the full transaction is not isolated from changes made directly in
+the daemon; targeted connection and concurrent-edit handling remain open.
 
 ## Authentication and safety
 

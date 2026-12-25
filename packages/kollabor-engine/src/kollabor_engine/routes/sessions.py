@@ -46,8 +46,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 
-async def _restore_mcp_settings(session: EngineSession, previous_settings: Dict[str, bool]) -> tuple[List[str], bool]:
-    """Restore MCP settings without letting request cancellation abort rollback.
+async def _restore_mcp_settings(
+    session: EngineSession, previous_settings: Dict[str, bool | None]
+) -> tuple[List[str], bool]:
+    """Restore session overrides without letting cancellation abort rollback.
 
     Returns failed restore names and whether the request was canceled while the
     rollback was running. Callers propagate that cancellation after cleanup.
@@ -55,26 +57,17 @@ async def _restore_mcp_settings(session: EngineSession, previous_settings: Dict[
 
     async def restore() -> List[str]:
         failures: List[str] = []
-        for name, was_enabled in previous_settings.items():
-            if was_enabled:
-                continue
-            try:
-                await session.state.disconnect_mcp_server(name)
-            except asyncio.CancelledError:
-                failures.append(name)
-                logger.error(
-                    "session %s: canceled while restoring MCP server %s to disabled",
-                    session.session_id,
-                    name,
-                )
-            except Exception as error:
-                failures.append(name)
-                logger.exception(
-                    "session %s: failed to restore MCP server %s to disabled after attach failure: %s",
-                    session.session_id,
-                    name,
-                    error,
-                )
+        try:
+            await session.state.restore_mcp_overrides(previous_settings)
+        except asyncio.CancelledError:
+            failures.append("session settings")
+            logger.error("session %s: canceled while restoring MCP session settings", session.session_id)
+        except Exception:
+            failures.append("session settings")
+            logger.error("session %s: failed to restore MCP session settings", session.session_id)
+
+        if failures:
+            return failures
 
         try:
             await session.state.reload_mcp_servers()
@@ -447,15 +440,13 @@ async def create_session(body: CreateSessionRequest, request: Request):
                     dict.fromkeys(name for name in effective_mcp_servers if name not in existing_mcp_servers)
                 )
                 if new_mcp_servers:
-                    previous_mcp_settings: dict[str, bool] = {}
                     try:
                         for name in new_mcp_servers:
                             try:
-                                status = await attached_session.state.test_mcp_server(name)
+                                await attached_session.state.test_mcp_server(name)
                             except ValueError:
                                 # Unconfigured servers are ignored by _apply_mcp_servers.
                                 continue
-                            previous_mcp_settings[name] = bool(status.get("enabled", False))
                     except Exception as snapshot_error:
                         logger.exception(
                             "session %s: could not snapshot MCP settings before attaching %s",
@@ -470,17 +461,38 @@ async def create_session(body: CreateSessionRequest, request: Request):
                             ),
                         ) from snapshot_error
 
+                    try:
+                        from kollabor_rpc.errors import RpcMethodNotFound
+
+                        previous_overrides = await attached_session.state.capture_mcp_overrides(
+                            new_mcp_servers
+                        )
+                        if set(previous_overrides) != set(new_mcp_servers) or any(
+                            value is not None and not isinstance(value, bool)
+                            for value in previous_overrides.values()
+                        ):
+                            raise ValueError("Invalid MCP session settings snapshot")
+                    except (RpcMethodNotFound, AttributeError):
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Restart this agent before changing its MCP servers",
+                        ) from None
+                    except Exception:
+                        raise HTTPException(
+                            status_code=503, detail="MCP session settings could not be captured; retry the attach."
+                        ) from None
+
                     attached_session.mcp_server_names = existing_mcp_servers + new_mcp_servers
                     try:
                         await attached_session._apply_mcp_servers(new_mcp_servers)
                     except asyncio.CancelledError:
                         attached_session.mcp_server_names = existing_mcp_servers
-                        await _restore_mcp_settings(attached_session, previous_mcp_settings)
+                        await _restore_mcp_settings(attached_session, previous_overrides)
                         raise
                     except Exception as e:
                         attached_session.mcp_server_names = existing_mcp_servers
                         rollback_failures, cancellation_during_rollback = await _restore_mcp_settings(
-                            attached_session, previous_mcp_settings
+                            attached_session, previous_overrides
                         )
                         if cancellation_during_rollback:
                             raise asyncio.CancelledError from e

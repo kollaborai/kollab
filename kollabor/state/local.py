@@ -1408,6 +1408,42 @@ class LocalStateService(StateService):
             for server in snapshot.servers
         }
 
+    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, bool | None]:
+        if len(names) > 128 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names):
+            raise ValueError("Invalid MCP server names")
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            return {
+                name: bool(integration.session_servers[name].get("enabled", True))
+                if name in integration.session_servers else None
+                for name in names
+            }
+
+    async def restore_mcp_overrides(self, overrides: dict[str, bool | None]) -> None:
+        if len(overrides) > 128 or any(
+            not isinstance(name, str) or not name or len(name) > 64
+            or (value is not None and not isinstance(value, bool))
+            for name, value in overrides.items()
+        ):
+            raise ValueError("Invalid MCP session settings")
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            restored = dict(integration.session_servers)
+            for name, enabled in overrides.items():
+                if enabled is None:
+                    restored.pop(name, None)
+                    continue
+                config = restored.get(name) or integration.mcp_servers.get(name)
+                if not isinstance(config, dict):
+                    raise ValueError("MCP session setting is no longer available")
+                restored[name] = {**config, "enabled": enabled}
+            integration.session_servers.clear()
+            integration.session_servers.update(restored)
+
     # === Hub ===
 
     async def get_hub_state(self) -> HubSnapshot:

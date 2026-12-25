@@ -530,6 +530,31 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": str(exc)}
         return snapshot.to_dict()
 
+    async def _capture_mcp_overrides(params: dict[str, Any]) -> dict[str, Any]:
+        names = params.get("names")
+        if not isinstance(names, list) or len(names) > 128 or any(
+            not isinstance(name, str) or not name or len(name) > 64 for name in names
+        ):
+            return {"error": "Invalid MCP server names"}
+        try:
+            return {"overrides": await state_service.capture_mcp_overrides(names)}
+        except Exception:
+            return {"error": "MCP session settings are unavailable"}
+
+    async def _restore_mcp_overrides(params: dict[str, Any]) -> dict[str, Any]:
+        overrides = params.get("overrides")
+        if not isinstance(overrides, dict) or len(overrides) > 128 or any(
+            not isinstance(name, str) or not name or len(name) > 64
+            or (value is not None and not isinstance(value, bool))
+            for name, value in overrides.items()
+        ):
+            return {"error": "Invalid MCP session settings"}
+        try:
+            await state_service.restore_mcp_overrides(overrides)
+        except Exception:
+            return {"error": "MCP session settings could not be restored"}
+        return {"ok": True}
+
     async def _access_mcp_primitive(params: dict[str, Any]) -> dict[str, Any]:
         name, action, inputs = params.get("name"), params.get("action"), params.get("inputs")
         if (
@@ -1064,6 +1089,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.disable_mcp_server": _disable_mcp_server,
         "state.disconnect_mcp_server": _disconnect_mcp_server,
         "state.connect_mcp_server": _connect_mcp_server,
+        "state.capture_mcp_overrides": _capture_mcp_overrides,
+        "state.restore_mcp_overrides": _restore_mcp_overrides,
         "state.begin_mcp_authorization": _begin_mcp_authorization,
         "state.access_mcp_primitive": _access_mcp_primitive,
         "state.mcp_authorization_status": _mcp_authorization_status,

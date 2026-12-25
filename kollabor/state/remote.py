@@ -870,6 +870,26 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 
+    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, bool | None]:
+        result = await self._rpc.call("state.capture_mcp_overrides", {"names": names}, timeout=self._timeout)
+        if isinstance(result, dict) and result.get("error"):
+            _raise_for_error(result)
+        if not isinstance(result, dict) or not isinstance(result.get("overrides"), dict):
+            raise TypeError("Invalid MCP session settings response")
+        overrides = result["overrides"]
+        if set(overrides) != set(names) or any(
+            value is not None and not isinstance(value, bool) for value in overrides.values()
+        ):
+            raise TypeError("Invalid MCP session settings response")
+        return overrides
+
+    async def restore_mcp_overrides(self, overrides: dict[str, bool | None]) -> None:
+        result = await self._rpc.call("state.restore_mcp_overrides", {"overrides": overrides}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP session settings response")
+        if result.get("error"):
+            _raise_for_error(result)
+
     async def access_mcp_primitive(self, name: str, action: str, inputs: dict[str, Any]) -> dict[str, Any]:
         result = await self._rpc.call(
             "state.access_mcp_primitive", {"name": name, "action": action, "inputs": inputs}, timeout=45,
