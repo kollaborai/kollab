@@ -20,6 +20,15 @@ def test_sandbox_denies_only_listing_both_hub_roots():
     assert "(subpath " not in rule
 
 
+def test_agents_of_a_macos_stack_can_have_names_as_long_as_elsewhere(tmp_path, monkeypatch):
+    """An agent's name is part of its socket's path, and macOS allows 104 characters for all of it."""
+    monkeypatch.setattr(ui_stack.sys, "platform", "darwin")
+    home = tmp_path / "home"
+    home.mkdir()
+    root = ui_stack.stack_env(home, ui_stack.Path(__file__).parents[2])["KOLLAB_HUB_SOCKET_ROOT"]
+    assert len(root) <= len("/tmp/kollabor-hub-dev")
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the stack does not run on Windows")
 def test_each_stack_lists_its_own_agents_in_every_project_and_no_others(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
