@@ -5,7 +5,7 @@
 // ADD_PROVIDER_MORE_SHOTS=<dir> writes screenshots).
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-cor
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const shots = process.env.ADD_PROVIDER_MORE_SHOTS;
 const errors = [];
-const cacheDir = path.join(tmpdir(), "kollab-add-provider-more-2344-vite");
+const cacheDir = await mkdtemp(path.join(tmpdir(), "kollab-add-provider-more-2344-vite-"));
 let vite;
 let browser;
 const fits = (page, width) => page.evaluate(() => {
@@ -91,4 +91,5 @@ try {
 } finally {
   await browser?.close();
   await vite?.close();
+  await rm(cacheDir, { recursive: true, force: true });
 }

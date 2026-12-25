@@ -382,20 +382,23 @@ async function json(route, body, status = 200) {
 export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
   // Keep helper-only subprocesses light; browser suites load Vite on demand.
   const { createServer } = await import("vite");
+  // Each server gets a cache of its own. Suites or checkouts that share the dep-optimizer cache serialize their cold
+  // starts, reload mid-suite (#1022) and write over each other's bundles, so that a page never loads (#2968).
+  const ownCache = cacheDir ? null : fs.mkdtempSync(path.join(os.tmpdir(), "kollab-vite-cache-"));
   const server = await createServer({
     configFile: path.join(frontendRoot, "vite.config.ts"),
     ...(configLoader ? { configLoader } : {}),
     root: frontendRoot,
     logLevel: "error",
     clearScreen: false,
-    // Each suite gets its own cache dir (the runner provisions a unique TMPDIR
-    // per suite) so concurrent suites never share the dep-optimizer cache in
-    // node_modules/.vite, which serializes cold starts and can trigger
-    // outdated-optimize-dep reloads mid-suite (#1022).
-    cacheDir: cacheDir ?? path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-vite-cache"),
+    cacheDir: cacheDir ?? ownCache,
     ...(optimizeDeps ? { optimizeDeps } : {}),
     server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
+  if (ownCache) {
+    const close = server.close.bind(server);
+    server.close = () => close().finally(() => fs.rmSync(ownCache, { recursive: true, force: true }));
+  }
   await server.listen();
   const address = server.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Vite did not expose its local listener address.");
