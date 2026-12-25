@@ -16,6 +16,14 @@ try { agreed ||= localStorage.getItem(AI_CONSENT) === "1"; } catch { /* ask agai
 
 let scanning = false;
 
+// What the Android back button does on this screen (MainActivity.kt asks). Nothing: the app goes to the background (#3401).
+let back = null;
+window.__KOLLAB_BACK__ = () => {
+  const go = back;
+  go?.();
+  return !!go;
+};
+
 function node(tag, text, className) {
   const el = document.createElement(tag);
   if (text) el.textContent = text;
@@ -31,6 +39,7 @@ function button(label, className, onClick) {
 }
 
 function show(...children) {
+  back = null;
   const main = node("main");
   main.append(...children);
   root.replaceChildren(main);
@@ -38,13 +47,15 @@ function show(...children) {
 
 function linkScreen() {
   if (!agreed) return consentScreen();
+  const leave = () => (hasLink() ? location.replace("./index.html") : startScreen());
   show(
     node("h1", "Kollab"),
     node("p", "Open Settings\u00a0→\u00a0PhoneLink on your computer, then scan its QR code."),
     button("Scan QR Code", "fill", startScan),
     button("Paste Link Instead", "link", () => pasteScreen()),
-    ...(storeBuild ? [button("Back", "link", () => (hasLink() ? location.replace("./index.html") : startScreen()))] : [])
+    ...(storeBuild ? [button("Back", "link", leave)] : [])
   );
+  if (storeBuild) back = leave;
 }
 
 function startScreen() {
@@ -71,6 +82,7 @@ function consentScreen() {
     button("Not Now", "link", startScreen),
     privacyLink()
   );
+  back = startScreen;
 }
 
 function privacyLink() {
@@ -100,6 +112,7 @@ function pasteScreen(value = "", error = "") {
     button("Link This Phone", "fill", () => openInvite(field.value)),
     button("Scan QR Code Instead", "link", startScan)
   );
+  back = linkScreen;
 }
 
 function scanScreen() {
@@ -111,6 +124,7 @@ function scanScreen() {
     node("p", "Point at the QR code in Settings\u00a0→\u00a0PhoneLink.", "hint"),
     button("Cancel", "over", cancelScan)
   );
+  back = cancelScan;
 }
 
 function endScan() {
@@ -155,14 +169,16 @@ async function reachable(directory) {
   const controller = new AbortController();
   let cancelled = false;
   let timer;
+  const cancel = () => {
+    cancelled = true;
+    controller.abort();
+  };
   show(
     node("h1", "Kollab"),
     node("p", "Connecting to your Kollab computer…"),
-    button("Cancel", "link", () => {
-      cancelled = true;
-      controller.abort();
-    })
+    button("Cancel", "link", cancel)
   );
+  back = cancel;
   try {
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => {
@@ -204,6 +220,7 @@ async function openInvite(text) {
 }
 
 function startStoreLoader() {
+  back = null; // the page answers from here on (phonelink/android-back.ts)
   root.replaceChildren();
   const script = document.createElement("script");
   script.src = "./loader.js";
