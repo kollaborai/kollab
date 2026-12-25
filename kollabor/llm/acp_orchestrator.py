@@ -182,6 +182,7 @@ class ACPOrchestrator:
         self._runner: ACPRunner | None = None
         self._profile_name: str | None = None
         self._closed = False
+        self._approval_mode_manager: Any = None
         self._starting = False
         self._pending_ready_runner: ACPRunner | None = None
         self._transition_owner: asyncio.Task[Any] | None = None
@@ -1416,6 +1417,7 @@ class ACPOrchestrator:
         listen = getattr(manager, "add_approval_mode_listener", None)
         if callable(listen):
             listen(self._on_approval_mode_changed)
+            self._approval_mode_manager = manager
         # One request at a time per runner: a change made while another is in
         # flight reads the mode after it, so the last change always wins.
         async with runner.session_mode_lock:
@@ -2758,6 +2760,11 @@ class ACPOrchestrator:
         if self._closed and self._runner is None:
             return
         self._closed = True
+        manager = self._approval_mode_manager
+        remove_listener = getattr(manager, "remove_approval_mode_listener", None)
+        if callable(remove_listener):
+            remove_listener(self._on_approval_mode_changed)
+        self._approval_mode_manager = None
         # A pending mode request belongs to the session that is going away.
         for task in tuple(self._mode_tasks):
             task.cancel()

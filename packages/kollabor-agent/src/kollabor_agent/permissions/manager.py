@@ -171,6 +171,13 @@ class PermissionManager:
         if listener not in self._approval_mode_listeners:
             self._approval_mode_listeners.append(listener)
 
+    def remove_approval_mode_listener(self, listener: Callable[[], None]) -> None:
+        """Stop calling a listener when its owner no longer needs mode changes."""
+        try:
+            self._approval_mode_listeners.remove(listener)
+        except ValueError:
+            pass
+
     def set_approval_mode(self, mode: ApprovalMode, persist: bool = True) -> None:
         """
         Set approval mode for the session.
