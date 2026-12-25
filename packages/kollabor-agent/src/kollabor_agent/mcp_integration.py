@@ -146,6 +146,7 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
 
 # What a person installs to get a program that MCP servers start with.
 _PART_OF = {"node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "uvx": "uv"}
+_NO_PROGRAM = "Its settings do not name a program that Kollab can start."
 
 
 class MCPServerConnection:
@@ -187,13 +188,15 @@ class MCPServerConnection:
 
     def _start_failure(self, error: Exception, program: str) -> str:
         """Why the program did not start, for a person. `program` is empty when the command could not be read."""
-        if isinstance(error, ValueError) and not program:
-            return "Its command is cut off: a quote is not closed, or it ends with a backslash."
+        if not program.strip():
+            if isinstance(error, ValueError):
+                return "Its command is cut off: a quote is not closed, or it ends with a backslash."
+            return _NO_PROGRAM
         if not isinstance(error, OSError):
             return "Its program could not be started."
         if self.cwd and error.filename == str(self.cwd):
             return "The folder it starts in is missing or cannot be opened."
-        name = Path(program).name
+        name = Path(program).name or program
         if isinstance(error, FileNotFoundError):  # also for a script that is there, when what it runs on is not
             part_of = f" {name} is part of {_PART_OF[name]}." if name in _PART_OF else ""
             return f"This computer is missing {name} or a program that it needs.{part_of}"
@@ -1064,7 +1067,7 @@ class MCPIntegration:
                 logger.debug(f"Skipping disabled MCP server: {server_name}")
                 continue
 
-            self.start_errors[server_name] = "Its settings do not name a program that Kollab can start."
+            self.start_errors[server_name] = _NO_PROGRAM
             if server_config.get("type") == "stdio":
                 command = self._command_from_config(server_config)
                 if command:
