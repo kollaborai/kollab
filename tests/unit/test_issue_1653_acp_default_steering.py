@@ -7,8 +7,8 @@ import json
 import sys
 from unittest.mock import MagicMock
 
-import pytest
 import acp
+import pytest
 
 from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPResult, ACPRunner
 from kollabor.state.web_message_attachments import (
