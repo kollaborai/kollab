@@ -37,6 +37,7 @@ from livekit.agents import (
     Agent,
     AgentSession,
     APIError,
+    StopResponse,
     inference,
     llm,
     stt,
@@ -451,6 +452,12 @@ class KollabAgent(Agent):
         super().__init__(instructions="")
         self.worker, self.turn = worker, None
 
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
+        words = await self.worker.whole_turn((new_message.text_content or "").strip())
+        if not words:
+            raise StopResponse()
+        new_message.content = [words]
+
     async def llm_node(self, chat_ctx, tools, model_settings):
         worker = self.worker
         text, greeting = _turn_text(chat_ctx)
@@ -586,6 +593,9 @@ class Worker:
         self.cuts: set[asyncio.Task] = set()  # talk-over cuts on their way (cuts_sent)
         self.last_reply = None  # the newest reply's SpeechHandle (cuts_sent)
         self.stt_ms = self.language = None  # last utterance, joins the next turn
+        self.writing = asyncio.Lock()  # held while Parakeet writes an utterance down
+        self.wrote = False  # that utterance had words
+        self.kept = ""  # words whose turn is not written down whole (whole_turn)
         self.user_speaking, self.agent_state, self.shown = False, "idle", None
         self.spoke_over = False  # the user started over the agent: the next turn is a talk-over
         # Turns whose reply handed the floor back (#388): they run on, and what they
@@ -819,6 +829,27 @@ class Worker:
 
     async def transcribe(self, samples) -> tuple[str, str | None]:
         """One utterance to the single Parakeet owner."""
+        async with self.writing:
+            text, language = await self._transcribe(samples)
+            self.wrote = bool(text)
+        return text, language
+
+    async def whole_turn(self, words: str) -> str:
+        """The user's turn, once all of it is written down; "" while more of it comes.
+
+        LiveKit ends a turn on the words it has. After a pause the second half can still be
+        with Parakeet (a busy computer): it ends a turn of its own, which takes these words
+        along, so one sentence stays one message (#3501).
+        """
+        self.kept = " ".join(filter(None, (self.kept, words)))
+        if self.writing.locked():
+            async with self.writing:
+                if self.wrote:
+                    return ""
+        words, self.kept = self.kept, ""
+        return words
+
+    async def _transcribe(self, samples) -> tuple[str, str | None]:
         if self.stopping.is_set():
             return "", None
         pieces, language, stt_ms = [], None, 0
