@@ -66,10 +66,6 @@ def _json(status: int, body: dict[str, Any]) -> JSONResponse:
     return JSONResponse(body, status_code=status, headers=_NO_STORE)
 
 
-def _error(status: int) -> JSONResponse:
-    return _json(status, {"error": "Callback mailbox request unavailable"})
-
-
 def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -152,7 +148,11 @@ def create_callback_app(
     ):
         raise ValueError("Invalid callback mailbox configuration")
     service_digest = _digest(service_secret)
+    generation = secrets.token_urlsafe(32)
     entries: dict[bytes, _Mailbox] = {}
+    # A delayed arm may arrive arbitrarily late. Retain only its state digest,
+    # bounded by the same configured capacity, until this service stops.
+    fences: set[bytes] = set()
 
     def authorized(request: Request) -> bool:
         headers = [value for name, value in request.scope.get("headers", []) if name.lower() == b"authorization"]
@@ -196,21 +196,39 @@ def create_callback_app(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
+    def reply(status: int, body: dict[str, Any]) -> JSONResponse:
+        response = _json(status, body)
+        response.headers["X-Kollab-Mailbox-Generation"] = generation
+        return response
+
+    def error_response(status: int) -> JSONResponse:
+        return reply(status, {"error": "Callback mailbox request unavailable"})
+
+    @app.post("/v1/generation")
+    async def get_generation(request: Request) -> JSONResponse:
+        if not authorized(request):
+            return _json(401, {"error": "Callback mailbox request unavailable"})
+        return reply(200, {"generation": generation})
+
     async def checked_body(
         request: Request, *, digest_only: bool = False
     ) -> tuple[dict[str, str] | None, JSONResponse | None]:
         if not authorized(request):
-            return None, _error(401)
+            return None, _json(401, {"error": "Callback mailbox request unavailable"})
+        generations = [value for name, value in request.scope.get("headers", [])
+                       if name.lower() == b"x-kollab-mailbox-generation"]
+        if len(generations) != 1 or not secrets.compare_digest(generations[0], generation.encode("ascii")):
+            return None, error_response(409)
         value, status = await _body(request, digest_only=digest_only)
         if value is None:
-            return None, _error(status)
+            return None, error_response(status)
         return value, None
 
     @app.post("/v1/arm")
     async def arm(request: Request) -> JSONResponse:
         body, error = await checked_body(request)
         if error is not None or body is None:
-            return error if error is not None else _error(400)
+            return error if error is not None else error_response(400)
         expire()
         state = _digest(body["state"])
         secret = _digest(body["secret"])
@@ -219,21 +237,22 @@ def create_callback_app(
             or secrets.compare_digest(secret, service_digest)
             or secrets.compare_digest(state, service_digest)
         ):
-            return _error(400)
-        if state in entries:
-            return _error(409)
-        if len(entries) >= limit:
-            return _error(503)
+            return error_response(400)
+        if state in fences:
+            return error_response(409)
+        if len(fences) >= limit:
+            return error_response(503)
+        fences.add(state)
         entry = _Mailbox(secret, clock() + ttl)
         entries[state] = entry
         entry.timer = asyncio.get_running_loop().call_later(ttl, expire_one, state, entry)
-        return _json(201, {"status": "armed"})
+        return reply(201, {"status": "armed"})
 
     @app.post("/v1/poll")
     async def poll(request: Request) -> JSONResponse:
         body, error = await checked_body(request)
         if error is not None or body is None:
-            return error if error is not None else _error(400)
+            return error if error is not None else error_response(400)
         expire()
         entry = entries.get(_digest(body["state"]))
         if (
@@ -241,18 +260,18 @@ def create_callback_app(
             or entry.status == "closed"
             or not secrets.compare_digest(entry.secret, _digest(body["secret"]))
         ):
-            return _error(404)
+            return error_response(404)
         if entry.status == "pending":
-            return _json(200, {"status": "pending"})
+            return reply(200, {"status": "pending"})
         response = {"status": "complete", "state": body["state"], **(entry.response or {})}
         entry.status, entry.response = "closed", None
-        return _json(200, response)
+        return reply(200, response)
 
     @app.post("/v1/cancel")
     async def cancel(request: Request) -> JSONResponse:
         body, error = await checked_body(request)
         if error is not None or body is None:
-            return error if error is not None else _error(400)
+            return error if error is not None else error_response(400)
         expire()
         entry = entries.get(_digest(body["state"]))
         if (
@@ -260,29 +279,24 @@ def create_callback_app(
             or entry.status == "closed"
             or not secrets.compare_digest(entry.secret, _digest(body["secret"]))
         ):
-            return _error(404)
+            return error_response(404)
         entry.status, entry.response = "closed", None
-        return _json(200, {"status": "cancelled"})
+        return reply(200, {"status": "cancelled"})
 
     @app.post("/v1/abandon")
     async def abandon(request: Request) -> JSONResponse:
         body, error = await checked_body(request, digest_only=True)
         if error is not None or body is None:
-            return error if error is not None else _error(400)
+            return error if error is not None else error_response(400)
         expire()
         state = bytes.fromhex(body["state_digest"])
+        if state not in fences and len(fences) >= limit:
+            return error_response(503)
+        fences.add(state)
         entry = entries.get(state)
-        if entry is None:
-            if len(entries) >= limit:
-                return _error(503)
-            entry = _Mailbox(b"", clock() + ttl, status="closed")
-            entries[state] = entry
-        else:
-            entry.status, entry.response, entry.expires = "closed", None, clock() + ttl
-            if entry.timer is not None:
-                entry.timer.cancel()
-        entry.timer = asyncio.get_running_loop().call_later(ttl, expire_one, state, entry)
-        return _json(200, {"status": "abandoned"})
+        if entry is not None:
+            discard(state, entry)
+        return reply(200, {"status": "abandoned"})
 
     @app.get("/callback")
     async def callback(request: Request) -> HTMLResponse:

@@ -98,6 +98,8 @@ async def test_local_runtime_completes_callback_without_an_access_log(caplog):
                 await task
             async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
                 headers = {"Authorization": f"Bearer {SECRET}"}
+                generation = (await client.post("/v1/generation", json={}, headers=headers)).json()["generation"]
+                headers["X-Kollab-Mailbox-Generation"] = generation
                 body = {"state": "S" * 43, "secret": "R" * 43}
                 assert (await client.post("/v1/arm", json=body, headers=headers)).status_code == 201
                 page = await client.get("/callback", params={"state": body["state"], "code": "synthetic-code"})

@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 from types import SimpleNamespace
@@ -16,11 +17,34 @@ from kollabor_engine.mcp_remote_authorization import RemoteMCPAuthorizationBroke
 from kollabor_engine.session_context import SessionReadContext
 
 SERVICE = "T" * 43
+
+
+GENERATION = "G" * 43
+
+
+def generation_mock(handler):
+    async def handle(request):
+        if request.url.path == "/v1/generation":
+            return httpx2.Response(200, json={"generation": GENERATION},
+                                   headers={"X-Kollab-Mailbox-Generation": GENERATION})
+        response = handler(request)
+        if inspect.isawaitable(response):
+            response = await response
+        response.headers["X-Kollab-Mailbox-Generation"] = GENERATION
+        return response
+
+    return httpx2.MockTransport(handle)
 STATE = "S" * 43
 SECRET = "R" * 43
 CALLBACK = "https://callback.test/callback"
 ATTEMPT = "a" * 32
 AUTH = {"Authorization": f"Bearer {SERVICE}"}
+
+
+async def mailbox_auth(client):
+    response = await client.post("/v1/generation", json={}, headers=AUTH)
+    assert response.status_code == 200
+    return {**AUTH, "X-Kollab-Mailbox-Generation": response.json()["generation"]}
 
 
 def digest(state):
@@ -34,26 +58,27 @@ async def test_abandon_closes_callback_and_tombstones_late_arms(caplog):
     caplog.set_level(logging.DEBUG)
     caplog.set_level(logging.WARNING, logger="httpx")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://callback.test") as client:
+        auth = await mailbox_auth(client)
         body = {"state": STATE, "secret": SECRET}
         request = {"state_digest": digest(STATE)}
         assert (await client.post("/v1/abandon", json=request)).status_code == 401
-        assert (await client.post("/v1/arm", json=body, headers=AUTH)).status_code == 201
+        assert (await client.post("/v1/arm", json=body, headers=auth)).status_code == 201
         await client.get("/callback", params={"state": STATE, "code": "fixture-private-code"})
-        result = await client.post("/v1/abandon", json=request, headers=AUTH)
+        result = await client.post("/v1/abandon", json=request, headers=auth)
         assert result.status_code == 200 and result.json() == {"status": "abandoned"}
         assert result.headers["cache-control"] == "no-store"
-        assert (await client.post("/v1/poll", json=body, headers=AUTH)).status_code == 404
-        assert (await client.post("/v1/arm", json=body, headers=AUTH)).status_code == 409
-        assert (await client.post("/v1/abandon", json=request, headers=AUTH)).json() == result.json()
+        assert (await client.post("/v1/poll", json=body, headers=auth)).status_code == 404
+        assert (await client.post("/v1/arm", json=body, headers=auth)).status_code == 409
+        assert (await client.post("/v1/abandon", json=request, headers=auth)).json() == result.json()
         late = {"state": "A" * 43, "secret": "B" * 43}
-        abandoned = await client.post("/v1/abandon", json={"state_digest": digest(late["state"])}, headers=AUTH)
+        abandoned = await client.post("/v1/abandon", json={"state_digest": digest(late["state"])}, headers=auth)
         assert abandoned.json() == result.json()
-        assert (await client.post("/v1/arm", json=late, headers=AUTH)).status_code == 409
-        full = await client.post("/v1/abandon", json={"state_digest": digest("C" * 43)}, headers=AUTH)
+        assert (await client.post("/v1/arm", json=late, headers=auth)).status_code == 409
+        full = await client.post("/v1/abandon", json={"state_digest": digest("C" * 43)}, headers=auth)
         assert full.status_code == 503
-        assert (await client.post("/v1/abandon", json=request, headers=AUTH)).status_code == 200
+        assert (await client.post("/v1/abandon", json=request, headers=auth)).status_code == 200
         now[0] += 31
-        assert (await client.post("/v1/arm", json=late, headers=AUTH)).status_code == 201
+        assert (await client.post("/v1/arm", json=late, headers=auth)).status_code == 409
         assert all(
             value not in result.text and value not in caplog.text
             for value in (SERVICE, SECRET, STATE, "fixture-private-code")
@@ -61,24 +86,25 @@ async def test_abandon_closes_callback_and_tombstones_late_arms(caplog):
 
 
 @pytest.mark.asyncio
-async def test_abandon_retry_extends_tombstone_without_touching_another_attempt():
+async def test_abandon_retry_preserves_fence_without_touching_another_attempt():
     now = [1000.0]
     app = create_callback_app(SERVICE, clock=lambda: now[0], ttl=30, limit=2)
     first = {"state": STATE, "secret": SECRET}
     second = {"state": "A" * 43, "secret": "B" * 43}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://callback.test") as client:
-        assert (await client.post("/v1/arm", json=first, headers=AUTH)).status_code == 201
-        assert (await client.post("/v1/arm", json=second, headers=AUTH)).status_code == 201
+        auth = await mailbox_auth(client)
+        assert (await client.post("/v1/arm", json=first, headers=auth)).status_code == 201
+        assert (await client.post("/v1/arm", json=second, headers=auth)).status_code == 201
         await client.get("/callback", params={"state": second["state"], "code": "second-code"})
         body = {"state_digest": digest(STATE)}
-        assert (await client.post("/v1/abandon", json=body, headers=AUTH)).status_code == 200
+        assert (await client.post("/v1/abandon", json=body, headers=auth)).status_code == 200
         now[0] += 20
-        assert (await client.post("/v1/abandon", json=body, headers=AUTH)).status_code == 200
-        assert (await client.post("/v1/poll", json=second, headers=AUTH)).json()["code"] == "second-code"
+        assert (await client.post("/v1/abandon", json=body, headers=auth)).status_code == 200
+        assert (await client.post("/v1/poll", json=second, headers=auth)).json()["code"] == "second-code"
         now[0] += 11
-        assert (await client.post("/v1/arm", json=first, headers=AUTH)).status_code == 409
+        assert (await client.post("/v1/arm", json=first, headers=auth)).status_code == 409
         now[0] += 20
-        assert (await client.post("/v1/arm", json=first, headers=AUTH)).status_code == 201
+        assert (await client.post("/v1/arm", json=first, headers=auth)).status_code == 409
 
 
 @pytest.mark.asyncio
@@ -91,7 +117,8 @@ async def test_abandon_retry_extends_tombstone_without_touching_another_attempt(
 async def test_abandon_rejects_bad_bounded_input(payload):
     app = create_callback_app(SERVICE)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://callback.test") as client:
-        result = await client.post("/v1/abandon", content=payload, headers=AUTH)
+        auth = await mailbox_auth(client)
+        result = await client.post("/v1/abandon", content=payload, headers=auth)
         assert result.status_code in {400, 413}
         assert payload.decode(errors="ignore") not in result.text
 
@@ -105,7 +132,7 @@ async def test_client_sends_only_digest_and_accepts_exact_ack(caplog):
         return httpx2.Response(200, json={"status": "abandoned"})
 
     caplog.set_level(logging.DEBUG)
-    async with CallbackMailboxClient(CALLBACK, SERVICE, transport=httpx2.MockTransport(handle)) as mailbox:
+    async with CallbackMailboxClient(CALLBACK, SERVICE, transport=generation_mock(handle)) as mailbox:
         await mailbox.abandon_digest(digest(STATE))
     assert captured == [("/v1/abandon", {"state_digest": digest(STATE)})]
     assert all(value not in caplog.text for value in (SERVICE, SECRET, STATE))
@@ -119,7 +146,7 @@ async def test_client_rejects_invalid_digest_before_network():
         captured.append(request)
         return httpx2.Response(200, json={"status": "abandoned"})
 
-    async with CallbackMailboxClient(CALLBACK, SERVICE, transport=httpx2.MockTransport(handle)) as mailbox:
+    async with CallbackMailboxClient(CALLBACK, SERVICE, transport=generation_mock(handle)) as mailbox:
         for value in ("", "A" * 64, "a" * 63, "x" * 64, None):
             with pytest.raises(ValueError):
                 await mailbox.abandon_digest(value)
@@ -150,7 +177,7 @@ async def test_cancel_404_does_not_succeed_if_tombstone_fails():
             return httpx2.Response(404, json={"error": "Callback mailbox request unavailable"})
         return httpx2.Response(503, json={"error": "Callback mailbox request unavailable"})
 
-    async with CallbackMailboxClient(CALLBACK, SERVICE, transport=httpx2.MockTransport(handle)) as mailbox:
+    async with CallbackMailboxClient(CALLBACK, SERVICE, transport=generation_mock(handle)) as mailbox:
         with pytest.raises(CallbackMailboxError):
             await mailbox.cancel(STATE, SECRET)
     assert calls == ["/v1/cancel", "/v1/abandon"]
@@ -169,7 +196,7 @@ async def test_cancel_404_does_not_succeed_if_tombstone_fails():
 ])
 async def test_client_rejects_unverified_abandon_ack(response):
     async with CallbackMailboxClient(
-        CALLBACK, SERVICE, transport=httpx2.MockTransport(lambda _request: response)
+        CALLBACK, SERVICE, transport=generation_mock(lambda _request: response)
     ) as mailbox:
         with pytest.raises(CallbackMailboxError) as error:
             await mailbox.abandon_digest(digest(STATE))

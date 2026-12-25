@@ -1,5 +1,6 @@
 """Engine callback client uses one trusted endpoint and bounded responses."""
 
+import inspect
 import logging
 
 import httpx
@@ -9,6 +10,23 @@ from kollabor_engine.mcp_callback_mailbox import create_callback_app
 from kollabor_engine.mcp_callback_mailbox_client import CallbackMailboxClient, CallbackMailboxError
 
 SERVICE = "T" * 43
+
+
+GENERATION = "G" * 43
+
+
+def generation_mock(handler):
+    async def handle(request):
+        if request.url.path == "/v1/generation":
+            return httpx2.Response(200, json={"generation": GENERATION},
+                                   headers={"X-Kollab-Mailbox-Generation": GENERATION})
+        response = handler(request)
+        if inspect.isawaitable(response):
+            response = await response
+        response.headers["X-Kollab-Mailbox-Generation"] = GENERATION
+        return response
+
+    return httpx2.MockTransport(handle)
 RETRIEVAL = "R" * 43
 STATE = "S" * 43
 
@@ -98,7 +116,7 @@ async def test_client_rejects_reused_or_invalid_secrets_before_network():
         return httpx2.Response(500)
 
     async with CallbackMailboxClient(
-        "https://callback.test/callback", SERVICE, transport=httpx2.MockTransport(handle)
+        "https://callback.test/callback", SERVICE, transport=generation_mock(handle)
     ) as mailbox:
         for state, secret in ((STATE, STATE), (STATE, SERVICE), (SERVICE, RETRIEVAL), ("short", RETRIEVAL)):
             with pytest.raises(ValueError):
@@ -138,7 +156,7 @@ async def test_untrusted_or_ambiguous_responses_fail_without_disclosure(kind, ca
         )
 
     async with CallbackMailboxClient(
-        "https://callback.test/callback", SERVICE, transport=httpx2.MockTransport(handle)
+        "https://callback.test/callback", SERVICE, transport=generation_mock(handle)
     ) as mailbox:
         with pytest.raises(CallbackMailboxError) as error:
             await mailbox.poll(STATE, RETRIEVAL)
@@ -155,7 +173,7 @@ async def test_cancel_does_not_treat_an_unrelated_proxy_404_as_mailbox_cleanup()
         return httpx2.Response(404, content=b"not a mailbox", headers={"Content-Type": "text/html"})
 
     async with CallbackMailboxClient(
-        "https://callback.test/callback", SERVICE, transport=httpx2.MockTransport(handle)
+        "https://callback.test/callback", SERVICE, transport=generation_mock(handle)
     ) as mailbox:
         with pytest.raises(CallbackMailboxError):
             await mailbox.cancel(STATE, RETRIEVAL)

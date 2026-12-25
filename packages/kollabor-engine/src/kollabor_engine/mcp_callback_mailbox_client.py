@@ -1,5 +1,6 @@
 """Explicit, bounded engine client for a separately trusted callback mailbox."""
 
+import asyncio
 import hashlib
 import json
 import re
@@ -56,6 +57,8 @@ class CallbackMailboxClient:
             raise ValueError("Callback mailbox configuration is invalid")
         self._callback = httpx2.URL(callback)
         self._service_secret = service_secret
+        self._generation: str | None = None
+        self._generation_lock = asyncio.Lock()
         self._http = httpx2.AsyncClient(
             transport=_MailboxTransport(transport or MCPNetworkTransport(callback)),
             headers={"Authorization": f"Bearer {service_secret}", "Accept-Encoding": "identity"},
@@ -75,14 +78,37 @@ class CallbackMailboxClient:
         with protected_mcp_diagnostics():
             await self._http.aclose()
 
+    async def service_generation(self) -> str:
+        """Pin this client to one service lifetime; never silently follow a restart."""
+        async with self._generation_lock:
+            if self._generation is not None:
+                return self._generation
+            try:
+                with protected_mcp_diagnostics():
+                    response = await self._http.post(self._callback.copy_with(path="/v1/generation"), json={})
+                    content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+                    value = json.loads(response.content, object_pairs_hook=_unique_pairs)
+                    if (response.status_code != 200 or content_type != "application/json"
+                            or not isinstance(value, dict) or set(value) != {"generation"}
+                            or not _opaque(value["generation"])
+                            or response.headers.get_list("x-kollab-mailbox-generation") != [value["generation"]]):
+                        raise ValueError
+                    self._generation = value["generation"]
+                    return self._generation
+            except Exception:
+                raise CallbackMailboxError("Callback mailbox is unavailable") from None
+
     async def _request_json(self, operation: str, body: dict[str, str]) -> tuple[int, dict[str, Any]]:
         try:
+            generation = await self.service_generation()
             with protected_mcp_diagnostics():
                 response = await self._http.post(
-                    self._callback.copy_with(path=f"/v1/{operation}"), json=body
+                    self._callback.copy_with(path=f"/v1/{operation}"), json=body,
+                    headers={"X-Kollab-Mailbox-Generation": generation},
                 )
                 content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-                if content_type != "application/json":
+                if (content_type != "application/json"
+                        or response.headers.get_list("x-kollab-mailbox-generation") != [generation]):
                     raise ValueError
                 value = json.loads(response.content, object_pairs_hook=_unique_pairs)
                 if not isinstance(value, dict):

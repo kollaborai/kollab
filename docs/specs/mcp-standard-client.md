@@ -488,17 +488,27 @@ memories.
 For cleanup after a retrieval secret has been erased, the single-operator
 prototype exposes an authenticated, cleanup-only action keyed by the SHA-256
 digest of the state. It never returns the callback response or authorization code.
-It closes an existing entry or creates a bounded tombstone for an unknown
-digest, so an arm request arriving later cannot immediately recreate it. Its
+It closes an existing entry or creates a bounded fence for an unknown
+digest, so a delayed arm request cannot recreate it during that service
+instance's lifetime. Each accepted arm also retains its digest, even after
+the response expires. Its
 success response does not reveal whether an entry existed; an unavailable or
 full service is not a successful cleanup. At capacity, an authenticated caller
 can distinguish an existing digest from an unknown one because only the latter
 needs a new slot. The service credential and digest can be used to deny that
 attempt, so the credential remains operator-scoped and this action must not be
 treated as a multi-tenant authorization design.
-The tombstone lasts only for the service's bounded lifetime; it does not prove
-that an arbitrarily delayed request or a service restart cannot create a later
-entry. The polling API still requires the separate retrieval secret; the
+The service assigns each instance a random generation. The engine client pins
+the authenticated generation and requires it on every control request and
+response; a restarted or different instance rejects requests bearing the old
+generation. Fences are bounded and retained until the instance ends, so a busy
+service can exhaust capacity and require operator intervention. An actionable
+capacity message and a safe recovery procedure remain open. The journal is not
+yet connected to this generation, so restart recovery is not established. An
+offline test exits a disposable loopback service process and checks that its
+replacement rejects the previous generation; it does not establish proxy or
+engine recovery behavior. The
+polling API still requires the separate retrieval secret; the
 service and its TLS intermediaries can see the callback data. A normal
 cancellation 404 can mean a missing entry, a closed entry, or a secret
 mismatch. The client requires a successful cleanup-only acknowledgement
@@ -608,6 +618,13 @@ time-based fence retirement is assumed safe.
   the daemon cannot establish this or its bounded fence storage is exhausted,
   return an actionable failure and keep the journal entry. A timeout, lost RPC
   response or absent session is not a cleanup acknowledgement.
+- A daemon can execute a replacement image in place without changing its PID,
+  process start time or socket path. Capture and revalidate the `agent_id` from
+  the authenticated attach acknowledgement as the image identity as well as
+  the process identity; a missing or changed image ID blocks the old operation.
+  Carry the expected image ID on each start and cleanup RPC and have the daemon
+  validate it before acting; checking it only in the engine leaves a race with
+  an in-place replacement. Test a request delayed across that replacement.
 - Recovery takes exclusive ownership before acting and independently confirms
   the exact daemon generation and callback service. Cancel the daemon operation
   and obtain a mailbox cleanup acknowledgement when an arm could have been
