@@ -1,0 +1,469 @@
+# MCP client and connections
+
+Issue: #3467
+
+Status: Draft
+
+Owner: Kollab maintainers
+
+Priority score: 2.5 (5 × 3 × 3 / (5 + 1)) | Blocks go-live: no
+
+## Problem
+
+Kollab's current MCP integration runs local subprocesses and exposes their
+registered tools. It rejects HTTP server definitions. A request to connect a
+protected remote server therefore cannot be satisfied directly. Agent Settings
+→ MCP Servers currently displays session state without management controls,
+and App Settings has no MCP entry. The user requested a complete standards
+contract and both surfaces.
+
+The current MCP revision is **2026-07-28**, verified 2026-12-25 against the
+[official versioning page](https://modelcontextprotocol.io/docs/2026-07-28/learn/versioning).
+Older, widely deployed Streamable HTTP servers implement 2025-era revisions.
+Supporting one transport or one successful tool call does not establish full
+MCP support.
+
+## Goal and non-goals
+
+A person can add a local or remote server, authorize it when needed, control
+which agents use it, and use its supported capabilities with accurate status,
+permissions and errors. The implementation negotiates current MCP and the
+relevant older server revisions using the official SDK. Capability support is
+explicit: no unsupported feature is advertised or silently emulated.
+
+This is client support. Hosting an MCP server, a public marketplace, remote
+installation of arbitrary code, and a release or deployment are not part of
+this issue. Legacy HTTP+SSE is deprecated; document actual compatibility and
+support it only if the selected SDK and verification cover it. Do not describe
+Streamable HTTP's SSE responses as the deprecated transport.
+
+## Value and priority
+
+Value 5 (unlocks direct integrations), reach 3 (estimated recurring use),
+confidence 3 (observed request), effort 5 (multiple surfaces and protocol
+boundaries), upkeep 1 (SDK and interoperability maintenance). Score 2.5. Reach
+and effort are estimates, not measured adoption or a delivery commitment.
+
+## Standards and compatibility contract
+
+References: [2026 HTTP transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http),
+[2026 stdio transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio),
+[versioning](https://modelcontextprotocol.io/docs/2026-07-28/learn/versioning),
+[changes since 2025-11-25](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/changelog.mdx),
+[SDK transports](https://py.sdk.modelcontextprotocol.io/client/transports/), and
+[SDK OAuth](https://github.com/modelcontextprotocol/python-sdk/blob/main/docs/client/oauth-clients.md).
+Pin the supported SDK line and record actual tested versions in the PR.
+
+- Implement stdio and Streamable HTTP. HTTP supports JSON and request-scoped
+  SSE responses, protocol headers, cancellation and timeouts as specified.
+  The SDK's supplied stdio transport escalates shutdown to a forced process-tree
+  termination. Kollab must instead use an owned-process transport that follows
+  the requested no-force policy, bounds messages and diagnostic handling, and
+  reports a child that does not exit. Test both protocol eras, cancellation,
+  concurrent calls, startup failure, and cleanup on every supported platform.
+- For 2026-07-28, negotiate discovery and per-request metadata; support
+  server-initiated input through the current multi-round request mechanism and
+  opted-in subscription notifications. The new protocol has no HTTP protocol
+  session or initialize handshake.
+- For 2025-03-26 through 2025-11-25, negotiate the applicable initialize
+  handshake and implement session ID, notification stream, server-initiated
+  requests, reconnection and session termination as specified by the negotiated
+  revision. Handle unsupported-version responses without silently downgrading
+  recognized modern errors. Exact revision support must be proven by tests.
+- Implement paginated tool discovery and invocation; preserve input and output
+  schemas, structured and multimodal results, tool errors and progress. Preserve
+  unique server/tool identity through model exposure, permissions, execution,
+  events, history and all UI surfaces. Two servers with the same tool name must
+  not overwrite or invoke each other's tools. Follow the canonical-name and
+  provider-alias contract in [MCP server management](mcp-server-management.md).
+- For current Streamable HTTP, enforce the specification's `x-mcp-header`
+  schema rules, exclude tools with invalid annotations, and send the prescribed
+  `Mcp-Param-*` headers for valid annotated arguments. Do not log argument values.
+  The pinned SDK behavior has an offline fixture for valid and invalid cases;
+  see the [current tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+- Implement server resources and resource templates, URI reads, pagination,
+  change notifications and supported subscriptions; expose them to people and
+  agents through an explicit user-controlled context path. Preserve content type,
+  binary and structured data, URI identity and size limits.
+- Implement server prompts, paginated listing, arguments and retrieval; make
+  prompts discoverable and usable by people without treating untrusted content
+  as system instructions.
+- Implement current elicitation/input-required handling, including safe user
+  interaction, cancellation and timeout. Roots, sampling and MCP-level logging
+  are deprecated in the current SDK documentation; negotiate them only when
+  explicitly supported and apply existing user permissions. Never claim these
+  capabilities solely because the SDK defines them.
+- Implement protocol extensions only when explicitly negotiated; a server's
+  unsupported extension must be visible without breaking unrelated capabilities.
+  In particular, task support and extension lifecycle need an actual host
+  implementation and tests, not just a dependency.
+- Update dynamic tools/resources/prompts when supported change notifications
+  arrive. Avoid stale agent schemas and revoke stale grants correctly. Handle
+  zero tools, partial pages, malformed schemas and capability changes honestly.
+
+## User experience
+
+### App Settings → MCP
+
+Place **MCP** immediately below **PhoneLink** in the app settings navigation.
+The page manages server definitions on the selected computer. It lists server
+name, transport, saved/enabled state and an honest aggregate where available;
+per-session connection state must not be presented as a global fact. Provide
+Add, Edit, Enable/Disable and Remove, with confirmation for removal. Add/edit
+accepts either a local executable plus arguments/environment or a remote URL;
+never suggest installing a bridge. Existing global and project scopes remain
+visible, and a project override is labeled. Secret values are never displayed
+or returned to the browser after saving. Keep existing unrelated definitions.
+
+A remote connection starts authorization only after user intent to connect.
+When required, expose a browser authorization action on the user's device;
+show pending, connected, denied, expired, cancelled and retryable states.
+Credentials belong to the configured server/issuer and account, not to a URL
+name alone. A user can disconnect and explicitly forget/revoke authorization.
+Deletion and disconnect have distinct consequences.
+
+### Agent Settings → MCP Servers
+
+Show the actual selected agent/session's available servers and per-server
+connection/tool state, including saved but disconnected definitions and
+session-only entries. Let the person connect or disconnect a server for this
+agent without silently enabling it for all others. Present tools, resources and
+prompts from that server, availability and permissions. The control for adding
+or editing global server definitions leads to App Settings → MCP. Sessionless,
+loading, offline device, failed, empty, connected with zero tools, authorization
+pending, rejected and stale-session states are distinct. Switching agents must
+never show or mutate the previous agent's state.
+
+### Other surfaces
+
+The existing session sidebar/dialog, TUI `/mcp`, CLI/attach flow and engine/RPC
+paths use the same underlying definitions and honest state. Web UI, desktop,
+phone and remote devices must not require terminal commands or manual config
+edits. A remote engine must never open the browser on its own host when the
+person is using another device. Offline or insufficient access yields an
+explanation, not an apparently successful action.
+
+The exact layout and copy are subject to the repository's UI review gate.
+Implement keyboard labels, focus handling, error announcements, visible loading,
+and phone touch targets. Verify at 1440, 820 and 390 px in both themes; verify
+PhoneLink against its authenticated transport and size limits. No continuous
+polling while a panel is hidden. State the measured request sequence and largest
+payload in UI evidence rather than inventing a budget.
+
+## Ownership and configuration
+
+- `kollabor-agent`: SDK transport, capability discovery, per-server connection
+  lifecycle, auth coordination, tool/resource/prompt identities and dispatch.
+- `kollabor-ai` and existing secure credential storage: OAuth account/client
+  credentials and model exposure. Do not duplicate credential stores.
+- `kollabor/state` and RPC: selected-session association, status, change and
+  cancellation semantics for local and attached agents.
+- `kollabor-engine`: authenticated definitions and session APIs; validation,
+  redaction and atomic persistence through one shared config owner.
+- `kollabor-webui`: app-level and agent-level management using shared APIs.
+- TUI manager and docs: equivalent behavior where the surface supports it.
+
+Use interoperable saved definitions: `type: stdio` with command/args/env, and
+`type: http` with URL and optional approved headers/auth configuration. Existing
+local definitions and actual persistent state remain usable. Clearly separate
+saved global/project definitions from per-session connection choices. A project
+entry can shadow a global name only with an explicit indication. No credential
+material belongs in project config, logs, events, screen output or exports.
+Existing stdio `env` values can be stored in the local MCP settings file; masking
+the API response does not encrypt that file. Any move to protected storage must
+preserve those existing definitions and be tested before claiming they are
+protected at rest.
+
+The original engine MCP list endpoint returned stored server dictionaries,
+including `env`. The current draft masks those values and URL queries across
+the configuration API and preserves unchanged values on edit; OAuth secrets
+use the protected store instead. API masking does not encrypt existing settings.
+Web settings, Apps, and the terminal manager coordinate their file mutations
+with the same cross-process lock. The long-running setup wizard rejects a save
+if the file changed while it was open. Direct manual edits and external writers
+that do not use that lock remain outside this guarantee.
+Attach rollback captures whether each per-session override was absent, enabled,
+or disabled without sending its credentials to the engine, and restores those
+overrides without changing global settings. Attach connects only the requested
+servers and rollback closes only newly connected servers. The full transaction
+is not isolated from changes made directly in the daemon; concurrent-edit
+handling remains open.
+
+For a running scoped agent, an explicitly connected server follows the existing
+`plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,
+remain bounded by run and plugin limits, and still pass the normal permission
+hook. Disconnect and reload remove session-added grants while preserving
+explicit agent declarations. If the grant owner is unavailable during cleanup,
+reconnection stays blocked until the pending revocation can be reconciled.
+The agent's MCP declaration and plugin-run limit are evaluated separately by
+server-qualified identity; a generic MCP grant can therefore intersect a
+specific server tool without granting unrelated built-in tools. Session grants
+cannot enlarge the plugin-run limit.
+OAuth completion uses the same grant path, and explicit disconnect and shutdown
+invalidate successful sign-in status. Dynamic tool refresh retires the affected
+server's session-added grants before publishing its updated definitions.
+
+The stdio migration replaces tests that called the old private JSON-RPC reader
+with SDK-backed peers and bounded transport tests. The replacement covers
+fragmented UTF-8, multiple and invalid frames, limits, pagination, concurrent
+and interrupted calls, no-replay behavior, reconnect, diagnostics, cancellation,
+and process cleanup. Invalid UTF-8 is rejected instead of being replaced. The
+Windows-specific launcher and cleanup paths still require Windows CI evidence.
+
+## Interactive server requests
+
+The [current elicitation specification](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)
+defines form and URL modes. The current protocol carries these inside
+`input_required` results for tool calls, resource reads and prompt retrieval;
+the client sends the approved answers and opaque request state when continuing
+the original operation. Older negotiated revisions can send a server-initiated
+elicitation request. The SDK must not advertise a mode until its entire user
+interaction, validation and cancellation path is implemented.
+
+The prompt identifies the requesting server and the owning chat. Form requests
+support the specification's flat string, number, integer, boolean, single-select
+and multi-select schemas, including titles, descriptions, defaults and declared
+constraints. Display plain text, never execute or automatically link server
+content, and let the person inspect and change answers before submitting. Explain
+that passwords, API keys and payment credentials belong in an external URL flow,
+not the form. Validate the submitted object against a bounded supported schema;
+reject nested schemas, external references, oversized input and unsupported forms
+without sending the server an invented answer.
+
+For URL requests, show the full URL and its host before any navigation. Do not
+prefetch it or open it until the person explicitly chooses to do so. Open it on
+the person's device in a browser context the agent cannot inspect; warn about
+ambiguous hosts and reject unsafe schemes or embedded credentials. Accept means
+the person consented to the external interaction, not that it succeeded. Provide
+separate Continue, Decline and Cancel actions, and permit retry when the server
+still needs input.
+The 2025-11-25 URL flow may signal completion with
+`notifications/elicitation/complete` and its `elicitationId`; correlate that
+signal to the exact pending interaction and handle cancellation and timeouts.
+The current multi-round-trip flow has no such completion notification and
+resumes by sending the response and server-provided request state.
+
+Pending requests and answers remain ephemeral, scoped to the exact session,
+server connection and originating operation. A session switch, connection
+replacement, turn cancellation, timeout or shutdown cancels only its own pending
+requests; a stale or duplicate response cannot satisfy another request. Bound
+pending counts, form size and wait duration. The host must not persist answers or
+copy them into logs, analytics, model context or unrelated sessions. Legacy requests whose
+origin cannot be safely associated with an active operation must be declined
+rather than assigned to an arbitrary concurrent call. Verify both modes over
+current and older HTTP/stdio peers, including concurrent requests, stale replies,
+denial, timeout, cancellation and device handoff.
+
+## Authentication and safety
+
+Use the SDK's OAuth authorization-code flow with PKCE, protected-resource and
+authorization-server discovery, current client registration/metadata rules,
+issuer validation, audience binding and automatic refresh where supported.
+Honor server scopes and show consent; do not grant write scope silently. Persist
+credentials in an existing suitable protected store scoped to issuer, endpoint,
+client and user. Handle refresh rotation and concurrent agents without losing a
+valid token. The challenge and callback may carry the minimum OAuth values over
+their intended, authenticated or state-bound path. Tokens, authorization codes,
+secret headers and sensitive URLs must not enter logs, model context, unrelated
+API responses, screenshots or exports.
+
+### Remote-device authorization contract
+
+The current implementation deliberately limits browser sign-in to the agent's
+computer. A browser on a phone or another computer cannot use that computer's
+loopback listener: its loopback address points to the browser's own device.
+Complete the remote path before presenting it as supported.
+
+1. Establish a trusted HTTPS callback origin that the user's browser can reach
+   and that the authorization server accepts. Obtain it from trusted deployment
+   configuration and the device-access policy, never from an arbitrary Host,
+   forwarded header, URL parameter, or untrusted server response. Do not assume
+   the existing PhoneLink relay or connection directory has the required privacy
+   or callback behavior until those properties are verified. Hosting or changing
+   a public callback service needs its own deployment authorization.
+2. Bind each short-lived, single-use attempt to the selected agent, server,
+   initiating authenticated device, callback URI, OAuth state, PKCE verifier,
+   and expected issuer. The browser can deliver the callback only to the owning
+   attempt over an authenticated, integrity-protected path. The daemon performs
+   token exchange and protected storage; the model and other sessions receive no
+   codes, tokens, or verifier. A callback for an expired, cancelled, replaced,
+   completed, or different-device attempt fails without connecting a server.
+3. Prevent code disclosure through request logs, analytics, referrers, browser
+   history, screenshots, and error pages. Use a minimal callback response with
+   no third-party content, no-store and no-referrer policy, and remove sensitive
+   URL data promptly. Require actual deployment evidence for any intermediary
+   that can observe the callback; browser-side redaction alone is insufficient.
+4. Show pending, denied, expired, cancelled, disconnected, and retry states on
+   the initiating device. Switching agents, closing the panel, device access
+   revocation, or a dropped relay must not authorize a different session or
+   silently complete a stale attempt. Retain a safe way to reopen an unexpired
+   sign-in page when popup blocking occurs.
+5. Verify with a disposable OAuth issuer, two independently authenticated
+   devices, and the real PhoneLink route: successful consent, wrong device,
+   wrong state or issuer, replay, cancellation, expired callback, stale session,
+   unreachable relay, and device access revocation. Inspect callback and relay
+   logs and network behavior for credential leakage. Separately rerun the
+   same-device loopback flow and an authenticated DSK read on the final head.
+
+The installed Python SDK 2.3.0 loads a stored token and client record without
+reconstructing `token_expiry_time` or discovered authorization-server metadata.
+Its refresh request falls back to the resource origin's `/token` when metadata
+is absent, which is not the token endpoint for every server. Persistence must
+retain expiry and re-establish verified issuer metadata before refresh; test a
+restart and a non-root issuer. Serialize refresh-token rotation across processes
+that share a credential. A successful first sign-in alone is not evidence of
+durable authorization.
+
+Validate endpoint URLs, reject embedded userinfo and unsafe redirect/credential
+forwarding, and keep TLS verification enabled. Support legitimate local
+self-hosted HTTP endpoints without sending credentials over insecure networks;
+state the exact restrictions in user-facing errors. Consider remote/phone trust
+boundaries and SSRF: server connections run on a selected device with its
+network access; creation and changes require that device's existing access
+policy. Never auto-execute a mutating tool again after a transport failure where
+its outcome is unknown. Apply existing permission gates to every tool and user
+interaction, including dynamically discovered tools and resource content.
+
+## Scenarios and failure modes
+
+- Anonymous server: add, connect, list, call a read tool, disconnect and
+  reconnect without presenting a login prompt.
+- Protected server: discover the challenge, authorize in the user's browser,
+  call a permitted tool, refresh, restart and reconnect using stored identity.
+- Sign-in rejected, callback state mismatch, expired callback, unsupported
+  registration or missing scopes: stop, explain and retry without exposing data.
+- Bad URL, DNS/TLS error, remote offline, 401/403, 404/405, malformed or
+  mismatched protocol response: retain the definition and report actual failure.
+- Mid-call network loss or cancellation: cancel the waiting request, close owned
+  streams, preserve sibling sessions and report an unknown outcome where needed.
+- One server disconnects or changes its tools while another is active: update
+  only the affected server's registry and permissions; names cannot collide.
+- While Agent Settings → MCP Servers is open, refresh its session status and
+  tool list; a late refresh must not overwrite a newer connection action.
+- Immediately before tool dispatch, recheck the live permission scope, tool
+  definition and connection after any awaited hooks or reconnects. A changed
+  target or revoked grant must prevent the pending call.
+- Pagination loops or very large payloads: stop with a bounded, explicit error.
+- An agent is replaced, moved, or a UI tab changes while requests are pending:
+  no stale result may authorize, mutate or present state for the new target.
+- PhoneLink cannot reach a device or permission denies global edits: explain
+  the blocker while preserving local state; never create a false success.
+- Existing stdio config, disabled settings, reload, reconnect, cancellation,
+  tool permissions and shutdown continue to function.
+
+## Decisions and build plan
+
+Marco requested both settings locations and standards coverage. This spec uses
+SDK negotiation and a common configuration/runtime owner to avoid divergent
+transports and duplicated UI truth. Implementation lanes, in dependency order:
+
+1. Standards inventory and spec: enumerate the SDK's supported revisions and
+   each host capability; document actual gaps rather than assuming conformance.
+2. Transport, config and identity: connect stdio and HTTP through SDK-backed
+   lifecycle, integrate discovery/dispatch and secure/redacted definitions.
+3. OAuth and device handoff: establish same-device and remote/phone callbacks,
+   durable secret storage, expiry, reauthorization and cancellation.
+4. Server primitives and events: tools, resources, prompts, changes and
+   interactions, permission identity and tested negotiated extensions.
+5. UI: shared App Settings → MCP and Agent Settings → MCP Servers, plus existing
+   sidebar and terminal consistency. Obtain required visual approval/review.
+6. End-to-end, docs, change entry, independent exact-head review and CI; merge
+   only when repository gates pass. Lanes may run in parallel only when their
+   files and contracts do not overlap.
+
+## Test plan
+
+Use official SDK server fixtures for the current revision and separately pinned
+2025-era fixtures. Test stdio and HTTP JSON/SSE, negotiated versions, sessions,
+pagination, concurrent servers with duplicate tool names, errors, cancellation,
+timeouts, notification refresh, scoped tool permissions, resources, prompts,
+input-required and negotiated extensions. Use deterministic events and clocks;
+unit tests never reach the internet. Exercise auth discovery, PKCE, client
+registration, refresh rotation, denial, callback mismatch, redirect handling,
+credential redaction and multi-agent isolation using a disposable local issuer.
+Run every changed required-gate Python test file 20 times per repository policy.
+
+Run an actual anonymous HTTP server and an OAuth-protected server end-to-end,
+then verify the real DSK flow only with an appropriately scoped user login.
+Separately verify app and agent settings in a running UI, desktop and phone
+responsive states, and independent visual review. Record server revision,
+selected session, scope, exact source head and outcomes. No test, screenshot or
+health check alone proves merge, deployment or the other surfaces.
+
+## Measuring success
+
+For each tested revision, the acceptance run records successful connection,
+capability list and a read operation; OAuth runs additionally survive a refresh
+and reconnect. Track successful first connection and authorization failures only
+through existing privacy-preserving telemetry if explicitly enabled; otherwise
+use test evidence without introducing telemetry.
+
+## Docs, site and changelog
+
+Update `docs/features/mcp.md`, `docs/specs/mcp-server-management.md`, setup and
+agent guidance, in-app Learn/help where applicable, and
+`changes/3467.added.md`. Update public site and screenshots only if the approved
+release workflow requires them; this issue does not authorize publication.
+
+## Open questions
+
+The draft can browse local and HTTP server resources, templates, and prompts on explicit
+user request, displaying text and the full structured response. A person can add
+the text to the matching open agent draft without sending it automatically.
+The draft refreshes tool definitions after 2025 notifications and current
+tool-change subscriptions. When a current subscription drops, it retires the
+affected server's tools while retrying, then refetches after re-subscription;
+exhausted retries disconnect the server. Resource and prompt list changes mark
+open content views stale for both 2025 notifications and current subscriptions;
+a content-only monitoring failure leaves tools connected and warns the user.
+Explicit resource reads subscribe to updates where the server advertises that
+capability: current servers use `subscriptions/listen`, while older servers use
+`resources/subscribe`. Each connection retains at most 64 monitored URIs until
+disconnect and warns when it cannot monitor another. Current subscriptions retry
+after a lost stream and invalidate content across the gap. For older HTTP
+servers the SDK does not expose notification-stream liveness, so the UI warns
+that updates cannot be verified even after the subscription is accepted.
+Automatic agent use,
+interactive input requests, and full binary handling still need implementation
+and end-to-end verification.
+HTTP non-SSE response bodies are limited while
+streaming; SSE is limited per event by the SDK rather than by total stream
+length. The client requests uncompressed responses and rejects unexpected
+content encoding so decompression cannot bypass those limits. The state
+boundary also applies its own response limit.
+Structured tool results reach the agent as JSON text alongside any text content;
+native typed multimodal result propagation still needs implementation and proof.
+
+The current provider alias binds the server name, command or URL, and raw tool
+name. Local environment changes do not rotate that alias; permission persistence
+and revocation across such changes still need a safe identity policy. Registry
+events carry canonical and raw names, but their propagation through every
+history, reporting, and remote-client surface still needs end-to-end proof.
+
+Which deprecated transports and protocol extensions the pinned SDK actually
+supports must be established by executable interoperability tests. The OAuth
+callback route for remote/phone devices and any existing device-access policy
+must be verified before choosing its implementation. HTTP URLs can contain
+query parameters. Client transport diagnostics are redacted while an MCP
+request is running, and the configuration API masks saved query values. Queries
+saved through Kollab's settings, Apps, bulk or setup writers use the existing
+credential store and are restored when a server loads. Existing query values
+written directly into a settings file remain there until that entry is edited;
+the store is device-local and a missing credential blocks connection. Replaced
+query credentials are retained until a safe, reference-aware cleanup policy is
+implemented. The HTTP transport pins
+resolved addresses for its lifetime. The explicitly selected server origin may
+be private; other discovered origins are limited to public, non-reserved
+addresses. TLS uses the original hostname, and configured proxies receive the
+pinned destination. The engine must resolve destinations locally, so proxies
+that require proxy-side DNS are not supported. This blocks a separate private
+authorization server, and reserved translation ranges are not supported for
+discovered origins. DNS is
+resolved again when a connection is recreated; the device browser also resolves
+authorization URLs independently. Establish and test the browser trust boundary,
+private identity-provider opt-in and connection renewal policy before exposing
+OAuth broadly. Apps registry entries with no custom
+headers now use native Streamable HTTP; entries requiring headers and older SSE
+still use the existing bridge. Implement secure native headers and decide the
+deprecated transport policy before removing that dependency. Avoid guessing or
+silently narrowing the requested capability set.

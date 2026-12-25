@@ -1,0 +1,740 @@
+"""Comprehensive tests for MCP (Model Context Protocol) integration."""
+
+import asyncio
+import json
+import logging
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+for package_src in (
+    PROJECT_ROOT / "packages" / "kollabor-agent" / "src",
+    PROJECT_ROOT / "packages" / "kollabor-events" / "src",
+    PROJECT_ROOT / "packages" / "kollabor-tui" / "src",
+):
+    sys.path.insert(0, str(package_src))
+
+from kollabor_agent.mcp_integration import (
+    MCPIntegration,
+    MCPServerConnection,
+)
+from kollabor_agent.native_tools_handler import NativeToolsHandler
+from kollabor_events.bus import EventBus
+from kollabor_events.models import EventType, Hook, HookPriority
+
+logger = logging.getLogger(__name__)
+
+
+class TestMCPServerConnection(unittest.TestCase):
+    """Public connection state; transport behavior is tested with real SDK peers."""
+
+    def test_connection_initialization(self):
+        """Test connection object initialization."""
+        connection = MCPServerConnection("test-server", "echo test")
+        self.assertEqual(connection.server_name, "test-server")
+        self.assertEqual(connection.command, "echo test")
+        self.assertIsNone(connection.process)
+        self.assertFalse(connection.initialized)
+
+    def test_connection_state_tracking(self):
+        """Test connection state is properly tracked."""
+        connection = MCPServerConnection("test", "echo test")
+        self.assertFalse(connection.initialized)
+
+        # Simulate initialization
+        connection.initialized = True
+        self.assertTrue(connection.initialized)
+
+    def test_mock_mcp_tool_execution_uses_real_call_path(self):
+        """Doctor proof can rely on a real MCPIntegration call path."""
+
+        async def run_test():
+            mcp = MCPIntegration(event_bus=None)
+            mcp.mcp_servers = {
+                "doctor-mock": {
+                    "type": "stdio",
+                    "command": "doctor-mock",
+                    "enabled": True,
+                }
+            }
+            mcp.tool_registry["doctor_ping"] = {
+                "server": "doctor-mock",
+                "definition": {
+                    "name": "doctor_ping",
+                    "description": "doctor proof ping",
+                },
+                "enabled": True,
+            }
+
+            class MockConnection:
+                initialized = True
+
+                async def call_tool(self, tool_name, arguments, timeout=None):
+                    return {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": f"{tool_name}:{arguments['message']}",
+                            }
+                        ]
+                    }
+
+            mcp.server_connections["doctor-mock"] = MockConnection()
+
+            result = await mcp.call_mcp_tool(
+                "doctor_ping",
+                {"message": "ok"},
+                timeout=0.5,
+            )
+
+            self.assertEqual(
+                result,
+                {"content": [{"type": "text", "text": "doctor_ping:ok"}]},
+            )
+
+        asyncio.run(run_test())
+
+
+class TestMCPIntegration(unittest.TestCase):
+    """Test MCP integration functionality."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        # Create event bus for testing
+        self.event_bus = EventBus()
+
+    @patch.object(MCPIntegration, "_load_mcp_config", return_value=None)
+    def test_initialization(self, mock_load):
+        """Test MCP integration initializes without configuration."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+        self.assertEqual(len(mcp.mcp_servers), 0)
+        self.assertEqual(len(mcp.tool_registry), 0)
+        self.assertEqual(len(mcp.server_connections), 0)
+        self.assertIsNotNone(mcp.event_bus)
+
+    def test_command_from_config_preserves_args(self):
+        """The stdio launcher must receive args from MCP config."""
+        command = MCPIntegration._command_from_config(
+            {
+                "command": "npx",
+                "args": ["-y", "@z_ai/mcp-server@latest"],
+            }
+        )
+
+        self.assertEqual(command, "npx -y @z_ai/mcp-server@latest")
+
+    def test_discovery_passes_configured_args_to_server_launcher(self):
+        """Configured MCP args must reach the discovery connection path."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+        mcp.mcp_servers = {
+            "zai-mcp-server": {
+                "type": "stdio",
+                "command": "npx",
+                "args": ["-y", "@z_ai/mcp-server@latest"],
+                "enabled": True,
+            }
+        }
+
+        connection = MagicMock()
+        connection.connect = AsyncMock(return_value=False)
+        with patch(
+            "kollabor_agent.mcp_integration.MCPServerConnection",
+            return_value=connection,
+        ) as launcher:
+            asyncio.run(mcp.discover_mcp_servers())
+
+        self.assertEqual(launcher.call_args.args, (
+            "zai-mcp-server", "npx -y @z_ai/mcp-server@latest"
+        ))
+        connection.connect.assert_awaited_once()
+
+    def test_tool_registration(self):
+        """Test tool registration from server."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+
+        # Simulate tool registration
+        tool_definition = {
+            "name": "test_tool",
+            "description": "A test tool",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"param1": {"type": "string"}},
+                "required": ["param1"],
+            },
+        }
+
+        mcp.tool_registry["test_tool"] = {
+            "server": "test-server",
+            "definition": tool_definition,
+            "enabled": True,
+        }
+
+        self.assertIn("test_tool", mcp.tool_registry)
+        self.assertEqual(mcp.tool_registry["test_tool"]["server"], "test-server")
+
+    def test_get_tool_definitions_skips_malformed_input_schema(self):
+        """Malformed MCP schemas must not reach an API request."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+        mcp.tool_registry["bad_tool"] = {
+            "server": "test-server",
+            "definition": {
+                "name": "bad_tool",
+                "description": "Bad schema",
+                "parameters": {"type": "array", "items": {}},
+            },
+            "enabled": True,
+        }
+
+        tools = mcp.get_tool_definitions_for_api()
+
+        self.assertNotIn("bad_tool", {tool["name"] for tool in tools})
+
+    @patch("kollabor_agent.mcp_integration.MCPServerConnection")
+    def test_connect_and_list_tools_filters_malformed_schemas(self, mock_connection):
+        """Discovery should expose only provider-safe MCP schemas."""
+        connection = mock_connection.return_value
+        connection.connect = AsyncMock(return_value=True)
+        connection.initialize = AsyncMock(return_value=True)
+        connection.list_tools = AsyncMock(
+            return_value=[
+                {
+                    "name": "good_tool",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                    },
+                },
+                {
+                    "name": "bad_tool",
+                    "inputSchema": {"type": "object", "required": ["missing"]},
+                },
+            ]
+        )
+
+        mcp = MCPIntegration(event_bus=self.event_bus)
+        tools = asyncio.run(mcp._connect_and_list_tools("test-server", "echo test"))
+
+        self.assertEqual(len(tools), 1)
+        self.assertEqual(mcp.tool_registry[tools[0]["name"]]["remote_name"], "good_tool")
+        self.assertEqual([item["remote_name"] for item in mcp.tool_registry.values()], ["good_tool"])
+
+    @patch("kollabor_agent.mcp_integration.MCPServerConnection")
+    def test_connect_and_list_tools_passes_server_environment(self, mock_connection):
+        """Configured MCP env reaches the stdio child while auth is preserved."""
+        connection = mock_connection.return_value
+        connection.connect = AsyncMock(return_value=True)
+        connection.initialize = AsyncMock(return_value=True)
+        connection.list_tools = AsyncMock(return_value=[])
+
+        mcp = MCPIntegration(
+            event_bus=self.event_bus,
+            user_token="explicit-session-token",
+            session_id="engine-session",
+        )
+        mcp.mcp_servers["mentiko"] = {
+            "type": "stdio",
+            "command": "/path/to/mentiko-mcp",
+            "env": {
+                "MENTIKO_WEB_URL": "http://localhost:3200",
+                "KOLLABOR_ENGINE_URL": "http://127.0.0.1:7433",
+                "MENTIKO_INBOX_KEY": "test-inbox-key",
+                "MENTIKO_SESSION_TOKEN": "configured-token",
+            },
+        }
+
+        asyncio.run(mcp._connect_and_list_tools("mentiko", "/path/to/mentiko-mcp"))
+
+        extra_env = mock_connection.call_args.kwargs["extra_env"]
+        self.assertEqual(extra_env["MENTIKO_WEB_URL"], "http://localhost:3200")
+        self.assertEqual(
+            extra_env["KOLLABOR_ENGINE_URL"], "http://127.0.0.1:7433"
+        )
+        self.assertEqual(extra_env["MENTIKO_INBOX_KEY"], "test-inbox-key")
+        self.assertEqual(extra_env["MENTIKO_SESSION_TOKEN"], "explicit-session-token")
+        self.assertEqual(extra_env["MENTIKO_SESSION_ID"], "engine-session")
+
+    def test_get_tool_definitions_for_api(self):
+        """Test getting tool definitions in API format."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+
+        # Register a test tool
+        mcp.tool_registry["test_tool"] = {
+            "server": "test-server",
+            "definition": {
+                "name": "test_tool",
+                "description": "Test",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+            "enabled": True,
+        }
+
+        # Get tool definitions (includes MCP tools + built-in file operation tools)
+        tools = mcp.get_tool_definitions_for_api()
+
+        # Should have our test tool + built-in file operation tools (16 built-ins)
+        self.assertGreater(len(tools), 0)
+
+        # Find our test tool in the list
+        test_tools = [t for t in tools if t["name"] == "test_tool"]
+        self.assertEqual(len(test_tools), 1)
+        self.assertEqual(test_tools[0]["name"], "test_tool")
+
+    def test_event_emission_on_discovery(self):
+        """Test that events are emitted during server discovery."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+
+        # Track emitted events
+        discovered_events = []
+
+        async def track_discovery(data, event):
+            if event.type in (
+                EventType.MCP_SERVER_DISCOVER,
+                EventType.MCP_SERVER_DISCOVERED,
+            ):
+                discovered_events.append((event.type, data))
+
+        # Register hook for events using POSTPROCESSING priority
+        hook = Hook(
+            name="test_tracker",
+            plugin_name="test_plugin",
+            event_type=EventType.MCP_SERVER_DISCOVER,
+            callback=track_discovery,
+            priority=HookPriority.POSTPROCESSING.value,
+        )
+
+        hook2 = Hook(
+            name="test_tracker2",
+            plugin_name="test_plugin",
+            event_type=EventType.MCP_SERVER_DISCOVERED,
+            callback=track_discovery,
+            priority=HookPriority.POSTPROCESSING.value,
+        )
+
+        # Mock a server configuration
+        mcp.mcp_servers = {
+            "mock-server": {"type": "stdio", "command": "echo test", "enabled": True}
+        }
+
+        # Run discovery with hooks registered
+        async def run_test():
+            await self.event_bus.register_hook(hook)
+            await self.event_bus.register_hook(hook2)
+            await mcp.discover_mcp_servers()
+
+        asyncio.run(run_test())
+
+        # Verify events were emitted
+        self.assertGreater(
+            len(discovered_events), 0, "Discovery events should be emitted"
+        )
+
+    @patch.object(MCPIntegration, "_load_mcp_config", return_value=None)
+    def test_reload_mcp_servers_clears_stale_state(self, mock_load):
+        """Reload closes old connections and removes stale server config."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+        old_connection = MagicMock()
+        old_connection.close = AsyncMock()
+        mcp.server_connections["old-server"] = old_connection
+        mcp.tool_registry["old_tool"] = {"server": "old-server"}
+        mcp.mcp_servers["old-server"] = {
+            "type": "stdio",
+            "command": "old",
+            "enabled": True,
+        }
+
+        async def fake_discover():
+            mcp.mcp_servers["new-server"] = {
+                "type": "stdio",
+                "command": "new",
+                "enabled": True,
+            }
+            return {"new-server": {"status": "connected"}}
+
+        mcp.discover_mcp_servers = AsyncMock(side_effect=fake_discover)  # type: ignore[method-assign]
+
+        summary = asyncio.run(mcp.reload_mcp_servers())
+
+        old_connection.close.assert_awaited_once()
+        self.assertNotIn("old-server", mcp.mcp_servers)
+        self.assertNotIn("old_tool", mcp.tool_registry)
+        self.assertEqual(summary["configured"], 1)
+        self.assertEqual(summary["discovered"], 1)
+        self.assertEqual(summary["reconnected"], 0)
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(summary["failed_servers"], ["new-server"])
+        self.assertGreaterEqual(mock_load.call_count, 2)
+
+    @patch.object(MCPIntegration, "_load_mcp_config", return_value=None)
+    def test_reload_refreshes_native_tools_from_134_to_142(self, mock_load):
+        """A reload must replace the native schema snapshot, not just the registry."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+        definitions_134 = [
+            {"name": f"existing_{index}", "parameters": {}} for index in range(134)
+        ]
+        definitions_142 = [
+            {"name": f"existing_{index}", "parameters": {}} for index in range(142)
+        ]
+        mcp.get_tool_definitions_for_api = MagicMock(  # type: ignore[method-assign]
+            side_effect=[definitions_134, definitions_142]
+        )
+
+        class _Config:
+            def get(self, key, default=None):
+                return default
+
+        class _Profile:
+            name = "test"
+
+            def get_supports_tools(self):
+                return True
+
+        class _ProfileManager:
+            def get_active_profile(self):
+                return _Profile()
+
+        native_tools = NativeToolsHandler(
+            mcp_integration=mcp,
+            profile_manager=_ProfileManager(),
+            api_service=SimpleNamespace(),
+            config=_Config(),
+        )
+        self.event_bus.register_service(
+            "llm_service", SimpleNamespace(_load_native_tools=native_tools.load_tools)
+        )
+
+        async def fake_discover():
+            mcp.mcp_servers["zai-mcp-server"] = {
+                "type": "stdio",
+                "command": "zai-mcp-server",
+                "enabled": True,
+            }
+            mcp.server_connections["zai-mcp-server"] = SimpleNamespace(initialized=True)
+            return {"zai-mcp-server": {"status": "connected"}}
+
+        mcp.discover_mcp_servers = AsyncMock(  # type: ignore[method-assign]
+            side_effect=fake_discover
+        )
+
+        async def run_test():
+            await native_tools.load_tools()
+            self.assertEqual(len(native_tools.tools or []), 134)
+
+            summary = await mcp.reload_mcp_servers()
+
+            self.assertEqual(summary["reconnected"], 1)
+            self.assertEqual(len(native_tools.tools or []), 142)
+            self.assertEqual(mcp.get_tool_definitions_for_api.call_count, 2)
+
+        asyncio.run(run_test())
+
+    def test_cancel_active_connections_closes_inflight_servers(self):
+        """ESC must close a server before it is added to server_connections."""
+        mcp = MCPIntegration.__new__(MCPIntegration)
+        connection = MagicMock()
+        connection.close = AsyncMock()
+        mcp.server_connections = {}
+        mcp._active_connections = {connection}
+        mcp._cancel_requested = False
+
+        asyncio.run(mcp.cancel_active_connections())
+
+        self.assertTrue(mcp._cancel_requested)
+        connection.close.assert_awaited_once_with()
+
+    def test_cancel_active_connections_keeps_idle_servers(self):
+        """ESC while the model streams must not kill servers nobody is calling."""
+        mcp = MCPIntegration.__new__(MCPIntegration)
+        idle = MagicMock(initialized=True, _pending_requests={})
+        calling = MagicMock(initialized=True, _pending_requests={"1": object()})
+        starting = MagicMock(initialized=False, _pending_requests={})
+        for connection in (idle, calling, starting):
+            connection.close = AsyncMock()
+        mcp.server_connections = {"idle": idle, "calling": calling}
+        mcp._active_connections = {starting}
+        mcp._cancel_requested = False
+
+        asyncio.run(mcp.cancel_active_connections())
+
+        idle.close.assert_not_awaited()
+        calling.close.assert_awaited_once_with()
+        starting.close.assert_awaited_once_with()
+
+    @patch.object(MCPIntegration, "_load_mcp_config", return_value=None)
+    def test_reload_does_not_count_closed_connections(self, mock_load):
+        """A closed connection must not make a partial reload look healthy."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+        closed = MagicMock(initialized=False)
+        live = MagicMock(initialized=True)
+        closed.close = AsyncMock()
+        live.close = AsyncMock()
+        mcp.server_connections = {"closed": closed, "live": live}
+
+        async def fake_discover():
+            mcp.mcp_servers.update(
+                {
+                    "closed": {"type": "stdio", "command": "closed"},
+                    "live": {"type": "stdio", "command": "live"},
+                }
+            )
+            mcp.server_connections.update({"closed": closed, "live": live})
+            return {"closed": {}, "live": {}}
+
+        mcp.discover_mcp_servers = AsyncMock(side_effect=fake_discover)  # type: ignore[method-assign]
+
+        summary = asyncio.run(mcp.reload_mcp_servers())
+
+        self.assertEqual(summary["reconnected"], 1)
+        self.assertEqual(summary["failed_servers"], ["closed"])
+        mock_load.assert_called()
+
+
+class TestMCPStatusView(unittest.TestCase):
+    """Test MCP status view rendering."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        from kollabor_tui.status.mcp_status_view import MCPStatusView
+
+        self.event_bus = EventBus()
+        self.mcp_integration = MCPIntegration(event_bus=self.event_bus)
+        self.status_view = MCPStatusView(self.mcp_integration)
+
+    def test_render_with_no_servers(self):
+        """Test rendering status when no servers configured."""
+        lines = self.status_view.render()
+        self.assertIsInstance(lines, list)
+        self.assertGreater(len(lines), 0)
+
+    def test_render_with_connected_servers(self):
+        """Test rendering status with connected servers."""
+        # Mock server connection
+        mock_connection = MagicMock()
+        mock_connection.initialized = True
+
+        self.mcp_integration.server_connections["test-server"] = mock_connection
+        self.mcp_integration.tool_registry["test_tool"] = {
+            "server": "test-server",
+            "definition": {
+                "name": "test_tool",
+                "description": "Test tool",
+                "parameters": {},
+            },
+            "enabled": True,
+        }
+
+        lines = self.status_view.render()
+        self.assertIsInstance(lines, list)
+        self.assertGreater(len(lines), 0)
+
+    def test_render_tool_detail(self):
+        """Test rendering tool detail view."""
+        from kollabor_tui.status.mcp_status_view import MCPToolDetailView
+
+        tool_info = {
+            "server": "test-server",
+            "definition": {
+                "name": "test_tool",
+                "description": "A test tool",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "param1": {"type": "string", "description": "Test parameter"}
+                    },
+                    "required": ["param1"],
+                },
+            },
+            "enabled": True,
+        }
+
+        detail_view = MCPToolDetailView("test_tool", tool_info)
+        lines = detail_view.render()
+
+        self.assertIsInstance(lines, list)
+        self.assertGreater(len(lines), 0)
+
+
+class TestMCPEventIntegration(unittest.TestCase):
+    """Test MCP integration with event system."""
+
+    def test_event_bus_integration(self):
+        """Test that MCP integration has event bus reference."""
+        event_bus = EventBus()
+        mcp = MCPIntegration(event_bus=event_bus)
+        self.assertIsNotNone(mcp.event_bus)
+        self.assertEqual(mcp.event_bus, event_bus)
+
+    def test_mcp_events_exist(self):
+        """Test that all MCP events are defined in EventType."""
+        mcp_event_names = [
+            "MCP_SERVER_CONNECT",
+            "MCP_SERVER_CONNECTED",
+            "MCP_SERVER_DISCONNECT",
+            "MCP_SERVER_ERROR",
+            "MCP_SERVER_DISCOVER",
+            "MCP_SERVER_DISCOVERED",
+            "MCP_TOOL_REGISTER",
+            "MCP_TOOL_UNREGISTER",
+            "MCP_TOOL_CALL_PRE",
+            "MCP_TOOL_CALL_POST",
+        ]
+
+        for event_name in mcp_event_names:
+            self.assertTrue(
+                hasattr(EventType, event_name), f"EventType should have {event_name}"
+            )
+
+    def test_event_types_are_valid(self):
+        """Test that MCP events are valid EventType enum values."""
+        mcp_events = [
+            EventType.MCP_SERVER_CONNECT,
+            EventType.MCP_SERVER_CONNECTED,
+            EventType.MCP_SERVER_DISCONNECT,
+            EventType.MCP_SERVER_ERROR,
+            EventType.MCP_SERVER_DISCOVER,
+            EventType.MCP_SERVER_DISCOVERED,
+            EventType.MCP_TOOL_REGISTER,
+            EventType.MCP_TOOL_UNREGISTER,
+            EventType.MCP_TOOL_CALL_PRE,
+            EventType.MCP_TOOL_CALL_POST,
+        ]
+
+        for event in mcp_events:
+            self.assertIsInstance(event, EventType)
+
+
+class TestLocalMCPServerConnection(unittest.TestCase):
+    """Test local MCP server discovery and connection bug fix."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        self.event_bus = EventBus()
+
+    def test_local_server_discovery_creates_connection(self):
+        """Test that discovered local servers are connected, not just discovered.
+
+        Bug: Local servers were discovered but never connected.
+        Fix: discover_mcp_servers() now connects to local servers after discovery.
+        """
+        mcp = MCPIntegration(event_bus=self.event_bus)
+
+        # Create a temporary directory with a mock MCP server manifest
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server_dir = Path(tmpdir) / "servers" / "test-local-server"
+            server_dir.mkdir(parents=True)
+
+            # Create manifest.json
+            manifest = {
+                "name": "test-local-server",
+                "version": "1.0.0",
+                "description": "Test server",
+                "command": "echo 'mock MCP server'",
+            }
+
+            with open(server_dir / "manifest.json", "w") as f:
+                json.dump(manifest, f)
+
+            # Mock the common paths to use our temp directory
+            with patch.object(mcp, "_discover_local_servers") as mock_discover:
+                # Simulate _discover_local_servers finding our server
+                async def mock_discover_impl(discovered):
+                    discovered["test-local-server"] = {
+                        "name": "test-local-server",
+                        "path": str(server_dir),
+                        "manifest": manifest,
+                        "status": "local",
+                    }
+
+                mock_discover.side_effect = mock_discover_impl
+
+                # Mock _connect_and_list_tools to avoid actually starting a process
+                with patch.object(mcp, "_connect_and_list_tools") as mock_connect:
+                    test_tool = {
+                        "name": "test_tool",
+                        "description": "A test tool",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {},
+                            "required": [],
+                        },
+                    }
+                    mock_connect.return_value = [test_tool]
+
+                    # Run discovery
+                    async def run_discovery():
+                        mcp.server_connections["test-local-server"] = SimpleNamespace(initialized=True)
+                        # Manually register the tool (simulating what _connect_and_list_tools does)
+                        mcp.tool_registry["test_tool"] = {
+                            "server": "test-local-server",
+                            "definition": {
+                                "name": "test_tool",
+                                "description": "A test tool",
+                                "parameters": test_tool["inputSchema"],
+                            },
+                            "enabled": True,
+                        }
+                        return await mcp.discover_mcp_servers()
+
+                    discovered = asyncio.run(run_discovery())
+
+                    # Verify that _connect_and_list_tools was called for the local server
+                    local_calls = [
+                        call_args
+                        for call_args in mock_connect.call_args_list
+                        if call_args[0][0] == "test-local-server"
+                    ]
+                    self.assertEqual(len(local_calls), 1)
+                    call_args = local_calls[0]
+
+                    # Should be called with server name and command from manifest
+                    self.assertEqual(call_args[0][0], "test-local-server")
+                    self.assertEqual(call_args[0][1], "echo 'mock MCP server'")
+
+                    # Verify the discovered server has status "connected" not "local"
+                    self.assertIn("test-local-server", discovered)
+                    server_info = discovered["test-local-server"]
+                    self.assertEqual(server_info["status"], "connected")
+                    self.assertEqual(server_info["type"], "local")
+                    self.assertEqual(server_info["tool_count"], 1)
+                    self.assertIn("test_tool", server_info["tools"])
+
+                    # Verify tool was registered in tool_registry
+                    self.assertIn("test_tool", mcp.tool_registry)
+                    self.assertEqual(
+                        mcp.tool_registry["test_tool"]["server"], "test-local-server"
+                    )
+
+    def test_local_server_without_command_is_marked_invalid(self):
+        """Test that local servers without commands are marked invalid."""
+        mcp = MCPIntegration(event_bus=self.event_bus)
+
+        # Mock discovery of a server without a command
+        with patch.object(mcp, "_discover_local_servers") as mock_discover:
+
+            async def mock_discover_impl(discovered):
+                discovered["invalid-server"] = {
+                    "name": "invalid-server",
+                    "path": "/invalid/path",
+                    "manifest": {},  # No command
+                    "status": "local",
+                }
+
+            mock_discover.side_effect = mock_discover_impl
+
+            # Run discovery
+            async def run_discovery():
+                return await mcp.discover_mcp_servers()
+
+            discovered = asyncio.run(run_discovery())
+
+            # Verify the server is marked invalid
+            self.assertIn("invalid-server", discovered)
+            self.assertEqual(discovered["invalid-server"]["status"], "invalid")
+
+
+if __name__ == "__main__":
+    unittest.main()
