@@ -36,7 +36,8 @@ PROC = Path("/proc")
 
 
 def sandbox_cmd(root=HUB_ROOT):
-    return ["/usr/bin/sandbox-exec", "-p", f'(version 1)(allow default)(deny file-read-data (literal "{root}"))']
+    rules = "".join(f'(deny file-read-data (literal "{path}"))' for path in (root, f"{root}-dev"))
+    return ["/usr/bin/sandbox-exec", "-p", f"(version 1)(allow default){rules}"]
 
 
 def hub_dir(d):
