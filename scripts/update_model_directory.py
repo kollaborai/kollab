@@ -292,12 +292,12 @@ def _merge_openrouter_variants(
 ) -> dict[str, dict]:
     """Map the OpenRouter IDs that share a registry key to registry entries.
 
-    The untagged ID keeps its own context window and output cap. A tagged ID
-    (``id:tag``) with a lower value for either gets its own entry under its
-    full ID, and one that has an entry in ``known`` (the registry) keeps it
-    current. The registry lookup returns an exact entry before a prefix match,
-    so the tagged ID reports its lower value. A key with no untagged row takes
-    the lowest positive value any variant reports.
+    Each ID has the context window and output cap that its own row states. A
+    tagged ID (``id:tag``) gets its own entry under its full ID when one of
+    them is not the untagged ID's, and one that has an entry in ``known`` (the
+    registry) keeps it current. The registry lookup returns an exact entry
+    before a prefix match. A key with no untagged row takes the lowest positive
+    value any variant reports.
     """
     ordered_entries = sorted(
         entries,
@@ -349,16 +349,6 @@ def _merge_openrouter_variants(
         # new entry starts from the untagged one, which the lookup used until
         # now: it takes every field from an exact entry, also a missing one.
         variant = {**(saved(entry["id"]) or untagged), **mapped}
-        for field in LIMIT_FIELDS:
-            limits = [
-                value
-                for value in (variant.get(field), untagged.get(field))
-                if _is_positive_int(value)
-            ]
-            if limits:
-                variant[field] = min(limits)
-            else:
-                variant.pop(field, None)
         if entry["id"] in known or any(
             variant.get(field) != untagged.get(field) for field in LIMIT_FIELDS
         ):

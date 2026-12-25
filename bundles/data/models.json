@@ -7336,7 +7336,7 @@
     },
     "nvidia/nemotron-3-ultra-550b-a55b:free": {
       "provider": "openrouter",
-      "context_window": 262144,
+      "context_window": 1000000,
       "max_output": 65536,
       "supports_vision": false,
       "supports_tools": true,
@@ -7349,7 +7349,7 @@
     },
     "nvidia/nemotron-3.5-lightning:free": {
       "provider": "openrouter",
-      "context_window": 262144,
+      "context_window": 1000000,
       "max_output": 65536,
       "supports_vision": false,
       "supports_tools": true,
@@ -7463,6 +7463,84 @@
       "pricing_cached_in": 0.1741,
       "released": "2026-04-27",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
+    },
+    "qwen/qwen4-35b-a3b:batch": {
+      "provider": "openrouter",
+      "context_window": 1048576,
+      "max_output": 131072,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.03,
+      "pricing_out": 0.18,
+      "pricing_cached_in": 0.002,
+      "released": "2026-12-04",
+      "notes": "Auto-generated from OpenRouter on 2026-12-25; review capability and pricing before relying on them."
+    },
+    "qwen/qwen4-35b-a3b:tee": {
+      "provider": "openrouter",
+      "context_window": 1048576,
+      "max_output": 235929,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.029,
+      "pricing_out": 0.175,
+      "pricing_cached_in": 0.0014,
+      "released": "2026-12-04",
+      "notes": "Auto-generated from OpenRouter on 2026-12-25; review capability and pricing before relying on them."
+    },
+    "qwen/qwen3.6-27b:tee": {
+      "provider": "openrouter",
+      "context_window": 262144,
+      "max_output": 65536,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.31,
+      "pricing_out": 3.04,
+      "released": "2026-04-27",
+      "notes": "Auto-generated from OpenRouter on 2026-12-25; review capability and pricing before relying on them.",
+      "pricing_cached_in": 0.1178
+    },
+    "google/gemma-4-31b-it:free": {
+      "provider": "openrouter",
+      "context_window": 262144,
+      "max_output": 32768,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.0,
+      "pricing_out": 0.0,
+      "released": "2026-04-02",
+      "notes": "Auto-generated from OpenRouter on 2026-12-25; review capability and pricing before relying on them.",
+      "pricing_cached_in": 0.0566
+    },
+    "google/gemma-4-31b-it:tee": {
+      "provider": "openrouter",
+      "context_window": 262144,
+      "max_output": 235929,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.096,
+      "pricing_out": 0.296,
+      "released": "2026-04-02",
+      "notes": "Auto-generated from OpenRouter on 2026-12-25; review capability and pricing before relying on them.",
+      "pricing_cached_in": 0.0566
+    },
+    "qwen/qwen3.5-27b:tee": {
+      "provider": "openrouter",
+      "context_window": 262144,
+      "max_output": 235929,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.225,
+      "pricing_out": 1.88,
+      "released": "2026-02-25",
+      "notes": "Auto-generated from OpenRouter on 2026-12-25; review capability and pricing before relying on them.",
+      "pricing_cached_in": 0.0562
     }
   },
   "provider_defaults": {
