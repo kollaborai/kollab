@@ -78,15 +78,26 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
             guard self.waiting.count == 1 else { return }
             self.generation += 1
             let generation = self.generation
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
-                if generation == self.generation { self.finishError() }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+                // iOS can say false a moment before it saves the Allow of the person. So a no is read again from its settings.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (allowed ? 0 : 1)) { self.readAnswer(generation) }
             }
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, error in
-                DispatchQueue.main.async {
-                    guard generation == self.generation else { return }
-                    if error != nil { self.finishError() }
-                    else if !allowed { self.finishDenied() }
-                    else { UIApplication.shared.registerForRemoteNotifications() }
+        }
+    }
+
+    private func readAnswer(_ generation: Int) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            DispatchQueue.main.async {
+                guard generation == self.generation else { return }
+                switch settings.authorizationStatus {
+                case .denied: self.finishDenied()
+                case .notDetermined: self.finishError()
+                default:
+                    // The person may take any time to answer. Only Apple's answer has a limit: without a connection it never comes.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                        if generation == self.generation { self.finishError() }
+                    }
+                    UIApplication.shared.registerForRemoteNotifications()
                 }
             }
         }
