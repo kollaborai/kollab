@@ -127,6 +127,22 @@ async def test_the_other_settings_of_the_session_stay_as_well(agent, chosen, run
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("chosen", "runs"), [({}, (SONNET, 5000)), ({"model": PICKED}, (PICKED, 60000))])
+async def test_a_token_limit_goes_with_the_model_it_was_chosen_for(agent, chosen, runs):
+    """Another model may refuse a limit that high, and then the chat still does not answer."""
+    _save(agent.home, model=OPUS, work="", other="")
+    agent.profiles.reload()
+    agent.profiles.set_active_profile("work", persist=False)
+    agent.profiles.update_profile("work", max_tokens=60000, save_to_config=False, **chosen)
+    _save(agent.home, model=SONNET, max_tokens=5000, work="key", other="")
+
+    await agent.state.set_active_profile("work")
+
+    active = agent.profiles.get_active_profile()
+    assert (active.model, active.max_tokens) == runs
+
+
+@pytest.mark.asyncio
 async def test_what_the_session_chose_gives_way_when_the_fixed_provider_does_not_take_it(agent):
     _save(agent.home, provider="openai", model="gpt-5.4", work="", other="")
     agent.profiles.reload()
