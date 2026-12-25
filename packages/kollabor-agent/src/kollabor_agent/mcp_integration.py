@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlsplit
 
+from mcp import types as mcp_types
+
 from kollabor_config.config_utils import (
     get_config_directory_candidates,
     get_local_config_directory,
@@ -30,6 +32,7 @@ from kollabor_config.config_utils import (
 from kollabor_events.models import EventType
 
 from .mcp_command import split_command
+from .mcp_elicitation import MCPElicitationBroker
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
 from .mcp_oauth import MCPAuthorization
@@ -150,6 +153,7 @@ class MCPIntegration:
         self._oauth_attempts: Dict[str, tuple[str, MCPAuthorization, asyncio.Task]] = {}
         self._oauth_callbacks: Dict[str, MCPLoopbackCallback] = {}
         self._oauth_results: Dict[str, tuple[str, str]] = {}
+        self.elicitation_broker = MCPElicitationBroker()
         # Connections are tracked while they are being established as well as
         # after they are registered.  ESC cancellation must be able to close a
         # server that is still blocked in initialize/tools-list.
@@ -684,6 +688,20 @@ class MCPIntegration:
                 }
                 await self._refresh_native_tools_after_reload()
 
+    async def _handle_mcp_elicitation(self, server_name: str, connection: Any, params: Any) -> Any:
+        if (self.server_connections.get(server_name) is not connection
+                or not getattr(connection, "initialized", False)):
+            return mcp_types.ElicitResult(action="cancel")
+        owner = connection._elicitation_operation_owner()
+        if owner is None:
+            return mcp_types.ElicitResult(action="cancel")
+        try:
+            return await self.elicitation_broker.request(server_name, connection, params, operation=owner)
+        except ValueError:
+            return mcp_types.ErrorData(
+                code=mcp_types.INVALID_PARAMS, message="MCP interaction is unsupported or invalid"
+            )
+
     async def _close_mcp_connection(self, server_name: str, connection: Any) -> bool:
         """Retain a failed close so a retry cannot start a second process."""
         pending = getattr(self, "_pending_mcp_cleanup", None)
@@ -692,6 +710,9 @@ class MCPIntegration:
         errors = getattr(self, "server_errors", None)
         if errors is None:
             errors = self.server_errors = {}
+        broker = getattr(self, "elicitation_broker", None)
+        if broker is not None:
+            await broker.cancel_owner(connection)
         try:
             await connection.close()
         except asyncio.CancelledError:

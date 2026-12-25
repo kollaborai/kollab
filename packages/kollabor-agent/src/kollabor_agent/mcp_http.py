@@ -196,10 +196,11 @@ class MCPHttpConnection(MCPToolChangeNotifier):
         if task is not None:
             self._pending_requests.add(task)
         try:
-            async with self._timeout_factory(self._request_timeout if timeout is None else timeout):
-                result = await self._client.call_tool(
-                    tool_name, arguments, read_timeout_seconds=timeout
-                )
+            with self._elicitation_operation():
+                async with self._timeout_factory(self._request_timeout if timeout is None else timeout):
+                    result = await self._client.call_tool(
+                        tool_name, arguments, read_timeout_seconds=timeout
+                    )
             return result.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)
         finally:
             if task is not None:
@@ -254,12 +255,13 @@ class MCPHttpConnection(MCPToolChangeNotifier):
             if task is not None:
                 self._pending_requests.add(task)
             try:
-                async with self._timeout_factory(self._request_timeout):
-                    if method == "read_resource":
-                        await self._subscribe_resource_changes(client, args[0], min(self._startup_timeout, 10))
-                        if self._tools_changed_closed or self._client is not client or not self.initialized:
-                            raise RuntimeError("MCP server is not connected")
-                    result = await getattr(client, method)(*args)
+                with self._elicitation_operation():
+                    async with self._timeout_factory(self._request_timeout):
+                        if method == "read_resource":
+                            await self._subscribe_resource_changes(client, args[0], min(self._startup_timeout, 10))
+                            if self._tools_changed_closed or self._client is not client or not self.initialized:
+                                raise RuntimeError("MCP server is not connected")
+                        result = await getattr(client, method)(*args)
                 return result.model_dump(by_alias=True, exclude_none=True)
             finally:
                 if task is not None:

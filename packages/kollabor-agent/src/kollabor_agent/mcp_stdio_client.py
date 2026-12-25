@@ -214,12 +214,13 @@ class MCPServerConnection(MCPToolChangeNotifier):
         if task is not None:
             self._pending_requests.add(task)
         try:
-            async with self._timeout_factory(self.request_timeout):
-                if method == "read_resource":
-                    await self._subscribe_resource_changes(client, args[0], min(self.startup_timeout, 10))
-                    if self._tools_changed_closed or self._client is not client or not self.initialized:
-                        raise RuntimeError("MCP server is not connected")
-                result = await getattr(client, method)(*args)
+            with self._elicitation_operation():
+                async with self._timeout_factory(self.request_timeout):
+                    if method == "read_resource":
+                        await self._subscribe_resource_changes(client, args[0], min(self.startup_timeout, 10))
+                        if self._tools_changed_closed or self._client is not client or not self.initialized:
+                            raise RuntimeError("MCP server is not connected")
+                    result = await getattr(client, method)(*args)
             return result.model_dump(by_alias=True, exclude_none=True)
         except TimeoutError:
             try:
@@ -256,8 +257,9 @@ class MCPServerConnection(MCPToolChangeNotifier):
         state = MCPWriteState()
         token = WRITE_STATE.set(state)
         try:
-            async with self._timeout_factory(self.request_timeout if timeout is None else timeout):
-                result = await self._client.call_tool(name, arguments)
+            with self._elicitation_operation():
+                async with self._timeout_factory(self.request_timeout if timeout is None else timeout):
+                    result = await self._client.call_tool(name, arguments)
             return result.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)
         except TimeoutError:
             shutdown_failed = False

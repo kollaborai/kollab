@@ -1,10 +1,11 @@
 """Coalesce server tool-change signals outside the SDK receive path."""
 
 import asyncio
+import contextvars
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, contextmanager
 from typing import Any
 
 from mcp.client.subscriptions import PromptsListChanged, ResourcesListChanged, ResourceUpdated, ToolsListChanged
@@ -16,6 +17,9 @@ from mcp.types import (
 )
 
 logger = logging.getLogger(__name__)
+_elicitation_owner: contextvars.ContextVar[tuple[Any, asyncio.Task] | None] = contextvars.ContextVar(
+    "mcp_elicitation_owner", default=None
+)
 
 
 class MCPToolChangeNotifier:
@@ -43,6 +47,38 @@ class MCPToolChangeNotifier:
         self._resource_monitor_unavailable = False
         self._resource_monitor_attempted = False
         self._legacy_resource_stream_observable = True
+        self._elicitation_operations: dict[asyncio.Task, int] = {}
+
+    def set_elicitation_callback(self, callback: Any) -> None:
+        if getattr(self, "_task", None) is not None:
+            raise RuntimeError("MCP interaction handler must be set before connecting")
+        self._elicitation_callback = callback
+
+    @contextmanager
+    def _elicitation_operation(self):
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("MCP interaction has no owning operation")
+        self._elicitation_operations[task] = self._elicitation_operations.get(task, 0) + 1
+        token = _elicitation_owner.set((self, task))
+        try:
+            yield
+        finally:
+            _elicitation_owner.reset(token)
+            remaining = self._elicitation_operations[task] - 1
+            if remaining:
+                self._elicitation_operations[task] = remaining
+            else:
+                self._elicitation_operations.pop(task, None)
+
+    def _elicitation_operation_owner(self) -> asyncio.Task | None:
+        context = _elicitation_owner.get()
+        if context:
+            if context[0] is self and context[1] in self._elicitation_operations and not context[1].done():
+                return context[1]
+            return None
+        live = [task for task in self._elicitation_operations if not task.done()]
+        return live[0] if len(live) == 1 else None
 
     @property
     def resource_notifications_available(self) -> bool | None:
