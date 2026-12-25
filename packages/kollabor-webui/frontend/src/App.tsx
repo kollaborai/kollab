@@ -147,6 +147,7 @@ import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRout
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
 import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
+import { KeptLinkDialog } from "@/phonelink/KeptLinkDialog";
 import {
   decideWhatsNew,
   recordWhatsNewSeen,
@@ -1870,6 +1871,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   return (
     <PhoneAppSecurityBoundary>
+    <KeptLinkDialog onOpenComputers={() => openSettings({ tab: "phonelink" })} />
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
       <AvatarImageProvider api={api}>
       <MediaImageProvider api={api}>
