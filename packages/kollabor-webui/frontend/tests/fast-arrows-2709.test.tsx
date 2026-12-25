@@ -90,3 +90,34 @@ it.each([
     element.remove();
   }
 });
+
+it("quick keys go past tabs that take no focus, and the row's own key handler still runs", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const element = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(element);
+  const own = vi.fn();
+  try {
+    await act(async () => root.render(
+      <Tabs defaultValue="first">
+        <TabsList onKeyDownCapture={own}>
+          <TabsTrigger value="first">First</TabsTrigger>
+          <TabsTrigger value="hidden" hidden>Hidden</TabsTrigger>
+          <TabsTrigger value="link" asChild><a href="#link">Link</a></TabsTrigger>
+          <TabsTrigger value="off" disabled>Off</TabsTrigger>
+          <TabsTrigger value="last">Last</TabsTrigger>
+        </TabsList>
+      </Tabs>,
+    ));
+    await act(async () => element.querySelector<HTMLElement>('[role="tab"]')!.focus());
+    const at: (string | null)[] = [];
+    await act(async () => ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowLeft"].forEach((key) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      at.push(document.activeElement!.textContent);
+    }));
+    expect(at).toEqual(["Link", "Last", "First", "Last", "Link", "First"]);
+    expect(own).toHaveBeenCalledTimes(6);
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
+  }
+});
