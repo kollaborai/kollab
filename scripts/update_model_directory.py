@@ -288,13 +288,14 @@ LIMIT_FIELDS = ("context_window", "max_output")
 
 
 def _merge_openrouter_variants(
-    registry_key: str, entries: list[dict]
+    registry_key: str, entries: list[dict], known: dict
 ) -> dict[str, dict]:
     """Map the OpenRouter IDs that share a registry key to registry entries.
 
     The untagged ID keeps its own context window and output cap. A tagged ID
     (``id:tag``) with a lower value for either gets its own entry under its
-    full ID. The registry lookup returns an exact entry before a prefix match,
+    full ID, and one that has an entry in ``known`` (the registry) keeps it
+    current. The registry lookup returns an exact entry before a prefix match,
     so the tagged ID reports its lower value. A key with no untagged row takes
     the lowest positive value any variant reports.
     """
@@ -352,7 +353,9 @@ def _merge_openrouter_variants(
                 variant[field] = min(limits)
             else:
                 variant.pop(field, None)
-        if any(variant.get(field) != merged.get(field) for field in LIMIT_FIELDS):
+        if entry["id"] in known or any(
+            variant.get(field) != merged.get(field) for field in LIMIT_FIELDS
+        ):
             variants[entry["id"]] = variant
     return variants
 
@@ -395,7 +398,7 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
         openrouter_by_key.setdefault(key, []).append(entry)
 
     for key, entries in openrouter_by_key.items():
-        mapped_by_key.update(_merge_openrouter_variants(key, entries))
+        mapped_by_key.update(_merge_openrouter_variants(key, entries, models))
 
     for key, mapped in sorted(mapped_by_key.items()):
         existing = models.get(key)
