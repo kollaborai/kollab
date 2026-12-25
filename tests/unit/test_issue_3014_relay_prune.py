@@ -1,6 +1,7 @@
 """The relay's updater removes the old releases it made, and never one that is still in use (#3014)."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -160,7 +161,6 @@ def test_prune_keeps_an_old_release_that_a_unit_is_linked_to(relay, there):
         ("system/x.service", "ExecStart=-{link}/.venv/bin/kollab relay run\n"),
         ("system/x.service", 'ExecStart=/bin/env "{link}/.venv/bin/kollab" relay run\n'),
         ("system/x.service", "WorkingDirectory={link}\n"),
-        ("system/x.service", "ExecStart={escaped}/.venv/bin/kollab relay run\n"),
         ("user/x.service", "ExecStart=%h/my current relay/.venv/bin/kollab relay run\n"),
         ("proc/41/cmdline", "python\0{link}/.venv/bin/kollab\0relay\0run\0"),
         ("proc/41/environ", "A=b\0PATH=/usr/bin:{link}/.venv/bin:/bin\0"),
@@ -169,10 +169,37 @@ def test_prune_keeps_an_old_release_that_a_unit_is_linked_to(relay, there):
 def test_prune_follows_a_link_that_a_unit_or_a_process_names(relay, tmp_path, file, says):
     link = tmp_path / "my current relay"
     link.symlink_to(relay.releases / OLD[0])
-    text = says.format(link=link, escaped=str(link).replace(" ", "\\x20"))
-    (relay.state / file).write_text(text, encoding="utf-8")
+    (relay.state / file).write_text(says.format(link=link), encoding="utf-8")
     assert relay.run("--prune").returncode == 0
     assert relay.left() == [OLD[0], *NEWEST]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        lambda path: "".join(f"\\x{byte:02x}" for byte in path.encode()),
+        lambda path: "".join(f"\\{byte:03o}" for byte in path.encode()),
+        lambda path: "".join(f"\\u{ord(char):04x}" for char in path),
+        lambda path: "".join(f"\\U{ord(char):08X}" for char in path),
+        lambda path: re.sub(r"([\\\"'])", r"\\\1", path).replace(" ", "\\s"),
+        lambda path: path.replace("\\", "\\\\").replace('"', '\\"').replace(" ", "\\\n"),
+    ],
+    ids=["hexadecimal", "octal", "four digits", "eight digits", "signs", "two lines"],
+)
+def test_prune_reads_a_path_as_systemd_does(relay, tmp_path, written):
+    link = tmp_path / "my \"größte\" relay's-v1.0\\n"
+    link.symlink_to(relay.releases / OLD[0])
+    text = f'[Service]\nExecStart="{written(f"{link}/.venv/bin/kollab")}" relay run\n'
+    (relay.state / "system/x.service").write_text(text, encoding="utf-8")
+    assert relay.run("--prune").returncode == 0
+    assert relay.left() == [OLD[0], *NEWEST]
+
+
+def test_a_unit_that_systemd_cannot_read_either_does_not_stop_the_prune(relay):
+    broken = b"ExecStart=/opt/\xff\\xzz\\999\\u12\\UFFFFFFFF\\"
+    (relay.state / "system/x.service").write_bytes(broken)
+    assert relay.run("--prune").returncode == 0
+    assert relay.left() == NEWEST
 
 
 def test_a_process_that_has_ended_names_nothing(relay):
