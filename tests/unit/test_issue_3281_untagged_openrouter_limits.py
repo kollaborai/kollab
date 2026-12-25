@@ -154,6 +154,17 @@ def test_an_untagged_entry_keeps_the_limits_its_row_leaves_out():
     assert data["models"]["acme/model:tee"]["max_output"] == 100
 
 
+@pytest.mark.parametrize("known", [{}, {"acme/model": {"provider": "openrouter", "context_window": 1000}}])
+def test_an_unknown_cap_of_the_untagged_id_stays_unknown(known):
+    data = {"models": known}
+    rows = [_row("acme/model", 1000, None), _row("acme/model:tee", 1000, 100)]
+
+    upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+
+    assert "max_output" not in data["models"]["acme/model"]
+    assert data["models"]["acme/model:tee"]["max_output"] == 100
+
+
 @pytest.mark.parametrize("states", [{"supports_vision": True, "pricing_in": 2.0}, {}])
 def test_a_tagged_entry_keeps_what_its_own_row_does_not_state(states):
     # A field that it lacks stays unknown: the untagged row says nothing about it.
