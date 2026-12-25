@@ -23,11 +23,9 @@ const site = path.join(out, "gem-lab-build");
 
 const MODES = ["resting", "thinking", "busy", "reading", "talking", "done", "dreaming", "stuck", "error"];
 const ALL = [...MODES.map((m) => [`routines-${m}`, `view=routines&mode=${m}`]), ["hats", "view=hats"], ["seasons", "view=seasons"], ["transitions", "view=hats"]];
-// Each step holds long enough for the laptop to finish sliding and the salute to end. Every tool comes out of a mode
-// that has routines with hands and goes away into it again. A gem that still puts a tool away picks no routine with
-// hands, so each round starts from idle.
+// Every tool comes out while every routine of these activities plays, and goes away into the activity again.
 const TOOLS = ["tasking", "messaging", "searching"];
-const CHANGES = ["typing", "speaking", "reading", "error"].flatMap((mode) => TOOLS.flatMap((tool) => ["idle", mode, tool, mode]));
+const PLAYING = ["idle", "thinking", "typing", "reading", "speaking", "dance", "waiting", "error"];
 const wanted = process.env.GEM_LAB_SCENARIOS?.split(",").map((s) => s.trim()).filter(Boolean);
 const scenarios = wanted ? ALL.filter(([name]) => wanted.includes(name)) : ALL;
 assert.ok(scenarios.length, `no scenario matches ${wanted}; pick from ${ALL.map(([n]) => n).join(", ")}`);
@@ -86,18 +84,27 @@ async function drawn(page, n, timeout = 30_000 + n * 1000) {
   );
 }
 
-// Resolves once the routine of every gem on screen was drawn to its end, by the engine's own clock: until the next one
-// is due, or until the next celebration starts. Returns those routines with the seconds that were drawn.
+// Resolves once every gem on screen drew one routine from its start to its end, by the engine's own clock: until the next
+// one is due. A celebration has no such time, it ends when the next one starts; the first one, already on when this looks,
+// may have lost its start. A routine that is cut short does not count: the gem is followed into its next one.
+// Returns those routines with the seconds that were drawn.
 async function playedThrough(page) {
   await page.evaluate(() => {
     const gems = [...window.gemEngine.avatars].filter((a) => a.play && window.__inView(a.canvas));
-    window.__playing = gems.map((a) => ({ a, routine: `${a.play.mode}/${a.play.r.id}`, since: a.routine.since, drawn: 0 }));
+    window.__playing = gems.map((a) => ({ a, since: a.routine.since, until: a.routine.until, whole: a.play.mode !== "done", drawn: 0 }));
   });
   await page.waitForFunction(
     () => window.__playing.map((p) => {
-      if (p.a.routine.since !== p.since) return true;
-      p.drawn = Math.max(p.drawn, p.a.play?.c.u ?? 0);
-      return p.drawn >= p.a.routine.until - p.since;
+      const { routine, play } = p.a;
+      if (p.over) return true;
+      if (routine.since !== p.since) {
+        p.over = p.whole && (p.until === Infinity || routine.since >= p.until);
+        if (p.over) return true;
+        Object.assign(p, { since: routine.since, until: routine.until, whole: true, drawn: 0 });
+      }
+      p.routine = `${play.mode}/${play.r.id}`;
+      p.drawn = Math.max(p.drawn, play.c.u);
+      return (p.over = p.drawn >= p.until - p.since);
     }).every(Boolean),
     undefined,
     { timeout: 600_000 },
@@ -145,30 +152,51 @@ try {
     let played = new Map(); // the first pass draws every routine to its end for the hand count; later passes only wake the gems
     const light = page.getByRole("button", { name: "Light", exact: true });
     if (name === "transitions") {
-      await page.waitForFunction(() => window.gemEngine.avatars.size > 0);
-      // The app's own picks: no pinned routine, and rolls that spread evenly over all of them. Then note who draws
-      // hands of its own at the moment a tool comes out.
+      await page.waitForFunction(() => [...window.gemEngine.avatars].some((a) => a.play));
+      // Pinned, the gems on screen play the first, the second, the third routine of the activity and so on, which starts
+      // over after the last. The pins end when a tool comes out: a pin overrides the engine's own rule that a gem with a
+      // tool in hand plays no routine with hands, and the app has no pins.
       await page.evaluate(() => {
         const engine = window.gemEngine;
         const update = engine.update.bind(engine);
         const change = engine.changeActivity.bind(engine);
-        let roll = 0;
-        Math.random = () => (roll = (roll + 0.6180339887498949) % 1);
-        engine.update = (canvas, props) => update(canvas, { ...props, routine: null });
-        window.__handsWhenToolCame = {};
+        const pins = new Map([...engine.avatars].filter((a) => window.__inView(a.canvas)).map((a, i) => [a.canvas, i]));
+        let pinned = false;
+        engine.update = (canvas, props) => update(canvas, { ...props, routine: pinned ? (pins.get(canvas) ?? null) : null });
+        window.__pin = (on) => {
+          pinned = on;
+          if (on) for (const a of engine.avatars) engine.update(a.canvas, a.props);
+        };
+        window.__onShow = () => [...pins.keys()].map((canvas) => engine.byCanvas.get(canvas).play).map((play) => [`${play.mode}/${play.r.id}`, Boolean(play.r.hands)]);
+        window.__withHandsWhenItCame = {};
         engine.changeActivity = (gem, activity, now) => {
-          if (gem.play?.r.hands) window.__handsWhenToolCame[activity] = (window.__handsWhenToolCame[activity] ?? 0) + 1;
+          if (gem.play?.r.hands) (window.__withHandsWhenItCame[activity] ??= []).push(`${gem.play.mode}/${gem.play.r.id}`);
           return change(gem, activity, now);
         };
-        for (const gem of engine.avatars) engine.update(gem.canvas, gem.props);
       });
-      for (const activity of CHANGES) {
+      const press = async (activity) => {
         await page.getByRole("button", { name: new RegExp(`^${activity}$`, "i") }).click();
-        await drawn(page, 90);
+        await drawn(page, 90); // long enough for the laptop to finish sliding and the tool to be put away
+      };
+      const withHands = new Set();
+      for (const activity of PLAYING) {
+        for (const tool of TOOLS) {
+          await page.evaluate(() => window.__pin(true));
+          await press(activity);
+          const shown = await page.evaluate(() => window.__onShow());
+          assert.ok(new Set(shown.map(([id]) => id)).size < shown.length, `${activity} has more routines than gems on screen`);
+          for (const [id, hands] of shown) if (hands) withHands.add(id);
+          await page.evaluate(() => window.__pin(false));
+          await press(tool);
+          await press(activity);
+        }
       }
-      const busy = await page.evaluate(() => window.__handsWhenToolCame);
-      for (const tool of TOOLS) if (!busy[tool]) failures.push(`transitions: no gem's routine drew hands when ${tool} began`);
-      console.log(`transitions: gems with a routine's hands out when a tool came: ${TOOLS.map((tool) => `${tool} ${busy[tool] ?? 0}`).join(", ")}`);
+      const came = await page.evaluate(() => window.__withHandsWhenItCame);
+      for (const tool of TOOLS) {
+        const missed = [...withHands].filter((id) => !came[tool]?.includes(id));
+        if (missed.length || !withHands.size) failures.push(`transitions: ${tool} never came while these drew hands: ${missed.join(", ") || "no routine at all"}`);
+      }
+      console.log(`transitions: ${TOOLS.join(", ")} each came while each of the ${withHands.size} routines with hands played`);
     }
     for (const [width, height] of name === "transitions" ? [] : SIZES) {
       await page.setViewportSize({ width, height });
