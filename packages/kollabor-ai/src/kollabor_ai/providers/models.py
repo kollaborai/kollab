@@ -38,9 +38,25 @@ class ProviderType(str, Enum):
     GEMINI = "gemini"
 
 
-# What the HTTP client lets into a header (h11): ASCII without line breaks and zeros, a space or tab only inside.
-_HEADER_NAME = re.compile(r"[-!#$%&'*+.^_`|~0-9a-zA-Z]+")
-_HEADER_VALUE = re.compile(r"([\x01-\x08\x0e-\x1f!-\x7f]+([ \t]+[\x01-\x08\x0e-\x1f!-\x7f]+)*)?")
+# What an address cannot hold, not even written in code.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _can_be_sent(headers: Dict[str, str]) -> bool:
+    """Whether the HTTP client sends messages with these headers. The client itself is asked, without a connection."""
+    import h11
+    import httpx
+
+    try:
+        for body in (b"", b"{}"):  # a length of its own in the headers fits one of them at most
+            request = httpx.Request("POST", "http://localhost", headers=headers, content=body)
+            connection = h11.Connection(h11.CLIENT)
+            connection.send(h11.Request(method="POST", target="/", headers=request.headers.raw))
+            connection.send(h11.Data(data=body))
+            connection.send(h11.EndOfMessage())
+    except (h11.LocalProtocolError, UnicodeEncodeError):
+        return False
+    return True
 
 
 class ProviderConfig(BaseModel):
@@ -79,9 +95,9 @@ class ProviderConfig(BaseModel):
     timeout: Optional[float] = Field(default=120.0, ge=0)
     extra_headers: Optional[Dict[str, str]] = None
 
-    def _header_values(self) -> List[Optional[str]]:
-        """What this provider puts into HTTP headers."""
-        return [f"Bearer {self.api_key}"]
+    def _headers(self) -> Dict[str, str]:
+        """The HTTP headers that this provider makes of its settings."""
+        return {"Authorization": f"Bearer {self.api_key}"}
 
     @field_validator("model")
     @classmethod
@@ -92,8 +108,8 @@ class ProviderConfig(BaseModel):
     @model_validator(mode="after")
     def validate_headers(self) -> "ProviderConfig":
         """The client would refuse it at every message, and call that a network error (#3353)."""
-        if not all(_HEADER_VALUE.fullmatch(value or "") for value in self._header_values()):
-            raise ValueError("The API key or an extra header has a character that cannot be sent")
+        if not _can_be_sent(self._headers()):
+            raise ValueError("The API key or another setting makes a header that cannot be sent")
         return self
 
     @field_validator("base_url")
@@ -148,8 +164,8 @@ class OpenAIConfig(ProviderConfig):
     organization: Optional[str] = None
     api_key_format: Literal["sk-", "sk-proj-"] = "sk-"
 
-    def _header_values(self) -> List[Optional[str]]:
-        return [f"Bearer {self.api_key}", self.organization]
+    def _headers(self) -> Dict[str, str]:
+        return {**super()._headers(), "OpenAI-Organization": self.organization or ""}
 
     @model_validator(mode="after")
     def validate_openai_api_key(self) -> "OpenAIConfig":
@@ -193,8 +209,8 @@ class AnthropicConfig(ProviderConfig):
     # actual retry loop so all providers share one bounded policy.
     max_retries: int = Field(default=2, ge=0, le=5)
 
-    def _header_values(self) -> List[Optional[str]]:
-        return [self.api_key]
+    def _headers(self) -> Dict[str, str]:
+        return {"x-api-key": self.api_key}
 
     @field_validator("api_key")
     @classmethod
@@ -274,8 +290,8 @@ class OpenRouterConfig(ProviderConfig):
     http_referer: Optional[str] = None  # Site URL for OpenRouter rankings
     x_title: Optional[str] = None  # Site name for OpenRouter rankings
 
-    def _header_values(self) -> List[Optional[str]]:
-        return [f"Bearer {self.api_key}", self.http_referer, self.x_title]
+    def _headers(self) -> Dict[str, str]:
+        return {**super()._headers(), "HTTP-Referer": self.http_referer or "", "X-Title": self.x_title or ""}
 
     @field_validator("base_url")
     @classmethod
@@ -311,8 +327,8 @@ class AzureOpenAIConfig(ProviderConfig):
     api_version: str = Field(default="2024-02-15-preview")
     deployment_id: Optional[str] = None
 
-    def _header_values(self) -> List[Optional[str]]:
-        return [self.api_key]
+    def _headers(self) -> Dict[str, str]:
+        return {"api-key": self.api_key}
 
     @field_validator("azure_endpoint")
     @classmethod
@@ -336,13 +352,14 @@ class AzureOpenAIConfig(ProviderConfig):
             )
         return v
 
-    @field_validator("model")
-    @classmethod
-    def validate_model(cls, v: str) -> str:
-        """The model is part of the address, which takes no line break (#3353)."""
-        if not v.isprintable():
-            raise ValueError("The model's name has a character that an address cannot hold")
-        return v
+    @model_validator(mode="after")
+    def validate_address(self) -> "AzureOpenAIConfig":
+        """The deployment, else the model, is part of the address, and so is the version (#3353)."""
+        name = self.deployment_id or self.model
+        (name + self.api_version).encode()
+        if _CONTROL.search(name):
+            raise ValueError("The deployment or the model has a character that an address cannot hold")
+        return self
 
     @field_validator("api_key")
     @classmethod
@@ -393,12 +410,10 @@ class OpenAIResponsesConfig(ProviderConfig):
         """Validate OpenAI Responses API key is not empty."""
         if not self.api_key or not self.api_key.strip():
             raise ValueError("OpenAI Responses API key cannot be empty")
-        if not all(_HEADER_NAME.fullmatch(name) for name in self.extra_headers or {}):
-            raise ValueError("The name of an extra header cannot be sent")
         return self
 
-    def _header_values(self) -> List[Optional[str]]:
-        return [f"Bearer {self.api_key}", *(self.extra_headers or {}).values()]
+    def _headers(self) -> Dict[str, str]:
+        return {**super()._headers(), **(self.extra_headers or {})}
 
 
 class GeminiConfig(ProviderConfig):
@@ -421,14 +436,14 @@ class GeminiConfig(ProviderConfig):
     project_id: Optional[str] = None
     location: Optional[str] = None
 
-    def _header_values(self) -> List[Optional[str]]:
-        return [self.api_key]
+    def _headers(self) -> Dict[str, str]:
+        return {"x-goog-api-key": self.api_key}
 
     @field_validator("api_key", "model")
     @classmethod
     def validate_address(cls, v: str) -> str:
         """Both are part of the address here, which takes no control character (#3353)."""
-        if re.search(r"[\x00-\x1f\x7f]", v):
+        if _CONTROL.search(v):
             raise ValueError("The API key or the model has a character that cannot be sent")
         return v
 
