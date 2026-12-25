@@ -60,9 +60,9 @@ const HAND_PROBE = `(() => {
   const oB = P.beginPath, oE = P.ellipse, oF = P.fill, oC = P.clearRect;
   const flush = (s) => { s.max = Math.max(s.max, s.cur); s.cur = 0; };
   window.__handsMax = () => { let m = 0; for (const s of stats.values()) { flush(s); m = Math.max(m, s.max); } return m; };
-  P.beginPath = function (...a) { this.__hand = false; return oB.apply(this, a); };
-  P.ellipse = function (x, y, rx, ry, ...a) { if (ry > 0 && rx > 0.3 && Math.abs(rx / ry - ratio) < 1e-6) this.__hand = true; return oE.call(this, x, y, rx, ry, ...a); };
-  P.fill = function (...a) { if (this.__hand) { let s = stats.get(this.canvas); if (!s) stats.set(this.canvas, (s = { cur: 0, max: 0 })); s.cur += 1; } return oF.apply(this, a); };
+  P.beginPath = function (...a) { this.__hands = 0; return oB.apply(this, a); };
+  P.ellipse = function (x, y, rx, ry, ...a) { if (ry > 0 && rx > 0.3 && Math.abs(rx / ry - ratio) < 1e-6) this.__hands += 1; return oE.call(this, x, y, rx, ry, ...a); };
+  P.fill = function (...a) { if (this.__hands) { let s = stats.get(this.canvas); if (!s) stats.set(this.canvas, (s = { cur: 0, max: 0 })); s.cur += this.__hands; } return oF.apply(this, a); };
   P.clearRect = function (x, y, w, h) {
     if (x <= 0 && y <= 0 && w >= this.canvas.width * 0.9) {
       frames.set(this.canvas, (frames.get(this.canvas) ?? 0) + 1);

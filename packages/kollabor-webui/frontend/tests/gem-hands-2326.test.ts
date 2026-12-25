@@ -6,14 +6,14 @@ import { ROUTINES, ROUTINE_MODES, pickRoutine } from "../src/components/gems/gem
 /** A canvas that draws nothing and counts the hands: filled ellipses with their proportions, a routine's and the laptop's. */
 function countingCanvas(count: { hands: number }) {
   const stub = { addColorStop() {}, width: 10 };
-  let hand = false;
+  let inPath = 0;
   const state: Record<string | symbol, unknown> = {
     globalAlpha: 1,
     lineWidth: 1,
     font: "10px sans-serif",
-    beginPath: () => void (hand = false),
-    ellipse: (_x: number, _y: number, rx: number, ry: number) => void (hand = ry > 0 && Math.abs(rx / ry - 0.042 / 0.027) < 1e-6),
-    fill: () => void (hand && (count.hands += 1)),
+    beginPath: () => void (inPath = 0),
+    ellipse: (_x: number, _y: number, rx: number, ry: number) => void (inPath += Number(ry > 0 && Math.abs(rx / ry - 0.042 / 0.027) < 1e-6)),
+    fill: () => void (count.hands += inPath),
   };
   return new Proxy(state, {
     get: (s, k) => (k in s ? s[k] : () => stub),
