@@ -204,6 +204,13 @@ def test_turning_voice_off_ends_the_download(internet, tmp_path):
     assert left_over(tmp_path / "voice") == []
 
 
+def test_cancelled_before_start_does_not_download(internet, tmp_path):
+    with pytest.raises(InterruptedError):
+        tools.ensure_tool("uv", tmp_path / "voice", wanted=lambda: False)
+    assert internet.asked == []
+    assert left_over(tmp_path / "voice") == []
+
+
 def test_a_missing_program_is_logged_with_the_places_searched(internet, tmp_path, caplog):
     tools.ensure_tool("uv", tmp_path / "voice")
     (line,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
