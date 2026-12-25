@@ -1,8 +1,5 @@
 import type { EngineApi, ModelChoice, Profile, Session } from "@/api";
-import { ApiError } from "../../api.ts";
-import { providerReady } from "../../provider-readiness.ts";
 import { providerProfileLabel } from "../panels/provider-profile-label.ts";
-import { startingChoice } from "./starting-choice.ts";
 
 /** Every typed word is part of the row's profile, model or effort: "codex luna max". */
 export function matchesChoice(choice: ModelChoice, query: string): boolean {
@@ -16,8 +13,8 @@ export function matchesChoice(choice: ModelChoice, query: string): boolean {
 export class PickError extends Error {
   session?: Session;
 
-  constructor(message: string, session?: Session, options?: ErrorOptions) {
-    super(message, options);
+  constructor(message: string, session?: Session) {
+    super(message);
     this.session = session;
   }
 }
@@ -57,7 +54,7 @@ async function switchProfile(api: EngineApi, ...args: Parameters<EngineApi["setS
     const now = await api.getSession(args[0]).catch(() => undefined);
     if (!now) throw error;
     const failed = (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");
-    throw new PickError(`${failed} It now runs ${[now.profile, label(now)].filter(Boolean).join(" · ")}.`, now, { cause: error });
+    throw new PickError(`${failed} It now runs ${[now.profile, label(now)].filter(Boolean).join(" · ")}.`, now);
   }
 }
 
@@ -68,10 +65,9 @@ async function switchProfile(api: EngineApi, ...args: Parameters<EngineApi["setS
  */
 export async function applyModelChoice(
   api: EngineApi,
-  session: Pick<Session, "session_id" | "profile" | "provider" | "model" | "effort">,
+  session: Pick<Session, "session_id" | "profile" | "model" | "effort">,
   choice: ModelChoice,
   remember = true, // false for a default or a retry: only a user's own pick is kept for the agent (#2312)
-  signal?: AbortSignal, // aborted: no model pick follows the switch
 ): Promise<Session> {
   if (choice.provider !== "acp") {
     const next = await switchProfile(
@@ -104,13 +100,12 @@ export async function applyModelChoice(
     return next;
   }
   let result_warning: string | undefined; // set by a harness pick that applied but could not be kept
-  // The profile the session runs may have been saved as a harness since: under the same name, but not running yet.
-  const switched = session.profile !== choice.profile || (session.provider || "acp") !== "acp";
+  const switched = session.profile !== choice.profile;
   // The profile switch records the harness's model only through the pick below. With nothing to pick it is the
   // whole choice, so it alone is kept, and only for a user's own pick: a default or a retry never writes (#2312).
   const keepSwitch = remember && !(choice.model || choice.effort);
   if (switched) await switchProfile(api, session.session_id, choice.profile, undefined, undefined, ...(keepSwitch ? [] : [false]));
-  if ((choice.model || choice.effort) && !signal?.aborted) {
+  if (choice.model || choice.effort) {
     // One action: the agent takes the model and level as one change, one change at a time, and puts the
     // model back when it refuses the level, so a pick never half-applies or mixes with one made in
     // another window. It names its profile: the agent refuses it once a switch elsewhere moved the session.
@@ -132,38 +127,6 @@ export async function applyModelChoice(
   const shown = await api.getSession(session.session_id);
   // A pick that applied but could not be kept for a restart travels with the session it describes (#2312).
   return result_warning ? { ...shown, pick_save_warning: result_warning } : shown;
-}
-
-/** The agent said no to a switch. One that applied with another model, or whose answer got lost, may be in place. */
-function agentRefused(reason: unknown): boolean {
-  const answer = reason instanceof PickError ? reason.cause : reason;
-  return answer instanceof ApiError && answer.status < 500;
-}
-
-/**
- * Moves a chat whose provider could not answer to one that can: its own, if that one was fixed, else what a new
- * session in its folder starts on. The agent decides, by taking the switch or refusing it. Nobody picked this, so it
- * is not kept as the agent's own model (#3353).
- *
- * Its own provider goes without a model: the agent keeps one that was chosen for this chat only, and else takes the
- * one the provider is saved with now.
- */
-export async function takeReadyProvider(api: EngineApi, sessionId: string, signal?: AbortSignal): Promise<void> {
-  const session = await api.getSession(sessionId);
-  if (signal?.aborted) return;
-  const { profiles, active, default_loadout } = await api.listProfiles(session.workspace ?? "", session.device ? sessionId : "");
-  const named = (name = "") => profiles.find((profile) => profile.name === name);
-  const own: ModelChoice = {
-    profile: session.profile ?? "", provider: named(session.profile)?.provider ?? session.provider ?? "", model: "", effort: "",
-  };
-  const start = startingChoice(profiles, active, default_loadout);
-  for (const choice of [own, start]) {
-    if (!providerReady(named(choice.profile), choice === own ? session.model ?? "" : choice.model)) continue;
-    // The person may have picked one meanwhile: the list, and a switch that is refused, take their time.
-    if (!sameChoice(await api.getSession(sessionId), session)) return;
-    if (signal?.aborted) return; // the message went out without it
-    if (!(await applyModelChoice(api, session, choice, false, signal).then(() => false, agentRefused))) return;
-  }
 }
 
 export const sameChoice = (a: Partial<ModelChoice>, b: Partial<ModelChoice>) =>

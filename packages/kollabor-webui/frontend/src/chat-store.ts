@@ -18,7 +18,6 @@ import {
   type InputRequest,
   type TurnInfo,
 } from "./chat-stream";
-import { beforeProviderUnavailable } from "./provider-readiness";
 
 /** `outdated`: the agent predates the chat stream (426) and needs a restart; the store stops retrying. */
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "failed" | "outdated";
@@ -259,10 +258,6 @@ export class LiveChatStore implements LiveStore {
   private savedRows: readonly ChatRow[] | null = null;
   private synced = false;
   private readonly cache: ChatRowCache | undefined;
-  private readonly beforeResend: ((signal: AbortSignal) => Promise<void>) | undefined;
-  private readonly resendWaitMs: number;
-  /** While the chat is being moved, every message waits for the same move, so they go out in their order. */
-  private moving: Promise<void> | undefined;
   private attempts = 0;
   private started = false;
   private disposed = false;
@@ -292,17 +287,11 @@ export class LiveChatStore implements LiveStore {
       maxUnconfirmedGoalPolls?: number;
       goalReplyPollIntervalMs?: number;
       cache?: ChatRowCache;
-      /** Awaited before a send that follows a reply no provider could give, to move the chat to one that can (#3353). */
-      beforeResend?: (signal: AbortSignal) => Promise<void>;
-      /** How long that send waits for it at most. */
-      resendWaitMs?: number;
     } = {},
   ) {
     this.transport = transport;
     this.sessionId = sessionId;
     this.cache = options.cache;
-    this.beforeResend = options.beforeResend;
-    this.resendWaitMs = options.resendWaitMs ?? 120_000; // a harness can take a minute to start
     this.enc = encodeURIComponent(sessionId);
     this.retryBaseMs = options.retryBaseMs ?? 500;
     this.maxAttempts = options.maxAttempts ?? 8;
@@ -409,12 +398,9 @@ export class LiveChatStore implements LiveStore {
       this.goalReplyOwners.set(input.id, input.goal_reply_id);
       this.setGoalReplyPending(input.id);
     }
-    if (this.waitsForAProvider(input.id)) this.moving ??= this.moveToReadyProvider();
-    const { moving } = this;
     const localSend = this.beginSend(input);
     let response: Response;
     try {
-      if (moving) await moving;
       response = await this.transport.request(`/sessions/${this.enc}/inputs`, {
         method: "POST",
         body: JSON.stringify(input),
@@ -443,23 +429,6 @@ export class LiveChatStore implements LiveStore {
       throw new Error(`send failed: ${response.status}`);
     }
     if (input.goal_reply_id && tracksGoalReply) this.markGoalReplyAdmitted(input.id, input.goal_reply_id);
-  }
-
-  /** A chat that could not be moved in time, or at all, still sends: its reply says again what is missing. */
-  private async moveToReadyProvider(): Promise<void> {
-    const wait = new AbortController();
-    const over = new Promise<void>((resolve) => wait.signal.addEventListener("abort", () => resolve()));
-    const timer = setTimeout(() => wait.abort(), this.resendWaitMs);
-    await Promise.race([this.beforeResend?.(wait.signal), over]).catch(() => {});
-    clearTimeout(timer);
-    this.moving = undefined;
-  }
-
-  /** Whether the chat ends in a reply that failed because its provider cannot be used. A message after it is being answered. */
-  private waitsForAProvider(sending: string): boolean {
-    const last = [...this.state.rows].reverse().find((row) => row.kind === "reply" || (row.kind === "input" && row.id !== sending));
-    return last?.kind === "reply" && last.status === "failed"
-      && last.parts.some((part) => part.type === "text" && beforeProviderUnavailable(part.text) !== null);
   }
 
   /** Adds the pending row at the end of the rows. A send whose id is already on screen adds nothing. */

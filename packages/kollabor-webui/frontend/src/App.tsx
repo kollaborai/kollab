@@ -118,7 +118,7 @@ import {
   type SlashCommand,
   type Session,
 } from "./api";
-import { applyModelChoice, pickLabel, runningKey, stateAfterPick, takeReadyProvider } from "@/components/shell/model-choice";
+import { applyModelChoice, pickLabel, runningKey, stateAfterPick } from "@/components/shell/model-choice";
 import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
 import { setPluginHost, startPluginRuntime } from "@/plugins/loader";
 import { usePlugins } from "@/plugins/registry";
@@ -207,10 +207,7 @@ function ChatSession({ api: engine, sessionId, onOutdated, children }: {
   onOutdated?: (sessionId: string, outdated: boolean) => void;
   children: ReactNode;
 }) {
-  const [store] = useState(() => new LiveChatStore(engine, sessionId, {
-    cache: browserChatRowCache,
-    beforeResend: (signal) => takeReadyProvider(engine, sessionId, signal),
-  }));
+  const [store] = useState(() => new LiveChatStore(engine, sessionId, { cache: browserChatRowCache }));
   useEffect(() => {
     store.start();
     return () => store.dispose();
