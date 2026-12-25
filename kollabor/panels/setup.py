@@ -917,12 +917,15 @@ class SetupPanel:
 
                 available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
                 model = openai_oauth.pick_best_model(available, fallback=model)
-            name = save_openai_oauth_profile(ctx._profile_manager, tokens, model)
+            try:
+                name = save_openai_oauth_profile(ctx._profile_manager, tokens, model)
+            except RuntimeError as exc:
+                return error_result(str(exc))
             message = f"Provider ready: profile '{name}' (openai_responses), model {model}, active now."
             try:
                 if hasattr(ctx, "set_active_profile"):
                     await ctx.set_active_profile(name, persist=True, reload_profile=True)
-                    # A project's own copy of it comes first, and may not have been writable.
+                    # The environment can name another model for it.
                     running = (await ctx.get_active_profile()).model
                     if running != model:
                         raise RuntimeError(f"it runs on {running}")
