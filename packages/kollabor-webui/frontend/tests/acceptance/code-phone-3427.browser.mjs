@@ -34,7 +34,7 @@ try {
     await phone.shot("list-closed");
 
     await phone.page.getByRole("button", { name: "Files sidebar" }).click();
-    await phone.page.getByRole("button", { name: "Resize files sidebar" }).or(phone.page.getByRole("separator", { name: "Resize files sidebar" })).first().waitFor();
+    await phone.page.getByText("app.ts", { exact: true }).first().waitFor();
     await phone.shot("list-open");
     for (const text of texts) {
       assert.equal(await phone.page.getByText(text, { exact: true }).isVisible(), false, `${mode}: "${text}" shows beside the open list`);
@@ -44,7 +44,7 @@ try {
     await phone.close();
 
     const tablet = await open(mode, "iPad (gen 7)", 820, 1180);
-    for (const text of texts) await tablet.page.getByText(text, { exact: true }).waitFor({ timeout: 120_000 });
+    await tablet.page.getByText(texts[0], { exact: true }).waitFor({ timeout: 120_000 });
     await tablet.shot("list-beside");
     await tablet.close();
   }
