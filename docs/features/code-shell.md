@@ -10,7 +10,8 @@ The web UI's session panel has three views beside Chat, Trajectory and Gallery. 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
 Terminal output is pushed over the attached daemon stream, so an idle terminal makes no polling RPCs. Engine terminal links
-are owned by the app lifecycle and end promptly when their request, session, or app closes.
+are owned by the app lifecycle and end promptly when their request, session, or app closes. On macOS, background
+process discovery runs at most once per second per terminal; closing a terminal checks more frequently while reaping jobs.
 Direct terminal WebSocket connections complete their handshake before the socket's auth message is checked.
 
 The Git and Code views stay mounted so open files and shells survive switching back to Chat, but their background Git
