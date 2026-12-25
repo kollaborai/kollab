@@ -215,3 +215,10 @@ export function reorderWithinFolder<T extends OrderRow>(
   const shownKeys = new Set(shown);
   return [...shown, ...saved.filter((savedKey) => !shownKeys.has(savedKey))];
 }
+
+/** Sort each folder by activity, preserving the order of ties. */
+export function newestFirst<T extends OrderRow>(groups: FolderGroup<T>[], time: (row: T) => number | null | undefined): FolderGroup<T>[] {
+  return groups.map((group) => ({ ...group, rows: group.rows.map((row, index) => ({ row, index }))
+    .sort((a, b) => (time(b.row) ?? -Infinity) - (time(a.row) ?? -Infinity) || a.index - b.index)
+    .map(({ row }) => row) }));
+}

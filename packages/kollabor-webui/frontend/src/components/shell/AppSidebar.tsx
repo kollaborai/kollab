@@ -31,7 +31,7 @@ import { sidebarAgentKey } from "@/components/shell/hidden-agents";
 import type { HiddenAgents } from "@/hooks/use-hidden-agents";
 import type { SidebarOrder } from "@/hooks/use-sidebar-order";
 import { HaltedLine } from "@/components/shell/HaltedLine";
-import { buildLocalOrderRows, groupByFolder, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName, groupCount, isPluginGroup } from "@/components/shell/sidebar-order";
+import { buildLocalOrderRows, groupByFolder, newestFirst, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName, groupCount, isPluginGroup } from "@/components/shell/sidebar-order";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { MENU_CARDS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
 import { KNOCK_CARDS } from "@/components/shell/SessionKnocks";
@@ -48,6 +48,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { agentName, formatSessionName, sessionHeading } from "@/utils/session-display";
 import { cliHarness } from "@/utils/cli-harness";
+import { inPhoneApp } from "@/utils/page-route";
 
 import {
   AlertDialog,
@@ -279,7 +280,20 @@ export function AppSidebar({
   /** A session's Agent Settings: its row menu or a right-click (long press) for Session, a double-click on its gem for Appearance. */
   onProperties: (id: string, tab?: "chat") => void;
 }) {
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, openMobile, isMobile } = useSidebar();
+  const phoneApp = inPhoneApp(window.location.pathname);
+  const snapshot = useRef<Map<string, string[]> | null>(null);
+  const [, refreshSnapshot] = useState(0);
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && phoneApp && !isMobile) {
+        snapshot.current = null;
+        refreshSnapshot((value) => value + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [phoneApp, isMobile]);
   const onOpenContact = (contact: ContactPeer) => {
     setOpenMobile(false);
     onOpenKnocks(contact.folder);
@@ -391,10 +405,24 @@ export function AppSidebar({
   // Duplicate live sessions have distinct session/conversation keys; persona
   // anchors keep order stable when a session becomes offline or its id rotates.
   const dock = useDockSettings(sharedDock);
-  const folderGroups = useMemo(
+  const savedGroups = useMemo(
     () => groupByFolder<LocalRow>(buildLocalOrderRows(visibleSessions, visibleOffline, [...sidebarOrder.order, ...dock.pins]), sidebarOrder.order),
     [visibleSessions, visibleOffline, sidebarOrder.order, dock.pins],
   );
+  if (!phoneApp || (isMobile && !openMobile)) snapshot.current = null;
+  if (phoneApp && (!isMobile || openMobile) && !snapshot.current && savedGroups.some((group) => group.rows.length)) {
+    snapshot.current = new Map(newestFirst(savedGroups, (row) => row.session?.last_activity ?? row.offline?.last_activity)
+      .map((group) => [group.folder, group.rows.map((row) => row.key)]));
+  }
+  const folderGroups = phoneApp && snapshot.current ? savedGroups.map((group) => {
+    const keys = snapshot.current?.get(group.folder) ?? [];
+    for (const row of group.rows) if (!keys.includes(row.key)) keys.push(row.key);
+    snapshot.current?.set(group.folder, keys);
+    const rank = new Map(keys.map((key, index) => [key, index]));
+    return { ...group, rows: group.rows.map((row, index) => ({ row, index }))
+      .sort((a, b) => (rank.get(a.row.key) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.row.key) ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
+      .map(({ row }) => row) };
+  }) : savedGroups;
   const pickedAgent = launchChoices.find((choice) => choice.ref === selectedIdentity);
   const identityLabel = pickedAgent ? choiceLabel(pickedAgent) : "Next Free Agent";
   const modelLabel =
@@ -442,10 +470,12 @@ export function AppSidebar({
       const action = roomId ? roomActivity?.get(id) : null;
       const task = currentTask(agent) || (action ? "Working" : recent?.last);
       const status = !live ? "Offline" : task || cliHarness(session)?.label || agentStatus(agent?.state || "idle");
+      const idle = live && !action && (!agent || agent.state === "idle");
+      const line = phoneApp && idle ? (session.last_activity != null ? `Idle · ${since(session.last_activity)}` : "Idle") : status;
       const details = metadata(resolveSidebarAgentType(look, session.agent), location);
       entries.set(key, {
         key, name: heading, location, ...details, provider: providerKey(session, profiles), model: session.model,
-        activity: [agent?.solo ? "Off Hub" : "", status].filter(Boolean).join(" · "),
+        activity: [agent?.solo ? "Off Hub" : "", line].filter(Boolean).join(" · "),
         title: [heading, formatSessionName(session.name, id), session.harness, location, task].filter(Boolean).join(" · "),
         member: live && !session.halted ? { id, name: heading, gem, location, instance: session.instance } : undefined,
         waiting: session.acp_waiting, unread: recent?.unread, active: id === activeId,
@@ -801,7 +831,7 @@ export function AppSidebar({
                   count={groupCount(group.folder, group.rows.length)} previews={members}
                   collapsed={!!folded[id]} onToggle={toggle(id)} folderCount={members.length}>
                   <AgentSidebarList id={id} beginDrag={sidebarOrder.beginDrag} onReorder={moveRow} onDockDrop={drop} pinRows={rows}>
-                    {members.map((agent, index) => dockRow(agent, index, false, actions))}
+                    {members.map((agent, index) => dockRow(agent, index, false, phoneApp ? { ...actions, options: { ...actions.options, activity: true } } : actions, undefined, undefined, phoneApp))}
                   </AgentSidebarList>
                 </DockFolder>;
               })}

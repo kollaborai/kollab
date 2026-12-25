@@ -40,6 +40,8 @@ saved directory opens the bundled loader directly, so its signature-verified
 cached app can start without a network connection. The status response allows
 cross-origin reads and is never cached.
 
+In the phone app, pinned agents appear first and each project lists the most recently active agent first. The order stays still while the list is open and updates the next time it opens.
+
 ## PhoneLink contract
 
 - Pairing uses a fresh private relay room per phone, separate from the agent
