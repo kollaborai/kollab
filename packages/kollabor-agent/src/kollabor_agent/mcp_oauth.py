@@ -25,7 +25,7 @@ from mcp.client.auth.utils import (
     validate_metadata_issuer,
 )
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata, OAuthMetadata, ProtectedResourceMetadata
-from pydantic import ValidationError
+from pydantic import AnyUrl, ValidationError
 
 from .mcp_oauth_storage import MCPTokenStorage
 
@@ -109,6 +109,24 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
         self.raw_advertised_issuer: str | None = None
         self.raw_metadata_issuer: str | None = None
         super().__init__(*args, storage=storage, **kwargs)
+        storage.set_issuer_resolver(self._stored_issuer)
+
+    def _stored_issuer(self, client_issuer: str) -> str:
+        metadata = self.context.oauth_metadata
+        raw = self.raw_metadata_issuer
+        try:
+            normalized_raw = str(AnyUrl(raw)) if raw is not None else None
+        except ValueError:
+            raise OAuthFlowError("Original authorization issuer is unavailable") from None
+        if (
+            metadata is None
+            or raw is None
+            or not issuers_match(normalized_raw or "", str(metadata.issuer))
+            or (self.raw_advertised_issuer is not None and raw != self.raw_advertised_issuer)
+            or not issuers_match(str(metadata.issuer), client_issuer)
+        ):
+            raise OAuthFlowError("Original authorization issuer is unavailable")
+        return raw
 
     async def _capture_issuer(self, response: httpx2.Response, *, resource: bool) -> None:
         """Retain validated metadata's original issuer spelling before SDK normalization."""

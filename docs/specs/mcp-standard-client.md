@@ -632,8 +632,17 @@ The draft now keeps issuer-specific credential records beneath the server
 identity, with an active record selected only after the new client record is
 written. It copies older issuer-bound records without deleting them; records
 without an issuer are withheld for a new sign-in. Offline tests cover issuer
-switches and interrupted copies. The SDK normalizes the issuer from protected
-resource metadata before assigning it to client information, so the storage key
-does not yet preserve the original issuer spelling. Correct that boundary and
-verify existing-install migration, account changes, and concurrent refresh
-before calling the OAuth implementation complete.
+switches and interrupted copies. The SDK normalizes the issuer before assigning
+it to client information; the draft retains its separately validated original
+metadata spelling when writing a new record. Older stored records do not
+necessarily preserve that spelling. Verify their migration and exact issuer
+changes on reconnect and refresh, account changes, and concurrent refresh before
+calling the OAuth implementation complete.
+
+Credential generations are reserved in a protected inventory before any new
+secret is written, including interrupted attempts. The inventory is bounded to
+256 entries. A user-initiated forget operation must enumerate and remove the
+server's recorded credentials, including prior generations and legacy records;
+that operation and its confirmation are not implemented yet. Do not ship the
+new storage lifecycle until removal, interrupted removal, vault-lock handling,
+and the capacity error have usable recovery and test coverage.

@@ -3,10 +3,11 @@
 import asyncio
 import hashlib
 import json
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable
 
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
@@ -37,6 +38,11 @@ class MCPTokenStorage:
     def __init__(self, server_name: str, server_url: str):
         self._prefix = self._identity(server_name, server_url)
         self._lock_store = OAuthTokenStorage()
+        self._issuer_resolver: Callable[[str], str] | None = None
+
+    def set_issuer_resolver(self, resolver: Callable[[str], str]) -> None:
+        """Resolve the SDK's normalized issuer to the validated original spelling."""
+        self._issuer_resolver = resolver
 
     @asynccontextmanager
     async def lease(self) -> AsyncIterator[None]:
@@ -55,16 +61,62 @@ class MCPTokenStorage:
         digest = hashlib.sha256(issuer.encode("utf-8")).hexdigest()
         return f"{self._prefix}-issuer-{digest}-{generation}"
 
+    async def _credential_prefixes(self) -> list[str]:
+        raw = await self._get(f"{self._prefix}-manifest")
+        if raw is None:
+            return []
+        try:
+            entries = json.loads(raw)
+            pattern = re.compile(re.escape(self._prefix) + r"-issuer-[0-9a-f]{64}-[0-9a-f]{32}")
+            if (
+                not isinstance(entries, list)
+                or len(entries) > 256
+                or any(not isinstance(value, str) or not pattern.fullmatch(value) for value in entries)
+                or len(set(entries)) != len(entries)
+            ):
+                raise ValueError
+            return entries
+        except ValueError, TypeError:
+            raise RuntimeError("MCP credential storage is unavailable") from None
+
+    async def _reserve_prefix(self, prefix: str) -> None:
+        entries = await self._credential_prefixes()
+        if prefix in entries:
+            raise RuntimeError("MCP credential storage is unavailable")
+        if len(entries) >= 256:
+            raise RuntimeError("MCP credential storage is full")
+        # Reserve before writing secrets, so an interrupted write remains
+        # discoverable for a later explicit credential removal operation.
+        await self._set(f"{self._prefix}-manifest", json.dumps([*entries, prefix]))
+
+    async def credential_keys(self) -> tuple[str, ...]:
+        """List owned vault entries for an eventual explicit forget operation."""
+        entries = await self._credential_prefixes()
+        active = await self._current_prefix()
+        if active is not None and active not in entries:
+            entries.append(active)
+        return (
+            f"{self._prefix}-client",
+            f"{self._prefix}-tokens",
+            f"{self._prefix}-active",
+            f"{self._prefix}-manifest",
+            *(f"{entry}-{field}" for entry in entries for field in ("client", "tokens")),
+        )
+
     async def _current_prefix(self) -> str | None:
         active = await self._get(f"{self._prefix}-active")
         if active is not None:
             try:
                 data = json.loads(active)
                 issuer, generation = data["issuer"], data["generation"]
+                client_issuer = data.get("client_issuer", issuer)
                 if (
                     not isinstance(issuer, str)
                     or not issuer
                     or len(issuer) > 8192
+                    or not isinstance(client_issuer, str)
+                    or not client_issuer
+                    or len(client_issuer) > 8192
                     or not isinstance(generation, str)
                     or len(generation) != 32
                     or any(char not in "0123456789abcdef" for char in generation)
@@ -72,7 +124,10 @@ class MCPTokenStorage:
                     raise ValueError
                 prefix = self._issuer_prefix(issuer, generation)
                 raw_client = await self._get(f"{prefix}-client")
-                if raw_client is None or OAuthClientInformationFull.model_validate_json(raw_client).issuer != issuer:
+                if (
+                    raw_client is None
+                    or OAuthClientInformationFull.model_validate_json(raw_client).issuer != client_issuer
+                ):
                     raise ValueError
                 return prefix
             except ValueError, TypeError, KeyError, json.JSONDecodeError:
@@ -91,6 +146,7 @@ class MCPTokenStorage:
             return None
         generation = secrets.token_hex(16)
         prefix = self._issuer_prefix(client.issuer, generation)
+        await self._reserve_prefix(prefix)
         await self._set(f"{prefix}-client", old_client)
         old_tokens = await self._get(f"{self._prefix}-tokens")
         if old_tokens is not None:
@@ -135,10 +191,17 @@ class MCPTokenStorage:
         return OAuthClientInformationFull.model_validate_json(raw) if raw else None
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
-        issuer = client_info.issuer
+        client_issuer = client_info.issuer
+        if not isinstance(client_issuer, str) or not client_issuer or len(client_issuer) > 8192:
+            raise RuntimeError("MCP credential storage is unavailable: issuer is not bound")
+        issuer = self._issuer_resolver(client_issuer) if self._issuer_resolver else client_issuer
         if not isinstance(issuer, str) or not issuer or len(issuer) > 8192:
             raise RuntimeError("MCP credential storage is unavailable: issuer is not bound")
         generation = secrets.token_hex(16)
         prefix = self._issuer_prefix(issuer, generation)
+        await self._reserve_prefix(prefix)
         await self._set(f"{prefix}-client", client_info.model_dump_json())
-        await self._set(f"{self._prefix}-active", json.dumps({"issuer": issuer, "generation": generation}))
+        await self._set(
+            f"{self._prefix}-active",
+            json.dumps({"issuer": issuer, "client_issuer": client_issuer, "generation": generation}),
+        )

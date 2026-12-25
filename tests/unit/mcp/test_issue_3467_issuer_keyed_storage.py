@@ -178,3 +178,19 @@ async def test_credential_inventory_includes_prior_and_interrupted_generations(m
     recorded = {key for key in vault if key.endswith(("-client", "-tokens"))}
     assert recorded <= inventory
     assert len(recorded) == 5
+
+
+@pytest.mark.asyncio
+async def test_invalid_inventory_cannot_name_another_credential(monkeypatch, tmp_path):
+    prefix = storage_module.MCPTokenStorage._identity("server", "https://resource.example/mcp")
+    vault = {f"{prefix}-manifest": json.dumps(["another-service-credential"])}
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
+    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
+    async with store.lease():
+        with pytest.raises(RuntimeError):
+            await store.credential_keys()
+        with pytest.raises(RuntimeError):
+            await store.set_client_info(OAuthClientInformationFull(client_id="x", issuer="https://issuer.example"))
+    assert len(vault) == 1
