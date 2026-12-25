@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from kollabor.panels import setup
+from kollabor.panels.base import PanelError
 from kollabor_ai.profile_manager import ProfileManager
 
 VALUES = {"provider": "anthropic", "api_key": "sk-not-a-real-key", "base_url": "", "model": "claude-sonnet-5"}
@@ -41,7 +42,12 @@ async def test_a_provider_that_was_saved_ends_the_form(busy_agent, tmp_path):
         "Provider 'anthropic' is saved. Could not activate 'anthropic': the previous profile remains active. "
         "Check which model is shown before you send a message."
     )
-    assert result["panel"]["kind"] == "wizard"  # the page puts this fresh form in place of the filled one
+
+    # The page puts this fresh form in place of the filled one: pressing its button adds nothing.
+    fresh = {field["path"]: field.get("value") for step in result["panel"]["steps"] for field in step["fields"]}
+    with pytest.raises(PanelError, match="Check the highlighted fields"):
+        await setup.SetupPanel().act(busy_agent, "finish", {"values": fresh, "step": "model"})
+    assert _saved(tmp_path) == ["anthropic"]
 
 
 @pytest.mark.asyncio
