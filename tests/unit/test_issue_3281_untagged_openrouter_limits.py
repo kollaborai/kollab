@@ -137,16 +137,18 @@ def test_a_tagged_entry_keeps_what_its_own_row_does_not_state():
     assert data["models"]["acme/model:tee"] == tagged
 
 
-def test_a_tagged_entry_suggests_no_more_output_than_it_takes():
+def test_an_entry_suggests_no_more_output_than_it_takes():
     # The loadout form proposes default_output and refuses a value above max_output.
     entry = {"provider": "openrouter", "context_window": 1000, "max_output": 1000, "default_output": 500}
     data = {"models": {"acme/model": entry}}
-    rows = [_row("acme/model", 1000, 1000), _row("acme/model:tee", 1000, 100)]
+    suggested = []
 
-    upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+    for own, tee in ((1000, 900), (1000, 100), (200, 100)):  # a new tagged entry, then lower limits in later refreshes
+        rows = [_row("acme/model", 1000, own), _row("acme/model:tee", 1000, tee)]
+        upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+        suggested.append([data["models"][name]["default_output"] for name in ("acme/model", "acme/model:tee")])
 
-    assert data["models"]["acme/model"]["default_output"] == 500
-    assert data["models"]["acme/model:tee"]["default_output"] == 100
+    assert suggested == [[500, 500], [500, 100], [200, 100]]
 
 
 def test_a_price_that_the_tagged_row_no_longer_names_is_cleared():
