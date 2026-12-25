@@ -10,14 +10,11 @@ final class NotificationService: UNNotificationServiceExtension {
         handler = contentHandler
         original = request.content
         guard let sealedText = request.content.userInfo["sealed"] as? String,
-              let sealed = Data(base64Encoded: sealedText),
-              let group = Bundle.main.object(forInfoDictionaryKey: "KollabKeychainGroup") as? String,
-              !group.isEmpty else { finish(request.content); return }
+              let sealed = Data(base64Encoded: sealedText) else { finish(request.content); return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "ai.kollabor.kollab.notifications",
             kSecAttrAccount as String: "seal-key",
-            kSecAttrAccessGroup as String: group,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]

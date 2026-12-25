@@ -46,7 +46,6 @@ targets:
     info:
       path: kollab-desktop_iOS/Info.plist
       properties:
-        KollabKeychainGroup: "$(AppIdentifierPrefix)ai.kollabor.kollab.shared"
         NSCameraUsageDescription: "Kollab uses the camera to scan the QR code from your computer and to take photos you attach to a chat."
         NSMicrophoneUsageDescription: "Kollab uses the microphone when you talk to your agents."
         NSAppTransportSecurity:
@@ -117,7 +116,6 @@ targets:
       path: NotificationService/Info.plist
       properties:
         CFBundleDisplayName: Kollab
-        KollabKeychainGroup: "$(AppIdentifierPrefix)ai.kollabor.kollab.shared"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService"

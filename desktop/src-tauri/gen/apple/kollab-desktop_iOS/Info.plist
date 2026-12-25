@@ -20,8 +20,6 @@
 	<string>0.35.0</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>KollabKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)ai.kollabor.kollab.shared</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

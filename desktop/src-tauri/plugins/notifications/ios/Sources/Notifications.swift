@@ -16,11 +16,11 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     private let service = "ai.kollabor.kollab.notifications"
     private let account = "seal-key"
 
+    // Without a group iOS takes the first one of `keychain-access-groups`: the one that the extension has too.
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
-         kSecAttrAccount as String: account,
-         kSecAttrAccessGroup as String: Bundle.main.object(forInfoDictionaryKey: "KollabKeychainGroup") as? String ?? ""]
+         kSecAttrAccount as String: account]
     }
 
     private func key() throws -> Data {
