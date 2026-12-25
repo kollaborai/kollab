@@ -672,7 +672,7 @@ class AppsService:
             if server["name"] not in saved and not registry.server_refs(server) & known
         ]
         rows = [
-            self._registry_row(registry.to_app(server, self._on_path), configured, mcp_runtime or {})
+            self._registry_row(self._registry_entry(server), configured, mcp_runtime or {})
             for server in hits[: registry.SHOWN]
         ]
         rows.sort(key=lambda row: row["state"] == "unavailable")  # stable: rank order otherwise
@@ -699,7 +699,7 @@ class AppsService:
     async def registry_app(self, name: str) -> tuple[dict[str, Any], dict[str, Any]]:
         """One registry server's entry and row, from its latest version. Raises OSError or ValueError."""
         server = await registry.fetch_server(name, self.registry_get)
-        app = registry.to_app(server, self._on_path)
+        app = self._registry_entry(server)
         row = self._registry_row(app, (self.mcp_manager.load_config() or {}).get("servers", {}), {})
         first = "" if all(map(self.which, app["requires"])) else row["preview"]  # what Add installs before it
         return {**app, "id": row["server"], "first": first}, row
@@ -1022,8 +1022,11 @@ class AppsService:
             except OSError:
                 pass  # missing, or holds the person's own files
 
-    def _on_path(self, exe: str) -> bool:
-        return bool(self.which(exe))
+    def _registry_entry(self, server: dict[str, Any]) -> dict[str, Any]:
+        """The Apps entry of a registry server, run by a program that is here, or else by one that Add can install."""
+        return registry.to_app(
+            server, lambda exe: bool(self.which(exe)), lambda exe: not self._tools_first({"requires": [exe]})[1]
+        )
 
     def _registry_key(self, app: dict[str, Any], configured: dict[str, Any]) -> str | None:
         """The server name a registry entry has, or would get, in the MCP settings. None when every name is taken.

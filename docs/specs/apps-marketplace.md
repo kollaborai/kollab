@@ -277,7 +277,8 @@ latest servers, too many to sync).
   `npx -y mcp-remote <url> --header 'Name:${ENV}'`, so only mcp-remote runs
   locally. Packages: npm `npx -y id@ver`, pypi `uvx id@ver`, oci
   `docker run -i --rm -e NAME… image:tag`. The first way whose runner is on
-  PATH wins. Secrets go only to env; header variables become env inputs that
+  PATH wins, then the first whose runner Kollab can install (Node.js or uv, not
+  Docker). Secrets go only to env; header variables become env inputs that
   mcp-remote reads.
 - **Refused, with the reason on the row:** a secret on a command line; an
   undeclared `{token}`; any `${…}` in a header that is not the server's own
