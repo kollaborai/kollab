@@ -241,7 +241,6 @@ function RuntimeRoot() {
     sessionId="s1"
     identity="acceptance"
     queuePanel={<WebQueuePanelMount />}
-    harness={new URLSearchParams(window.location.search).has("harness")}
   />;
   return (
     <AssistantRuntimeProvider runtime={runtime}>
