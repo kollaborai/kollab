@@ -1,11 +1,13 @@
 package ai.kollabor.notifications
 
+import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -27,7 +29,11 @@ class NotesTest {
         val json = """{"v":1,"title":"$title","body":"Finished","session":"chat-1","kind":"finished"}"""
         return mapOf("sealed" to Base64.encodeToString(nonce + cipher.doFinal(json.toByteArray()), Base64.NO_WRAP))
     }
-    @Before fun setup() { manager.cancelAll(); Keys(context).forget(); Notes.inFront = false }
+    @Before fun setup() {
+        if (Build.VERSION.SDK_INT >= 33) InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        manager.cancelAll(); Keys(context).forget(); Notes.inFront = false
+    }
     @After fun cleanup() { manager.cancelAll(); Keys(context).forget(); Notes.inFront = false }
     @Test fun showsReplacesFallsBackAndRespectsForegroundAndForgottenKey() {
         val keys = Keys(context)
