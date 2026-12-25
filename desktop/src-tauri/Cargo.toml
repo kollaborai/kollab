@@ -22,7 +22,6 @@ tauri-plugin-barcode-scanner = "2.5"
 tauri-plugin-biometric = "2.5"
 tauri-plugin-opener = "2.7.3"
 
-[target.'cfg(target_os = "ios")'.dependencies]
 tauri-plugin-kollab-notifications = { path = "plugins/notifications" }
 
 # Desktop only: menu bar tray, one running copy, window placement, launch at login.

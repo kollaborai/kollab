@@ -1,9 +1,10 @@
 {
-  "identifier": "phone-ios-notifications",
-  "description": "Allow the iPhone app to manage notifications.",
-  "platforms": ["iOS"],
+  "identifier": "phone-notifications",
+  "description": "Allow the phone app to manage notifications.",
+  "platforms": ["iOS", "android"],
   "windows": ["main"],
   "permissions": [
+    "kollab-notifications:allow-available",
     "kollab-notifications:allow-enable",
     "kollab-notifications:allow-open-settings",
     "kollab-notifications:allow-take-opened",

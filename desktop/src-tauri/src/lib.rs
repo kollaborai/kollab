@@ -37,7 +37,7 @@ pub fn run() {
     desktop::run();
     #[cfg(mobile)]
     let builder = tauri::Builder::default();
-    #[cfg(target_os = "ios")]
+    #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_kollab_notifications::init());
     #[cfg(mobile)]
     builder
@@ -70,7 +70,7 @@ pub fn run() {
                 })
                 .initialization_script(format!(
                     "window.__KOLLAB_APP__ = {{ {} relink() {{ location.replace({RELINK:?}); }} }};",
-                    if cfg!(target_os = "ios") { "notifications: \"ios\"," } else { "" }
+                    if cfg!(target_os = "ios") { "notifications: \"ios\"," } else { "notifications: \"android\"," }
                 ));
             // The arrows and Done bar covers the terminal's last line. A tap outside the field closes the keyboard.
             #[cfg(target_os = "ios")]
