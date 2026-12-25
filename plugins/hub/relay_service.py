@@ -1419,7 +1419,7 @@ async def _handle_push(state: RelayState, client: PeerConnection, frame: dict[st
     try:
         if (not valid_id or not isinstance(platform, str) or platform not in token_pattern
                 or not isinstance(token, str) or not re.fullmatch(token_pattern[platform], token)
-                or not isinstance(sealed, str) or not 1 <= len(sealed) <= 3000
+                or not isinstance(sealed, str) or len(sealed) > 3000
                 or not isinstance(replace_id, str) or not re.fullmatch(r"[0-9a-f]{16,64}", replace_id)):
             raise ValueError()
         base64.b64decode(sealed, validate=True)

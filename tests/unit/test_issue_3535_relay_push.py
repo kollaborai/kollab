@@ -33,6 +33,9 @@ async def test_unavailable_push_and_invalid_frame():
         frame['token'] = 'not-a-token'
         await ws.send_json(frame)
         assert await ws.receive_json() == {'type': 'error', 'id': 'b' * 32, 'code': 'invalid_frame'}
+        frame['token'], frame['sealed'] = 'a' * 64, ''
+        await ws.send_json(frame)
+        assert (await ws.receive_json())['result'] == 'unavailable'
         assert not next(iter(app['relay_state'].connections)).speaks_knocks
         await ws.close()
 
@@ -291,5 +294,66 @@ async def test_provider_retries_and_error_results():
         assert await sender.send('android', 'token' * 4, 'c2VjcmV0', 'b' * 16) == 'sent'
         assert messages == ['Bearer token1', 'Bearer token2']
         assert len(grants) == 2
+    finally:
+        await sender.close()
+
+
+@pytest.mark.asyncio
+async def test_delivery_deadline_includes_provider_auth(monkeypatch):
+    import httpx
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from plugins.hub import push_sender
+
+    deadlines = []
+
+    class Expired:
+        async def __aenter__(self):
+            raise TimeoutError
+
+        async def __aexit__(self, *_args):
+            return False
+
+    def timeout(seconds):
+        deadlines.append(seconds)
+        return Expired()
+
+    sender = push_sender.PushSender(
+        push_sender.PushConfig(apns_key=ec.generate_private_key(ec.SECP256R1())), client=httpx.AsyncClient())
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(push_sender.asyncio, 'timeout', timeout)
+            assert await sender.send('ios', 'a' * 64, 'c2VjcmV0', 'b' * 16) == 'failed'
+        assert deadlines == [10]
+    finally:
+        await sender.close()
+
+
+@pytest.mark.asyncio
+async def test_config_loads_keys_and_reports_platforms(tmp_path):
+    import json
+
+    import httpx
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+    from plugins.hub.push_sender import PushSender, load_config
+
+    def pem(key):
+        return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                 serialization.NoEncryption()).decode()
+
+    apple = tmp_path / 'apple.pem'
+    google = tmp_path / 'google.json'
+    apple.write_text(pem(ec.generate_private_key(ec.SECP256R1())))
+    google.write_text(json.dumps({'private_key': pem(rsa.generate_private_key(public_exponent=65537, key_size=2048)),
+                                  'client_email': 'test@example.com', 'project_id': 'project',
+                                  'token_uri': 'https://example.test/token'}))
+    config = load_config({'KOLLAB_RELAY_APNS_KEY_FILE': str(apple), 'KOLLAB_RELAY_APNS_KEY_ID': 'kid',
+                          'KOLLAB_RELAY_APNS_TEAM_ID': 'team', 'KOLLAB_RELAY_FCM_FILE': str(google)})
+    # No requests are made; the injected client has no open connection.
+    sender = PushSender(config, client=httpx.AsyncClient())
+    try:
+        assert sender.platforms == ['ios', 'android']
     finally:
         await sender.close()
