@@ -43,6 +43,11 @@ def test_connect_says_which_program_is_missing(agent):
     assert agent.connect() == "This computer is missing no-such-program-3374 or a program that it needs."
 
 
+def test_connect_says_that_an_empty_server_names_no_program(agent):
+    agent.save(notes={})
+    assert agent.connect() == "Its settings do not name a program that Kollab can start."
+
+
 def test_a_server_that_no_configuration_holds_is_refused(agent):
     for servers in ({}, {"other": _stops(3)}):
         agent.save(**servers)
