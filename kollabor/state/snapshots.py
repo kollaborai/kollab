@@ -252,6 +252,8 @@ class McpServerInfo(Snapshot):
     connected: bool = False
     tool_count: int = 0
     error_code: str = ""
+    capabilities: list[str] = field(default_factory=list)
+    protocol_version: str | None = None
     # Tool names exposed by this server. Empty list when phase-3 widgets
     # consume the snapshot -- they only need counts. The /mcp show command
     # populates and reads this list for the full per-server tool listing.

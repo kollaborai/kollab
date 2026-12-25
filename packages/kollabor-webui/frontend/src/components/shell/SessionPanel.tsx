@@ -397,7 +397,7 @@ export function SessionPanel({
   const mcpAuthorization = useMcpAuthorization(api, session.session_id, async (id) => {
     await loadMcp(id);
     onStatus("MCP server connected");
-  }, onStatus);
+  }, onStatus, mcpOpen);
 
 
   const changeMode = async (next: string) => {
@@ -857,6 +857,7 @@ export function SessionPanel({
                   const editable = configuredServerNames.includes(name);
                   const canEstablishOwnership = visibleDefinitionsLoad === "success";
                   const connected = visibleSessionMcpLoad === "success" && info?.status === "connected";
+                  const signingIn = mcpAuthorization.authorization?.server === name;
                   const tools = Array.isArray(info?.tools) ? info.tools : [];
                   const toolCount = info?.tool_count || tools.length || 0;
                   const toolNames = tools.map((tool) =>
@@ -916,7 +917,9 @@ export function SessionPanel({
                             connected ? "text-foreground font-medium" : "text-muted-foreground",
                           )}
                         >
-                          {visibleSessionMcpLoad !== "success"
+                          {signingIn
+                            ? "Signing in…"
+                            : visibleSessionMcpLoad !== "success"
                             ? "Unknown"
                             : connected
                               ? "Connected"
@@ -936,7 +939,7 @@ export function SessionPanel({
                               size="sm"
                               variant="ghost"
                               aria-label={`Edit ${name}`}
-                              disabled={!canEstablishOwnership || !editable || mcpBusy === name}
+                              disabled={!canEstablishOwnership || !editable || mcpBusy === name || mcpAuthorization.authorization !== null}
                               onClick={() => startEditServer(name, definition)}
                             >
                               <Edit2Filled className="size-4" />
@@ -946,7 +949,7 @@ export function SessionPanel({
                               size="sm"
                               variant="ghost"
                               aria-label={`Delete ${name}`}
-                              disabled={!canEstablishOwnership || !editable || mcpBusy === name}
+                              disabled={!canEstablishOwnership || !editable || mcpBusy === name || mcpAuthorization.authorization !== null}
                               onClick={() => setPendingMcpDelete(name)}
                             >
                               <TrashFilled className="size-4" />

@@ -141,8 +141,19 @@ try {
   await page.evaluate(() => { window.open = () => null; });
   await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await dialog.getByText("Waiting for sign-in to global-server.").waitFor();
+  await dialog.getByText("Signing in…", { exact: true }).waitFor();
   assert.equal(await dialog.getByRole("link", { name: "Open Sign-In Page" }).getAttribute("href"), "https://auth.example/authorize");
   assert.equal(await dialog.getByRole("button", { name: "Connect", exact: true }).isDisabled(), true);
+  for (const theme of ["dark", "light"]) for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    await page.evaluate(async () => { await document.fonts.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    const dimensions = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+    assert.ok(dimensions.page <= dimensions.viewport + 1, `sign-in overflows at ${theme} ${width}`);
+    await page.screenshot({ path: path.join(screenshotDir, `session-mcp-sign-in-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.getByText("Waiting for sign-in to global-server.").waitFor({ state: "hidden" });
   assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/attempt"));

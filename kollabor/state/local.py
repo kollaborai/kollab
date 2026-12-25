@@ -1370,6 +1370,8 @@ class LocalStateService(StateService):
                         connected=is_initialized,
                         tool_count=len(tool_names),
                         error_code=str(server_errors.get(name, "")),
+                        capabilities=list(getattr(conn, "capabilities", []) or []),
+                        protocol_version=getattr(conn, "protocol_version", None),
                         tools=tool_names,
                     )
                 )

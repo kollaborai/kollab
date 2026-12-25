@@ -8,6 +8,8 @@ import httpx2
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from .mcp_log_redaction import protected_mcp_diagnostics
+
 logger = logging.getLogger(__name__)
 
 
@@ -34,6 +36,8 @@ class MCPHttpConnection:
         self._http_transport = http_transport
         self._startup_timeout = startup_timeout
         self.initialized = False
+        self.capabilities: list[str] = []
+        self.protocol_version: str | None = None
         self.error_kind: str | None = None
         self._pending_requests: set[asyncio.Task[Any]] = set()
         self._client: Client | None = None
@@ -65,10 +69,14 @@ class MCPHttpConnection:
         return self.initialized
 
     async def _run(self) -> None:
+        with protected_mcp_diagnostics():
+            await self._run_protected()
+
+    async def _run_protected(self) -> None:
         assert self._ready is not None
 
         async def observe(response: httpx2.Response) -> None:
-            if str(response.request.url) != self.url:
+            if response.request.url != httpx2.URL(self.url):
                 return
             if response.status_code == 401 or (
                 response.status_code == 403
@@ -91,6 +99,12 @@ class MCPHttpConnection:
                     transport, raise_exceptions=True, cache=None
                 ) as client:
                     self._client = client
+                    capabilities = client.session.server_capabilities
+                    self.capabilities = [
+                        name for name in ("tools", "resources", "prompts")
+                        if capabilities is not None and getattr(capabilities, name, None) is not None
+                    ]
+                    self.protocol_version = client.session.protocol_version
                     self.initialized = True
                     if not self._ready.done():
                         self._ready.set_result(True)
@@ -109,7 +123,14 @@ class MCPHttpConnection:
                 self._ready.set_result(False)
 
     async def list_tools(self) -> list[dict[str, Any]]:
+        with protected_mcp_diagnostics():
+            return await self._list_tools_protected()
+
+    async def _list_tools_protected(self) -> list[dict[str, Any]]:
         if self._client is None or not self.initialized:
+            return []
+        capabilities = self._client.session.server_capabilities
+        if capabilities is not None and capabilities.tools is None:
             return []
         task = asyncio.current_task()
         if task is not None:
@@ -137,6 +158,12 @@ class MCPHttpConnection:
 
     async def call_tool(
         self, tool_name: str, arguments: dict[str, Any], timeout: float | None = None
+    ) -> dict[str, Any]:
+        with protected_mcp_diagnostics():
+            return await self._call_tool_protected(tool_name, arguments, timeout)
+
+    async def _call_tool_protected(
+        self, tool_name: str, arguments: dict[str, Any], timeout: float | None
     ) -> dict[str, Any]:
         if self._client is None or not self.initialized:
             return {"error": "Server not initialized"}

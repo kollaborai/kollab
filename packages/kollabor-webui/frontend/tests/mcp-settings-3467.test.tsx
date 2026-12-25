@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineApi } from "@/api";
 import { AgentMcpServers } from "@/components/panels/AgentMcpServers";
 import { McpSettings } from "@/components/panels/McpSettings";
+import { useMcpAuthorization } from "@/components/panels/useMcpAuthorization";
 import { SETTINGS_TABS } from "@/components/panels/panel-model";
 
 let element: HTMLDivElement;
@@ -52,6 +53,16 @@ describe("MCP settings (#3467)", () => {
     expect(element.textContent).toContain("Could not connect docs");
     expect(element.textContent).not.toContain("Connected ·");
   });
+
+  it("distinguishes advertised resources from capabilities the app can use", async () => {
+    const api = {
+      listMcpServers: vi.fn().mockResolvedValue({ servers: {} }),
+      getSessionMcp: vi.fn().mockResolvedValue({ servers: { docs: { status: "connected", tool_count: 0, capabilities: ["resources", "prompts"] } } }),
+    } as unknown as EngineApi;
+    await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-a" />));
+    expect(element.textContent).toContain("Connected · 0 Tools");
+    expect(element.textContent).toContain("resources and prompts; these are not available yet");
+  });
 });
 
 it("opens authorization only after a protected server requests sign-in", async () => {
@@ -71,6 +82,7 @@ it("opens authorization only after a protected server requests sign-in", async (
   expect(api.beginMcpAuthorization).toHaveBeenCalledWith("agent-a", "protected");
   expect(open).toHaveBeenCalledWith("https://auth.example/authorize", "_blank", "noopener,noreferrer");
   expect(element.textContent).toContain("Waiting for sign-in");
+  expect(element.textContent).toContain("Signing in…");
   const cancel = [...element.querySelectorAll("button")].find((button) => button.textContent === "Cancel");
   await act(async () => cancel?.click());
   expect(api.cancelMcpAuthorization).toHaveBeenCalledWith("agent-a", "protected", "attempt");
@@ -110,4 +122,45 @@ it("does not start sign-in for a different agent after a slow connect", async ()
   await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-b" />));
   await act(async () => finish({ status: "auth_required" }));
   expect(api.beginMcpAuthorization).not.toHaveBeenCalled();
+});
+
+it("cancels a late sign-in response after the settings panel closes", async () => {
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  let finish: (value: { status: string; attempt_id: string; authorization_url: string }) => void = () => undefined;
+  const api = {
+    listMcpServers: vi.fn().mockResolvedValue({ servers: { protected: { type: "http" } } }),
+    getSessionMcp: vi.fn().mockResolvedValue({ servers: {} }),
+    connectMcp: vi.fn().mockResolvedValue({ status: "auth_required" }),
+    beginMcpAuthorization: vi.fn().mockReturnValue(new Promise((resolve) => { finish = resolve; })),
+    cancelMcpAuthorization: vi.fn().mockResolvedValue({ status: "cancelled" }),
+  } as unknown as EngineApi;
+  await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-a" />));
+  const connect = [...element.querySelectorAll("button")].find((button) => button.textContent === "Connect");
+  await act(async () => { connect?.click(); });
+  expect(api.beginMcpAuthorization).toHaveBeenCalled();
+  await act(async () => root.unmount());
+  root = createRoot(element);
+  await act(async () => finish({ status: "authorization_required", attempt_id: "attempt", authorization_url: "https://auth.example/authorize" }));
+  expect(api.cancelMcpAuthorization).toHaveBeenCalledWith("agent-a", "protected", "attempt");
+  expect(open).not.toHaveBeenCalled();
+  open.mockRestore();
+});
+
+it("pauses sign-in status requests while its panel is hidden", async () => {
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  const api = {
+    beginMcpAuthorization: vi.fn().mockResolvedValue({ status: "authorization_required", attempt_id: "attempt", authorization_url: "https://auth.example/authorize" }),
+    mcpAuthorizationStatus: vi.fn().mockResolvedValue({ status: "pending" }),
+    cancelMcpAuthorization: vi.fn().mockResolvedValue({ status: "cancelled" }),
+  } as unknown as EngineApi;
+  function Fixture({ active }: { active: boolean }) {
+    const auth = useMcpAuthorization(api, "agent-a", async () => undefined, () => undefined, active);
+    return <button onClick={() => void auth.begin("protected", "agent-a")}>Start</button>;
+  }
+  await act(async () => root.render(<Fixture active={false} />));
+  await act(async () => element.querySelector("button")?.click());
+  expect(api.mcpAuthorizationStatus).not.toHaveBeenCalled();
+  await act(async () => root.render(<Fixture active />));
+  expect(api.mcpAuthorizationStatus).toHaveBeenCalledWith("agent-a", "protected", "attempt");
+  open.mockRestore();
 });

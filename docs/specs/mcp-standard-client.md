@@ -281,9 +281,10 @@ Which deprecated transports and protocol extensions the pinned SDK actually
 supports must be established by executable interoperability tests. The OAuth
 callback route for remote/phone devices and any existing device-access policy
 must be verified before choosing its implementation. HTTP URLs can contain
-query parameters, and HTTP-client diagnostics may log URLs; the implementation
-must prevent secret-bearing values from leaking without breaking legitimate
-server URLs. Discovery can also name a different authorization host: define
+query parameters. Client transport diagnostics are redacted while an MCP
+request is running, but the saved URL is still returned by the configuration
+API; define secure handling for secret-bearing query values without breaking
+legitimate server URLs. Discovery can also name a different authorization host: define
 and test the network-address policy, including DNS changes and private-address
 targets, before exposing OAuth broadly. Avoid guessing or silently narrowing
 the requested capability set.

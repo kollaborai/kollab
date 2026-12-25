@@ -102,9 +102,13 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly 
               {names.map((name) => {
                 const server = ready.servers[name];
                 const connected = server?.status === "connected";
+                const signingIn = auth.authorization?.server === name;
                 const manageable = Boolean(server || ready.definitions[name]);
+                const unavailable = Array.isArray(server?.capabilities) ? server.capabilities.filter((item) => item === "resources" || item === "prompts") : [];
                 return <div key={name} className="flex items-center justify-between gap-4 px-3 py-2.5">
-                  <div className="min-w-0"><div className="break-words">{name}</div><div className="text-muted-foreground">{connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div></div>
+                  <div className="min-w-0"><div className="break-words">{name}</div><div className="text-muted-foreground">{signingIn ? "Signing in…" : connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div>
+                    {connected && unavailable.length ? <div className="text-muted-foreground">Server also offers {unavailable.join(" and ")}; these are not available yet.</div> : null}
+                  </div>
                   {!readOnly && manageable ? <Button type="button" size="sm" variant="outline" disabled={busy !== null || auth.authorization !== null} onClick={() => void toggle(name, connected)}>{connected ? "Disconnect" : "Connect"}</Button> : null}
                 </div>;
               })}

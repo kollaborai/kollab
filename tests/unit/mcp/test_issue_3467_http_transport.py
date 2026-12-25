@@ -10,7 +10,32 @@ from kollabor_agent.mcp_http import MCPHttpConnection
 
 
 @pytest.mark.asyncio
-async def test_remote_http_discovers_paginated_tools_and_calls_them():
+async def test_mcp_diagnostic_filter_is_scoped_to_mcp_tasks(caplog):
+    import asyncio
+    import logging
+
+    from kollabor_agent.mcp_log_redaction import protected_mcp_diagnostics
+
+    caplog.set_level(logging.INFO, logger="httpx2")
+    logger = logging.getLogger("httpx2")
+
+    async def log_protected():
+        logger.info("private endpoint %s", "fixture-query-secret")
+
+    with protected_mcp_diagnostics():
+        child = asyncio.create_task(log_protected())
+    logger.info("ordinary request log")
+    await child
+    assert "fixture-query-secret" not in caplog.text
+    assert "MCP transport diagnostic omitted" in caplog.text
+    assert "ordinary request log" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_remote_http_discovers_paginated_tools_and_calls_them(caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
     async def list_tools(_ctx, params):
         if params and params.cursor:
             return ListToolsResult(
@@ -33,18 +58,26 @@ async def test_remote_http_discovers_paginated_tools_and_calls_them():
     async with manager.run():
         conn = MCPHttpConnection(
             "fixture",
-            "http://localhost/mcp",
+            "http://localhost/mcp?api_key=fixture-query-secret",
             http_transport=httpx2.ASGITransport(app=manager.handle_request),
         )
         try:
             assert await conn.connect()
             assert await conn.initialize()
             assert [tool["name"] for tool in await conn.list_tools()] == ["one", "two"]
-            result = await conn.call_tool("two", {})
+            result = await conn.call_tool("two", {"probe": "fixture-argument-secret"})
             assert result["content"][0]["text"] == "two"
         finally:
             await conn.close()
         assert not conn.initialized
+    client_logs = "\n".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "httpx2" or record.name.startswith("mcp.client")
+    )
+    assert "fixture-query-secret" not in client_logs
+    assert "fixture-argument-secret" not in client_logs
+    assert "MCP transport diagnostic omitted" in client_logs
 
 
 @pytest.mark.asyncio
@@ -87,6 +120,57 @@ async def test_http_server_uses_existing_integration_tool_path(monkeypatch, tmp_
             assert (await integration.call_mcp_tool(tool_name, {}))["content"][0][
                 "text"
             ] == "read result"
+        finally:
+            await integration.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_resource_only_server_connects_without_requesting_tools(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from kollabor_engine.routes import sessions
+    from mcp.types import ListResourcesResult
+
+    import kollabor_agent.mcp_integration as integration_module
+    from kollabor.state.local import LocalStateService
+    from kollabor.state.snapshots import McpSnapshot
+
+    async def list_resources(_ctx, _params):
+        return ListResourcesResult(resources=[])
+
+    manager = StreamableHTTPSessionManager(
+        app=Server("resources", version="1", on_list_resources=list_resources),
+        stateless=True,
+        json_response=True,
+    )
+    monkeypatch.setattr(
+        integration_module.MCPIntegration, "_load_mcp_config", lambda self: None
+    )
+    monkeypatch.setattr(
+        integration_module,
+        "MCPHttpConnection",
+        lambda name, url: MCPHttpConnection(
+            name, url, http_transport=httpx2.ASGITransport(app=manager.handle_request)
+        ),
+    )
+    integration = integration_module.MCPIntegration(workspace=tmp_path)
+    integration.mcp_servers["resources"] = {"type": "http", "url": "https://fixture.test/mcp"}
+    integration.session_servers["resources"] = integration.mcp_servers["resources"]
+    async with manager.run():
+        try:
+            assert await integration._connect_and_list_tools("resources", "https://fixture.test/mcp") == []
+            connection = integration.server_connections["resources"]
+            assert connection.initialized
+            assert connection.capabilities == ["resources"]
+            assert connection.protocol_version
+            state = LocalStateService(SimpleNamespace(mcp_integration=integration), None)
+            restored = McpSnapshot.from_dict((await state.get_mcp_state()).to_dict())
+            assert restored.servers[0].capabilities == ["resources"]
+            assert restored.servers[0].protocol_version == connection.protocol_version
+            session = SimpleNamespace(state=state)
+            monkeypatch.setattr(sessions, "get_session_registry", lambda: {"session": session})
+            reply = await sessions.get_session_mcp("session")
+            assert reply["servers"]["resources"]["capabilities"] == ["resources"]
         finally:
             await integration.shutdown()
 
@@ -665,7 +749,7 @@ async def test_http_unauthorized_is_distinct_from_connection_failure(
 
     connection = MCPHttpConnection(
         "protected",
-        "https://fixture.test/mcp",
+        "https://FIXTURE.test:443/mcp",
         http_transport=httpx2.ASGITransport(app=unauthorized),
     )
     try:

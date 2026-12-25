@@ -2206,6 +2206,8 @@ async def get_session_mcp(session_id: str):
                 "status": "connected",
                 "tool_count": server.tool_count,
                 "tools": server.tools,
+                "capabilities": getattr(server, "capabilities", []),
+                "protocol_version": getattr(server, "protocol_version", None),
             }
         elif server.enabled:
             result["servers"][server.name] = {

@@ -807,6 +807,8 @@ export type McpServer = {
   status: "connected" | "disconnected" | string;
   tool_count?: number;
   tools?: unknown[];
+  capabilities?: string[];
+  protocol_version?: string | null;
   error?: string;
   error_code?: string;
 };

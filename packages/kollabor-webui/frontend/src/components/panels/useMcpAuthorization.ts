@@ -9,10 +9,12 @@ export function useMcpAuthorization(
   sessionId: string,
   onConnected: (sessionId: string) => Promise<void>,
   onError: (message: string) => void,
+  active = true,
 ) {
   const [authorization, setAuthorization] = useState<Authorization | null>(null);
   const activeSession = useRef(sessionId);
   const pending = useRef<Authorization | null>(null);
+  const generation = useRef(0);
   const callbacks = useRef({ onConnected, onError });
   activeSession.current = sessionId;
   pending.current = authorization;
@@ -25,13 +27,17 @@ export function useMcpAuthorization(
     }
   }, [api, authorization, sessionId]);
 
-  useEffect(() => () => {
-    const attempt = pending.current;
-    if (attempt) void api.cancelMcpAuthorization(attempt.sessionId, attempt.server, attempt.attempt).catch(() => undefined);
+  useEffect(() => {
+    generation.current += 1;
+    return () => {
+      generation.current += 1;
+      const attempt = pending.current;
+      if (attempt) void api.cancelMcpAuthorization(attempt.sessionId, attempt.server, attempt.attempt).catch(() => undefined);
+    };
   }, [api]);
 
   useEffect(() => {
-    if (!authorization || authorization.sessionId !== sessionId) return;
+    if (!active || !authorization || authorization.sessionId !== sessionId) return;
     let current = true;
     let running = false;
     const check = async () => {
@@ -52,16 +58,21 @@ export function useMcpAuthorization(
     document.addEventListener("visibilitychange", onVisibility);
     void check();
     return () => { current = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisibility); };
-  }, [api, authorization, sessionId]);
+  }, [active, api, authorization, sessionId]);
 
   const begin = useCallback(async (server: string, id: string) => {
     if (id !== activeSession.current) return;
+    const started = generation.current;
     const auth = await api.beginMcpAuthorization(id, server);
     if (auth.status === "connected") {
-      if (id === activeSession.current) await callbacks.current.onConnected(id);
+      if (id === activeSession.current && started === generation.current) await callbacks.current.onConnected(id);
       return;
     }
     if (!auth.attempt_id || !auth.authorization_url) throw new Error("Sign-in unavailable");
+    if (activeSession.current !== id || started !== generation.current) {
+      await api.cancelMcpAuthorization(id, server, auth.attempt_id);
+      return;
+    }
     let validUrl = false;
     try {
       const url = new URL(auth.authorization_url);
@@ -70,10 +81,6 @@ export function useMcpAuthorization(
     if (!validUrl) {
       await api.cancelMcpAuthorization(id, server, auth.attempt_id);
       throw new Error("Invalid sign-in address");
-    }
-    if (activeSession.current !== id) {
-      await api.cancelMcpAuthorization(id, server, auth.attempt_id);
-      return;
     }
     setAuthorization({ sessionId: id, server, attempt: auth.attempt_id, url: auth.authorization_url });
     window.open(auth.authorization_url, "_blank", "noopener,noreferrer");
