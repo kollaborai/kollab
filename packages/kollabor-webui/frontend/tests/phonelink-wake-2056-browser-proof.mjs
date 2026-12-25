@@ -89,7 +89,7 @@ function phoneState(appBytes) {
   const copy = {
     host: "phone-proof.test",
     manifest: { bundle: "proof-bundle", serial: 1, files: [] },
-    files: { "phone-app.js.gz": new Uint8Array(appBytes) },
+    files: { "phone-app.js.gz": new Uint8Array(appBytes), "phone-app.css": new Uint8Array() },
   };
   const store = { get: () => request(copy), put: () => request(undefined) };
   Object.defineProperty(window, "indexedDB", {
@@ -124,6 +124,7 @@ const proofPlugin = {
 
 const server = await createServer({
   configFile: false,
+  define: { __KOLLAB_STORE_BUILD__: "false" },
   root: frontendRoot,
   logLevel: "error",
   plugins: [proofPlugin],
