@@ -31,3 +31,12 @@ def test_sync_refuses_invalid_existing_server_collection(tmp_path):
         receiver._apply_core({"config": {}, "mcp": incoming, "keep": []}, None,
                              "a" * 64, "primary", 1, "b" * 64)
     assert json.loads(settings.read_text()) == original
+
+
+def test_sync_refuses_invalid_primary_server_collection(tmp_path):
+    root = tmp_path / "primary"
+    (root / "mcp").mkdir(parents=True)
+    (root / "config.json").write_text("{}")
+    (root / "mcp" / "mcp_settings.json").write_text(json.dumps({"servers": ["fixture-data"]}))
+    with pytest.raises(cs.ConfigSyncError):
+        cs.SnapshotBuilder(keyring_get=lambda _key: None, root=root).build()
