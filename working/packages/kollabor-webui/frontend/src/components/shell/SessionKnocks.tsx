@@ -1,0 +1,691 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import {
+  ArrowLeft2Filled,
+  ArrowRight2Filled,
+  CloseCircleFilled,
+  CopyFilled,
+  CopySuccessFilled,
+  Profile2userFilled,
+  ForbiddenFilled,
+} from "@aliimam/icons";
+
+import type { EngineApi } from "@/api";
+import { ClampText } from "@/components/shell/ClampText";
+import { KnockFilled } from "@/components/shell/KnockIcon";
+import { MENU_COLORS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { callCovers, KNOCKS_OPEN_EVENT, type KnocksCardData, takeKnocksOpen } from "@/knocks-card";
+import { cn } from "@/lib/utils";
+
+/**
+ * Knocks in an agent's session panel (#3075): a row under Context and a card below the panel, the way Context
+ * opens. The card reads and acts through the connect-knocks panel, so it does exactly what Settings > Network >
+ * Knocks and /connect do. Per-contact trust, Agent Decides, Let In Once and a Recent list have no backend yet
+ * (#3071-#3074), so the card does not offer them.
+ */
+
+const card = (title: string, description: string): MenuCard => ({ title, description, icon: KnockFilled, color: MENU_COLORS.session });
+
+export const KNOCK_CARDS = {
+  knocks: card("Knocks", "Who is knocking on this folder's device and who may reach your agents. Copy your knock address, knock someone, or answer a knock here."),
+  copy: card("Copy Knock Address", "Copies this device's knock address. Send it to someone so they can knock. The address belongs to this folder's device, so every agent here shares it."),
+  knock: card("Knock", "Paste someone's knock address and knock. Their screen rings for 5 minutes, and it redials for up to an hour if nobody answers."),
+  expect: card("Expect A Knock", "Waiting on someone new? Paste their address. Their first knock is accepted without ringing you."),
+  accept: card("Accept", "Lets this device onto your network and adds it to your Knock List. Next you choose which of your agents it may message; nothing is allowed until you do."),
+  decline: card("Decline", "Turns the knock away. Knocks from this device stay muted for an hour."),
+  block: card("Block", "Refuses this device's knocks from now on. Unblock it under Blocked on this card."),
+  knockBack: card("Knock Back", "Knocks on this device. Its screen rings for 5 minutes."),
+  contact: card("Accepted Contact", "Open Knocks to choose which of your agents this contact may message."),
+  mayMessage: card("May Message", "Which of your agents this device can message. Allow one at a time; their own tool permissions still apply."),
+} as const;
+
+export type KnocksView =
+  | { name: "list" }
+  | { name: "ring"; id: string; step: 1 | 2; device?: string }
+  | { name: "contact"; key: string }
+  | { name: "expect" };
+
+type Act = (action: string, payload: Record<string, unknown>) => void;
+
+const ROW = "session-panel-row h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11";
+const clock = (seconds: number) => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.max(0, seconds) % 60).padStart(2, "0")}`;
+
+/** A status dot that sits on the first line of the text beside it, however that text wraps. */
+function Dot({ tone, ping = false, lineHeight = 16 }: { tone: "live" | "idle"; ping?: boolean; lineHeight?: number }) {
+  const color = tone === "live" ? "bg-highlight" : "bg-muted-foreground/50";
+  return (
+    <span aria-hidden="true" data-slot="knock-dot" className="flex shrink-0 items-center self-start" style={{ height: lineHeight }}>
+      <span className="relative flex size-2">
+        {ping ? <span className={cn(color, "absolute inline-flex size-full rounded-full opacity-75 motion-safe:animate-ping")} /> : null}
+        <span className={cn(color, "relative inline-flex size-2 rounded-full")} />
+      </span>
+    </span>
+  );
+}
+
+const Label = ({ children }: { children: ReactNode }) => <div className="text-muted-foreground text-[11px] font-medium">{children}</div>;
+const Note = ({ children }: { children: ReactNode }) => <p className="text-muted-foreground m-0 text-[11px] leading-relaxed">{children}</p>;
+
+function Back({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <Button type="button" variant="ghost" size="xs" className="text-muted-foreground -ml-1 self-start pointer-coarse:min-h-11" onClick={onClick}>
+      <ArrowLeft2Filled className="size-3" />
+      {children}
+    </Button>
+  );
+}
+
+/** A knock this device placed: what it is doing now, and the button that ends it. */
+function CallRow({ call, name, busy, onAct }: { call: KnocksCardData["calls"][number]; name?: string; busy: string; onAct: Act }) {
+  const ringing = call.state === "ringing";
+  return (
+    <div className="flex flex-col gap-1.5 text-xs">
+      <div className="flex gap-2">
+        <Dot tone={ringing ? "live" : "idle"} ping={ringing} />
+        <div className="min-w-0 flex-1">
+          {name ? <div className="truncate font-medium">{name}</div> : null}
+          <div className={cn("tabular-nums", name && "text-muted-foreground text-[11px]")}>
+            {ringing ? `Ringing, ${clock(call.left)} left` : `No answer yet. Redialing in ${clock(call.left)}`}
+          </div>
+        </div>
+      </div>
+      <Button type="button" variant="outline" size="xs" className="w-full pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("stop", { id: `call:${call.route}` })}>
+        {ringing ? "Stop Knocking" : "Stop Redialing"}
+      </Button>
+    </div>
+  );
+}
+
+function AgentRows({ contact, busy, onAct }: { contact: KnocksCardData["contacts"][number]; busy: string; onAct: Act }) {
+  if (!contact.agents.length) return <Note>No agents are running here yet. Start one, then allow it.</Note>;
+  return (
+    <div className="flex flex-col gap-1">
+      {contact.agents.map((agent) => (
+        <label key={agent.name} className="flex cursor-pointer items-center gap-2 text-xs pointer-coarse:min-h-11">
+          <span className={cn("min-w-0 flex-1 truncate", !agent.allowed && "text-muted-foreground")}>
+            {agent.name}
+            {agent.online ? null : <span className="text-muted-foreground"> · offline</span>}
+          </span>
+          <Switch
+            size="sm"
+            checked={agent.allowed}
+            aria-label={`Let ${contact.device} message ${agent.name}`}
+            disabled={Boolean(busy)}
+            onCheckedChange={(on) => onAct(on ? "allow" : "disallow", { id: `allow:${contact.key}:${agent.name}` })}
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** The card's views, drawn from data alone so each can be checked without an engine. */
+export function KnocksCardBody({
+  data,
+  view,
+  busy,
+  message,
+  surface,
+  copied,
+  onView,
+  onAct,
+  onClose,
+  onCopy,
+}: {
+  data: KnocksCardData | null;
+  view: KnocksView;
+  busy: string;
+  message: string;
+  surface: "panel" | "sheet" | "peek";
+  copied: boolean;
+  onView: (view: KnocksView) => void;
+  onAct: Act;
+  onClose: () => void;
+  onCopy: () => void;
+}) {
+  const [address, setAddress] = useState("");
+  const [expectRoute, setExpectRoute] = useState("");
+  // The missed knock whose Delete was pressed once: it cannot be undone, so it asks first.
+  const [deleting, setDeleting] = useState("");
+  const head = (right: ReactNode = null) => (
+    <div className="flex items-center justify-between gap-2">
+      <h3 className="text-xs font-semibold">Knocks</h3>
+      <span className="text-muted-foreground ml-auto text-[11px] tabular-nums">{right}</span>
+      <Button type="button" variant="ghost" size="icon-xs" aria-label="Close knocks" title="Close" className="text-muted-foreground -mr-1 pointer-coarse:size-11" onClick={onClose}>
+        <CloseCircleFilled className="size-3.5" />
+      </Button>
+    </div>
+  );
+  const status = message ? <p role="status" className="text-muted-foreground m-0 text-[11px] leading-relaxed">{message}</p> : null;
+  let body: ReactNode;
+
+  if (!data) {
+    body = (
+      <>
+        {head()}
+        <Note>Knocks are unavailable right now. Trying again every few seconds.</Note>
+      </>
+    );
+  } else if (view.name === "ring") {
+    const entry = data.ringing.find((row) => row.id === view.id);
+    const device = view.device ?? entry?.device ?? "";
+    if (view.step === 1 && !entry) {
+      body = (
+        <>
+          <Back onClick={() => onView({ name: "list" })}>Knocks</Back>
+          <Note>That knock is no longer ringing.</Note>
+          {status}
+        </>
+      );
+    } else if (view.step === 1 && entry) {
+      body = (
+        <>
+          {head(`${clock(entry.left)} left`)}
+          <div className="flex gap-2">
+            <Dot tone="live" ping />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold">{entry.device} is knocking</div>
+              <ClampText text={entry.text} title={`${entry.device}'s message`} />
+            </div>
+          </div>
+          <Label>Step 1 of 2 · Add this device?</Label>
+          <div className="flex gap-2">
+            <MenuHoverCard card={KNOCK_CARDS.accept}>
+              <Button type="button" size="xs" className="flex-1 pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("accept", { id: `ringing:${entry.id}` })}>
+                Accept
+              </Button>
+            </MenuHoverCard>
+            <MenuHoverCard card={KNOCK_CARDS.decline}>
+              <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("reject", { id: `ringing:${entry.id}` })}>
+                Decline
+              </Button>
+            </MenuHoverCard>
+            <MenuHoverCard card={KNOCK_CARDS.block}>
+              <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("block", { id: `ringing:${entry.id}` })}>
+                Block
+              </Button>
+            </MenuHoverCard>
+          </div>
+          <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
+          {status}
+        </>
+      );
+    } else {
+      const contact = data.contacts.find((row) => row.device === device);
+      body = (
+        <>
+          {head()}
+          <div className="flex gap-2">
+            <Dot tone="live" />
+            <div className="min-w-0 text-xs font-semibold">{device} is on your Knock List</div>
+          </div>
+          <Label>Step 2 of 2 · Which of your agents may {device} message?</Label>
+          {contact ? <AgentRows contact={contact} busy={busy} onAct={onAct} /> : <Note>Waiting for {device} to show up…</Note>}
+          <Note>Nothing is allowed until you choose. Their own tool permissions still apply, and you can change this later from the Knock List.</Note>
+          <Button type="button" size="xs" className="w-full pointer-coarse:min-h-11" onClick={() => onView({ name: "list" })}>
+            Done
+          </Button>
+          {status}
+        </>
+      );
+    }
+  } else if (view.name === "contact") {
+    const contact = data.contacts.find((row) => row.key === view.key);
+    const call = data.calls.find((row) => row.route === contact?.route);
+    body = contact ? (
+      <>
+        <Back onClick={() => onView({ name: "list" })}>Knock List</Back>
+        <div className="text-xs font-semibold">{contact.device}</div>
+        <MenuHoverCard card={KNOCK_CARDS.mayMessage}>
+          <div className="w-fit">
+            <Label>May Message</Label>
+          </div>
+        </MenuHoverCard>
+        <AgentRows contact={contact} busy={busy} onAct={onAct} />
+        {status}
+        {call ? (
+          <CallRow call={call} busy={busy} onAct={onAct} />
+        ) : (
+          <MenuHoverCard card={KNOCK_CARDS.knockBack}>
+            <Button type="button" variant="secondary" size="xs" className="w-full pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("knock", { address: `${data.domain}/c/${contact.route}` })}>
+              <KnockFilled className="size-3.5" />
+              Knock Back
+            </Button>
+          </MenuHoverCard>
+        )}
+        <div className="flex flex-col gap-1">
+          <MenuHoverCard card={KNOCK_CARDS.block}>
+            <Button type="button" variant="outline" size="xs" className="self-start pointer-coarse:px-3 pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("block_route", { block_route: contact.route })}>
+              <ForbiddenFilled className="size-3.5" />
+              Block Knocks
+            </Button>
+          </MenuHoverCard>
+          <Note>Blocking stops its knocks only. The agents you allow above can still be messaged. Unblock it under Blocked in Knocks.</Note>
+        </div>
+      </>
+    ) : (
+      <>
+        <Back onClick={() => onView({ name: "list" })}>Knock List</Back>
+        <Note>That device is no longer on your Knock List.</Note>
+      </>
+    );
+  } else if (view.name === "expect") {
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      if (expectRoute.trim()) onAct("expect", { expect_route: expectRoute.trim() });
+      setExpectRoute("");
+    };
+    body = (
+      <>
+        <Back onClick={() => onView({ name: "list" })}>Knocks</Back>
+        <h3 className="text-xs font-semibold">Expect A Knock</h3>
+        <Note>Waiting on someone new? Paste their address. Their first knock is accepted without ringing you.</Note>
+        <form className="flex gap-2" onSubmit={submit}>
+          <Input value={expectRoute} onChange={(event) => setExpectRoute(event.target.value)} placeholder="Paste an address" aria-label="Address to expect" className="h-7 min-w-0 flex-1 px-2 text-xs pointer-coarse:min-h-11" />
+          <Button type="submit" variant="secondary" size="xs" className="h-7 pointer-coarse:min-h-11" disabled={Boolean(busy) || !expectRoute.trim()}>
+            Expect
+          </Button>
+        </form>
+        {data.expected.length ? (
+          <>
+            <Label>Expecting</Label>
+            <div className="flex flex-col gap-1">
+              {data.expected.map((route) => (
+                <div key={route} className="flex items-center gap-2 text-xs">
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{route}</span>
+                  <Button type="button" variant="ghost" size="xs" className="pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("unexpect", { id: `contact:${route}` })}>
+                    Remove
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <Note>Nothing expected yet.</Note>
+        )}
+        {status}
+      </>
+    );
+  } else {
+    const knock = (event: FormEvent) => {
+      event.preventDefault();
+      if (address.trim()) onAct("knock", { address: address.trim() });
+      setAddress("");
+    };
+    body = (
+      <>
+        {head(data.online ? null : "Offline")}
+        {data.online ? null : <Note>This device is offline: knocks cannot reach it.</Note>}
+        <MenuHoverCard card={KNOCK_CARDS.copy}>
+          <Button type="button" variant="secondary" size="xs" className="h-7 w-full pointer-coarse:min-h-11" disabled={!data.address} onClick={onCopy}>
+            {copied ? <CopySuccessFilled className="size-3.5" /> : <CopyFilled className="size-3.5" />}
+            {copied ? "Copied" : "Copy Knock Address"}
+          </Button>
+        </MenuHoverCard>
+        <form className="flex gap-2" onSubmit={knock}>
+          <Input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Paste an address" aria-label="Knock address" className="h-7 min-w-0 flex-1 px-2 text-xs pointer-coarse:min-h-11" />
+          <MenuHoverCard card={KNOCK_CARDS.knock}>
+            <Button type="submit" variant="secondary" size="xs" className="h-7 pointer-coarse:min-h-11" disabled={Boolean(busy) || !address.trim()}>
+              <KnockFilled className="size-3.5" />
+              Knock
+            </Button>
+          </MenuHoverCard>
+        </form>
+        {status}
+        {data.calls.map((call) => (
+          <CallRow key={call.route} call={call} name={data.contacts.find((row) => row.route === call.route)?.device || call.target} busy={busy} onAct={onAct} />
+        ))}
+        {data.ringing.length ? (
+          <>
+            <Label>Knocking Now</Label>
+            <div className="-mx-2 flex flex-col">
+              {data.ringing.map((row) => (
+                <Button key={row.id} type="button" variant="ghost" size="sm" className={cn(ROW, "h-auto py-1.5")} onClick={() => onView({ name: "ring", id: row.id, step: 1 })}>
+                  <Dot tone="live" ping />
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block truncate font-medium">{row.device}</span>
+                    <span className="text-muted-foreground block text-[11px]">{clock(row.left)} left</span>
+                  </span>
+                  <span className="text-highlight text-[11px] font-medium">View</span>
+                </Button>
+              ))}
+            </div>
+          </>
+        ) : null}
+        <MenuHoverCard card={KNOCK_CARDS.expect}>
+          <Button type="button" variant="ghost" size="sm" className={cn(ROW, "-mx-2 w-[calc(100%+1rem)]")} onClick={() => onView({ name: "expect" })}>
+            <Profile2userFilled className="size-3.5 shrink-0" />
+            <span className="shrink-0">Expect A Knock</span>
+            <span className="text-muted-foreground ml-auto text-[11px] tabular-nums">{data.expected.length || ""}</span>
+            <ArrowRight2Filled className="text-muted-foreground size-3 shrink-0" />
+          </Button>
+        </MenuHoverCard>
+        <Label>Knock List</Label>
+        {data.contacts.length ? (
+          <div className="-mx-2 flex flex-col">
+            {data.contacts.map((contact) => {
+              const allowed = contact.agents.filter((agent) => agent.allowed).length;
+              return (
+                <Button key={contact.key} type="button" variant="ghost" size="sm" className={cn(ROW, "h-auto py-1.5")} onClick={() => onView({ name: "contact", key: contact.key })}>
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block truncate font-medium">{contact.device}</span>
+                    <span className="text-muted-foreground block text-[11px]">
+                      {allowed ? `May message ${allowed} ${allowed === 1 ? "agent" : "agents"}` : "May message no agents yet"}
+                    </span>
+                  </span>
+                  <ArrowRight2Filled className="text-muted-foreground size-3 shrink-0" />
+                </Button>
+              );
+            })}
+          </div>
+        ) : (
+          <Note>Accept a knock and its device shows up here.</Note>
+        )}
+        {data.missed.length ? (
+          <>
+            <Label>Missed</Label>
+            <div className="flex flex-col gap-2">
+              {data.missed.map((row) => (
+                <div key={row.id} className="flex gap-2">
+                  <Dot tone="idle" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs">
+                      <span className="font-medium">{row.device}</span>
+                      <span className="text-muted-foreground"> · {new Date(row.at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+                    </div>
+                    <ClampText text={row.text} title={`${row.device}'s message`} />
+                    {deleting === row.id ? (
+                      <div className="mt-1 flex flex-col gap-1.5">
+                        <Note>Delete this knock? You cannot undo it.</Note>
+                        <div className="flex gap-1">
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="xs"
+                            className="pointer-coarse:min-h-11 pointer-coarse:px-3"
+                            disabled={Boolean(busy)}
+                            onClick={() => {
+                              setDeleting("");
+                              onAct("delete", { id: `missed:${row.id}` });
+                            }}
+                          >
+                            Delete Knock
+                          </Button>
+                          <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" onClick={() => setDeleting("")}>
+                            Keep
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-1 flex gap-1">
+                        <MenuHoverCard card={KNOCK_CARDS.knockBack}>
+                          <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("knock_back", { id: `missed:${row.id}` })}>
+                            <KnockFilled className="size-3.5" />
+                            Knock Back
+                          </Button>
+                        </MenuHoverCard>
+                        <MenuHoverCard card={KNOCK_CARDS.block}>
+                          <Button type="button" variant="outline" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => onAct("block", { id: `missed:${row.id}` })}>
+                            Block
+                          </Button>
+                        </MenuHoverCard>
+                        <Button type="button" variant="ghost" size="xs" className="pointer-coarse:min-h-11 pointer-coarse:px-3" disabled={Boolean(busy)} onClick={() => setDeleting(row.id)}>
+                          Delete
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : null}
+        {data.blocked.length ? (
+          <>
+            <Label>Blocked</Label>
+            <div className="flex flex-col gap-1">
+              {data.blocked.map((row) => (
+                <div key={row.route} className="flex items-center gap-2 text-xs">
+                  <span className="min-w-0 flex-1 truncate">{row.device || <span className="font-mono text-[11px]">{row.route}</span>}</span>
+                  <Button type="button" variant="ghost" size="xs" className="pointer-coarse:min-h-11" disabled={Boolean(busy)} onClick={() => onAct("unblock", { id: `blocked:${row.route}` })}>
+                    Unblock
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <section
+      id="session-knocks-card"
+      aria-label="Knocks"
+      className={
+        surface === "sheet"
+          ? "bg-sidebar-accent text-sidebar-accent-foreground [&_[data-variant=secondary]]:bg-foreground/10 mt-3 flex min-w-0 flex-col gap-2 rounded-xl p-3"
+          : surface === "peek"
+            ? "mt-3 flex min-w-0 flex-col gap-2"
+            : "bg-sidebar text-sidebar-foreground flex min-w-0 flex-col gap-2 rounded-xl p-3 shadow-lg"
+      }
+    >
+      {body}
+    </section>
+  );
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.cssText = "position:fixed;opacity:0";
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+}
+
+/** The Knocks row and its card. `counts` is the folder's network summary; with none, the row is left out. */
+export function SessionKnocks({
+  api,
+  sessionId,
+  counts,
+  cardHost,
+  cardSurface = "panel",
+}: {
+  api: EngineApi;
+  sessionId: string;
+  counts: { ringing: number; missed: number };
+  cardHost?: HTMLElement | null;
+  cardSurface?: "panel" | "sheet" | "peek";
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [view, setView] = useState<KnocksView>({ name: "list" });
+  const [data, setData] = useState<KnocksCardData | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
+  const [copied, setCopied] = useState(false);
+  // An open from the knock notice lands on the first ringing knock once the card has its data.
+  const wantRing = useRef(false);
+  // An open from the notice also brings the card on screen: on a phone it sits below the sheet's rows.
+  const reveal = useRef(false);
+  const generation = useRef(0);
+  const current = useRef(sessionId);
+  current.current = sessionId;
+
+  useEffect(() => {
+    setExpanded(false);
+    setView({ name: "list" });
+    setData(null);
+    setLoaded(false);
+    setMessage("");
+    // The folded rail's peek is only a hover preview: the panel opens in full for a notice's View instead.
+    if (cardSurface === "peek") return;
+    const open = () => {
+      wantRing.current = true;
+      reveal.current = true;
+      setMessage("");
+      setView({ name: "list" });
+      setExpanded(true);
+    };
+    if (takeKnocksOpen(sessionId)) open();
+    const onOpen = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== sessionId) return;
+      takeKnocksOpen(sessionId);
+      open();
+    };
+    window.addEventListener(KNOCKS_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(KNOCKS_OPEN_EVENT, onOpen);
+  }, [sessionId, cardSurface]);
+
+  const take = useCallback((fresh: KnocksCardData | null) => {
+    setData(fresh);
+    setLoaded(true);
+    if (wantRing.current && fresh) {
+      wantRing.current = false;
+      if (fresh.ringing[0]) setView({ name: "ring", id: fresh.ringing[0].id, step: 1 });
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    const mine = ++generation.current;
+    const requested = sessionId;
+    try {
+      const panel = (await api.getPanel(requested, "connect-knocks")) as { knocks?: KnocksCardData };
+      if (mine === generation.current && current.current === requested) take(panel.knocks ?? null);
+    } catch {
+      if (mine === generation.current && current.current === requested) take(null);
+    }
+  }, [api, sessionId, take]);
+
+  // A human is looking while the card is open, so it refreshes like the knock screen does; closed, it reads nothing.
+  useEffect(() => {
+    if (!expanded) return;
+    // Only while the tab can be seen: a hidden tab (or a phone in a pocket over PhoneLink) reads nothing, and catches
+    // up once when it shows again.
+    const seen = () => document.visibilityState !== "hidden";
+    if (seen()) void load();
+    const timer = window.setInterval(() => {
+      if (seen()) void load();
+    }, 2000);
+    const onVisibility = () => {
+      if (seen()) void load();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [expanded, load]);
+
+  const act: Act = (action, payload) => {
+    const requested = sessionId;
+    const ringDevice = view.name === "ring" ? data?.ringing.find((row) => row.id === view.id)?.device : undefined;
+    setBusy(action);
+    setMessage("");
+    generation.current++; // a poll already in flight must not overwrite what this action returns
+    void api
+      .panelAction(requested, "connect-knocks", action, payload)
+      .then((result) => {
+        if (current.current !== requested) return;
+        const fresh = (result.panel as { knocks?: KnocksCardData } | null | undefined)?.knocks;
+        if (fresh) take(fresh);
+        if (!result.ok) {
+          setMessage(result.message || Object.values(result.errors ?? {})[0] || "That did not work. Try again.");
+          return;
+        }
+        if (action === "accept" && view.name === "ring") {
+          setView({ name: "ring", id: view.id, step: 2, device: ringDevice });
+          return;
+        }
+        if ((action === "reject" || action === "block") && view.name === "ring") setView({ name: "list" });
+        if (action === "block_route" && view.name === "contact") setView({ name: "list" });
+        // The row already named who; the address never belongs on screen.
+        const line = action === "stop" ? "Stopped knocking." : action === "block_route" ? "Knocks blocked." : result.message ?? "";
+        setMessage(callCovers(fresh, line) ? "" : line);
+      })
+      .catch((error: unknown) => {
+        if (current.current === requested) setMessage(error instanceof Error ? error.message : "That did not work. Try again.");
+      })
+      .finally(() => {
+        if (current.current === requested) setBusy("");
+      });
+  };
+
+  useEffect(() => {
+    if (!expanded || !loaded || !reveal.current) return;
+    reveal.current = false;
+    document.getElementById("session-knocks-card")?.scrollIntoView({ block: "nearest" });
+  }, [expanded, loaded, view]);
+
+  const copy = () => {
+    if (!data?.address) return;
+    void copyText(data.address).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    });
+  };
+
+  const cardNode =
+    expanded && loaded ? (
+      <KnocksCardBody
+        data={data}
+        view={view}
+        busy={busy}
+        message={message}
+        surface={cardSurface}
+        copied={copied}
+        onView={(next) => {
+          setMessage("");
+          setView(next);
+        }}
+        onAct={act}
+        onClose={() => setExpanded(false)}
+        onCopy={copy}
+      />
+    ) : null;
+
+  // Only the row sits inside its hover card: React counts a portaled card as inside whatever wraps it, so a
+  // wrapped card would open the row's hover card over its own (the cut text's full-text card among them).
+  return (
+    <>
+      <MenuHoverCard card={KNOCK_CARDS.knocks}>
+        <div className="w-full">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={expanded}
+            aria-controls="session-knocks-card"
+            className={cn(ROW, expanded && "bg-accent text-accent-foreground")}
+            onClick={() => {
+              setMessage("");
+              setView({ name: "list" });
+              setExpanded((open) => !open);
+            }}
+          >
+            <KnockFilled className="size-3.5 shrink-0" />
+            <span className="shrink-0">Knocks</span>
+            <span className="ml-auto text-[11px] tabular-nums">
+              {counts.ringing ? (
+                <span className="text-highlight font-medium">{counts.ringing} ringing</span>
+              ) : counts.missed ? (
+                <span className="text-muted-foreground">{counts.missed} missed</span>
+              ) : null}
+            </span>
+          </Button>
+        </div>
+      </MenuHoverCard>
+      {cardHost ? (cardNode ? createPortal(cardNode, cardHost) : null) : cardNode}
+    </>
+  );
+}
