@@ -177,7 +177,8 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                         )
                         if needs_discovery and outgoing.url == httpx2.URL(self.context.server_url):
                             self.raw_advertised_issuer = None
-                            self.raw_metadata_issuer = None
+                            if self.context.oauth_metadata is None:
+                                self.raw_metadata_issuer = None
                             challenge_url = extract_resource_metadata_from_www_auth(response)
                             resource_urls = {
                                 httpx2.URL(url) for url in build_protected_resource_metadata_discovery_urls(
@@ -242,6 +243,7 @@ class MCPAuthorization:
 
     async def _redirect(self, url: str) -> None:
         _validate_auth_url(url, self._server_url)
+        self._validated_raw_issuer()
         if not self._interactive:
             raise ValueError("MCP sign-in is required")
         if self._challenge.done():
@@ -251,7 +253,7 @@ class MCPAuthorization:
     async def _receive_callback(self) -> AuthorizationCodeResult:
         result = await self._callback
         self.validate_response_issuer(result.iss)
-        raw_issuer = getattr(self.provider, "raw_metadata_issuer", None)
+        raw_issuer = self._validated_raw_issuer()
         metadata = self.provider.context.oauth_metadata
         if result.iss is not None and raw_issuer is not None and metadata is not None:
             # The SDK compares its normalized metadata object. The raw comparison
@@ -262,9 +264,21 @@ class MCPAuthorization:
     async def challenge(self, timeout: float = 30) -> str:
         return await asyncio.wait_for(asyncio.shield(self._challenge), timeout)
 
+    def _validated_raw_issuer(self) -> str | None:
+        metadata = self.provider.context.oauth_metadata
+        if metadata is None or not isinstance(self.provider, _StoredOAuthClientProvider):
+            return None
+        raw_issuer = self.provider.raw_metadata_issuer
+        if raw_issuer is None:
+            raise OAuthFlowError("Original authorization issuer is unavailable")
+        advertised = self.provider.raw_advertised_issuer
+        if advertised is not None and raw_issuer != advertised:
+            raise OAuthFlowError("Authorization server metadata issuer mismatch")
+        return raw_issuer
+
     def validate_response_issuer(self, issuer: str | None) -> None:
         """Apply the SDK's issuer rule to success and error callbacks alike."""
-        raw_issuer = getattr(self.provider, "raw_metadata_issuer", None)
+        raw_issuer = self._validated_raw_issuer()
         if raw_issuer is not None and issuer is not None:
             if issuer != raw_issuer:
                 raise OAuthFlowError("Authorization response issuer mismatch")
