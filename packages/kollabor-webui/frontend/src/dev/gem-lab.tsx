@@ -38,7 +38,7 @@ const SHOWCASE = ["diamond", "sapphire", "ruby", "peridot", "lapis", "amethyst"]
 const ONLY = new URLSearchParams(location.search).get("only")?.split(",");
 const SHOWN = ONLY ? POOL.filter(([name]) => ONLY.includes(name)) : POOL;
 // The engine, for motion traces from the console or a test script.
-Object.assign(window, { gemEngine });
+Object.assign(window, { gemEngine, gemRoutines: ROUTINES });
 const ACTIVITIES: Activity[] = [
   "idle", "thinking", "typing", "reading", "speaking", "searching", "messaging",
   "tasking", "error", "waiting", "dreaming", "dance", "booting", "offline",

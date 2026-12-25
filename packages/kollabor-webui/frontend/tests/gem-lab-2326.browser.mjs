@@ -182,7 +182,6 @@ try {
           pinned = on;
           if (on) for (const a of engine.avatars) engine.update(a.canvas, a.props);
         };
-        window.__onShow = () => [...pins.keys()].map((canvas) => engine.byCanvas.get(canvas).play).map((play) => [`${play.mode}/${play.r.id}`, Boolean(play.r.hands)]);
         window.__withHandsWhenItCame = {};
         engine.changeActivity = (gem, activity, now) => {
           if (gem.play?.r.hands) (window.__withHandsWhenItCame[activity] ??= []).push(`${gem.play.mode}/${gem.play.r.id}`);
@@ -193,25 +192,24 @@ try {
         await page.getByRole("button", { name: new RegExp(`^${activity}$`, "i") }).click();
         await drawn(page, 90); // long enough for the laptop to finish sliding and the tool to be put away
       };
-      const withHands = new Set();
       for (const activity of PLAYING) {
         for (const tool of TOOLS) {
           await page.evaluate(() => window.__pin(true));
           await press(activity);
-          const shown = await page.evaluate(() => window.__onShow());
-          assert.ok(new Set(shown.map(([id]) => id)).size < shown.length, `${activity} has more routines than gems on screen`);
-          for (const [id, hands] of shown) if (hands) withHands.add(id);
           await page.evaluate(() => window.__pin(false));
           await press(tool);
           await press(activity);
         }
       }
+      // Every routine with hands that the app has, not only those that a gem here happened to play.
+      const withHands = await page.evaluate(() => Object.entries(window.gemRoutines).flatMap(([mode, all]) => all.filter((r) => r.hands).map((r) => `${mode}/${r.id}`)));
       const came = await page.evaluate(() => window.__withHandsWhenItCame);
+      const before = failures.length;
       for (const tool of TOOLS) {
-        const missed = [...withHands].filter((id) => !came[tool]?.includes(id));
-        if (missed.length || !withHands.size) failures.push(`transitions: ${tool} never came while these drew hands: ${missed.join(", ") || "no routine at all"}`);
+        const missed = withHands.filter((id) => !came[tool]?.includes(id));
+        if (missed.length || !withHands.length) failures.push(`transitions: ${tool} never came while these drew hands: ${missed.join(", ") || "no routine at all"}`);
       }
-      console.log(`transitions: ${TOOLS.join(", ")} each came while each of the ${withHands.size} routines with hands played`);
+      if (failures.length === before) console.log(`transitions: ${TOOLS.join(", ")} each came while each of the ${withHands.length} routines with hands played`);
     }
     for (const [width, height] of name === "transitions" ? [] : SIZES) {
       await page.setViewportSize({ width, height });
@@ -221,8 +219,9 @@ try {
         await drawn(page, 2);
         await wakeAll(page, 2, played);
         if (played && name.startsWith("routines-")) {
-          const ids = await page.locator("[data-routine]").evaluateAll((tiles) => tiles.map((tile) => tile.dataset.routine));
-          const missed = ids.filter((id) => !played.has(`${name.slice("routines-".length)}/${id}`));
+          const mode = name.slice("routines-".length);
+          const ids = await page.evaluate((shown) => window.gemRoutines[shown].map((r) => r.id), mode);
+          const missed = ids.filter((id) => !played.has(`${mode}/${id}`));
           if (missed.length || !ids.length) failures.push(`${name}: not drawn to the end: ${missed.join(", ") || "no routine at all"}`);
           const [longest, seconds] = [...played].sort((a, b) => b[1] - a[1])[0];
           console.log(`${name}: ${ids.length} routines drawn to the end, the longest ${longest} for ${seconds.toFixed(1)} s`);
