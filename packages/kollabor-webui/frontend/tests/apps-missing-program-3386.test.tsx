@@ -135,38 +135,37 @@ const typeToken = (value: string) =>
   });
 const refusal = "What Add runs for this server has changed. Check the command again, then Add.";
 
-it("shows the command again when it has changed, and keeps what was typed", async () => {
+it("shows the command again when it has changed, and takes nothing along that was typed for the one before", async () => {
   await openForm(confirmForm("brew install node; npx notes", "f1"));
   await typeToken("abc");
-  api.panelAction.mockResolvedValueOnce({ ok: false, message: refusal, panel: confirmForm("npx notes", "f2") });
-
-  await act(async () => named("Add")!.click());
-
-  expect(document.body.textContent).toContain(refusal);
-  expect(document.body.textContent).toContain("npx notes");
-  expect(document.body.textContent).not.toContain("brew install node");
-
-  await act(async () => named("Add")!.click());
-  expect(api.panelAction).toHaveBeenLastCalledWith("s1", "apps-install", "install", {
-    changes: { TOKEN: "abc" },
-    context: { id: "registry:notes", fingerprint: "f2" },
-  });
-});
-
-it("puts no secret into a field that is not secret any more", async () => {
-  await openForm(confirmForm("npx notes", "f1", true));
-  await typeToken("s3cret");
+  // The same field, but the token now lands in the command instead of the environment.
   api.panelAction.mockResolvedValueOnce({ ok: false, message: refusal, panel: confirmForm("npx notes --token {TOKEN}", "f2") });
 
   await act(async () => named("Add")!.click());
 
+  expect(document.body.textContent).toContain(refusal);
   expect(document.body.textContent).toContain("npx notes --token {TOKEN}");
-  expect([...document.querySelectorAll("input")].map((input) => input.value)).not.toContain("s3cret");
+  expect(document.body.textContent).not.toContain("brew install node");
+  expect([...document.querySelectorAll("input")].map((input) => input.value)).not.toContain("abc");
 
   await act(async () => named("Add")!.click());
   expect(api.panelAction).toHaveBeenLastCalledWith("s1", "apps-install", "install", {
     changes: {},
     context: { id: "registry:notes", fingerprint: "f2" },
+  });
+});
+
+it("keeps what was typed when the same command could not be added", async () => {
+  await openForm(confirmForm("npx notes", "f1", true));
+  await typeToken("s3cret");
+  api.panelAction.mockResolvedValueOnce({ ok: false, message: "Kollab could not add Notes.", panel: confirmForm("npx notes", "f1", true) });
+
+  await act(async () => named("Add")!.click());
+  await act(async () => named("Add")!.click());
+
+  expect(api.panelAction).toHaveBeenLastCalledWith("s1", "apps-install", "install", {
+    changes: { TOKEN: "s3cret" },
+    context: { id: "registry:notes", fingerprint: "f1" },
   });
 });
 
