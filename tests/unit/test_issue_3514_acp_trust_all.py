@@ -319,3 +319,18 @@ async def test_trust_all_never_narrows_a_session_that_starts_in_auto(make_manage
     )
     assert connection.calls == []
     assert runner.session_mode == "auto"
+
+
+@pytest.mark.asyncio
+async def test_closed_orchestrator_unregisters_approval_mode_listener(make_manager):
+    import gc
+    import weakref
+
+    manager = make_manager(ApprovalMode.DEFAULT)
+    orchestrator, runner, _ = await session(manager, CLAUDE)
+    orchestrator._runner = None
+    reference = weakref.ref(orchestrator)
+    await orchestrator.close()
+    del orchestrator, runner
+    gc.collect()
+    assert reference() is None
