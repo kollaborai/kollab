@@ -41,14 +41,17 @@ class Relay:
         self.dropin = self.state / "system/kollab-relay.service.d/source-v2.conf"
         for folder in (self.releases, self.tools):
             folder.mkdir(parents=True)
-        for name in ("system/kollab-relay.service.d", "user", "proc/41/fd", "proc/42"):
+        for name in ("system/kollab-relay.service.d", "user", "proc/41/fd", "proc/42", "proc/44"):
             (self.state / name).mkdir(parents=True)
         for name, body in TOOLS.items():
             (self.tools / name).write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
             (self.tools / name).chmod(0o755)
         (self.state / "stuck").write_text("no release", encoding="utf-8")
-        (self.state / "system/gone.service").symlink_to(self.state / "nowhere")  # every host has some of these
+        # What a host can have beside that, and what stops nothing.
+        for name, target in {"gone": "nowhere", "round": "system/round.service", "no-folder": "stuck/x"}.items():
+            (self.state / f"system/{name}.service").symlink_to(self.state / target)
         (self.state / "system/masked.service").symlink_to("/dev/null")
+        (self.state / "proc/44/cmdline").write_text(f"sh\0-c\0ls /{'long' * 99}/x y", encoding="utf-8")
         for name in RELEASES:
             self.release(name)
         self.dropin.write_text(self.names(RELEASES[-1]), encoding="utf-8")
@@ -88,7 +91,9 @@ class Relay:
 
 @pytest.fixture
 def relay(tmp_path):
-    return Relay(tmp_path)
+    (tmp_path / "private").mkdir()
+    yield Relay(tmp_path)
+    (tmp_path / "private").chmod(0o700)  # a test can have closed it
 
 
 def test_prune_keeps_the_newest_three_and_names_what_it_removed(relay):
@@ -241,11 +246,20 @@ def test_prune_leaves_what_the_script_did_not_make(relay, tmp_path):
     assert (elsewhere / "data").is_dir()
 
 
+def test_what_somebody_else_made_takes_no_place_of_the_newest_three(relay):
+    others = [f"2999010{day}-120000-pypi-9.{day}.0" for day in range(1, 4)]
+    for name in others:
+        (relay.releases / name).mkdir()
+    assert relay.run("--prune").returncode == 0
+    assert relay.left() == [*NEWEST, *others]
+
+
 def _unreadable(path):
     if os.geteuid() == 0:
         pytest.skip("root can read every file")
     path.touch()
     path.chmod(0)
+    return path
 
 
 @pytest.mark.parametrize(
@@ -256,6 +270,24 @@ def _unreadable(path):
         ("source-v2.conf", lambda relay: _unreadable(relay.dropin)),
         ("42/environ", lambda relay: _unreadable(relay.state / "proc/42/environ")),
         ("no processes", lambda relay: [shutil.rmtree(folder) for folder in (relay.state / "proc").iterdir()]),
+        (
+            "private/x.service",
+            lambda relay: (relay.state / "system/x.service").symlink_to(
+                _unreadable(relay.home.parent / "private") / "x.service"
+            ),
+        ),
+        (
+            "private/relay",
+            lambda relay: (relay.state / "proc/42/cmdline").write_text(
+                f"{_unreadable(relay.home.parent / 'private')}/relay/kollab", encoding="utf-8"
+            ),
+        ),
+        (
+            "private/relay",
+            lambda relay: (relay.home.parent / "current").symlink_to(
+                _unreadable(relay.home.parent / "private") / "relay"
+            ) or (relay.state / "proc/42/environ").write_text(f"A={relay.home.parent}/current", encoding="utf-8"),
+        ),
         ("dropin-backup-9", lambda relay: (relay.home / "dropin-backup-9").symlink_to(relay.state / "nowhere")),
         ("rollback-9/dropin.conf", lambda relay: (relay.home / "rollback-9").mkdir()),
     ],
