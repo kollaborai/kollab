@@ -115,8 +115,8 @@ either changes the tool identities presented to the permission system.
 When saved through Kollab, a URL's query is kept in the existing credential
 store and is masked in settings. If credential storage is locked, unlock it or
 re-enter the URL in Settings → MCP. A query typed directly into a configuration
-file remains in that file; remove it through an intentional settings edit if it
-must be protected. The credential store is local to the device and is not copied
+file remains in that file; re-save that server through Settings → MCP to move its
+query into protected storage. The credential store is local to the device and is not copied
 with the settings file.
 
 ```json
