@@ -51,8 +51,9 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/gem-lab.html`;
 
 // A hand is a filled ellipse with the 0.042 x 0.027 proportions of routines/kit.ts hand() and
-// gem-props.ts handAt(). The engine clears a gem's whole 2D canvas before each frame, so one
-// clear closes one frame's count, and also counts the frame for the waits below.
+// gem-props.ts handAt(), and every other one in the paint that such a hand was filled with on that
+// canvas. The engine clears a gem's whole 2D canvas before each frame, so one clear closes one
+// frame's count, and also counts the frame for the waits below.
 const HAND_PROBE = `(() => {
   const P = CanvasRenderingContext2D.prototype, ratio = 0.042 / 0.027, stats = new Map(), frames = new Map();
   window.__frameCount = (c) => frames.get(c) ?? 0;
@@ -60,9 +61,17 @@ const HAND_PROBE = `(() => {
   const oB = P.beginPath, oE = P.ellipse, oF = P.fill, oC = P.clearRect;
   const flush = (s) => { s.max = Math.max(s.max, s.cur); s.cur = 0; };
   window.__handsMax = () => { let m = 0; for (const s of stats.values()) { flush(s); m = Math.max(m, s.max); } return m; };
-  P.beginPath = function (...a) { this.__hands = 0; return oB.apply(this, a); };
-  P.ellipse = function (x, y, rx, ry, ...a) { if (ry > 0 && rx > 0.3 && Math.abs(rx / ry - ratio) < 1e-6) this.__hands += 1; return oE.call(this, x, y, rx, ry, ...a); };
-  P.fill = function (...a) { if (this.__hands) { let s = stats.get(this.canvas); if (!s) stats.set(this.canvas, (s = { cur: 0, max: 0 })); s.cur += this.__hands; } return oF.apply(this, a); };
+  P.beginPath = function (...a) { this.__shapes = []; return oB.apply(this, a); };
+  P.ellipse = function (x, y, rx, ry, ...a) { this.__shapes?.push(ry > 0 && rx > 0.3 && Math.abs(rx / ry - ratio) < 1e-6); return oE.call(this, x, y, rx, ry, ...a); };
+  P.fill = function (...a) {
+    if (this.__shapes?.length) {
+      let s = stats.get(this.canvas);
+      if (!s) stats.set(this.canvas, (s = { cur: 0, max: 0, paints: new Set() }));
+      if (this.__shapes.includes(true)) s.paints.add(this.fillStyle);
+      if (s.paints.has(this.fillStyle)) s.cur += this.__shapes.length;
+    }
+    return oF.apply(this, a);
+  };
   P.clearRect = function (x, y, w, h) {
     if (x <= 0 && y <= 0 && w >= this.canvas.width * 0.9) {
       frames.set(this.canvas, (frames.get(this.canvas) ?? 0) + 1);

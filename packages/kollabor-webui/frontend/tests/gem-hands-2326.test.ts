@@ -3,17 +3,24 @@ import type { FaceFrame } from "../src/components/gems/gem-face";
 import { drawKeyHands } from "../src/components/gems/gem-props";
 import { ROUTINES, ROUTINE_MODES, pickRoutine } from "../src/components/gems/gem-routines";
 
-/** A canvas that draws nothing and counts the hands: filled ellipses with their proportions, a routine's and the laptop's. */
+/**
+ * A canvas that draws nothing and counts the hands, a routine's and the laptop's: filled ellipses with a hand's
+ * proportions, and every other one in the paint that such a hand was filled with.
+ */
 function countingCanvas(count: { hands: number }) {
   const stub = { addColorStop() {}, width: 10 };
-  let inPath = 0;
+  const paints = new Set<unknown>();
+  let shapes: boolean[] = []; // one for each ellipse of the path: does it have a hand's proportions?
   const state: Record<string | symbol, unknown> = {
     globalAlpha: 1,
     lineWidth: 1,
     font: "10px sans-serif",
-    beginPath: () => void (inPath = 0),
-    ellipse: (_x: number, _y: number, rx: number, ry: number) => void (inPath += Number(ry > 0 && Math.abs(rx / ry - 0.042 / 0.027) < 1e-6)),
-    fill: () => void (count.hands += inPath),
+    beginPath: () => void (shapes = []),
+    ellipse: (_x: number, _y: number, rx: number, ry: number) => void shapes.push(ry > 0 && Math.abs(rx / ry - 0.042 / 0.027) < 1e-6),
+    fill: () => {
+      if (shapes.includes(true)) paints.add(state.fillStyle);
+      if (paints.has(state.fillStyle)) count.hands += shapes.length;
+    },
   };
   return new Proxy(state, {
     get: (s, k) => (k in s ? s[k] : () => stub),
