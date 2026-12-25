@@ -27,6 +27,7 @@ from kollabor_agent import MCPManager
 from kollabor_agent.agent_manager import Skill
 from kollabor_agent.mcp_config_redaction import redact_url
 from kollabor_agent.mcp_config_store import run_mcp_mutation
+from kollabor_agent.mcp_url_secret import redact_stored_query
 from kollabor_config.config_utils import (
     get_bundled_skills_dir,
     get_local_config_directory,
@@ -55,7 +56,7 @@ def _result(ok: bool, message: str, mcp_changed: bool = False, skills_changed: b
 
 def _mcp_preview(mcp: dict[str, Any]) -> str:
     if mcp.get("type") == "http":
-        return redact_url(str(mcp.get("url") or ""))[0]
+        return redact_url(str(redact_stored_query(mcp).get("url") or ""))[0]
     command = str(mcp.get("command") or "")
     return shlex.join([command, *map(str, mcp.get("args", []))]) if command else ""
 
