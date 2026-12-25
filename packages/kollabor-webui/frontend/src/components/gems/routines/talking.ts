@@ -1,5 +1,5 @@
 import type { FaceFrame } from "../gem-face";
-import { TAU, bump, edge, enter, glyph, hand, hash01, smooth, tint, type Routine } from "./kit";
+import { TAU, bump, edge, edged, enter, glyph, hand, hash01, smooth, tint, type Routine } from "./kit";
 
 /** Notes rising from (x, y) toward the upper left, `rate` a second. */
 function notes(f: FaceFrame, u: number, x: number, y: number, rate: number, dir = -1) {
@@ -83,11 +83,12 @@ export const TALKING_ROUTINES: readonly Routine[] = [
       ctx.lineCap = "round";
       for (let i = 0; i < 3; i += 1) {
         const p = (u * 1.6 + i / 3) % 1;
-        ctx.strokeStyle = `rgba(255,255,255,${(0.85 * Math.sin(p * Math.PI)).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1, s * 0.018);
+        ctx.save();
+        ctx.globalAlpha *= 0.85 * Math.sin(p * Math.PI);
         ctx.beginPath();
         ctx.arc(bx, by, (0.1 + 0.22 * p) * s, -0.55, 0.55);
-        ctx.stroke();
+        edged(f, "white", Math.max(1, s * 0.018));
+        ctx.restore();
       }
     },
   },
@@ -406,7 +407,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
     eyes: ({ u, seed }) => (u + seed) % 4 > 2 && (u + seed) % 4 < 3.2 ? [0, 0, 0, 1] : [0, 1, 0, 0],
     mouth: ({ u, seed }) => ({ mix: [0, 0, 1, 0, 0], open: 0.25 + 0.55 * bump((u + seed) % 4, 2, 3.2) }),
     held: (f, { u, seed }) => { const s = f.box.s; const k = bump((u + seed) % 4, 2, 3.2); const x = (0.16 + 0.16 * k) * s; f.ctx.strokeStyle = "#555962"; f.ctx.lineWidth = Math.max(2, s * 0.035); f.ctx.beginPath(); f.ctx.moveTo(x, 0.33 * s); f.ctx.lineTo(x, 0.12 * s); f.ctx.stroke(); f.ctx.fillStyle = "#d9dce3"; f.ctx.beginPath(); f.ctx.arc(x, 0.1 * s, 0.055 * s, 0, TAU); f.ctx.fill(); hand(f, x, 0.28 * s, -0.7); },
-    fx: (f, { u, seed }) => { const k = bump((u + seed) % 4, 2, 3.2); if (f.box.s < 40 || k < 0.02) return; const { ctx, box } = f; ctx.strokeStyle = `rgba(255,192,33,${k})`; ctx.lineWidth = Math.max(1, box.s * 0.018); ctx.beginPath(); for (let i = 0; i < 7; i++) { const x = box.x + (0.7 + i * 0.06) * box.s; const y = box.y + (0.25 + (i % 2) * 0.1) * box.s; if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); } ctx.stroke(); },
+    fx: (f, { u, seed }) => { const k = bump((u + seed) % 4, 2, 3.2); if (f.box.s < 40 || k < 0.02) return; const { ctx, box } = f; ctx.save(); ctx.globalAlpha *= k; ctx.beginPath(); for (let i = 0; i < 7; i++) { const x = box.x + (0.7 + i * 0.06) * box.s; const y = box.y + (0.25 + (i % 2) * 0.1) * box.s; if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); } edged(f, "rgb(255,192,33)", Math.max(1, box.s * 0.018)); ctx.restore(); },
   },
   {
     id: "monologue", hands: true, label: "Sky Monologue", idea: "Declares a grand speech to the sky with a theatrical flourish.",

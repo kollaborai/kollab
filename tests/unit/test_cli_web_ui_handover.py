@@ -8,8 +8,6 @@ import kollabor.cli as cli
 
 
 def test_webui_restart_handover_is_authenticated_and_explicit(monkeypatch):
-    import urllib.request
-
     monkeypatch.setattr(cli, "_webui_engine_port", lambda _port: 7433)
     monkeypatch.setattr(
         "kollabor_engine.auth.read_token_from_disk", lambda: "test-token"
@@ -30,7 +28,7 @@ def test_webui_restart_handover_is_authenticated_and_explicit(monkeypatch):
 
         return Response()
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cli, "_open_local", fake_urlopen)
 
     assert cli._request_webui_handover(8080) is True
     request = captured["request"]
