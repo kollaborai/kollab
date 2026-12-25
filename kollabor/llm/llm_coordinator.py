@@ -3590,17 +3590,9 @@ class LLMService:
 
         # A LiveKit room's turn, or a /voice turn VoicePlugin.admit let in.
         claims_voice_origin = isinstance(origin_context, dict) and is_voice_origin(origin_context)
-        if claims_voice_origin and not validate_voice_origin(origin_context):
-            return {"status": "rejected", "reason": "Invalid or expired voice admission"}
-        if claims_voice_origin and self._spoken_stop(display_text, origin_context):
-            return {"status": "submitted"}
-        if operator_inputs or claims_voice_origin:
-            said = origin_context if claims_voice_origin else {}
-            self.voice_mode.user_said(
-                spoken=claims_voice_origin,
-                heard=str(said.get("voice_heard") or ""),
-                missed=str(said.get("voice_missed") or ""),
-            )
+        answered = self._hear(display_text, origin_context, by_user=bool(operator_inputs))
+        if answered is not None:
+            return answered
 
         # ACP owns the chat: never enqueue on the native queue behind its back.
         acp = self._active_acp()
@@ -3927,6 +3919,22 @@ class LLMService:
             except Exception:
                 logger.error("Queue-admitted message could not start the native drain")
         return {"status": "queued", "request_id": queue_handoff.request_id}
+
+    def _hear(self, text: str, origin: Any, *, by_user: bool) -> dict[str, Any] | None:
+        """Voice mode's part in every new message (#3506). An answer: the message goes no further."""
+        spoken = isinstance(origin, dict) and is_voice_origin(origin)
+        if spoken and not validate_voice_origin(origin):
+            return {"status": "rejected", "reason": "Invalid or expired voice admission"}
+        if spoken and self._spoken_stop(text, origin):
+            return {"status": "submitted"}
+        if spoken or by_user:
+            said = origin if spoken else {}
+            self.voice_mode.user_said(
+                spoken=spoken,
+                heard=str(said.get("voice_heard") or ""),
+                missed=str(said.get("voice_missed") or ""),
+            )
+        return None
 
     def _spoken_stop(self, text: str, origin: Mapping[str, Any]) -> bool:
         """A spoken "stop" is the Stop button: no model is asked, and nothing is queued (#3506).
@@ -4453,6 +4461,14 @@ class LLMService:
             return _acp_unavailable_result(self._acp_service())
         if acp is not None:
             source = getattr(event, "source", UserInputSource.STATE_RPC.value)
+            text = data["message"] if isinstance(data["message"], str) else ""  # nobody speaks an image
+            answered = self._hear(
+                text,
+                data.get("origin_context"),
+                by_user=source in HUMAN_USER_INPUT_SOURCES,
+            )
+            if answered is not None:
+                return answered
             return await self._admit_acp(acp, data, source)
         return cast(
             Dict[str, Any], await self._message_handler.handle_user_input(data, event)

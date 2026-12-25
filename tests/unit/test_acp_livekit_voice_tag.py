@@ -9,12 +9,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from kollabor_voice.responder import STOP_LINE
 
 from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPRunner
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor.llm.llm_coordinator import LLMService
 from kollabor.llm.voice_mode import ANSWER_REMINDER, OFF_NOTE, ON_NOTE, VoiceMode
-from kollabor_voice.responder import STOP_LINE
 from kollabor_agent.voice_admission import issue_voice_admission_context
 
 BINDING = {
