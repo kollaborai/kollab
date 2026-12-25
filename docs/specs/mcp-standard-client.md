@@ -200,8 +200,8 @@ server-qualified identity; a generic MCP grant can therefore intersect a
 specific server tool without granting unrelated built-in tools. Session grants
 cannot enlarge the plugin-run limit.
 OAuth completion uses the same grant path, and explicit disconnect and shutdown
-invalidate successful sign-in status. This does not yet establish
-revocation when a connected server changes its tool definitions dynamically.
+invalidate successful sign-in status. Dynamic tool refresh retires the affected
+server's session-added grants before publishing its updated definitions.
 
 The stdio migration replaces tests that called the old private JSON-RPC reader
 with SDK-backed peers and bounded transport tests. The replacement covers
@@ -209,6 +209,45 @@ fragmented UTF-8, multiple and invalid frames, limits, pagination, concurrent
 and interrupted calls, no-replay behavior, reconnect, diagnostics, cancellation,
 and process cleanup. Invalid UTF-8 is rejected instead of being replaced. The
 Windows-specific launcher and cleanup paths still require Windows CI evidence.
+
+## Interactive server requests
+
+The [current elicitation specification](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)
+defines form and URL modes. The current protocol carries these inside
+`input_required` results for tool calls, resource reads and prompt retrieval;
+the client sends the approved answers and opaque request state when continuing
+the original operation. Older negotiated revisions can send a server-initiated
+elicitation request. The SDK must not advertise a mode until its entire user
+interaction, validation and cancellation path is implemented.
+
+The prompt identifies the requesting server and the owning chat. Form requests
+support the specification's flat string, number, integer, boolean, single-select
+and multi-select schemas, including titles, descriptions, defaults and declared
+constraints. Display plain text, never execute or automatically link server
+content, and let the person inspect and change answers before submitting. Explain
+that passwords, API keys and payment credentials belong in an external URL flow,
+not the form. Validate the submitted object against a bounded supported schema;
+reject nested schemas, external references, oversized input and unsupported forms
+without sending the server an invented answer.
+
+For URL requests, show the full URL and its host before any navigation. Do not
+prefetch it or open it until the person explicitly chooses to do so. Open it on
+the person's device in a browser context the agent cannot inspect; warn about
+ambiguous hosts and reject unsafe schemes or embedded credentials. Accept means
+the person consented to the external interaction, not that it succeeded. Provide
+separate Continue, Decline and Cancel actions, and permit retry when the server
+still needs input.
+
+Pending requests and answers remain ephemeral, scoped to the exact session,
+server connection and originating operation. A session switch, connection
+replacement, turn cancellation, timeout or shutdown cancels only its own pending
+requests; a stale or duplicate response cannot satisfy another request. Bound
+pending counts, form size and wait duration. The host must not persist answers or
+copy them into logs, analytics, model context or unrelated sessions. Legacy requests whose
+origin cannot be safely associated with an active operation must be declined
+rather than assigned to an arbitrary concurrent call. Verify both modes over
+current and older HTTP/stdio peers, including concurrent requests, stale replies,
+denial, timeout, cancellation and device handoff.
 
 ## Authentication and safety
 
