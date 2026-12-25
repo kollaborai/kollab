@@ -1,10 +1,13 @@
 """GET /profiles says which providers Kollab can start, by the rule that starts them (#3353)."""
 
+import asyncio
 import os
+from types import SimpleNamespace
 
 import pytest
 from kollabor_engine.routes import profiles as routes
 
+from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor_ai import LLMProfile
 
 KEY = "sk-" + "a" * 48
@@ -86,12 +89,6 @@ def no_keys_in_the_environment(monkeypatch):
             False,
             id="harness saved, the environment names a provider without its key",
         ),
-        pytest.param(
-            {"provider": "openai", "command": ("codex",)},
-            {"KOLLAB_P_PROVIDER": "acp"},
-            True,
-            id="provider without its key saved, the environment names a harness",
-        ),
     ],
 )
 def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, ready):
@@ -99,6 +96,28 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
         monkeypatch.setenv(name, value)
     profile = LLMProfile(**{"name": "p", "model": "gpt-5.4", **fields})
     assert routes._redacted_profile_dict(profile)["ready"] is ready
+
+
+@pytest.mark.parametrize(
+    ("fields", "environment"),
+    [
+        pytest.param({"provider": "acp"}, {}, id="no command"),
+        pytest.param(
+            {"provider": "openai", "command": ("codex",)},
+            {"KOLLAB_P_PROVIDER": "acp"},
+            id="another provider saved, the environment names a harness",
+        ),
+    ],
+)
+def test_a_harness_that_its_start_refuses_is_not_ready(monkeypatch, fields, environment):
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    profile = LLMProfile(name="p", model="", **fields)
+    assert profile.get_provider() == "acp"
+    owner = ACPOrchestrator(SimpleNamespace(get_service=lambda name: None))
+    with pytest.raises(ValueError):
+        asyncio.run(owner.start(profile))
+    assert routes._redacted_profile_dict(profile)["ready"] is False
 
 
 @pytest.mark.parametrize(("login", "ready"), [("token", True), ("", False)])
