@@ -20,8 +20,9 @@ from kollabor_rpc.errors import RpcError, RpcMethodNotFound
 
 
 @pytest.fixture
-async def room(rig):  # noqa: F811
+async def room(rig, monkeypatch):  # noqa: F811
     """A room that is ready, on an agent with voice settings."""
+    monkeypatch.setattr(voice_control, "SPEECH_GAP_S", 0.05, raising=False)
     async with client(rig.app) as http:
         view = await ready_session(rig, http)
         rig.control.settings = SimpleNamespace(
@@ -169,6 +170,54 @@ async def test_a_worker_that_came_back_keeps_voice_mode_when_its_old_stream_clos
     assert (False, "") not in room.session.modes
     await new.aclose()
     await wait_for(lambda: (False, "") in room.session.modes)
+
+
+async def test_a_stream_that_drops_for_a_moment_loses_nothing(room, monkeypatch):
+    """A busy computer: the worker's connection breaks, and it is back a second later."""
+    monkeypatch.setattr(voice_control, "SPEECH_GAP_S", 30, raising=False)
+    old = await room.control.speech(room.sid)
+    await line(old)
+    await old.aclose()
+    tell(room, {"type": "voice_say", "text": "Two files."}, {"type": "voice_say", "text": "Both are small."})
+    new = await room.control.speech(room.sid)
+    assert await line(new) == {"busy": False}
+    assert [await line(new), await line(new)] == [{"say": ["Two files."]}, {"say": ["Both are small."]}]
+    assert (False, "") not in room.session.modes and len(room.session.queues) == 1
+    await new.aclose()
+
+
+async def test_the_old_connection_takes_no_lines_from_the_new_one(room):
+    old = await room.control.speech(room.sid)
+    await line(old)
+    waiting = asyncio.create_task(anext(old))  # nobody told the server yet that it is dead
+    await asyncio.sleep(0)
+    new = await room.control.speech(room.sid)
+    await line(new)
+    tell(room, {"type": "voice_say", "text": "Hello."})
+    assert await line(new) == {"say": ["Hello."]}
+    assert not waiting.done()
+    waiting.cancel()
+    await asyncio.gather(waiting, return_exceptions=True)
+    await new.aclose()
+
+
+@pytest.mark.parametrize("dropped", [True, False])
+async def test_a_room_that_is_stopped_ends_voice_mode_at_once(room, monkeypatch, dropped):
+    monkeypatch.setattr(voice_control, "SPEECH_GAP_S", 30, raising=False)
+    monkeypatch.setattr(voice_control, "VOICE_MODE_RENEW_S", 0.02)
+    speech = await room.control.speech(room.sid)
+    await line(speech)
+    if dropped:
+        await speech.aclose()
+    stopped = await room.http.request(
+        "DELETE", f"/voice/sessions/{room.sid}",
+        json={"generation": room.view["generation"], "reason": "user"},
+    )  # fmt: skip
+    assert stopped.status_code < 300, stopped.text
+    await wait_for(lambda: (False, "") in room.session.modes)
+    await asyncio.sleep(0.1)
+    assert room.session.modes[-1] == (False, "") and not room.session.queues
+    await speech.aclose()
 
 
 async def test_a_response_that_never_starts_leaves_nothing_open(room):
