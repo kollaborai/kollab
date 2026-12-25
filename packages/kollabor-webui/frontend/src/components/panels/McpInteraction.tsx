@@ -45,7 +45,11 @@ function InteractionCard({ api, sessionId, request, onDone }: {
   const [values, setValues] = useState<RecordValue>(() => Object.fromEntries(
     Object.entries(properties ?? {}).flatMap(([name, value]) => {
       const field = record(value);
-      return field && field.default !== undefined ? [[name, field.default]] : [];
+      if (!field) return [];
+      if (field.default !== undefined) return [[name, field.default]];
+      if (required.includes(name) && field.type === "string" && !choices(field).length) return [[name, ""]];
+      if (required.includes(name) && field.type === "array") return [[name, []]];
+      return [];
     }),
   ));
   const [busy, setBusy] = useState(false);
@@ -66,7 +70,7 @@ function InteractionCard({ api, sessionId, request, onDone }: {
             setError("Check the selected options and try again."); return;
           }
         }
-        if (required.includes(name) && (chosen === undefined || chosen === "" || (Array.isArray(chosen) && !chosen.length))) {
+        if (required.includes(name) && chosen === undefined) {
           setError("Complete the required fields and try again."); return;
         }
       }
@@ -80,7 +84,7 @@ function InteractionCard({ api, sessionId, request, onDone }: {
     finally { setBusy(false); }
   }
 
-  return <section className="m-3 space-y-3 rounded-lg border bg-background p-4 text-sm" aria-label="MCP server request" aria-live="polite">
+  return <section className="m-3 max-h-[60vh] space-y-3 overflow-y-auto rounded-lg border bg-background p-4 text-sm" aria-label="MCP server request" aria-live="polite">
     <p className="font-semibold break-words">{request.server} requests information</p>
     <p className="whitespace-pre-wrap break-words">{request.message}</p>
     {request.mode === "form" ? <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void answer("accept"); }}>
@@ -101,20 +105,24 @@ function InteractionCard({ api, sessionId, request, onDone }: {
           </fieldset>;
         }
         if (field.type === "boolean" || options.length) {
-          const current = typeof selected === "boolean" ? String(selected) : typeof selected === "string" ? selected : "";
+          const selectOptions = field.type === "boolean"
+            ? [{ value: true, label: "Yes" }, { value: false, label: "No" }]
+            : options;
+          const index = selectOptions.findIndex((option) => option.value === selected);
+          const current = index < 0 ? "" : String(index + 1);
           return <label key={name} className="block space-y-1"><span>{label}{isRequired ? " (required)" : ""}</span>
             {description ? <span className="text-muted-foreground block whitespace-pre-wrap">{description}</span> : null}
             <select className="w-full rounded-md border bg-background p-2" value={current} required={isRequired} disabled={busy} onChange={(event) => {
-              const next = event.target.value;
-              setValues((previous) => ({ ...previous, [name]: field.type === "boolean" ? next === "" ? undefined : next === "true" : next || undefined }));
-            }}><option value="">Choose…</option>{field.type === "boolean" ? <><option value="true">Yes</option><option value="false">No</option></> : options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+              const next = Number(event.target.value) - 1;
+              setValues((previous) => ({ ...previous, [name]: selectOptions[next]?.value }));
+            }}><option value="">Choose…</option>{selectOptions.map((option, optionIndex) => <option key={optionIndex} value={String(optionIndex + 1)}>{option.label}</option>)}</select>
           </label>;
         }
         const numeric = field.type === "number" || field.type === "integer";
         const inputType = numeric ? "number" : field.format === "email" ? "email" : field.format === "date" ? "date" : "text";
         return <label key={name} className="block space-y-1"><span>{label}{isRequired ? " (required)" : ""}</span>
           {description ? <span className="text-muted-foreground block whitespace-pre-wrap">{description}</span> : null}
-          <Input type={inputType} value={typeof selected === "string" || typeof selected === "number" ? selected : ""} required={isRequired} disabled={busy}
+          <Input type={inputType} value={typeof selected === "string" || typeof selected === "number" ? selected : ""} aria-required={isRequired} disabled={busy}
             minLength={typeof field.minLength === "number" ? field.minLength : undefined} maxLength={typeof field.maxLength === "number" ? field.maxLength : 8192}
             min={typeof field.minimum === "number" ? field.minimum : undefined} max={typeof field.maximum === "number" ? field.maximum : undefined}
             step={numeric ? field.type === "integer" ? 1 : "any" : undefined}
