@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 import httpx
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -22,6 +23,7 @@ def _b64(data: bytes) -> str:
 def _jwt(header: dict, claims: dict, key) -> str:
     def part(item):
         return _b64(json.dumps(item, separators=(",", ":")).encode())
+
     message = f"{part(header)}.{part(claims)}".encode("ascii")
     if isinstance(key, ec.EllipticCurvePrivateKey):
         der = key.sign(message, ec.ECDSA(hashes.SHA256()))
@@ -57,11 +59,17 @@ def load_config(env: dict) -> PushConfig:
         if not team_id:
             raise RelayConfigError("KOLLAB_RELAY_APNS_TEAM_ID is required")
         try:
-            apns = serialization.load_pem_private_key(Path(apns_path).read_bytes(), password=None)
-            if not isinstance(apns, ec.EllipticCurvePrivateKey) or not isinstance(apns.curve, ec.SECP256R1):
+            apns = serialization.load_pem_private_key(
+                Path(apns_path).read_bytes(), password=None
+            )
+            if not isinstance(apns, ec.EllipticCurvePrivateKey) or not isinstance(
+                apns.curve, ec.SECP256R1
+            ):
                 raise ValueError()
         except (OSError, ValueError, TypeError, UnsupportedAlgorithm):
-            raise RelayConfigError("KOLLAB_RELAY_APNS_KEY_FILE must name a valid ES256 private key") from None
+            raise RelayConfigError(
+                "KOLLAB_RELAY_APNS_KEY_FILE must name a valid ES256 private key"
+            ) from None
     elif key_id or team_id:
         raise RelayConfigError("KOLLAB_RELAY_APNS_KEY_FILE is required")
     fcm_key, email, project, uri = None, "", "", ""
@@ -69,28 +77,57 @@ def load_config(env: dict) -> PushConfig:
     if fcm_path is not None:
         try:
             data = json.loads(Path(fcm_path).read_text())
-            email, project, uri = (data[name] for name in ("client_email", "project_id", "token_uri"))
+            email, project, uri = (
+                data[name] for name in ("client_email", "project_id", "token_uri")
+            )
             if not all(isinstance(x, str) and x for x in (email, project, uri)):
                 raise ValueError()
-            from urllib.parse import urlsplit
             parsed = urlsplit(uri)
-            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+            ):
                 raise ValueError()
             if not all(c.isalnum() or c in "-_:" for c in project):
                 raise ValueError()
-            fcm_key = serialization.load_pem_private_key(data["private_key"].encode(), password=None)
+            fcm_key = serialization.load_pem_private_key(
+                data["private_key"].encode(), password=None
+            )
             if not isinstance(fcm_key, rsa.RSAPrivateKey):
                 raise ValueError()
-        except (OSError, ValueError, TypeError, KeyError, AttributeError, UnsupportedAlgorithm):
-            raise RelayConfigError("KOLLAB_RELAY_FCM_FILE must name a valid service account file") from None
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            UnsupportedAlgorithm,
+        ):
+            raise RelayConfigError(
+                "KOLLAB_RELAY_FCM_FILE must name a valid service account file"
+            ) from None
     return PushConfig(apns, key_id, team_id, fcm_key, email, project, uri)
 
 
 class PushSender:
-    def __init__(self, config: PushConfig, *, client=None, clock: Callable[[], float] = time.time,
-                 apns_base="https://api.push.apple.com", fcm_base="https://fcm.googleapis.com"):
+    def __init__(
+        self,
+        config: PushConfig,
+        *,
+        client=None,
+        clock: Callable[[], float] = time.time,
+        apns_base="https://api.push.apple.com",
+        fcm_base="https://fcm.googleapis.com",
+    ):
         self.config, self.clock = config, clock
-        self.client = client or httpx.AsyncClient(http2=True, follow_redirects=False)
+        # A relay without keys never opens a connection.
+        self.client = client or (
+            httpx.AsyncClient(http2=True, follow_redirects=False)
+            if self.platforms
+            else None
+        )
         self.apns_base, self.fcm_base = apns_base, fcm_base
         self._apple_token, self._apple_at = "", 0.0
         self._google_token, self._google_until = "", 0.0
@@ -101,30 +138,57 @@ class PushSender:
 
     @property
     def platforms(self):
-        return (["ios"] if self.config.apns_key else []) + (["android"] if self.config.fcm_key else [])
+        return (["ios"] if self.config.apns_key else []) + (
+            ["android"] if self.config.fcm_key else []
+        )
 
     async def close(self):
-        await self.client.aclose()
+        if self.client is not None:
+            await self.client.aclose()
 
-    def _apple_auth(self, force=False):
+    def _apple_auth(self, stale=None):
         now = self.clock()
-        if force or not self._apple_token or now - self._apple_at >= 2400:
-            self._apple_token = _jwt({"alg": "ES256", "kid": self.config.apns_key_id},
-                                     {"iss": self.config.apns_team_id, "iat": int(now)}, self.config.apns_key)
+        # Two refused requests renew it once: Apple refuses a sender that renews too often.
+        if (
+            not self._apple_token
+            or now - self._apple_at >= 2400
+            or self._apple_token == stale
+        ):
+            self._apple_token = _jwt(
+                {"alg": "ES256", "kid": self.config.apns_key_id},
+                {"iss": self.config.apns_team_id, "iat": int(now)},
+                self.config.apns_key,
+            )
             self._apple_at = now
         return self._apple_token
 
     async def _google_auth(self, stale=None):
         async with self._google_lock:
             now = self.clock()
-            if self._google_token and now < self._google_until and self._google_token != stale:
+            if (
+                self._google_token
+                and now < self._google_until
+                and self._google_token != stale
+            ):
                 return self._google_token
-            assertion = _jwt({"alg": "RS256", "typ": "JWT"},
-                             {"iss": self.config.fcm_email, "scope": "https://www.googleapis.com/auth/firebase.messaging",
-                              "aud": self.config.fcm_token_uri, "iat": int(now), "exp": int(now) + 3600},
-                             self.config.fcm_key)
-            response = await self.client.post(self.config.fcm_token_uri, data={
-                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion})
+            assertion = _jwt(
+                {"alg": "RS256", "typ": "JWT"},
+                {
+                    "iss": self.config.fcm_email,
+                    "scope": "https://www.googleapis.com/auth/firebase.messaging",
+                    "aud": self.config.fcm_token_uri,
+                    "iat": int(now),
+                    "exp": int(now) + 3600,
+                },
+                self.config.fcm_key,
+            )
+            response = await self.client.post(
+                self.config.fcm_token_uri,
+                data={
+                    "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                    "assertion": assertion,
+                },
+            )
             response.raise_for_status()
             data = response.json()
             token, lifetime = data["access_token"], int(data["expires_in"])
@@ -141,36 +205,75 @@ class PushSender:
                 if platform == "ios":
                     return await self._apple(token, sealed, replace)
                 return await self._google(token, sealed, replace)
-        except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, OSError):
+        except (
+            httpx.HTTPError,
+            TimeoutError,
+            ValueError,
+            KeyError,
+            TypeError,
+            OSError,
+        ):
             return "failed"
 
     async def _apple(self, token, sealed, replace):
-        payload = {"aps": {"alert": {"title": "Kollab", "body": "An agent has news for you."},
-                           "sound": "default", "mutable-content": 1}, "sealed": sealed}
-        async def request(force=False):
-            return await self.client.post(f"{self.apns_base}/3/device/{token}", json=payload, headers={
-                "authorization": f"bearer {self._apple_auth(force)}", "apns-topic": "ai.kollabor.kollab",
-                "apns-push-type": "alert", "apns-priority": "10", "apns-expiration": str(int(self.clock()) + 3600),
-                "apns-collapse-id": replace})
-        response = await request()
+        payload = {
+            "aps": {
+                "alert": {"title": "Kollab", "body": "An agent has news for you."},
+                "sound": "default",
+                "mutable-content": 1,
+            },
+            "sealed": sealed,
+        }
+
+        async def request(auth):
+            return await self.client.post(
+                f"{self.apns_base}/3/device/{token}",
+                json=payload,
+                headers={
+                    "authorization": f"bearer {auth}",
+                    "apns-topic": "ai.kollabor.kollab",
+                    "apns-push-type": "alert",
+                    "apns-priority": "10",
+                    "apns-expiration": str(int(self.clock()) + 3600),
+                    "apns-collapse-id": replace,
+                },
+            )
+
+        auth = self._apple_auth()
+        response = await request(auth)
         reason = _reason(response)
         if response.status_code == 403 and reason == "ExpiredProviderToken":
-            response = await request(True)
+            response = await request(self._apple_auth(stale=auth))
             reason = _reason(response)
         if response.status_code == 200:
             return "sent"
         if response.status_code == 410 or (
-            response.status_code == 400 and reason in {"BadDeviceToken", "DeviceTokenNotForTopic"}
+            response.status_code == 400
+            and reason in {"BadDeviceToken", "DeviceTokenNotForTopic"}
         ):
             return "gone"
         return "limited" if response.status_code == 429 else "failed"
 
     async def _google(self, token, sealed, replace):
-        payload = {"message": {"token": token, "data": {"sealed": sealed},
-                               "android": {"priority": "HIGH", "collapse_key": replace, "ttl": "3600s"}}}
+        payload = {
+            "message": {
+                "token": token,
+                "data": {"sealed": sealed},
+                "android": {
+                    "priority": "HIGH",
+                    "collapse_key": replace,
+                    "ttl": "3600s",
+                },
+            }
+        }
+
         async def request(auth):
-            return await self.client.post(f"{self.fcm_base}/v1/projects/{self.config.fcm_project}/messages:send",
-                                          json=payload, headers={"authorization": f"Bearer {auth}"})
+            return await self.client.post(
+                f"{self.fcm_base}/v1/projects/{self.config.fcm_project}/messages:send",
+                json=payload,
+                headers={"authorization": f"Bearer {auth}"},
+            )
+
         auth = await self._google_auth()
         response = await request(auth)
         if response.status_code == 401:
@@ -179,7 +282,10 @@ class PushSender:
             return "sent"
         try:
             details = response.json().get("error", {}).get("details", [])
-            unregistered = any(isinstance(item, dict) and item.get("errorCode") == "UNREGISTERED" for item in details)
+            unregistered = any(
+                isinstance(item, dict) and item.get("errorCode") == "UNREGISTERED"
+                for item in details
+            )
         except (ValueError, AttributeError, TypeError):
             unregistered = False
         if response.status_code == 404 or unregistered:
