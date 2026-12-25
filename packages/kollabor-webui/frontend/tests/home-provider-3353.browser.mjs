@@ -16,6 +16,7 @@ const folders = {
   },
   "/work/no-model": { profiles: [provider("default", true, "")] },
   "/work/model-from-profile": { profiles: [provider("default", true, "")], default_loadout: startsOn("default") },
+  "/work/back": { profiles: [provider("default", true)] },
   "/work/slow": { profiles: [provider("default", false)] },
   "/work/slow-too": { profiles: [provider("default", false)] },
   "/work/unreadable": null,
@@ -136,9 +137,10 @@ try {
     const asked = page.waitForRequest((request) => request.url().includes("/profiles?"));
     await page.getByRole("button", { name: "Configure & Launch", exact: true }).click();
     const request = await asked;
-    while (await page.getByRole("dialog").count()) { // the sheet, then the list of teams
+    const dialogs = page.getByRole("dialog"); // the sheet, then the list of teams
+    for (let open = await dialogs.count(); open; open = await dialogs.count()) {
       await page.keyboard.press("Escape");
-      await page.getByRole("dialog").last().waitFor({ state: "detached", timeout: 1000 }).catch(() => {});
+      await dialogs.nth(open - 1).waitFor({ state: "detached", timeout: 60_000 });
     }
     return request;
   };
@@ -154,6 +156,29 @@ try {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await isReady();
   assert.equal(await home.getByText(/needs an AI provider/).count(), 0, "a late answer");
+  // A later read that fails: what home knew may be out of date.
+  folders["/work/with-key"] = null;
+  await readAgain();
+  await home.getByText("This folder cannot be read.").waitFor();
+  assert.equal(await home.getByText(/^Ready on /).count(), 0, "a failed read");
+  folders["/work/with-key"] = withKey;
+  await readAgain();
+  await isReady();
+  // Back in a folder that cannot be read by now: an answer from the first visit does not count.
+  const visit = later["/work/back"] = held();
+  const askedThen = page.waitForRequest((request) => request.url().includes("/profiles?") && request.url().includes("back"));
+  await chooseFolder("/work/back");
+  const firstVisit = await askedThen;
+  await chooseFolder("/work/with-key");
+  await isReady();
+  delete later["/work/back"];
+  folders["/work/back"] = null;
+  await chooseFolder("/work/back");
+  await home.getByText("This folder cannot be read.").waitFor();
+  visit.send();
+  await (await firstVisit.response()).finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await home.getByText(/^Ready on /).count(), 0, "an answer from the first visit");
 
   // Home says nothing about a folder it has no answer for: not while the engine works on it, not when it fails.
   await chooseFolder("/work/with-key");
