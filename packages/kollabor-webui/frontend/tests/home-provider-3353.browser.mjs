@@ -31,6 +31,15 @@ const held = () => {
 const later = Object.fromEntries(["/work/slow", "/work/slow-too", "/work/slow-unreadable"].map((path) => [path, held()]));
 let refuseStart = false;
 let chatGone = false; // the open chat was closed elsewhere: the engine lists it no longer
+// Opening a team's sheet reads the providers again.
+const persona = {
+  name: "alice", roster: "test", display_name: "Alice", avatar: { kind: "gem" }, color: [36, 117, 190], agent: "coder", role: "Lead",
+  personality: "", skills: [], profile: "default", prompt: "", caste: "lead", role_aliases: [],
+};
+const team = {
+  name: "crew", description: "", roster: "test", lead: "alice", source: "project", path: "/crew.json",
+  members: [{ persona, role: "Lead", agent: "coder", profile: "default", prompt: "", reports_to: null }],
+};
 
 const fixtures = makeFixtures({ recentFolders: Object.keys(folders).filter(Boolean) });
 const fixture = {
@@ -55,6 +64,7 @@ const fixture = {
     if (endpoint === "/sessions" && route.request().method() === "POST" && refuseStart) {
       return route.fulfill({ status: 500, json: { detail: "The session could not start." } });
     }
+    if (endpoint === "/teams") return route.fulfill({ json: { teams: [team], problems: [] } });
     if (endpoint === "/profiles/choices") {
       const choices = [{ profile: "default", provider: "openai", model: "gpt-test", effort: "" }];
       return route.fulfill({ json: { choices, discovery: {} } });
@@ -116,6 +126,34 @@ try {
   await isReady();
   await chooseFolder("/work/no-model");
   await offersProvider("a key, and no model to ask");
+
+  // Two reads of one folder, and the answer to the first comes last: what the second one said stays.
+  await chooseFolder("/work/with-key");
+  await isReady();
+  const readAgain = async () => {
+    await page.getByTestId("new-session-options").click();
+    await page.getByRole("button", { name: "Launch a Team", exact: true }).click();
+    const asked = page.waitForRequest((request) => request.url().includes("/profiles?"));
+    await page.getByRole("button", { name: "Configure & Launch", exact: true }).click();
+    const request = await asked;
+    while (await page.getByRole("dialog").count()) { // the sheet, then the list of teams
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").last().waitFor({ state: "detached", timeout: 1000 }).catch(() => {});
+    }
+    return request;
+  };
+  const first = later["/work/with-key"] = held();
+  const withKey = folders["/work/with-key"];
+  folders["/work/with-key"] = { profiles: [provider("default", false)] };
+  const asked = await readAgain();
+  delete later["/work/with-key"];
+  folders["/work/with-key"] = withKey;
+  await (await (await readAgain()).response()).finished();
+  first.send();
+  await (await asked.response()).finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await isReady();
+  assert.equal(await home.getByText(/needs an AI provider/).count(), 0, "a late answer");
 
   // Home says nothing about a folder it has no answer for: not while the engine works on it, not when it fails.
   await chooseFolder("/work/with-key");
