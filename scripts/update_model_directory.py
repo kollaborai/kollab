@@ -293,11 +293,10 @@ def _merge_openrouter_variants(
     """Map the OpenRouter IDs that share a registry key to registry entries.
 
     Each ID has the context window and output cap that its own row states. A
-    tagged ID (``id:tag``) gets its own entry under its full ID when one of
-    them is not the untagged ID's, and one that has an entry in ``known`` (the
-    registry) keeps it current. The registry lookup returns an exact entry
-    before a prefix match. A key with no untagged row takes the lowest positive
-    value any variant reports.
+    tagged ID (``id:tag``) gets its own entry under its full ID when the
+    registry lookup would give it another one, and one that has an entry in
+    ``known`` (the registry) keeps it current. A key with no untagged row takes
+    the lowest positive value any variant reports.
     """
     ordered_entries = sorted(
         entries,
@@ -337,18 +336,26 @@ def _merge_openrouter_variants(
             merged[field] = limit
 
     variants = {registry_key: merged}
-    untagged = {**saved(registry_key), **merged}  # the key's entry after this refresh
-    for entry, mapped in zip(ordered_entries, mapped_entries):
-        if entry["id"] == registry_key:
+    after = {**known, registry_key: {**saved(registry_key), **merged}}  # as this refresh leaves the registry
+
+    def looked_up(name: str, field: str):
+        """What an ID without an entry gets: the value of the longest entry with one that it starts with."""
+        found = [
+            key for key, entry in after.items()
+            if name.startswith(key) and isinstance(entry, dict) and entry.get(field) is not None
+        ]
+        return after[max(found, key=len)][field] if found else None
+
+    for entry, mapped in zip(ordered_entries, mapped_entries):  # a tag comes before a longer one that starts like it
+        name = entry["id"]
+        if name == registry_key:
             continue
         # What the tagged row does not state stays as its own entry has it. A
-        # new entry starts from the untagged one, which the lookup used until
-        # now: it takes every field from an exact entry, also a missing one.
-        variant = {**(saved(entry["id"]) or untagged), **mapped}
-        if entry["id"] in known or any(
-            variant.get(field) != untagged.get(field) for field in LIMIT_FIELDS
-        ):
-            variants[entry["id"]] = variant
+        # new entry starts from the untagged one. The lookup takes every field
+        # from an exact entry, also a missing one.
+        variant = {**(saved(name) if name in known else after[registry_key]), **mapped}
+        if name in known or any(variant.get(field) != looked_up(name, field) for field in LIMIT_FIELDS):
+            variants[name] = after[name] = variant
     return variants
 
 
