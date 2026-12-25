@@ -22,7 +22,7 @@ def test_outer_timeout_cleans_version_process_group(tmp_path, monkeypatch):
     original_popen = subprocess.Popen
 
     def record_pid(path, content):
-        return original_write(path, content.replace("#!/bin/sh\n", f'#!/bin/sh\necho $$ > "{pid_file}"\n', 1))
+        return original_write(path, content.replace("trap '' TERM\n", f'trap "" TERM\necho $$ > "{pid_file}"\n', 1))
 
     class TimeoutAfterStart:
         def __init__(self, process):
