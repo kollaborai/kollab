@@ -101,6 +101,18 @@ async def test_an_agent_without_a_name_has_no_limit(app):
 
 
 @pytest.mark.asyncio
+async def test_a_restarting_agent_knows_its_limit_before_the_hub_is_ready(app):
+    """The saved chat opens in that moment, and the page hears the limit with it."""
+    app.llm.spend_limit.set(7)
+    app.llm.event_bus.get_service.side_effect = {"state_service": app.state}.get
+    app.state.set_context_identity("lapis")
+    app.state._publish_spend_limit()
+    assert app.events[-1] == ("spend_limit", {
+        "state": {"limit_usd": 7, "used_usd": 0.0, "price_known": True, "paused": False},
+    })
+
+
+@pytest.mark.asyncio
 async def test_a_client_sets_and_reads_it(app):
     client = RemoteStateService(Rpc(app.state))
     assert (await client.set_spend_limit(20))["limit_usd"] == 20
