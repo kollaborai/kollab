@@ -15,6 +15,7 @@ from kollabor.panels.base import PanelError
 from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
 from kollabor_ai import profile_manager
+from kollabor_ai.oauth import OAuthTokenStorage
 from kollabor_ai.oauth.openai_oauth import OAuthTokens, openai_default_model
 from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 
@@ -56,9 +57,9 @@ async def test_a_provider_that_was_saved_ends_the_form(busy_agent, tmp_path):
     assert _saved(tmp_path) == ["anthropic"]
 
 
-async def _finish_chatgpt(ctx, model):
+async def _finish_chatgpt(ctx, model, account="account"):
     panel = setup.SetupPanel()
-    tokens = OAuthTokens("access-secret", "refresh-secret", time.time() + 86400, "account")
+    tokens = OAuthTokens("access-secret", "refresh-secret", time.time() + 86400, account)
     panel._oauth_flows["flow"] = {"status": "signed_in", "tokens": tokens}
     values = {"provider": "openai-chatgpt", "oauth_model": model}
     return panel, await panel.act(ctx, "finish", {"values": values, "oauth_flow_id": "flow"})
@@ -212,12 +213,15 @@ async def test_a_chatgpt_sign_in_that_was_not_saved_stays_an_error(busy_agent, t
 
     monkeypatch.setattr(profile_manager, "write_text_atomic", refused)
 
-    panel, result = await _finish_chatgpt(busy_agent, "gpt-picked")
+    panel, result = await _finish_chatgpt(busy_agent, "gpt-picked", "another account")
 
     assert result["ok"] is False
     assert result["message"] == "could not save profile 'openai-oauth'"
     assert _saved(tmp_path) == saved
-    assert manager.get_profile("openai-oauth") == before  # the agent goes on with what it had
+    # The agent goes on with what it had, also after it reads the sign-in again.
+    assert manager.get_profile("openai-oauth") == before
+    signed_in = await OAuthTokenStorage().load_tokens("openai")
+    assert (signed_in and signed_in.account_id) == ("account" if earlier else None)
     assert panel._oauth_flows["flow"]["status"] == "signed_in"  # the button works again once it can be saved
 
 
