@@ -38,6 +38,7 @@ function screen(
     alert?: boolean;
     command?: string;
     actionUrl?: string;
+    link?: HTMLElement | null;
     unpair?: boolean;
   } = {},
 ) {
@@ -46,6 +47,7 @@ function screen(
   const p = text("p", message, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
   p.setAttribute("role", extra.alert ? "alert" : "status");
   box.append(p);
+  if (extra.link) box.append(extra.link);
   if (extra.code) {
     box.append(text("small", "Pairing Code", "color:#aab0b8"));
     box.append(text("strong", extra.code, "font:600 24px ui-monospace,monospace;letter-spacing:.08em"));
@@ -140,7 +142,7 @@ fitStyle.textContent = `
   [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-phone-line, 36px) + 0.5rem); }
 `;
 
-function banner(message: string, relink: (() => void) | null = null) {
+function banner(message: string, relink: (() => void) | null = null, link: HTMLElement | null = null) {
   fit?.disconnect();
   if (!message) return shell.replaceChildren();
   const bar = text("div", "", "position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;padding:8px 16px max(8px,env(safe-area-inset-bottom));font-size:13px;background:#5a4300;color:#fff;z-index:2147483647;box-sizing:border-box");
@@ -149,6 +151,7 @@ function banner(message: string, relink: (() => void) | null = null) {
   status.setAttribute("role", "status");
   status.className = "kollab-phone-banner-message";
   bar.append(fitStyle, status);
+  if (link) bar.append(link);
   if (relink) {
     const scan = text("button", relink === demoPairAction ? "Pair a Computer" : "Scan QR Code", "flex:none;min-height:44px;padding:8px 16px;border-radius:8px;border:0;background:#fff;color:#101215;font-weight:600;font-size:13px");
     scan.onclick = relink;
@@ -167,6 +170,16 @@ function connectionText(transport: PhoneTransport | null) {
   if (transport?.trouble === "relay") return `Can't reach ${transport.relayHost}. Trying again…`;
   if (transport?.trouble === "computer") return "Your computer is offline or asleep.";
   return "Reconnecting to your computer…"; // it just dropped: the next try tells
+}
+
+/** The page that says whether kollabor.ai works. It does not run on kollabor.ai's servers (#3528). */
+function statusLink(transport: PhoneTransport | null) {
+  if (!navigator.onLine || transport?.trouble !== "relay" || transport.relayHost !== "kollabor.ai") return null;
+  const link = text("a", "See Status", "display:inline-flex;align-items:center;min-height:44px;padding:0 8px;color:#fff;font-size:inherit;text-decoration:underline;text-underline-offset:3px") as HTMLAnchorElement;
+  link.href = "https://kollaborai.github.io/status/";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
 }
 
 function demoPairAction() {
@@ -535,10 +548,10 @@ async function storeMain() {
   const showOffline = () => {
     if (appLoaded) {
       if (root) root.hidden = false;
-      banner(connectionText(transport));
+      banner(connectionText(transport), null, statusLink(transport));
     } else {
       if (root) root.hidden = true;
-      screen(connectionText(transport), { retry: true, unpair: true });
+      screen(connectionText(transport), { retry: true, unpair: true, link: statusLink(transport) });
     }
   };
   const showConnected = () => {

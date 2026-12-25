@@ -40,6 +40,9 @@ Without a connection, the native phone app says what is missing: `No internet on
 offline or asleep.` It keeps trying the same relay, never another one. Saved chats stay readable,
 and the line goes away when the connection is back.
 
+The text about kollabor.ai links to https://kollaborai.github.io/status/, which runs on GitHub (repository
+`kollaborai/status`) and stays up when kollabor.ai does not. A relay of your own has no such link.
+
 The native phone app checks the status endpoint for a fresh online invite. A
 saved directory opens the bundled loader directly, so its signature-verified
 cached app can start without a network connection. The status response allows

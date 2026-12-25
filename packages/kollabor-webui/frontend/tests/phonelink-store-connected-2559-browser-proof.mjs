@@ -17,7 +17,7 @@ const screenshotDir = path.resolve(
   process.argv[2] ?? fs.mkdtempSync(path.join(os.tmpdir(), "kollab-store-connected-2559-shots-")),
 );
 const storeRoot = path.join(scratch, "store");
-const origin = "https://relay.example";
+const origin = "https://kollabor.ai"; // answered here by the relay of this check, never by the real one
 const freePort = () => new Promise((resolve, reject) => {
   const probe = net.createServer();
   probe.once("error", reject);
@@ -170,7 +170,7 @@ try {
       const Native = window.WebSocket;
       window.WebSocket = class extends Native {
         constructor(url, protocols) {
-          super(String(url).replace("wss://relay.example", `ws://127.0.0.1:${window.__relayDown ? dead : port}`), protocols);
+          super(String(url).replace("wss://kollabor.ai", `ws://127.0.0.1:${window.__relayDown ? dead : port}`), protocols);
           window.__phoneSocket = this;
         }
         // The relay's list of who is there, without the computer while a check says so (#2173).
@@ -291,9 +291,11 @@ try {
       await page.screenshot({ path: path.join(screenshotDir, `phonelink-connection-2173-${name}-390.png`), animations: "disabled" });
     };
     await page.evaluate(() => { window.__relayDown = true; window.__phoneSocket.close(); });
-    await lineSays("Can't reach relay.example. Trying again…", "relay");
+    await lineSays("Can't reach kollabor.ai. Trying again…", "relay");
+    assert.equal(await page.getByRole("link", { name: "See Status" }).getAttribute("href"), "https://kollaborai.github.io/status/");
     await page.evaluate(() => { window.__relayDown = false; window.__computerGone = true; });
     await lineSays("Your computer is offline or asleep.", "computer");
+    assert.equal(await page.getByRole("link", { name: "See Status" }).count(), 0, "the status page says nothing about this computer");
     await context.setOffline(true);
     await lineSays("No internet on this phone.", "phone");
     await page.evaluate(() => { window.__computerGone = false; });
