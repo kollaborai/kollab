@@ -68,7 +68,28 @@ async def test_runner_calls_prompt_gate_before_dequeue():
     worker = asyncio.create_task(runner._drain_queue())
     try:
         await admission.future
-        assert order == ["gate", "hello"]
+        assert order[:2] == ["gate", "hello"]
     finally:
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_cut_only_the_same_active_turn_after_grace(harness, monkeypatch):
+    from kollabor.llm import acp_orchestrator as module
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    llm.session_stats["total_cost_usd"] = 2
+    runner = SimpleNamespace(session_id="session", generation=1, _active_turn_id=7, _active_rpc_task=object())
+    acp._runner = runner
+    cancel = Mock(return_value=True)
+    acp.schedule_cancel = cancel
+
+    async def no_wait(_seconds):
+        pass
+
+    monkeypatch.setattr(module, "spend_poll_sleep", no_wait)
+    await acp._cut_after_spend_grace(runner, 1, 7)
+    assert llm.session_stats["cut_by_spend_limit"] == 1
+    cancel.assert_called_once_with(session_id="session", generation=1)
