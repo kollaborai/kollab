@@ -411,3 +411,15 @@ async def test_send_now_remains_gated_until_limit_is_raised(harness, monkeypatch
         release.set()
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_new_process_resets_knowledge_of_reported_price(harness):
+    acp, llm = harness
+    acp._count_spend_report({"currency": "EUR", "amount": 2})
+    assert acp.reports_cost is False
+    runner = object()
+    acp._runner = runner
+    await acp._runner_lifecycle("starting", runner)
+    assert acp.reports_cost is None
+    assert llm.spend_limit.price_known
