@@ -132,6 +132,10 @@ _STEPS = (
     (_UUID, f"{_A}ID"),
     (_COMMIT, f"{_A}commit"),
     (
+        re.compile(r"(?i)(?<![\w.])((?:version\s+)?v)(\d+\.\d+)(?![\w.]*\d)"),
+        _version,
+    ),
+    (
         re.compile(r"(?i)(?<![\w.])(version\s+v|v)?(\d+(?:\.\d+){2,})(?![\w.]*\d)"),
         _version,
     ),

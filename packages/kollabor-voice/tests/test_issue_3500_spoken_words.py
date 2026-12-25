@@ -90,7 +90,7 @@ from kollabor_voice.spoken_form import spoken_form
         ("Use version v2.0.10", "Use version two point zero point ten"),
         (
             "Python 3.14.7 and v2.5",
-            "Python three point fourteen point seven and version 2.5",
+            "Python three point fourteen point seven and version two point five",
         ),
         # Percent.
         ("100% done, 12.5 % faster", "one hundred percent done, 12.5 percent faster"),
