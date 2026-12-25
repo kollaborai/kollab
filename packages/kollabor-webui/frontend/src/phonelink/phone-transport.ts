@@ -328,8 +328,6 @@ const unbase64 = (value: string) =>
   sodium.from_base64(value, sodium.base64_variants.ORIGINAL);
 const sha256 = async (bytes: Uint8Array) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)));
-export const CODE_EXPIRED_MESSAGE = "This QR code expired before approval. Create a new one on your computer.";
-
 const lost = () =>
   new Error(
     "Connection to your computer was lost. An action already sent may still finish there.",
@@ -1070,7 +1068,7 @@ export class PhoneTransport {
   private hostFeatures: string[] = [];
 
   /** What the last try failed on (#2173). Null while the link works, and while nobody can tell. */
-  trouble: "relay" | "computer" | "pairing" | null = null;
+  trouble: "relay" | "computer" | "pairing" | "expired" | null = null;
 
   readonly identity: PhoneIdentity;
 
@@ -1479,7 +1477,7 @@ export class PhoneTransport {
   }
 
   /** A paired phone, or one whose pairing link can still be approved. */
-  canReconnect() {
+  private canReconnect() {
     return this.identity.approved || this.identity.expires > Date.now() / 1000;
   }
 
@@ -1644,7 +1642,7 @@ export class PhoneTransport {
         this.clearHostMissingTimer();
         this.hostMissingSince = 0;
         this.resetPacketSession();
-        this.trouble = silent;
+        this.trouble = this.canReconnect() ? silent : "expired";
         if (!this.closed) {
           if (this.versionGate) {
             this.onState("version-gate", undefined, this.versionGate);
@@ -1666,8 +1664,10 @@ export class PhoneTransport {
               const opening = this.opening;
               void (async () => {
                 if (opening) await opening.catch(() => undefined);
-                if (!this.closed && this.canReconnect())
-                  await this.connect().catch(() => undefined);
+                if (this.closed) return;
+                if (this.canReconnect()) return void (await this.connect().catch(() => undefined));
+                this.trouble = "expired"; // it ran out between two tries
+                this.onState("offline", this.pairingCode);
               })();
             }, delayMs);
           }
@@ -1686,7 +1686,9 @@ export class PhoneTransport {
     try {
       for (;;) {
         if (!this.identity.approved && this.identity.expires < Date.now() / 1000)
-          throw new Error(CODE_EXPIRED_MESSAGE);
+          throw new Error(
+            "This QR code expired before approval. Create a new one on your computer.",
+          );
         this.onState(
           this.identity.approved ? "connecting" : "approval",
           this.pairingCode,
