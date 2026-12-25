@@ -1380,9 +1380,9 @@ class TerminalLLMChat:
             return str(allow_once[0].get("optionId"))
 
 
-        # Native automatic modes may approve only a single opaque one-shot
-        # option. Never synthesize a vendor option or choose an ``always``
-        # option, and let ambiguous/always-only cards reach the human owner.
+        # Native automatic modes approve the first one-shot option offered.
+        # Never synthesize a vendor option or choose an ``always`` option (that
+        # grant would outlive the mode); always-only cards reach the person.
         approval_mode = getattr(manager, "approval_mode", None)
         mode_name = getattr(
             approval_mode, "name", str(approval_mode).rsplit(".", 1)[-1]
@@ -1392,7 +1392,7 @@ class TerminalLLMChat:
             and valid_operation
             and request.operation.get("kind") == "edit"
         )
-        if auto_once and len(allow_once) == 1:
+        if auto_once and allow_once:
             return str(allow_once[0].get("optionId"))
 
         def schedule_cancel() -> None:
