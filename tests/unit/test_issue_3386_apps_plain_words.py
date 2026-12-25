@@ -110,6 +110,32 @@ def test_a_failed_install_adds_no_mcp_server(env):  # noqa: F811
     assert svc.mcp_manager.load_config() is None
 
 
+def test_two_servers_that_need_the_same_program_install_it_once(env):  # noqa: F811
+    """Homebrew refuses a second install of the program while the first one runs."""
+    available = {"brew"}
+    calls = []
+
+    async def install(argv):
+        calls.append(argv)
+        for _ in range(5):  # the other Add gets its turns meanwhile
+            await asyncio.sleep(0)
+        available.update({"node", "npx"})
+        return 0, ""
+
+    apps = [_mcp("web", requires=["npx"]), _mcp("mail", requires=["npx"])]
+    catalog = _with_node(*apps)
+
+    async def both():
+        adds = [_service(env, available, install, catalog=catalog).add(f"mcp:{app['id']}") for app in apps]
+        return await asyncio.gather(*adds)
+
+    first, second = asyncio.run(both())
+
+    assert calls == [["brew", "install", "node"]]
+    assert (first["ok"], second["ok"]) == (True, True)
+    assert set(_service(env, available, catalog=catalog).mcp_manager.load_config()["servers"]) == {"web", "mail"}
+
+
 def test_a_missing_field_is_asked_for_before_anything_is_installed(env):  # noqa: F811
     folder = {"name": "FOLDER", "label": "Folder", "to": "arg", "required": True}
     run = FakeRun()
