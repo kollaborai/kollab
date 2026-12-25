@@ -92,7 +92,8 @@ async def test_an_agent_without_a_provider_uses_the_key_saved_since(agent):
         ({"model": PICKED}, (PICKED, "low")),
         ({"model": PICKED, "effort": ""}, (PICKED, "")),
         ({"model": PICKED, "effort": "max"}, (PICKED, "max")),
-        ({"effort": ""}, (SONNET, "")),
+        ({"effort": ""}, (SONNET, "low")),  # a level goes with the model it was chosen for
+        ({"effort": "max"}, (SONNET, "low")),
     ],
 )
 async def test_the_model_saved_since_counts_unless_the_session_has_its_own(agent, chosen, runs):
@@ -128,6 +129,21 @@ async def test_the_other_settings_of_the_session_stay_as_well(agent, chosen, run
     active = agent.profiles.get_active_profile()
     assert active.api_key == "key"
     assert (active.temperature, active.max_tokens, active.supports_tools) == runs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("saved_since", "runs"), [(OPUS, (OPUS, "max")), (SONNET, (SONNET, "low"))])
+async def test_a_level_alone_stays_as_long_as_its_model_does(agent, saved_since, runs):
+    _save(agent.home, model=OPUS, effort="high", work="", other="")
+    agent.profiles.reload()
+    agent.profiles.set_active_profile("work", persist=False)
+    agent.profiles.update_profile("work", effort="max", save_to_config=False)
+    _save(agent.home, model=saved_since, effort="low", work="key", other="")
+
+    await agent.state.set_active_profile("work")
+
+    active = agent.profiles.get_active_profile()
+    assert (active.model, active.effort) == runs
 
 
 @pytest.mark.asyncio
@@ -474,6 +490,20 @@ async def test_a_provider_that_works_again_by_itself_is_kept(agent):
 
     assert agent.api.available
     assert _runs_on(agent) == ("work", "picked")
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_was_deleted_does_not_come_back_with_its_old_key(agent):
+    agent.profiles.update_profile("work", api_key="held", save_to_config=False)
+    _save(agent.home, other="key")
+
+    await _send(agent)
+    assert agent.api.keys == []
+    assert not agent.api.available
+
+    await _send(agent)
+    assert agent.api.keys == ["key"]
+    assert _runs_on(agent)[0] == "other"
 
 
 @pytest.mark.asyncio
