@@ -1563,7 +1563,7 @@ native tools:
 - `resume_conversation_plugin.py` — conversation resumption
 - `mcp_status_plugin.py` — MCP server status display
 - `mcp_plugin.py` — MCP server integration
-- `example_context_plugin.py` — reference example
+- `_example_context_plugin.py` — reference example
 
 ### Tool result flow back to the agent
 
