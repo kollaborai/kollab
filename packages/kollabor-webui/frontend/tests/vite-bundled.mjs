@@ -31,5 +31,9 @@ export async function ownViteServer(options) {
 export async function viteBundled(server) {
   const optimizer = server.environments.client.depsOptimizer;
   await optimizer?.scanProcessing;
-  await Promise.all((optimizer?.metadata.depInfoList ?? []).map((dep) => dep.processing));
+  // A dependency can bring others: go on until a round finds nothing new.
+  for (let known = -1, found; (found = optimizer?.metadata.depInfoList ?? []).length !== known; ) {
+    known = found.length;
+    await Promise.all(found.map((dep) => dep.processing));
+  }
 }
