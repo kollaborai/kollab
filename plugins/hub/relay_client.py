@@ -10,6 +10,7 @@ import asyncio
 import base64
 import contextvars
 import hashlib
+import heapq
 import inspect
 import ipaddress
 import json
@@ -314,6 +315,7 @@ class RelayClient:
         self._raw_message_handler: RawMessageHandler | None = None
         self._dispatch: dict[tuple[str, str, str, str], asyncio.Task] = {}
         self._replay: dict[tuple[str, str], int] = {}
+        self._replay_expiry: list[tuple[int, tuple[str, str]]] = []
         self._state = "disconnected"
         self._error = ""
         self._closed = True
@@ -901,6 +903,7 @@ class RelayClient:
         self._session_id = ""
         self._peers.clear()
         self._replay.clear()
+        self._replay_expiry.clear()
         for _, future in self._pending.values():
             if not future.done():
                 future.set_exception(RelayError("relay disconnected"))
@@ -1952,13 +1955,15 @@ class RelayClient:
             or expires < now
         ):
             raise RelayError("encrypted message outside validity window")
-        self._replay = {
-            key: expiry for key, expiry in self._replay.items() if expiry >= now
-        }
+        while self._replay_expiry and self._replay_expiry[0][0] < now:
+            expiry, expired_key = heapq.heappop(self._replay_expiry)
+            if self._replay.get(expired_key) == expiry:
+                del self._replay[expired_key]
         replay_key = (key, body["id"])
         if replay_key in self._replay or len(self._replay) >= MAX_REPLAY:
             raise RelayError("replayed message or replay capacity reached")
         self._replay[replay_key] = expires
+        heapq.heappush(self._replay_expiry, (expires, replay_key))
         payload = body["payload"]
         if body["kind"] == "ping" and payload == {}:
             self._schedule_reply(
