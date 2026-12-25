@@ -1,0 +1,43 @@
+{
+  "name": "loadout-remove-provider",
+  "description": "Remove a provider from /providers with confirmation; its connection disappears from config.",
+  "config": {
+    "command": "bash -lc 'R=$(pwd); cd \"$R\"; HOME=\"$HOME\" KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
+    "app_init_sleep": 4,
+    "show_captures": true,
+    "term_width": 120,
+    "term_height": 40,
+    "key_delay": 0.25
+  },
+  "steps": [
+    { "action": "section", "label": "seed a throwaway HOME with one saved provider" },
+    {
+      "action": "shell",
+      "description": "configure one saved OpenAI profile without a live provider key",
+      "command": "printf '%s' '{\"application\":{\"setup_completed\":true},\"plugins\":{\"hub\":{\"enabled\":false}},\"kollabor\":{\"llm\":{\"active_profile\":\"openai-auto\",\"profiles\":{\"openai-old\":{\"provider\":\"openai\",\"model\":\"gpt-4o\",\"base_url\":\"https://api.openai.com/v1\",\"api_key\":\"sk-test-dummy\"}}}}}' > \"$HOME/.kollab/config.json\"; echo 'provider fixture ready'",
+      "assert_contains": "provider fixture ready"
+    },
+    { "action": "start_app" },
+    { "action": "wait_for", "pattern": "Ready mic off", "timeout": 30, "description": "app ready" },
+    { "action": "sleep", "seconds": 2 },
+    { "action": "slash_command", "command": "providers" },
+    { "action": "wait_for", "pattern": "openai-old", "timeout": 20 },
+    { "action": "capture" },
+    { "action": "section", "label": "first d arms provider removal" },
+    { "action": "send_keys", "keys": "d" },
+    { "action": "wait_for", "pattern": "Remove openai-old and Profiles", "timeout": 8 },
+    { "action": "assert_contains", "pattern": "Press Y to confirm" },
+    { "action": "section", "label": "confirmation removes provider" },
+    { "action": "send_keys", "keys": "y" },
+    { "action": "capture" },
+    { "action": "wait_for", "pattern": "No Providers Yet", "timeout": 8 },
+    { "action": "capture" },
+    { "action": "assert_contains", "pattern": "No Providers Yet" },
+    {
+      "action": "shell",
+      "description": "saved provider profile no longer exists in config",
+      "command": "python3 -c 'import json,os; p=os.path.join(os.environ[\"HOME\"],\".kollab\",\"config.json\"); profiles=json.load(open(p)).get(\"kollabor\",{}).get(\"llm\",{}).get(\"profiles\",{}); print(\"provider profile removed from config\" if \"openai-old\" not in profiles else \"provider profile remains\"); raise SystemExit(0 if \"openai-old\" not in profiles else 1)'",
+      "assert_contains": "provider profile removed from config"
+    }
+  ]
+}
