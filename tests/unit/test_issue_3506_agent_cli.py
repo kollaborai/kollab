@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 
 import pytest
@@ -13,6 +14,7 @@ from kollabor.llm.voice_mode import ANSWER_REMINDER, REMINDER, VoiceMode
 from kollabor_ai.response_channels import turn_display_texts
 from kollabor_tui.display_tap import DisplayTap
 from tests.unit import test_acp_orchestrator as acp_rig
+from tests.unit import test_issue_1653_acp_default_steering as web_rig
 
 
 class Harness(acp_rig.FakeRunner):
@@ -198,3 +200,68 @@ async def test_an_agent_that_said_it_will_be_quiet_is_left_alone(chat):
 
     await turn(orchestrator, harness, quiet_work, ("tool", "Edit"), "Done.")
     assert harness.steered == []
+
+
+@pytest.mark.asyncio
+async def test_words_from_the_web_queue_bring_the_voice_note_into_a_running_turn(tmp_path):
+    done, working = asyncio.Event(), asyncio.Event()
+    connection = web_rig._Connection(on_cancel=done)
+    state, llm, logger, orchestrator, runner = await web_rig._integration_services(
+        tmp_path, connection
+    )
+
+    async def run_prompt(admission, generation):
+        runner._active_generation, runner._active_turn_id = generation, admission.turn_id
+        working.set()
+        await done.wait()
+        return web_rig._acp_result(admission, generation)
+
+    runner._run_prompt = run_prompt
+    active = orchestrator.admit("current work", request_id="active", source="web")
+    await asyncio.gather(*tuple(orchestrator._history_tasks))
+    drain = asyncio.create_task(runner._drain_queue())
+    queue = web_rig.WebMessageQueue(scope_id="scope")
+    worker = web_rig.WebMessageQueueWorker(
+        queue,
+        web_rig.ConversationIdentity(
+            llm._current_conversation_uid(), llm.get_conversation_revision()
+        ),
+        state.get_conversation_identity,
+        web_rig.WebMessageQueueDispatcher(
+            state,
+            web_rig.WebMessageAttachmentRegistry(
+                resolve_scope=lambda *_: web_rig.AttachmentScopeBinding(
+                    queue.scope_id, queue.incarnation
+                ),
+                validate_owner_id=lambda *_: True,
+            ),
+        ),
+    )
+
+    async def send(text):
+        batch = queue.new_batch_id()
+        message = web_rig.WebMessage(queue.new_request_id(), json.dumps({"text": text}).encode())
+        await queue.enqueue_batch(queue.new_operation_id(), batch, (message,))
+        result = await worker.dispatch_batch(batch, send_now=False)
+        assert result.status is web_rig.WorkerStatus.ADMITTED
+
+    try:
+        await working.wait()
+        llm.voice_mode.turn_on()
+        note = llm.voice_mode.state_note()
+        await send("also the docs")
+        await send("and the changelog")
+        got = [call["prompt"][0]["text"] for call in connection.steering]
+        assert got == [f"{note}\n\n---\n\nalso the docs", "and the changelog"]  # once is enough
+        rows = [json.loads(line) for line in logger.session_file.read_text().splitlines()]
+        words = [row["message"]["content"] for row in rows if row.get("type") == "user"]
+        assert words[-2:] == ["also the docs", "and the changelog"]  # nobody said the note
+    finally:
+        done.set()
+        await active.future
+        runner._closing = True
+        runner._queue_release.set()
+        runner._queue_changed.set()
+        drain.cancel()
+        await asyncio.gather(drain, return_exceptions=True)
+        await orchestrator.close()

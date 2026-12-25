@@ -140,7 +140,7 @@ class _QueueHandoffBatchLease:
 
 
 class _ACPQueueHandoffBatchLease:
-    """Exact ACP orchestrator/runner token for one forced queue batch."""
+    """Exact ACP orchestrator/runner token for one queue handoff prefix."""
 
     __slots__ = (
         "uid",
@@ -150,6 +150,7 @@ class _ACPQueueHandoffBatchLease:
         "batch_id",
         "claim_id",
         "request_ids",
+        "force_send",
         "attempt_ids",
         "acp",
         "runner",
@@ -170,6 +171,7 @@ class _ACPQueueHandoffBatchLease:
         batch_id: str,
         claim_id: str,
         request_ids: tuple[str, ...],
+        force_send: bool,
         acp: Any,
         runner: Any,
         runner_token: object,
@@ -182,6 +184,7 @@ class _ACPQueueHandoffBatchLease:
         self.batch_id = batch_id
         self.claim_id = claim_id
         self.request_ids = request_ids
+        self.force_send = force_send
         self.attempt_ids: set[str] = set()
         self.acp = acp
         self.runner = runner
@@ -746,6 +749,12 @@ class LLMService:
             )
         if batch_lease is not None:
             return {"status": "rejected", "reason": "invalid_queue_batch"}
+        if self._can_steer_plain_queue_input(message, queue_handoff):
+            steered = await self._submit_plain_queue_steering_input(
+                message, queue_handoff
+            )
+            if steered is not None:
+                return steered
         async with self._conversation_admission_lock:
             current_uid = self._current_conversation_uid()
             current_revision = self.get_conversation_revision()
@@ -761,6 +770,79 @@ class LLMService:
                 queue_handoff=queue_handoff,
                 force_next_turn=queue_handoff.force_send,
             )
+
+    def _can_steer_plain_queue_input(
+        self, message: MessageContent, queue_handoff: Any
+    ) -> bool:
+        """Limit default queue steering to direct WebUI text/image inputs."""
+        from .queue_handoff import QueueHandoffContext
+
+        if not isinstance(queue_handoff, QueueHandoffContext) or queue_handoff.force_send:
+            return False
+        try:
+            message_text = content_to_text(message)
+        except (TypeError, ValueError):
+            return False
+        if message_text.lstrip().startswith("/"):
+            return False
+        return self.can_steer_active_turn()
+
+    def can_steer_active_turn(self) -> bool:
+        """Whether a harness turn runs now that takes messages while it works."""
+        acp = self._active_acp()
+        runner = getattr(acp, "_runner", None)
+        return bool(
+            acp is not None
+            and getattr(acp, "active", False) is True
+            and getattr(runner, "supports_steering", False)
+            and getattr(runner, "_active_context", None) is not None
+            # A message the harness refused waits here; nothing typed later may pass it.
+            and not any(
+                getattr(queued, "source", None) == UserInputSource.STATE_RPC.value
+                for queued in tuple(runner._queue._queue)
+            )
+        )
+
+    async def _submit_plain_queue_steering_input(
+        self, message: MessageContent, queue_handoff: Any
+    ) -> Dict[str, Any] | None:
+        """Try the held ACP steering path, preserving FIFO on refusal."""
+        lease = await self.begin_queue_handoff_batch(
+            conversation_uid=queue_handoff.conversation_uid,
+            conversation_revision=queue_handoff.conversation_revision,
+            queue_scope_id=queue_handoff.queue_scope_id or "",
+            queue_incarnation=queue_handoff.queue_incarnation or "",
+            batch_id=queue_handoff.batch_id or "",
+            claim_id=queue_handoff.claim_id or "",
+            request_ids=(queue_handoff.request_id,),
+            force_send=False,
+        )
+        if not isinstance(lease, _ACPQueueHandoffBatchLease):
+            return None
+        try:
+            result = await self._submit_forced_acp_queue_handoff(
+                message, queue_handoff, lease
+            )
+        except BaseException:
+            self.finish_queue_handoff_batch(
+                lease,
+                accepted_count=lease.accepted_count,
+                uncertain=lease.in_doubt
+                or queue_handoff.provider_admission_started
+                or queue_handoff.history_row_preexisting
+                or queue_handoff.recording_status == "uncertain",
+            )
+            raise
+        if not self.finish_queue_handoff_batch(
+            lease,
+            accepted_count=lease.accepted_count,
+            uncertain=lease.in_doubt or queue_handoff.recording_status == "uncertain",
+        ):
+            # The owner changed under the lease (harness switched or restarted).
+            self.finish_queue_handoff_batch(
+                lease, accepted_count=lease.accepted_count, uncertain=True
+            )
+        return result
 
     async def submit_forced_queue_handoff_input(
         self,
@@ -839,6 +921,7 @@ class LLMService:
         batch_id: str,
         claim_id: str,
         request_ids: tuple[str, ...],
+        force_send: bool = True,
     ) -> object | None:
         """Reserve the full native prefix and stop the active turn once.
 
@@ -864,6 +947,7 @@ class LLMService:
             or not request_ids
             or any(not isinstance(item, str) or not item for item in request_ids)
             or len(set(request_ids)) != len(request_ids)
+            or not isinstance(force_send, bool)
             or self._queue_handoff_batch_lease is not None
             or getattr(self, "_acp_queue_handoff_batch_lease", None) is not None
         ):
@@ -885,7 +969,13 @@ class LLMService:
             in_doubt = False
             runner_token = None
             try:
-                runner_token = await begin(request_ids)
+                runner_token = (
+                    await begin(request_ids)
+                    if force_send
+                    else await begin(
+                        request_ids, prioritize=False, allow_steering=True
+                    )
+                )
                 if runner_token is not None:
                     # The runner may clear its active context when the RPC
                     # finishes, before the completion observer saves history.
@@ -947,6 +1037,7 @@ class LLMService:
                 batch_id=batch_id,
                 claim_id=claim_id,
                 request_ids=request_ids,
+                force_send=force_send,
                 acp=acp,
                 runner=runner,
                 runner_token=runner_token,
@@ -956,6 +1047,9 @@ class LLMService:
             )
             self._acp_queue_handoff_batch_lease = lease
             return lease
+
+        if not force_send:
+            return None
 
         processor = getattr(self, "_queue_processor", None)
         self._clear_settled_queue_cancellation(processor)
@@ -1147,7 +1241,7 @@ class LLMService:
         queue_handoff: Any,
         lease: _ACPQueueHandoffBatchLease,
     ) -> Dict[str, Any]:
-        """Admit one ACP item under the exact runner-owned batch token."""
+        """Submit one ACP queue item under the exact runner-owned gate."""
         from .queue_handoff import QueueHandoffContext
 
         validate = getattr(lease.runner, "validate_queue_handoff_batch", None)
@@ -1166,7 +1260,7 @@ class LLMService:
             or queue_handoff.queue_incarnation != lease.incarnation
             or queue_handoff.batch_id != lease.batch_id
             or queue_handoff.claim_id != lease.claim_id
-            or not queue_handoff.force_send
+            or queue_handoff.force_send != lease.force_send
             or not queue_handoff.attempt_id
             or queue_handoff.attempt_id in lease.attempt_ids
             or not callable(validate)
@@ -1193,7 +1287,7 @@ class LLMService:
                 source=UserInputSource.STATE_RPC,
                 request_id=queue_handoff.request_id,
                 queue_handoff=queue_handoff,
-                force_next_turn=True,
+                force_next_turn=lease.force_send,
                 _force_gate_held=True,
                 _force_acp_batch_token=lease.runner_token,
             )
@@ -1258,6 +1352,11 @@ class LLMService:
                     )
                 except Exception:
                     pass
+                if not acp_lease.force_send:
+                    # Only this message is in doubt; the harness queue goes on.
+                    acp_lease.closed = True
+                    self._acp_queue_handoff_batch_lease = None
+                    return True
                 return False
             if (
                 self._active_acp() is not acp_lease.acp
@@ -3875,8 +3974,17 @@ class LLMService:
             return {"status": "rejected", "reason": "invalid_input_source"}
         if not isinstance(force_next_turn, bool):
             return {"status": "rejected", "reason": "invalid_force_send"}
+        if queue_handoff is not None:
+            from .queue_handoff import QueueHandoffContext
+
+            if (
+                not isinstance(queue_handoff, QueueHandoffContext)
+                or request_id != queue_handoff.request_id
+                or queue_handoff.force_send != force_next_turn
+            ):
+                return {"status": "rejected", "reason": "invalid_queue_capability"}
         if _force_gate_held:
-            if not force_next_turn:
+            if not force_next_turn and _force_acp_batch_token is None:
                 return {"status": "rejected", "reason": "invalid_force_send"}
             if _force_acp_batch_token is not None:
                 acp = self._active_acp()
@@ -3884,6 +3992,8 @@ class LLMService:
                 validate = getattr(runner, "validate_queue_handoff_batch", None)
                 if (
                     acp is None
+                    or not isinstance(queue_handoff, QueueHandoffContext)
+                    or request_id != queue_handoff.request_id
                     or not callable(validate)
                     or validate(_force_acp_batch_token, request_id) is not True
                 ):
@@ -3903,15 +4013,6 @@ class LLMService:
                         _force_reservation
                     ):
                         return {"status": "rejected", "reason": "native_queue_stopped"}
-        if queue_handoff is not None:
-            from .queue_handoff import QueueHandoffContext
-
-            if (
-                not isinstance(queue_handoff, QueueHandoffContext)
-                or request_id != queue_handoff.request_id
-                or queue_handoff.force_send != force_next_turn
-            ):
-                return {"status": "rejected", "reason": "invalid_queue_capability"}
         if force_next_turn and not _force_gate_held:
             return await self._submit_forced_human_input(
                 message,
@@ -4414,9 +4515,7 @@ class LLMService:
                 or queue_handoff.request_id != request_id
             ):
                 return {"status": "rejected", "reason": "invalid_queue_capability"}
-        if queue_handoff_batch is not None and (
-            queue_handoff is None or not queue_handoff.force_send
-        ):
+        if queue_handoff_batch is not None and queue_handoff is None:
             return {"status": "rejected", "reason": "invalid_queue_batch"}
         if queue_handoff is not None and queue_handoff.force_send and queue_handoff_batch is None:
             return {"status": "rejected", "reason": "invalid_queue_batch"}
@@ -4625,6 +4724,8 @@ class LLMService:
         if logger_service is None:
             return {"status": "rejected", "reason": "queue_history_unavailable"}
         admitted: list[Any] = []
+        runner = getattr(acp, "_runner", None)
+        steering_owner: Any = None
 
         def validate_identity() -> bool:
             try:
@@ -4648,8 +4749,28 @@ class LLMService:
         def prepare_admission(
             _row_uuid: str, row_metadata: dict[str, Any]
         ) -> bool:
+            nonlocal steering_owner
             if not validate_identity():
                 return False
+            prepare_steering = getattr(
+                runner, "prepare_queue_handoff_steering", None
+            )
+            if (
+                queue_handoff_batch is not None
+                and source == UserInputSource.STATE_RPC.value
+                and not message.lstrip().startswith("/")
+                and callable(prepare_steering)
+            ):
+                steering_owner = prepare_steering(
+                    queue_handoff_batch, request_id
+                )
+                if steering_owner is not None:
+                    queue_handoff.provider_admission_started = True
+                    queue_handoff.provider_custody_id = (
+                        f"acp-steering:{steering_owner.generation}:"
+                        f"{steering_owner.turn_id}:{request_id}"
+                    )
+                    return True
             queue_handoff.provider_admission_started = True
             try:
                 admission = acp.admit(
@@ -4696,6 +4817,22 @@ class LLMService:
             return True
 
         def rollback_admission(_row_uuid: str) -> bool:
+            nonlocal steering_owner
+            if steering_owner is not None:
+                settle = getattr(
+                    runner, "settle_queue_handoff_steering", None
+                )
+                if (
+                    not callable(settle)
+                    or settle(
+                        queue_handoff_batch, request_id, accepted=False
+                    ) is not True
+                ):
+                    return False
+                steering_owner = None
+                queue_handoff.provider_admission_started = False
+                queue_handoff.provider_custody_id = None
+                return True
             if not admitted:
                 return False
             rollback = getattr(acp, "rollback_queue_handoff_admission", None)
@@ -4753,6 +4890,161 @@ class LLMService:
                 type(exc).__name__,
             )
             return {"status": "rejected", "reason": "history_persistence_failed"}
+
+        if steering_owner is not None:
+            try:
+                steered = await acp.steer(
+                    message,
+                    origin=origin,
+                    thread_id=thread_id,
+                    request_id=request_id,
+                    record_request_id=request_id,
+                    images=images,
+                    record=False,
+                    **({"prompt_context": prompt_context} if prompt_context else {}),
+                )
+            except Exception as exc:
+                queue_handoff.recording_status = "uncertain"
+                mark_in_doubt = getattr(
+                    runner, "mark_queue_handoff_in_doubt", None
+                )
+                if callable(mark_in_doubt):
+                    mark_in_doubt(queue_handoff_batch)
+                raise RuntimeError(
+                    "ACP steering outcome is uncertain"
+                ) from exc
+
+            settle_steering = getattr(
+                runner, "settle_queue_handoff_steering", None
+            )
+            if not callable(settle_steering):
+                queue_handoff.recording_status = "uncertain"
+                raise RuntimeError("ACP steering custody could not be settled")
+            if steered:
+                if settle_steering(
+                    queue_handoff_batch, request_id, accepted=True
+                ) is not True:
+                    queue_handoff.recording_status = "uncertain"
+                    mark_in_doubt = getattr(
+                        runner, "mark_queue_handoff_in_doubt", None
+                    )
+                    if callable(mark_in_doubt):
+                        mark_in_doubt(queue_handoff_batch)
+                    raise RuntimeError(
+                        "ACP steering custody changed after acknowledgement"
+                    )
+                record_steered = getattr(
+                    acp, "record_queue_handoff_steering", None
+                )
+                if callable(record_steered):
+                    try:
+                        record_steered(
+                            request_id,
+                            message,
+                            source,
+                            thread_id,
+                            queue_handoff=queue_handoff,
+                            operator_inputs=operator_inputs,
+                            joined_request_id=(
+                                steered.get("joined_request_id")
+                                if isinstance(steered, dict)
+                                else None
+                            ),
+                            joined_turn_id=(
+                                steered.get("joined_turn_id")
+                                if isinstance(steered, dict)
+                                else None
+                            ),
+                        )
+                    except Exception as exc:
+                        logger.error(
+                            "ACP steering history mirror failed (%s)",
+                            type(exc).__name__,
+                        )
+                result: Dict[str, Any] = {
+                    "status": "injected",
+                    "request_id": request_id,
+                }
+                if isinstance(steered, dict):
+                    for key in ("joined_request_id", "joined_turn_id"):
+                        if key in steered:
+                            result[key] = steered[key]
+                return result
+
+            if settle_steering(
+                queue_handoff_batch, request_id, accepted=False
+            ) is not True:
+                queue_handoff.recording_status = "uncertain"
+                mark_in_doubt = getattr(
+                    runner, "mark_queue_handoff_in_doubt", None
+                )
+                if callable(mark_in_doubt):
+                    mark_in_doubt(queue_handoff_batch)
+                raise RuntimeError("ACP refusal did not release its queue slot")
+            if queue_handoff.force_send:
+                stop_active = getattr(runner, "stop_queue_handoff_active", None)
+                try:
+                    stopped = callable(stop_active) and await stop_active(
+                        queue_handoff_batch
+                    ) is True
+                except Exception:
+                    stopped = False
+                if not stopped:
+                    queue_handoff.recording_status = "uncertain"
+                    mark_in_doubt = getattr(
+                        runner, "mark_queue_handoff_in_doubt", None
+                    )
+                    if callable(mark_in_doubt):
+                        mark_in_doubt(queue_handoff_batch)
+                    raise RuntimeError(
+                        "ACP refusal fallback could not stop the active turn"
+                    )
+            queue_handoff.provider_admission_started = False
+            queue_handoff.provider_custody_id = None
+            steering_owner = None
+            try:
+                admission = acp.admit(
+                    message,
+                    request_id=request_id,
+                    source=source,
+                    thread_id=thread_id,
+                    origin=origin,
+                    record=False,
+                    defer_completion=True,
+                    defer_turn_history=True,
+                    operator_inputs=operator_inputs,
+                    **({"prompt_context": prompt_context} if prompt_context else {}),
+                    **({"images": images} if images else {}),
+                    queue_handoff=queue_handoff,
+                    **(
+                        {"queue_handoff_batch": queue_handoff_batch}
+                        if queue_handoff_batch is not None
+                        else {}
+                    ),
+                )
+            except Exception as exc:
+                queue_handoff.recording_status = "uncertain"
+                mark_in_doubt = getattr(
+                    runner, "mark_queue_handoff_in_doubt", None
+                )
+                if callable(mark_in_doubt):
+                    mark_in_doubt(queue_handoff_batch)
+                raise RuntimeError(
+                    "ACP refusal fallback admission is uncertain"
+                ) from exc
+            admitted.append(admission)
+            if admission.future.done() or admission.future.cancelled():
+                queue_handoff.recording_status = "uncertain"
+                mark_in_doubt = getattr(
+                    runner, "mark_queue_handoff_in_doubt", None
+                )
+                if callable(mark_in_doubt):
+                    mark_in_doubt(queue_handoff_batch)
+                raise RuntimeError("ACP refusal fallback was not retained")
+            queue_handoff.provider_admission_started = True
+            queue_handoff.provider_custody_id = (
+                f"acp:{admission.generation}:{admission.turn_id}"
+            )
 
         if not admitted:
             queue_handoff.recording_status = "uncertain"
