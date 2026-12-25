@@ -103,6 +103,17 @@ async def test_a_harness_agent_keeps_the_profiles_it_holds(agent):
 
 
 @pytest.mark.asyncio
+async def test_a_harness_named_by_the_environment_keeps_the_profiles_it_holds(agent, monkeypatch):
+    agent.profiles.update_profile("other", api_key="held", save_to_config=False)
+    monkeypatch.setenv("KOLLAB_WORK_PROVIDER", "acp")
+    _save(agent.home, work="", other="saved-since")
+
+    await agent.state.set_active_profile("other")
+
+    assert agent.api.keys == ["held"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["work", "other"])
 async def test_a_refused_switch_leaves_the_agent_on_what_it_ran(agent, name):
     _save(agent.home, work="saved-since", other="saved-since")
