@@ -122,9 +122,11 @@ def test_an_untagged_entry_keeps_the_limits_its_row_leaves_out():
     assert data["models"]["acme/model:tee"]["max_output"] == 100
 
 
-def test_a_tagged_entry_keeps_what_its_own_row_does_not_state():
+@pytest.mark.parametrize("states", [{"supports_vision": True, "pricing_in": 2.0}, {}])
+def test_a_tagged_entry_keeps_what_its_own_row_does_not_state(states):
+    # A field that it lacks stays unknown: the untagged row says nothing about it.
     untagged = {"provider": "openrouter", "context_window": 1000, "max_output": 1000}
-    tagged = {**untagged, "max_output": 100, "supports_vision": True, "pricing_in": 2.0}
+    tagged = {**untagged, "max_output": 100, **states}
     data = {"models": {"acme/model": dict(untagged), "acme/model:tee": dict(tagged)}}
     row = _row("acme/model", 1000, 1000)
     row["architecture"] = {"input_modalities": ["text"]}
