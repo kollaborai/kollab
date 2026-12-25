@@ -14,7 +14,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-
 from kollabor_voice import assets, bootstrap, control, tools
 
 OFFLINE = "Kollab could not download voice support. Check the internet connection, then try again."

@@ -91,7 +91,9 @@ def _install(name: str, build: dict, staging: Path, wanted: Callable[[], bool]) 
         for member in bundle:
             file = Path(member.name).name
             if member.isfile() and file in {name, "LICENSE", "NOTICE"}:
-                with bundle.extractfile(member) as source, (staging / file).open("wb") as out:
+                source = bundle.extractfile(member)
+                assert source is not None  # it is a file
+                with source, (staging / file).open("wb") as out:
                     shutil.copyfileobj(source, out)
     program = staging / name
     program.chmod(0o755)

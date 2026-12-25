@@ -347,7 +347,12 @@ class LiveKitRuntime:
 
         stopped = threading.Event()
         try:
-            await asyncio.to_thread(ensure_tool, "livekit-server", service_root(), lambda: not stopped.is_set())
+            await asyncio.to_thread(
+                ensure_tool,
+                "livekit-server",
+                service_root(),
+                lambda: not stopped.is_set(),
+            )
         except (RuntimeError, OSError) as exc:
             raise RuntimeHostError(
                 "voice_setup_failed", 503, f"Voice setup failed: {exc}", retryable=True
@@ -373,7 +378,9 @@ class LiveKitRuntime:
                 return
             binary = self._binary()
             if binary is None:
-                raise RuntimeHostError("voice_runtime_not_ready", 503, NOT_INSTALLED, retryable=True)
+                raise RuntimeHostError(
+                    "voice_runtime_not_ready", 503, NOT_INSTALLED, retryable=True
+                )
             last_error = "livekit-server did not become ready."
             for _attempt in range(SERVER_START_ATTEMPTS):
                 # Choose ports at startup and refresh both on a failed bind. The

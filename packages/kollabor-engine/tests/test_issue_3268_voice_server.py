@@ -33,7 +33,10 @@ async def test_the_first_voice_start_installs_the_server(runtime, monkeypatch):
     monkeypatch.setattr(tools, "ensure_tool", install)
     monkeypatch.setattr(VoiceClient, "ensure", ensure)
     before = await runtime.prepare()
-    assert (before.state, before.detail) == ("ready", "installs with the first voice session")
+    assert (before.state, before.detail) == (
+        "ready",
+        "installs with the first voice session",
+    )
 
     await runtime.ensure_runtime(steps.append)
     assert steps == [

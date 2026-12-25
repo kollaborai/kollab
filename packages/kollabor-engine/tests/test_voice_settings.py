@@ -238,13 +238,17 @@ async def test_failed_voice_setup_says_why(rig, tmp_path, monkeypatch):
     assert (view.state, view.detail) == ("error", "Voice setup failed: uv is not installed.")
 
 
-async def test_a_failed_voice_server_download_is_said_before_any_other_setup(rig, tmp_path, monkeypatch):
+async def test_a_failed_voice_server_download_is_said_before_any_other_setup(
+    rig, tmp_path, monkeypatch
+):
     monkeypatch.setenv("KOLLAB_VOICE_ROOT", str(tmp_path))
     monkeypatch.delenv("KOLLAB_VOICE_PYTHON", raising=False)
     monkeypatch.setattr(rig.runtime, "_binary", lambda: None)
 
     def offline(*_):
-        raise RuntimeError("Kollab could not download voice support. Check the internet connection, then try again.")
+        raise RuntimeError(
+            "Kollab could not download voice support. Check the internet connection, then try again."
+        )
 
     monkeypatch.setattr("kollabor_voice.tools.ensure_tool", offline)
     called = []
