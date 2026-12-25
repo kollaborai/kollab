@@ -11,7 +11,7 @@ const answers: Record<string, unknown> = {
   "fs/tree": { path: folder, tree: [{ name: "notes.md", path: `${folder}/notes.md`, type: "file", ext: "md" }, { name: "app.ts", path: `${folder}/app.ts`, type: "file", ext: "ts" }] },
   "fs/git-status": { status: { "app.ts": "M" } },
   "fs/file": { content: Array.from({ length: 60 }, (_, line) => `export const line${line} = "a line of the file, long enough to reach the edge";`).join("\n"), version: "1" },
-  status: { branch: "main", upstream: null, ahead: 0, behind: 0, files: [{ path: "app.ts", status: "M", staged: false }] },
+  status: { branch: "main", upstream: null, ahead: 0, behind: 0, files: [{ path: "app.ts", name: "app.ts", staged: false, unstaged: true, untracked: false, statusCode: " M" }] },
   list_branches: { current: "main", branches: [{ name: "main", isCurrent: true, isRemote: false }] },
   log: { entries: [] },
 };
