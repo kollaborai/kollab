@@ -600,8 +600,40 @@ reauthentication. A cached issuer missing its original spelling or disagreeing
 with the current advertised issuer stops the sign-in attempt. Real-provider
 behavior remains unverified.
 
-The current authorization code uses dynamic client registration. The current
-standard recommends Client ID Metadata Documents and also describes static
-pre-registration; both still need a user-configurable, protected implementation
-and interoperability tests. Publishing a metadata document or callback service
-is a separate deployment step and is not implied by this draft PR.
+The current authorization code uses dynamic client registration (DCR). The
+[2026-07-28 registration requirements](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)
+prefer existing pre-registered client information, then Client ID Metadata
+Documents (CIMD) when advertised by the authorization server, then DCR when
+advertised, then a user prompt for client information. DCR is deprecated but
+remains available for compatibility. Implement that selection order and test
+each branch, including servers that advertise neither registration mechanism.
+
+For CIMD, the HTTPS client ID must identify a published metadata document with
+the exact same `client_id` and redirect URIs covering the actual callback. A
+dynamic local loopback port and a remote HTTPS callback both need to be accepted
+by the registered metadata and the issuer; do not assume that a document for
+one callback makes the other valid. Configure only an operator-trusted metadata
+URL, validate the document and callback contract, and test advertised support,
+fallback, malformed metadata, and unavailable or mismatched redirects. A live
+metadata document is a separate deployment step.
+
+For pre-registration, provide a user-facing way to configure the client ID and
+any issuer-required credentials, keep secrets in protected storage, and bind
+stored credentials to the exact validated issuer and configured server. Test
+changes to the issuer, client, server URL, callback and account; do not reuse
+credentials across issuers or expose them in settings responses, logs, history,
+or errors. Support public clients without a secret. Dynamic registration must
+send the appropriate OIDC `application_type`; the pinned SDK defaults to
+`native`, so verify the remote browser deployment's classification instead of
+assuming the default applies to every callback. Publishing a callback service is
+also a separate deployment step and is not implied by this draft PR.
+
+The draft now keeps issuer-specific credential records beneath the server
+identity, with an active record selected only after the new client record is
+written. It copies older issuer-bound records without deleting them; records
+without an issuer are withheld for a new sign-in. Offline tests cover issuer
+switches and interrupted copies. The SDK normalizes the issuer from protected
+resource metadata before assigning it to client information, so the storage key
+does not yet preserve the original issuer spelling. Correct that boundary and
+verify existing-install migration, account changes, and concurrent refresh
+before calling the OAuth implementation complete.

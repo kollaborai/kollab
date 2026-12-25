@@ -60,3 +60,58 @@ async def test_legacy_records_are_preserved_and_only_bound_records_are_read(monk
     else:
         assert token is None and info is None
     assert all(vault[key] == value for key, value in original.items())
+
+
+@pytest.mark.asyncio
+async def test_failed_issuer_switch_keeps_previous_credentials_available(monkeypatch, tmp_path):
+    vault = {}
+    fail_active = False
+
+    def save(key, value):
+        if fail_active and key.endswith("-active"):
+            return False
+        vault[key] = value
+        return True
+
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "_keyring_set", save)
+    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
+    async with store.lease():
+        await store.set_client_info(OAuthClientInformationFull(client_id="a", issuer="https://issuer-a.example"))
+        await store.set_tokens(OAuthToken(access_token="token-a"))
+        fail_active = True
+        with pytest.raises(RuntimeError):
+            await store.set_client_info(OAuthClientInformationFull(client_id="b", issuer="https://issuer-b.example"))
+        assert (await store.get_client_info()).client_id == "a"
+        assert (await store.get_tokens()).access_token == "token-a"
+
+
+@pytest.mark.asyncio
+async def test_interrupted_legacy_copy_preserves_original_and_can_retry(monkeypatch, tmp_path):
+    prefix = storage_module.MCPTokenStorage._identity("server", "https://resource.example/mcp")
+    client = OAuthClientInformationFull(client_id="old", issuer="https://issuer.example")
+    vault = {
+        f"{prefix}-client": client.model_dump_json(),
+        f"{prefix}-tokens": json.dumps({"tokens": {"access_token": "old-token", "token_type": "Bearer"}}),
+    }
+    original = dict(vault)
+    fail_copy = True
+
+    def save(key, value):
+        if fail_copy and "-issuer-" in key and key.endswith("-tokens"):
+            return False
+        vault[key] = value
+        return True
+
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "_keyring_set", save)
+    store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
+    async with store.lease():
+        with pytest.raises(RuntimeError):
+            await store.get_tokens()
+        assert f"{prefix}-active" not in vault
+        assert all(vault[key] == value for key, value in original.items())
+        fail_copy = False
+        assert (await store.get_tokens()).access_token == "old-token"

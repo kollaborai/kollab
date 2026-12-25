@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import secrets
 import time
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -42,34 +43,84 @@ class MCPTokenStorage:
         async with self._lock_store._exclusive_lock(self._prefix):
             yield
 
-    async def _get(self, field: str) -> str | None:
-        return await asyncio.to_thread(_keyring_get, f"{self._prefix}-{field}")
+    async def _get(self, key: str) -> str | None:
+        return await asyncio.to_thread(_keyring_get, key)
 
-    async def _set(self, field: str, value: str) -> None:
-        saved = await asyncio.to_thread(_keyring_set, f"{self._prefix}-{field}", value)
+    async def _set(self, key: str, value: str) -> None:
+        saved = await asyncio.to_thread(_keyring_set, key, value)
         if not saved:
             raise RuntimeError("MCP credential storage is unavailable")
 
+    def _issuer_prefix(self, issuer: str, generation: str) -> str:
+        digest = hashlib.sha256(issuer.encode("utf-8")).hexdigest()
+        return f"{self._prefix}-issuer-{digest}-{generation}"
+
+    async def _current_prefix(self) -> str | None:
+        active = await self._get(f"{self._prefix}-active")
+        if active is not None:
+            try:
+                data = json.loads(active)
+                issuer, generation = data["issuer"], data["generation"]
+                if (
+                    not isinstance(issuer, str)
+                    or not issuer
+                    or len(issuer) > 8192
+                    or not isinstance(generation, str)
+                    or len(generation) != 32
+                    or any(char not in "0123456789abcdef" for char in generation)
+                ):
+                    raise ValueError
+                prefix = self._issuer_prefix(issuer, generation)
+                raw_client = await self._get(f"{prefix}-client")
+                if raw_client is None or OAuthClientInformationFull.model_validate_json(raw_client).issuer != issuer:
+                    raise ValueError
+                return prefix
+            except ValueError, TypeError, KeyError, json.JSONDecodeError:
+                raise RuntimeError("MCP credential storage is unavailable") from None
+
+        # Copy, never remove, old credentials. Unbound legacy records cannot be
+        # attributed to an issuer and must wait for an explicit new sign-in.
+        old_client = await self._get(f"{self._prefix}-client")
+        if old_client is None:
+            return None
+        try:
+            client = OAuthClientInformationFull.model_validate_json(old_client)
+        except ValueError:
+            raise RuntimeError("MCP credential storage is unavailable") from None
+        if not isinstance(client.issuer, str) or not client.issuer or len(client.issuer) > 8192:
+            return None
+        generation = secrets.token_hex(16)
+        prefix = self._issuer_prefix(client.issuer, generation)
+        await self._set(f"{prefix}-client", old_client)
+        old_tokens = await self._get(f"{self._prefix}-tokens")
+        if old_tokens is not None:
+            await self._set(f"{prefix}-tokens", old_tokens)
+        await self._set(f"{self._prefix}-active", json.dumps({"issuer": client.issuer, "generation": generation}))
+        return prefix
+
     async def get_tokens(self) -> OAuthToken | None:
-        raw = await self._get("tokens")
+        prefix = await self._current_prefix()
+        raw = await self._get(f"{prefix}-tokens") if prefix else None
         if raw is None:
             return None
         value = json.loads(raw)
         return OAuthToken.model_validate(value["tokens"])
 
     async def get_expiry(self) -> float | None:
-        raw = await self._get("tokens")
+        prefix = await self._current_prefix()
+        raw = await self._get(f"{prefix}-tokens") if prefix else None
         if raw is None:
             return None
         expiry = json.loads(raw).get("expires_at")
         return float(expiry) if expiry is not None else None
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
-        expiry = (
-            time.time() + tokens.expires_in if tokens.expires_in is not None else None
-        )
+        expiry = time.time() + tokens.expires_in if tokens.expires_in is not None else None
+        prefix = await self._current_prefix()
+        if prefix is None:
+            raise RuntimeError("MCP credential storage is unavailable: issuer is not bound")
         await self._set(
-            "tokens",
+            f"{prefix}-tokens",
             json.dumps(
                 {
                     "tokens": tokens.model_dump(mode="json"),
@@ -79,8 +130,15 @@ class MCPTokenStorage:
         )
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
-        raw = await self._get("client")
+        prefix = await self._current_prefix()
+        raw = await self._get(f"{prefix}-client") if prefix else None
         return OAuthClientInformationFull.model_validate_json(raw) if raw else None
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
-        await self._set("client", client_info.model_dump_json())
+        issuer = client_info.issuer
+        if not isinstance(issuer, str) or not issuer or len(issuer) > 8192:
+            raise RuntimeError("MCP credential storage is unavailable: issuer is not bound")
+        generation = secrets.token_hex(16)
+        prefix = self._issuer_prefix(issuer, generation)
+        await self._set(f"{prefix}-client", client_info.model_dump_json())
+        await self._set(f"{self._prefix}-active", json.dumps({"issuer": issuer, "generation": generation}))

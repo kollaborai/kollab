@@ -471,16 +471,16 @@ async def test_oauth_storage_uses_existing_secret_store_and_records_expiry(
     monkeypatch.setattr(storage_module.time, "time", lambda: 1000.0)
     storage = storage_module.MCPTokenStorage("server", "https://example.com/mcp")
     async with storage.lease():
+        await storage.set_client_info(
+            OAuthClientInformationFull(
+                client_id="client-value", issuer="https://example.com"
+            )
+        )
         await storage.set_tokens(
             OAuthToken(
                 access_token="access-value",
                 refresh_token="refresh-value",
                 expires_in=30,
-            )
-        )
-        await storage.set_client_info(
-            OAuthClientInformationFull(
-                client_id="client-value", issuer="https://example.com"
             )
         )
     assert (await storage.get_tokens()).refresh_token == "refresh-value"
