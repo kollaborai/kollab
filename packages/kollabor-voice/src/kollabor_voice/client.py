@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import subprocess
@@ -17,8 +18,29 @@ from .control import (
     prepare_root,
     service_root,
     socket_path,
+    want_setup,
 )
 from .module_runtime import isolated_env, module_command
+
+# A setup nobody waits for ends after this long. A busy computer may delay the sign of a waiting chat by seconds.
+SETUP_WANTED_SECONDS = 10.0
+
+
+@contextlib.asynccontextmanager
+async def waiting_for_setup(root: Path | None = None):
+    """Keep the shared voice setup running for as long as this block runs."""
+    root = root or service_root()
+
+    async def beat():
+        while True:
+            want_setup(root)
+            await asyncio.sleep(1)
+
+    task = asyncio.create_task(beat(), name="voice-setup-wanted")
+    try:
+        yield
+    finally:
+        task.cancel()
 
 
 class VoiceClient:
@@ -71,6 +93,7 @@ class VoiceClient:
             ) from None
 
     def launch(self) -> None:
+        """Start the shared service. Its setup ends once nobody waits for it."""
         if os.name != "posix":
             raise VoiceError(
                 "unsupported",
@@ -108,6 +131,8 @@ class VoiceClient:
                     "kollabor_voice.bootstrap",
                     "--root",
                     self.root,
+                    "--while-wanted",
+                    SETUP_WANTED_SECONDS,
                 ),
                 stdin=subprocess.DEVNULL,
                 stdout=log,
@@ -149,15 +174,22 @@ class VoiceClient:
             return {"state": "starting", "detail": "Checking local voice service"}
 
     async def ensure(self, progress) -> dict:
+        """The running service's status. Until its models are ready, the caller goes on with waiting_for_setup."""
+        want_setup(self.root)
         try:
             return await self.call("status")
         except (OSError, asyncio.TimeoutError, ValueError):
             pass
         self.launch()
-        # Installation is cancellable from the client. The singleton can finish
-        # its cache independently, but only an explicit claim can open the mic.
-        launched = time.time()
+        # Cancelling this wait ends the setup, unless another chat waits too.
+        # Only an explicit claim can open the mic.
+        launched = started = time.time()
         while time.time() - launched < 1000:
+            want_setup(self.root)
+            if time.time() - started > SETUP_WANTED_SECONDS and not (self.root / "setup.json").exists():
+                # The setup another chat had cancelled ended just as this one began. The lock keeps a second one out.
+                self.launch()
+                started = time.time()
             try:
                 return await self.call("status")
             except (OSError, asyncio.TimeoutError, ValueError):

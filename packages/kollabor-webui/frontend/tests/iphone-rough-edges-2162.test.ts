@@ -34,7 +34,7 @@ describe("iPhone web UI rough edges (#2162)", () => {
 
   it("pauses terminal polling while another session view is selected", () => {
     expect(read("src/App.tsx")).toMatch(/pollingEnabled=\{shown === "terminal"\}/);
-    expect(read("src/components/terminal/TerminalView.tsx")).toMatch(/useTerminalWsConnection\(\{ sessionId, workspace, pollingEnabled \}\)/);
+    expect(read("src/components/terminal/TerminalView.tsx")).toMatch(/useTerminalWsConnection\(\{[\s\S]*?pollingEnabled,[\s\S]*?\}\)/);
   });
 
   it("shows sidebar actions on touch devices and gives sidebar controls 44px targets", () => {

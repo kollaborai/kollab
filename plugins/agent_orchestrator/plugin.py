@@ -148,6 +148,9 @@ TRIGGER_KEYWORDS = [
 class AgentOrchestratorPlugin(BasePlugin):
     """Plugin for spawning and managing parallel kollab sub-agents."""
 
+    plugin_description = "Lets your agent create, communicate with and manage other agents to carry out tasks."
+    plugin_surface = "both"
+
     def __init__(
         self,
         name: str = "agent_orchestrator",

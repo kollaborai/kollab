@@ -1,5 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
+import { shouldShowUpdateNotice } from "./update-notice";
 import { refreshesSessionData } from "./session-refresh-events";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
@@ -13,6 +14,7 @@ import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
 import { RefreshFilled, AddFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
+import { useRooms } from "./components/shell/agent-rooms";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
 import { WebQueuePanelMount } from "./components/web-queue/WebQueuePanelMount";
@@ -31,6 +33,9 @@ const LearnDialog = lazy(() =>
 const GemStudio = lazy(() =>
   import("./components/gems/GemStudio").then((m) => ({ default: m.GemStudio })),
 );
+const RoomChat = lazy(() =>
+  import("./components/shell/AgentRooms").then((m) => ({ default: m.RoomChat })),
+);
 
 function ViewLoading() {
   return (
@@ -43,6 +48,9 @@ function ViewLoading() {
 import { AppsDialog } from "@/components/apps/AppsDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
+import { knockNotice } from "@/knock-notice";
+import { KnockCard } from "@/components/shell/KnockCard";
+import { knockCounts, requestKnocksOpen } from "@/knocks-card";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
 import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
@@ -127,16 +135,21 @@ import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
+import { useSharedDock } from "@/hooks/use-shared-dock";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
+import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { navigateToLearn } from "@/learn/navigation";
-import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
+import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
+import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
 import {
   decideWhatsNew,
+  recordWhatsNewSeen,
   readWhatsNewSeenRaw,
   type DialogRelease,
 } from "@/whats-new/whats-new-model";
@@ -245,6 +258,91 @@ function ChatRuntime({ api: engine, sessionId, store, children }: {
   );
 }
 
+function SessionControlsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label="Session Controls"
+      className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
+      onClick={onClick}
+    >
+      <Setting4Filled className="size-4" />
+      Session
+    </Button>
+  );
+}
+
+function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, daemonNotice }: {
+  session: Session;
+  shown: SessionView;
+  setView: (view: SessionView) => void;
+  refreshSignal: number;
+  agentIsCurrent: boolean;
+  daemonNotice: DaemonNoticeProps;
+}) {
+  const workspace = session.workspace ?? "";
+  const [visited, setVisited] = useState({ editor: false, terminal: false });
+  useEffect(() => {
+    // Code and Git are one editor (same tabs and panes) with a different sidebar
+    const key = shown === "code" || shown === "git" ? "editor" : shown === "terminal" ? "terminal" : null;
+    if (key) setVisited((seen) => (seen[key] ? seen : { ...seen, [key]: true }));
+  }, [shown]);
+  // Ctrl+` opens the terminal, and a second press goes back to Chat.
+  useEffect(() => {
+    if (!workspace) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "`") {
+        event.preventDefault();
+        setView(shown === "terminal" ? "chat" : "terminal");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [workspace, shown, setView]);
+  return <>
+    {shown === "trajectory" ? (
+      <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
+    ) : shown === "gallery" ? (
+      <GalleryView api={api} sessionId={session.session_id} />
+    ) : shown.startsWith("plugin:") ? (
+      <PluginViewHost viewKey={shown} session={session} />
+    ) : null}
+    {/* Opened once, then kept mounted and hidden, so open files and shells survive a switch to Chat. */}
+    {workspace && visited.editor ? (
+      <div className={shown === "code" || shown === "git" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <Suspense fallback={<ViewLoading />}>
+          <CodeEditorView
+            key={`${session.device ?? ""}:${workspace}`}
+            sessionId={session.session_id}
+            device={session.device ?? ""}
+            workspace={workspace}
+            active={shown === "code" || shown === "git"}
+            agentIsCurrent={agentIsCurrent}
+            daemonNotice={daemonNotice}
+            mode={shown === "git" ? "git" : "code"} />
+        </Suspense>
+      </div>
+    ) : null}
+    {workspace && visited.terminal ? (
+      <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <Suspense fallback={<ViewLoading />}>
+          <TerminalView
+            key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
+            sessionId={session.session_id}
+            device={session.device ?? ""}
+            workspace={workspace}
+            pollingEnabled={shown === "terminal"}
+            agentIsCurrent={agentIsCurrent}
+            daemonNotice={daemonNotice}
+          />
+        </Suspense>
+      </div>
+    ) : null}
+  </>;
+}
+
 function RuntimeShell({
   session,
   profiles,
@@ -265,6 +363,8 @@ function RuntimeShell({
   view,
   onViewChange: setView,
   locked,
+  composerNotice,
+  knocks,
 }: {
   session: Session;
   profiles: Profile[];
@@ -293,12 +393,17 @@ function RuntimeShell({
   onViewChange: (view: SessionView) => void;
   /** Why the composer is closed while another chat starts or loads; empty when open. */
   locked: string;
+  /** Shown just above the composer, or atop the pane when another view is open (#3037). */
+  composerNotice?: ReactNode;
+  /** What rings and was missed on this chat's folder's device, for the session panel's Knocks row (#3075). */
+  knocks?: { ringing: number; missed: number } | null;
 }) {
   // The chat's store (ChatSession above this component): rows, inputs and the running state.
   const store = useChatStore();
   const [status, setStatus] = useState<string | null>(null);
   const [panelSheetOpen, setPanelSheetOpen] = useState(false);
   const workspace = session.workspace ?? "";
+  const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
   // Code Editor, Git and Terminal work in the chat's folder; a chat without one shows Chat. So does a chat on
   // a plugin tab that is gone (its plugin turned off) or needs a folder this chat lacks.
@@ -313,24 +418,6 @@ function RuntimeShell({
   useEffect(() => {
     if (viewGone) setView("chat");
   }, [viewGone, setView]);
-  const [visited, setVisited] = useState({ editor: false, terminal: false });
-  useEffect(() => {
-    // Code and Git are one editor (same tabs and panes) with a different sidebar
-    const key = shown === "code" || shown === "git" ? "editor" : shown === "terminal" ? "terminal" : null;
-    if (key) setVisited((seen) => (seen[key] ? seen : { ...seen, [key]: true }));
-  }, [shown]);
-  // Ctrl+` opens the terminal, and a second press goes back to Chat.
-  useEffect(() => {
-    if (!workspace) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "`") {
-        event.preventDefault();
-        setView(shown === "terminal" ? "chat" : "terminal");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [workspace, shown, setView]);
   // An agent on another computer reads @names in that computer's mesh.
   // The #158 signature also narrows by network/workspace once rows carry them;
   // rows without those fields (pre-aggregate engines) ignore the filters.
@@ -418,17 +505,7 @@ function RuntimeShell({
         <span className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight" aria-label={sessionLabel}>
           {sessionLabel}
         </span>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label="Session Controls"
-          className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
-          onClick={() => setPanelSheetOpen(true)}
-        >
-          <Setting4Filled className="size-4" />
-          Session
-        </Button>
+        <SessionControlsButton onClick={() => setPanelSheetOpen(true)} />
       </ShellHeader>
       <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -446,10 +523,12 @@ function RuntimeShell({
             </details>
           )}
           <SupervisorAlertBanner events={supervisorEvents} />
+          {composerNotice && shown !== "chat" ? <div className="px-3 pt-2">{composerNotice}</div> : null}
           <div className="flex min-h-0 flex-1 flex-col">
             {shown === "chat" ? (
               <Thread
                 agents={targets.agents}
+                bundles={roleBundles}
                 commands={commands}
                 commandCatalogStatus={commandCatalogStatus}
                 onRetryCommands={() => setCommandCatalogRetry((retry) => retry + 1)}
@@ -468,46 +547,12 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount />}
+                composerNotice={composerNotice}
+                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
-            ) : shown === "trajectory" ? (
-              <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
-            ) : shown === "gallery" ? (
-              <GalleryView api={api} sessionId={session.session_id} />
-            ) : shown.startsWith("plugin:") ? (
-              <PluginViewHost viewKey={shown} session={session} />
             ) : null}
-            {/* Opened once, then kept mounted and hidden, so open files and shells survive a switch to Chat. */}
-            {workspace && visited.editor ? (
-              <div className={shown === "code" || shown === "git" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                <Suspense fallback={<ViewLoading />}>
-                  <CodeEditorView
-                    key={`${session.device ?? ""}:${workspace}`}
-                    sessionId={session.session_id}
-                    device={session.device ?? ""}
-                    workspace={workspace}
-                    active={shown === "code" || shown === "git"}
-                    agentIsCurrent={agentIsCurrent}
-                    daemonNotice={daemonNotice}
-                    mode={shown === "git" ? "git" : "code"} />
-                </Suspense>
-              </div>
-            ) : null}
-            {workspace && visited.terminal ? (
-              <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                <Suspense fallback={<ViewLoading />}>
-                  <TerminalView
-                    key={`${session.device ?? ""}:${workspace}`}
-                    sessionId={session.session_id}
-                    device={session.device ?? ""}
-                    workspace={workspace}
-                    pollingEnabled={shown === "terminal"}
-                    agentIsCurrent={agentIsCurrent}
-                    daemonNotice={daemonNotice}
-                  />
-                </Suspense>
-              </div>
-            ) : null}
+            <SessionViews session={session} refreshSignal={refreshSignal} shown={shown} setView={setView}
+              agentIsCurrent={agentIsCurrent} daemonNotice={daemonNotice} />
           </div>
         </div>
         <SessionPanel
@@ -527,6 +572,7 @@ function RuntimeShell({
           onViewChange={setView}
           sheetOpen={panelSheetOpen}
           onSheetOpenChange={setPanelSheetOpen}
+          knocks={knocks}
         />
         <MobileDrawerHandles sessionOpen={panelSheetOpen} onSessionOpenChange={setPanelSheetOpen} />
       </div>
@@ -551,7 +597,7 @@ const desktopUpdateStageText: Record<Exclude<DesktopUpdateProgress["stage"], "fa
 
 export default function App({ contained = false }: { contained?: boolean } = {}) {
   useEffect(() => {
-    if (contained || !window.visualViewport) return;
+    if (!window.visualViewport) return;
     const viewport = window.visualViewport;
     const syncHeight = () => {
       document.documentElement.style.setProperty("--visual-viewport-height", `${viewport.height}px`);
@@ -566,7 +612,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       document.documentElement.style.removeProperty("--visual-viewport-height");
       document.documentElement.style.removeProperty("--visual-viewport-offset-top");
     };
-  }, [contained]);
+  }, []);
   const [pageRoute, setPageRoute] = useState(() => readMainPageRoute(window.location));
   const learnRoute = pageRoute.kind === "learn" ? pageRoute.learn : null;
   const whatsNewActive = pageRoute.kind === "whats-new";
@@ -575,6 +621,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
@@ -588,6 +635,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const hiddenAgents = useHiddenAgents(api);
   const sidebarOrder = useSidebarOrder(api);
   const [bundles, setBundles] = useState<AgentBundleEntry[]>([]);
+  const [bundlesWorkspace, setBundlesWorkspace] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState("default");
   // New Session's model and effort, picked with the profile; empty is the profile's own.
   const [selectedPick, setSelectedPick] = useState<Pick<ModelChoice, "provider" | "model" | "effort">>({
@@ -613,6 +661,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [whatsNewDialogOpen, setWhatsNewDialogOpen] = useState(false);
   const [whatsNewRelease, setWhatsNewRelease] = useState<DialogRelease | null>(null);
   const [welcomeGuideNotice, setWelcomeGuideNotice] = useState(false);
+  const handleSetupGuideOpenChange = useCallback((open: boolean) => {
+    setSetupGuideOpen(open);
+    if (open || !firstRun) return;
+    recordWhatsNewSeen(__APP_VERSION__);
+  }, [firstRun]);
   const openWelcomeGuide = useCallback(() => {
     setWelcomeGuideNotice(false);
     setSetupGuideOpen(true);
@@ -620,10 +673,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // Settings (PanelHost): one open state for the sidebar button, the toolbar
   // button and the composer's /config-style commands.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarSettingsHost, setSidebarSettingsHost] = useState<HTMLDivElement | null>(null);
   const [settingsMode, setSettingsMode] = useState<"app" | "agent">("app");
   const [agentSettingsTab, setAgentSettingsTab] = useState<AgentSettingsTab>("session");
   const [agentSettingsFor, setAgentSettingsFor] = useState<string | null>(null);
   const [agentSettingsTarget, setAgentSettingsTarget] = useState<Session | null>(null);
+  const [appSettingsTarget, setAppSettingsTarget] = useState<Session | null>(null);
 
   useEffect(() => {
     const syncPageRoute = () => {
@@ -649,11 +704,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     }
   }, [pageOpen]);
 
+  const { sync: syncDock, dock: sharedDock } = useSharedDock(api);
+  const rooms = useRooms(api, sharedDock);
+  const { setId: selectRoomId } = rooms;
   const returnToChat = useCallback(() => {
+    selectRoomId(undefined);
     if (readMainPageRoute(window.location).kind === "chat") return;
     window.history.pushState(null, "", pagePath("/", window.location.pathname));
     setPageRoute({ kind: "chat" });
-  }, []);
+  }, [selectRoomId]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("session");
   const [settingsIntent, setSettingsIntent] = useState<{
     action: PanelIntent;
@@ -699,6 +758,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     /** What the chat ran when the notice was raised (`runningKey`): the notice describes that. */
     ran: string;
     retrying: boolean;
+    /** Whether a retry that applies keeps the pick: true only for a pick the user made by hand (#2312). */
+    remember: boolean;
   } | null>(null);
   const [creationError, setCreationError] = useState<string | null>(null);
   // The sidebar row being opened, and why it could not be: a failed open keeps
@@ -723,7 +784,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const hostMount = panelHostMount(activeSession, settingsOpen, api.haltFolder);
   const host = {
     ...hostMount,
-    key: `${hostMount.key}-${settingsMode === "agent" ? agentSettingsFor ?? activeId ?? "active" : "app"}`,
+    key: `${hostMount.key}-${settingsMode === "agent" ? agentSettingsFor ?? activeId ?? "active" : appSettingsTarget?.session_id ?? "app"}`,
   };
   const operationRef = useRef(0);
   // True once a chat is open or being opened, by the person or by the restore on load: the
@@ -765,18 +826,28 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setNetwork((current) => reuseIfEqual(current, network));
     setOffline((current) => reuseIfEqual(current, offline));
     syncHidden(hiddenStamp, result.hidden);
+    void syncDock(result.dock_revision);
     syncOrder(orderStamp, {
       order: result.order ?? [],
       revision: result.order_revision ?? 0,
       warning: result.order_warning ?? null,
     });
     return next;
-  }, [stampHidden, syncHidden, stampOrder, syncOrder, sessionGate]);
+  }, [stampHidden, syncHidden, stampOrder, syncOrder, syncDock, sessionGate]);
 
   const loadProfiles = useCallback(async () => {
     try {
-      const p = await api.listProfiles(workspacePathRef.current.trim());
+      const folder = workspacePathRef.current.trim();
+      const p = await api.listProfiles(folder);
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+      setProfilesLoaded(true);
+      // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
+      if (!pickedByHandRef.current) {
+        const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
+        setSelectedProfile(start.profile);
+        setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
+        setStartedFor(folder);
+      }
     } catch {
       // Keep last known profiles if unavailable.
     }
@@ -835,18 +906,24 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A folder's own .kollab/agents add Types the others lack: ask again when the pick changes.
   useEffect(() => {
     let stale = false;
-    api
-      .listAgentBundles(workspacePath.trim())
-      .then((result) => {
-        if (!stale) setBundles(result.bundles || []);
-      })
-      .catch(() => {
-        if (!stale) setBundles([]);
-      });
-    return () => {
-      stale = true;
-    };
-  }, [workspacePath]);
+    if (settingsOpen) return;
+    const workspace = workspacePath.trim();
+    api.listAgentBundles(workspace).then(
+      (result) => {
+        if (!stale) {
+          setBundles(result.bundles || []);
+          setBundlesWorkspace(workspace);
+        }
+      },
+      () => {
+        if (!stale) {
+          setBundles([]);
+          setBundlesWorkspace(workspace);
+        }
+      },
+    );
+    return () => { stale = true; };
+  }, [workspacePath, settingsOpen]);
 
   // The session's event stream carries what the chat's own stream does not: supervisor alerts, compaction, agent
   // restarts, and the activity of a turn this page did not start. The chat itself follows its store (ChatSession).
@@ -1030,24 +1107,55 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [updateCheckError, setUpdateCheckError] = useState(false);
   const [updateRetryFailed, setUpdateRetryFailed] = useState(false);
   const [updateRetryWaiting, setUpdateRetryWaiting] = useState(false);
+  // A manual Check Again asked for the newest result; only then may a current or failed result show.
+  const [updateCheckRequested, setUpdateCheckRequested] = useState(false);
+  // Bumped whenever the notice is closed, so a manual check still in flight cannot bring it back.
+  const updateGeneration = useRef(0);
+  // Set when closing a release could not be recorded: the notice stays open and says so.
+  const [updateDismissFailure, setUpdateDismissFailure] = useState<string | null>(null);
   // The engine's own version (GET /version): what a chat's agent is compared with.
   const [engineVersion, setEngineVersion] = useState("");
   // One restart asked for from a chat's notice, until that agent publishes the engine's version.
   const [agentRestart, setAgentRestart] = useState<{ sessionId: string; waiting: boolean; failure: string; tooOld: boolean } | null>(null);
   // Notices put away for this page load, by chat and agent process.
   const [dismissedVersionNotices, setDismissedVersionNotices] = useState<ReadonlySet<string>>(() => new Set());
+  // Knocks on this device (#3037): the notice put away for this page load, by what it said.
+  const [dismissedKnockNotice, setDismissedKnockNotice] = useState("");
+  const knock = knockNotice(network);
+  // Knocks belong to one folder's device: open the card on a chat there, not on
+  // whichever chat is open (or none) (#3037, #3075).
+  const openKnocksIn = (folder?: string) => {
+    const there = activeSession?.workspace === folder
+      ? activeSession
+      : sessions.find((item) => item.workspace === folder && !item.device); // detached agents are external
+    if (!there) {
+      // No chat in that folder to open it on: Settings > Network > Knocks is the same list.
+      openSettings({ tab: "network", intent: "knocks" });
+      return;
+    }
+    if (there === activeSession) {
+      requestKnocksOpen(there.session_id);
+      return;
+    }
+    void selectSession(there.session_id).then((opened) => {
+      if (opened) requestKnocksOpen(there.session_id);
+    });
+  };
+  const knockCard = knock && knock.key !== dismissedKnockNotice ? (
+    <KnockCard
+      notice={knock}
+      onOpen={() => openKnocksIn(knock.folder)}
+      onDismiss={() => setDismissedKnockNotice(knock.key)}
+    />
+  ) : null;
 
   useEffect(() => {
     if (__KOLLAB_STORE_BUILD__) return;
     let active = true;
+    // A failed passive check on page load stays quiet: nothing the user can act on.
     void api.checkForUpdate().then((result) => {
       if (active) setUpdateInfo(result);
-    }).catch(() => {
-      if (active) {
-        setUpdateCheckError(true);
-        setUpdateInfo((previous) => previous ? { ...previous, status: "failed", available: false } : previous);
-      }
-    });
+    }).catch(() => undefined);
     return () => { active = false; };
   }, []);
 
@@ -1068,6 +1176,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [updateInfo?.retry_at]);
 
   useEffect(() => {
+    const snoozedUntil = updateInfo?.snoozed_until;
+    if (!snoozedUntil) return;
+    const delay = snoozedUntil * 1000 - Date.now();
+    const timer = window.setTimeout(() => {
+      setUpdateInfo((previous) => previous
+        ? { ...previous, snoozed_version: null, snoozed_until: null }
+        : previous);
+    }, Math.max(0, delay));
+    return () => window.clearTimeout(timer);
+  }, [updateInfo?.snoozed_until]);
+
+  useEffect(() => {
     const onDesktopUpdateProgress = (event: Event) => {
       const detail = (event as CustomEvent<DesktopUpdateProgress>).detail;
       if (detail?.stage === "cancelled") {
@@ -1082,15 +1202,40 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     return () => window.removeEventListener("kollab-update-progress", onDesktopUpdateProgress);
   }, []);
 
+  const hideUpdateNotice = () => {
+    updateGeneration.current += 1;
+    setUpdateDismissFailure(null);
+    setUpdateInfo(null);
+    setUpdateCheckError(false);
+    setUpdateRetryFailed(false);
+    setUpdateCheckRequested(false);
+    setUpdateCheckBusy(false);
+    setDesktopUpdateProgress(null);
+  };
+
+  // Hides the release for a day on this computer's engine; the notice returns after that.
+  const remindUpdateNoticeLater = () => {
+    const version = updateInfo?.release?.version;
+    if (!version) return;
+    setUpdateDismissFailure(null);
+    void api.remindUpdateLater(version).then(hideUpdateNotice, () => {
+      setUpdateDismissFailure("Couldn’t save that. Try Remind me later again.");
+    });
+  };
+
   const retryUpdateCheck = async () => {
+    const generation = updateGeneration.current;
+    setUpdateCheckRequested(true);
     setUpdateCheckBusy(true);
     setUpdateRetryFailed(false);
     try {
       const result = await api.checkForUpdate(true);
+      if (generation !== updateGeneration.current) return;
       setUpdateInfo(result);
       setUpdateCheckError(false);
       setUpdateRetryFailed(result.status === "failed");
     } catch {
+      if (generation !== updateGeneration.current) return;
       setUpdateCheckError(true);
       setUpdateInfo((previous) => previous ? { ...previous, status: "failed", available: false } : previous);
       setUpdateRetryFailed(true);
@@ -1162,9 +1307,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const agentIsCurrent = Boolean(activeAgent && engineVersion && activeAgent.version === engineVersion);
   const versionNoticeKeyHere = versionNoticeKey(activeSession?.session_id, activeAgent?.agent_id, chatOutdated);
   const restartHere = agentRestart && agentRestart.sessionId === activeId ? agentRestart : null;
-  const restartActiveAgent = async () => {
-    if (!activeSession) return;
-    const sessionId = activeSession.session_id;
+  const restartActiveAgent = async (sessionId = activeSession?.session_id) => {
+    if (!sessionId) return;
     setAgentRestart({ sessionId, waiting: false, failure: "", tooOld: false });
     try {
       const result = await api.restartAgent(sessionId);
@@ -1183,8 +1327,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
   // Once the agent runs the engine's version (or is gone from presence) the ask is over.
   useEffect(() => {
-    if (!versionNotice && agentRestart) setAgentRestart(null);
-  }, [versionNotice, agentRestart]);
+    if (!agentRestart) return;
+    const session = sessions.find((item) => item.session_id === agentRestart.sessionId);
+    if (agentRestart.sessionId === activeId ? !versionNotice :
+      !session || (engineVersion && liveAgentOf(session, liveAgents)?.version === engineVersion)) setAgentRestart(null);
+  }, [versionNotice, agentRestart, activeId, liveAgents, sessions, engineVersion]);
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -1227,6 +1374,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
@@ -1236,7 +1384,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
       setStartedFor(folder);
       // Restore this engine's newest chat unless the person has opened one.
-      const first = chatToRestore(result, openedRef.current);
+      const first = chatToRestore(result, openedRef.current, inPhoneApp(window.location.pathname));
       if (first) {
         setBusyMessage("Restoring session…");
         openedRef.current = true;
@@ -1245,8 +1393,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         // First run: nothing to restore and no dismissal on record.
         setSetupGuideOpen(true);
       }
-      // What's New never competes with a first run's setup guide.
-      if (!firstRun) {
+      // What's New never competes with a first run's setup guide or opens over the store demo.
+      if (!firstRun && !inStoreDemo(window.location.search)) {
         void (async () => {
           const decision = decideWhatsNew({
             result: await loadCanonicalWhatsNew(),
@@ -1297,23 +1445,28 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [workspacePath, startedFor]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
-  const startChoiceFor = async (folder: string): Promise<ModelChoice> => {
-    const shown = { profile: selectedProfile, ...selectedPick };
-    // The form shows this folder's default already, or a model picked by hand: that is what starts.
-    if (pickedByHandRef.current || folder === (startedFor ?? "")) return shown;
-    // This folder's answer is still on its way (or never came): ask now, so a session never starts on another
-    // folder's default.
-    try {
-      const result = await api.listProfiles(folder);
-      const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
-      return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
-    } catch {
-      return shown;
-    }
-  };
+  const startChoiceFor = (folder: string, forOfflineAgent = false): Promise<ModelChoice> =>
+    resolveStartChoice({
+      shown: { profile: selectedProfile, ...selectedPick },
+      folder,
+      startedFor,
+      pickedByHand: pickedByHandRef.current,
+      forOfflineAgent,
+      folderDefault: async () => {
+        const result = await api.listProfiles(folder);
+        const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
+        return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
+      },
+    });
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string } = {}): Promise<boolean> => {
+  const createSession = async (pick: {
+    identity?: string;
+    agent?: string;
+    workspace?: string;
+    restore?: boolean;
+    resumeConversationId?: string;
+  } = {}): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1325,8 +1478,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setCreationError(null);
     try {
       const folder = pick.workspace || workspacePath.trim();
-      const start = await startChoiceFor(folder);
-      const session = await api.createSession({
+      // An offline agent comes back on what it last ran on (#2312): the engine restores that. One that never
+      // ran starts on this folder's default (#957), as New Session does, and the engine says which it was.
+      const start: ModelChoice = await startChoiceFor(folder, Boolean(pick.restore));
+      const keptByHand = !pick.restore && pickedByHandRef.current; // only a pick made in the form is the agent's own
+      const created = await createWithPick((body) => api.createSession(body), {
+        restore_pick: pick.restore || undefined,
         profile: start.profile || "default",
         // Pin what New Session shows. "default" is only a placeholder until
         // such a bundle exists (the first daemon start seeds it).
@@ -1336,21 +1493,53 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
-        approval_mode: "trust_all",
+        resume_conversation_id: pick.resumeConversationId,
         workspace: folder || undefined,
+        // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
+        // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
+        ...createRequestPick(start, keptByHand),
       });
-      if (start.model || start.effort) {
-        // A session starts on a profile; the picked model and effort go on next.
+      const session = created.session;
+      if (session.pick_save_warning) setError(session.pick_save_warning);
+      if (created.pickError) {
+        // The agent started on the profile's own: say why, and Try Again applies the chosen pick (#2312).
+        setPickFailure({
+          sessionId: session.session_id,
+          pick: start,
+          reason: created.pickError,
+          ran: runningKey(session),
+          retrying: false,
+          remember: keptByHand,
+        });
+      }
+      if (!created.pickError && needsFallbackApply(start, session)) {
+        // A session starts on a profile; the picked model and effort go on next. A restored one already runs its own.
         const pick = { ...start };
-        await applyModelChoice(api, session, pick).catch((reason) =>
+        // Only a model picked by hand in the form is the agent's own choice; a folder default is not kept (#2312).
+        await applyModelChoice(api, session, pick, keptByHand)
+          .then((applied) => {
+            if (applied.pick_save_warning) setError(applied.pick_save_warning);
+          })
+          .catch((reason) =>
           setPickFailure({
             sessionId: session.session_id,
             pick,
             reason: errorText(reason),
             ran: runningKey(stateAfterPick(reason, session)),
             retrying: false,
+            remember: keptByHand,
           }),
         );
+      }
+      const notTaken = pickNotTaken(session, keptByHand);
+      if (notTaken) {
+        // Say so rather than leave the agent on a default it was not picked for (#2312); Try Again re-applies the pick.
+        setPickFailure({
+          sessionId: session.session_id,
+          ...notTaken,
+          ran: runningKey(session),
+          retrying: false,
+        });
       }
       // The session list must hold the new chat before it becomes the active one.
       await loadSessions();
@@ -1373,13 +1562,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** Start an agent that ran here before, as itself: its vault brings back what it knew. */
-  const startOffline = (identity: string, workspace: string) => {
+  const startOffline = (identity: string, workspace: string, conversationId?: string) => {
     const bundle =
       identity === "koordinator" ? identity : agents.find((agent) => agent.name === identity)?.agent_type;
     return createSession({
       identity,
       agent: bundle && bundles.some((item) => item.name === bundle) ? bundle : undefined,
       workspace,
+      restore: true,
+      resumeConversationId: conversationId,
     });
   };
 
@@ -1526,6 +1717,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     } else {
       setAgentSettingsFor(null);
       setAgentSettingsTarget(null);
+      setAppSettingsTarget(activeSession?.device ? activeSession : null);
       setSettingsMode("app");
       setSettingsTab(request?.tab ?? "configuration");
     }
@@ -1538,12 +1730,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSettingsOpen(true);
   }, [activeId, activeSession]);
 
-  const openProperties = (sessionId: string, tab?: "chat") => {
-    const session = sessions.find((item) => item.session_id === sessionId);
+  const openProperties = (sessionId: string, _tab?: "chat", target?: Session) => {
+    const session = target ?? sessions.find((item) => item.session_id === sessionId);
     if (!session?.identity) return;
     setAgentSettingsFor(sessionId);
     setAgentSettingsTarget(session);
-    setAgentSettingsTab(tab === "chat" || !liveAgentOf(session, liveAgents) ? "session" : "appearance");
+    setAgentSettingsTab("session");
     setSettingsMode("agent");
     setSettingsOpen(true);
   };
@@ -1551,14 +1743,20 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const switchSettingsMode = (mode: "app" | "agent") => {
     setSettingsMode(mode);
     if (mode === "agent") {
-      setAgentSettingsFor(activeId || null);
-      setAgentSettingsTarget(activeSession ?? null);
+      const target = appSettingsTarget ?? activeSession;
+      setAgentSettingsFor(target?.session_id ?? null);
+      setAgentSettingsTarget(target ?? null);
       setAgentSettingsTab("session");
     } else {
+      const target = agentSettingsTarget ?? activeSession;
+      setAppSettingsTarget(target?.device ? target : null);
       setAgentSettingsFor(null);
       setAgentSettingsTarget(null);
     }
   };
+  const localSettingsSession = activeSession?.device
+    ? sessions.find((session) => !session.device && !session.external)
+    : host.session;
   const selectedSettingsSession = agentSettingsFor
     ? sessions.find((item) => item.session_id === agentSettingsFor) || agentSettingsTarget
     : activeSession;
@@ -1570,6 +1768,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const settingsAreas = settingsSession
     ? agentSettingsAreas(settingsSession, settingsAgent)
     : { appearance: false, hub: false };
+  const openGemStudio = () => {
+    setSettingsOpen(false);
+    setStudioOpen(true);
+  };
   const settingsHub = settingsSession?.identity && settingsAreas.hub ? {
     on: settingsAgent ? !settingsAgent.solo : null,
     set: async (enabled: boolean) => {
@@ -1585,10 +1787,30 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       where: settingsSession.device || settingsSession.workspace,
       folder: settingsSession.device ? undefined : settingsSession.workspace,
     },
+    // The footer has no Gem Studio icon: its all-gems list and season picker open from here.
+    onOpenStudio: openGemStudio,
   } : undefined;
+
+  // An agent on another computer: its daemon resolves a profile pick, so its Session settings list its profiles (#2304).
+  const remoteSettingsId = settingsOpen && settingsMode === "agent" && settingsSession?.device ? settingsSession.session_id : "";
+  const [remoteProfiles, setRemoteProfiles] = useState<{ session: string; profiles: Profile[] }>({ session: "", profiles: [] });
+  useEffect(() => {
+    if (!remoteSettingsId) return;
+    let live = true;
+    api.listProfiles("", remoteSettingsId).then(
+      (result) => live && setRemoteProfiles({ session: remoteSettingsId, profiles: result.profiles }),
+      () => live && setRemoteProfiles({ session: remoteSettingsId, profiles: [] }),
+    );
+    return () => { live = false; };
+  }, [remoteSettingsId]);
+  const settingsProfiles = settingsMode === "agent" && settingsSession?.device
+    ? remoteProfiles.session === settingsSession.session_id ? remoteProfiles.profiles : []
+    : profiles;
 
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
+    // A pick that applied but could not be saved would be lost on restart (#2312): say so in the existing error banner.
+    if (updated.pick_save_warning) setError(updated.pick_save_warning);
     // The notice for a failed New Session pick describes what the chat ran then. Once it runs anything else (a
     // change made by hand, even one that only partly applied) the notice is no longer news; a change that did not
     // move it leaves the notice and its Try Again as they were.
@@ -1610,7 +1832,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const trying = { ...failed, retrying: true };
     setPickFailure(trying);
     try {
-      handleSessionUpdated(await applyModelChoice(api, session, failed.pick));
+      handleSessionUpdated(await applyModelChoice(api, session, failed.pick, failed.remember));
       setPickFailure((current) => (current === trying ? null : current)); // applied: the notice goes
     } catch (reason) {
       // Only the notice this retry started takes its failure: one dismissed meanwhile stays gone, and a newer
@@ -1629,7 +1851,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   pluginHostActions.current = { returnToChat, selectSession };
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
-  useEffect(() => __KOLLAB_STORE_BUILD__ ? undefined : startPluginRuntime(api), []);
+  useEffect(() => startPluginRuntime(api), []);
   useEffect(
     () =>
       setPluginHost({
@@ -1647,16 +1869,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   );
 
   return (
+    <PhoneAppSecurityBoundary>
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
       <AvatarImageProvider api={api}>
       <MediaImageProvider api={api}>
       <MediaViewerProvider>
       <SidebarProvider className={`safe-top safe-sides bg-muted/40 dark:bg-black ${contained ? "h-full min-h-0" : "h-[var(--visual-viewport-height,100svh)] min-h-0 translate-y-[var(--visual-viewport-offset-top,0px)]"}`}>
         <AppSidebar
+          editingTypes={settingsOpen}
+          rooms={rooms.rooms}
+          roomId={rooms.active?.id}
+          roomActivity={rooms.activity}
+          onRoom={(room) => { returnToChat(); rooms.select(room); }}
+          onUpdateRoom={rooms.update}
+          onForgetRoom={rooms.forget}
           learnActive={learnRoute !== null}
           whatsNewActive={whatsNewActive}
           sessions={sessions}
           profiles={profiles}
+          profilesLoaded={profilesLoaded}
           api={api}
           agents={agents}
           liveAgents={liveAgents}
@@ -1665,7 +1896,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
-          bundles={bundles}
+          sharedDock={sharedDock}
+          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined, type: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}
           workspacePath={workspacePath}
@@ -1698,13 +1930,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             setAgentLibraryInitialTab("teams");
             setAgentsOpen(true);
           }}
-          onSettings={() => openSettings()}
+          sidebarSettingsHost={sidebarSettingsHost}
+          onSettings={(tab) => openSettings(tab ? { tab } : undefined)}
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
+          onOpenKnocks={openKnocksIn}
           onLearn={() => navigateToLearn()}
           onWhatsNew={navigateToWhatsNew}
-          onStudio={() => {
-            setStudioOpen(true);
-          }}
           onManageProfiles={() => openSettings({ tab: "providers" })}
           onSelectSession={(sessionId) => {
             returnToChat();
@@ -1745,7 +1976,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         <SetupGuide
           api={api}
           open={setupGuideOpen}
-          onOpenChange={setSetupGuideOpen}
+          onOpenChange={handleSetupGuideOpenChange}
           onDismiss={() => setWelcomeGuideNotice(true)}
           onOpenSettings={(tab) => openSettings({ tab })}
           onStartSession={() => void createSession()}
@@ -1763,6 +1994,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             sessionId={activeSession.session_id}
             open={appsOpen}
             onOpenChange={setAppsOpen}
+            onManagePlugins={() => {
+              setAppsOpen(false);
+              openSettings({ tab: "plugins" });
+            }}
             onChanged={() => {
               void loadSessions();
               void loadProfiles();
@@ -1774,14 +2009,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             key={host.key}
             api={api}
             // A live session, a halt waiter, or sessionless setup (#1114/#1115).
-            session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
+            session={(settingsMode === "agent" ? settingsSession ?? host.session : appSettingsTarget ?? localSettingsSession)
+              ?? { session_id: "", workspace: "" }}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
-            profiles={profiles}
+            profiles={settingsProfiles}
             onProfilesChanged={() => void loadProfiles()}
             open={settingsOpen}
-            onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
+            onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); setAppSettingsTarget(null); } }}
             tab={settingsTab}
             onTabChange={setSettingsTab}
+            sidebarSettingsRef={setSidebarSettingsHost}
             intent={settingsIntent}
             settingsJump={settingsJump}
             onChanged={() => {
@@ -1793,7 +2030,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             onModeChange={switchSettingsMode}
             agentTab={agentSettingsTab}
             onAgentTabChange={setAgentSettingsTab}
+            onOpenDeviceAgent={(target) => {
+              setAgentSettingsFor(target.session_id);
+              setAgentSettingsTarget(target);
+              setAgentSettingsTab("system-prompt");
+              setSettingsMode("agent");
+            }}
+            onOpenDeviceApp={(target) => {
+              setAppSettingsTarget(target);
+              setSettingsTab("configuration");
+              setSettingsMode("app");
+            }}
             appearance={settingsAppearance}
+            onOpenStudio={settingsMode === "agent" && settingsSession?.identity && !settingsAreas.appearance ? openGemStudio : undefined}
             hub={settingsHub}
           />
         ) : null}
@@ -1811,6 +2060,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {WELCOME_GUIDE_DISMISSED_NOTICE}
             </NoticeBar>
           ) : null}
+          {knockCard && (!activeSession || activeSession.halted) ? <div className="px-3 pt-2">{knockCard}</div> : null}
           {versionMismatch ? (
             <NoticeBar
               detail={`Page v${versionMismatch.page} · build ${versionMismatch.pageBuild} · engine v${versionMismatch.engine}`}
@@ -1820,7 +2070,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               This page does not match the running build. Reload to use the current Web UI.
             </NoticeBar>
           ) : null}
-          {versionNotice && !dismissedVersionNotices.has(versionNoticeKeyHere) ? (
+          {!rooms.active && versionNotice && !dismissedVersionNotices.has(versionNoticeKeyHere) ? (
             <AgentVersionNotice
               notice={versionNotice}
               busy={Boolean(restartHere) && !restartHere?.failure}
@@ -1844,7 +2094,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {!__KOLLAB_STORE_BUILD__ && (updateStatus || desktopUpdateProgress) ? (
+          {!__KOLLAB_STORE_BUILD__ && (shouldShowUpdateNotice({
+            status: updateStatus,
+            releaseVersion: updateInfo?.release?.version ?? null,
+            dismissedVersion: updateInfo?.dismissed_version ?? null,
+            snoozedVersion: updateInfo?.snoozed_version ?? null,
+            snoozedUntil: updateInfo?.snoozed_until ?? null,
+            checkRequested: updateCheckRequested,
+            checking: updateCheckBusy,
+          }) || desktopUpdateProgress) ? (
             <NoticeBar
               urgent={desktopUpdateProgress?.stage === "failed"}
               detail={
@@ -1868,7 +2126,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   </NoticeAction>
                 </>
               ) : updateStatus === "disabled" ? undefined : (
-                <>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 max-sm:basis-full">
                   <NoticeAction disabled={updateRetryBlocked || desktopUpdateActive} onClick={() => void retryUpdateCheck()}>
                     {updateCheckBusy ? "Checking…" : updateStatus === "failed" ? "Try Again" : "Check Again"}
                   </NoticeAction>
@@ -1880,18 +2138,28 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                       <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={() => void applyAvailableUpdate()}>
                         {updateBusy || desktopUpdateActive ? "Updating…" : "Update Now"}
                       </NoticeAction>
+                      <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={remindUpdateNoticeLater}>
+                        Remind me later
+                      </NoticeAction>
                     </>
                   ) : null}
-                </>
+                </div>
               )}
               onDismiss={desktopUpdateActive ? undefined : () => {
-                setUpdateInfo(null);
-                setUpdateCheckError(false);
-                setUpdateRetryFailed(false);
-                setDesktopUpdateProgress(null);
+                const version = updateInfo?.release?.version;
+                // Only a release the passive check reported is closed for good. A failed desktop install
+                // stays open to the next load, so Update Now is still there.
+                if (updateStatus === "available" && version && !desktopUpdateProgress) {
+                  setUpdateDismissFailure(null);
+                  void api.dismissUpdate(version).then(hideUpdateNotice, () => {
+                    setUpdateDismissFailure("Couldn’t save that this update is closed. Try again.");
+                  });
+                  return;
+                }
+                hideUpdateNotice();
               }}
             >
-              {desktopUpdateProgress?.stage === "failed"
+              {updateDismissFailure ? updateDismissFailure : desktopUpdateProgress?.stage === "failed"
                 ? `Couldn’t update Kollab. ${desktopUpdateProgress.error ?? "Check the release page and try again."}`
                   : desktopUpdateProgress?.stage
                   ? desktopUpdateStageText[desktopUpdateProgress.stage]
@@ -1918,7 +2186,32 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {error}
             </NoticeBar>
           ) : null}
-          {activeSession?.halted ? (
+          {rooms.active ? (
+            <Suspense fallback={<ViewLoading />}>
+              <RoomChat key={rooms.active.id} room={rooms.active} api={api} sessions={sessions} agents={agents}
+                liveAgents={liveAgents} network={network} onActivity={rooms.setActivity}
+                onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
+                profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
+                onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}
+                onSelect={(id) => { returnToChat(); setSessionView("chat"); void selectSession(id); }}
+                renderViews={(target, shown, setView) => {
+                  const agent = liveAgentOf(target, liveAgents);
+                  const sessionId = target.session_id;
+                  const restart = agentRestart?.sessionId === sessionId ? agentRestart : null;
+                  return <MediaSessionProvider key={sessionId} api={api} sessionId={sessionId}>
+                    <SessionViews session={target} shown={shown} setView={setView} refreshSignal={refreshSignal}
+                      agentIsCurrent={Boolean(engineVersion && agent?.version === engineVersion)}
+                      daemonNotice={{
+                        notice: agentVersionNotice({ engineVersion, agent, restartAgents,
+                          chatOutdated: outdatedChats.has(sessionId), chatName: target.identity || target.agent || "" }),
+                        busy: Boolean(restart && !restart.failure), failure: restart?.failure ?? "",
+                        waiting: restart?.waiting ?? false, tooOld: restart?.tooOld ?? false,
+                        onRestart: () => void restartActiveAgent(sessionId),
+                      }} />
+                  </MediaSessionProvider>;
+                }} />
+            </Suspense>
+          ) : activeSession?.halted ? (
             <>
               <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 lg:hidden">
                 <SidebarTrigger className="-ml-1" />
@@ -1953,6 +2246,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   view={sessionView}
                   onViewChange={setSessionView}
                   locked={busy ? busyMessage || "Loading…" : ""}
+                  composerNotice={knockCard}
+                  knocks={knockCounts(network, activeSession.workspace)}
                 />
               </ChatSession>
             </VoiceRoomProvider>
@@ -2011,12 +2306,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   <Button
                     type="button"
                     variant="outline"
+                    onClick={() => setStudioOpen(true)}
+                  >
+                    Open Gem Studio
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
                     data-testid="guided-setup-open"
                     onClick={openWelcomeGuide}
                     disabled={busy}
                   >
                     <Routing2Filled className="size-4" />
-                    Guided setup
+                    Guided Setup
                   </Button>
                 </div>
               </div>
@@ -2029,5 +2331,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       </MediaImageProvider>
       </AvatarImageProvider>
     </GemAppearanceProvider>
+    </PhoneAppSecurityBoundary>
   );
 }

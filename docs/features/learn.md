@@ -59,8 +59,8 @@ Connect status shows network devices and their agents. An approved invite sends
 the inviter's sealed managed settings, including API keys and loadouts, MCP servers,
 agents and skills. The joiner trusts the inviter's synced configuration, including
 MCP commands and environment; inspect the inviter and review configuration before
-accepting. Changes continue syncing while joined. ChatGPT OAuth sign-ins, project
-folders, vaults and conversations do not transfer. Leaving keeps already-synced
+accepting. Changes continue syncing while joined. A ChatGPT sign-in transfers only
+when you share it. Project folders, vaults and conversations do not transfer. Leaving keeps already-synced
 values; revoking stops future updates but does not revoke a provider API key. Rotate
 it with its provider if needed. A knock accepted for an agent grants no network
 configuration or credential sync. Use a knock when a caller should remain outside
@@ -93,6 +93,17 @@ groups related agents; a team starts several roles together, lead first. Open
 Agents in the sidebar footer to inspect rosters and teams. To start one agent,
 use Session Options beside +, choose Agent, Model and Workspace, then Start Session.
 Use Agents > Teams > Configure & Launch when the work divides into roles.
+
+For two running agents, choose **New Room** in an agent’s sidebar menu.
+Pick a partner, name the room and send a message. Keep the room open.
+Each agent can post to the room, answer you privately or stay quiet.
+Room posts go into the other agent’s prompt without Hub messaging.
+Use the round stop button in the composer to prevent further invitations.
+Use **App Settings → Sidebar Settings** to choose how many pins fit in a
+row and which details appear in this browser. Preview the changes, then
+select **Save**. To mix row sizes, drag beside a pin or below a row.
+Your phone shares the computer’s pins, primary agent, custom rows and
+room list. Display choices and folded folders stay on each device.
 
 Example: ask a coding agent to update a named component, add a regression test,
 and report the exact test command and result.
@@ -277,5 +288,7 @@ What's New is a separate `/whats-new` page, opened with the newspaper icon in th
 sidebar footer. It reads `kollabor/updates/CHANGELOG.md` from the canonical source
 when the Web UI bundle is built. It shows the full Unreleased notes and newest
 release section; it does not keep a separate copy of release notes.
+On a fresh browser, closing the welcome guide marks the bundled release as seen;
+What's New opens on a later load only after a newer release is available.
 If notes are empty or cannot load, the page offers the full changelog and a
 retry. Unknown topic IDs show a recovery link to the lesson list.

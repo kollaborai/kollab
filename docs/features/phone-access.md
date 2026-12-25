@@ -1,7 +1,7 @@
 ---
 title: "PhoneLink"
 created: 2026-10-20
-modified: 2026-12-08
+modified: 2026-12-12
 status: active
 ---
 # PhoneLink
@@ -9,7 +9,8 @@ status: active
 PhoneLink opens this computer's Kollab app in a phone browser through the same
 signed discovery and outbound encrypted relay transport used by `/connect`.
 The normal flow is **Settings > PhoneLink > Link a Phone**, scan with the phone's
-camera, compare the pairing code and approve on the computer. No VPN app,
+camera, compare the pairing code and approve on the computer or on a phone
+already paired with it. No VPN app,
 router changes, API-key transfer, or personal server setup is required.
 
 Under the QR code, **Open on This Phone** opens the same invitation link in a new
@@ -53,16 +54,26 @@ cross-origin reads and is never cached.
   A link an older loader saved with its seed is sealed at
   the first launch that can save it, with no new pairing. Until then, and in
   a browser that cannot, the raw seed stays in browser storage, as before.
-- Scanning requests access. Only an explicit local approval pins that phone's
-  key. An invitation admits at most one phone and expires after five minutes.
+- Scanning requests access. Only an explicit approval, on the computer or on a
+  phone already paired with it, pins that phone's key. An invitation admits at
+  most one phone and expires after five minutes. The PhoneLink event log records
+  an approval or revocation made from a phone with the client kind `phone`.
 - A phone runs the app and reaches the engine roots that app calls:
   `sessions`, `agents`, `profiles`, `workspaces`, `mcp`, `hub`, `sidebar`,
-  `rosters`, `teams`, `prompts`, selected voice routes and `phone-app` (`API_ROOTS` in
-  `kollabor_engine/phone_link.py`). A plugin route allow-list also permits plugin API
-  calls, change events, settings, usage and redacted service logs; plugin
-  management routes remain local-only. Everything else is the computer's only:
-  PhoneLink management, the network and connect panels, and updates. A lost
-  phone keeps that reach until you revoke it on the computer.
+  `rosters`, `teams`, `prompts`, `update`, `phone-app`, `agent-types`,
+  `device-settings`, `jobs`, `loadouts`, `media`, `skills`, `tools`, selected voice
+  call routes, and
+  the management roots `phonelink`, `setup` and `network` through the routes the
+  app calls (`API_ROOTS` and `management_route_allowed` in
+  `kollabor_engine/phone_link.py`). From a phone you check for updates, close or
+  put off the update notice, run Update Now, invite, approve and revoke phones,
+  open the setup and connect panels, join a network, and use the Halt and Resume
+  panels, the same as on the computer (#3081). A plugin route allow-list also
+  permits plugin API calls, change events, settings, usage and redacted service
+  logs; plugin management remains computer-only for now (#3082).
+  The operator-only review invite (`POST /phonelink/review-invite`) stays on the
+  computer. The store phone app also shows its Paired Computer section, where its
+  owner unpairs that phone.
 - A phone is a trusted app viewer/controller, not an agent-network member.
   It is not enrolled for network configuration sync or given an agent identity.
   Provider calls and tools still run on the computer; no credential setup is
@@ -78,6 +89,11 @@ cross-origin reads and is never cached.
 - The existing authenticated, session-bound relay envelopes carry a dedicated
   phone channel. A fresh ephemeral key exchange protects the HTTP content per
   connection; reconnect invalidates the old session and its requests.
+- The initial phone session hello negotiates app and computer API versions.
+  The app shows an update path when either peer is below the other's minimum,
+  and only enables optional behavior listed in the computer's `features` field.
+  A host that predates the version fields is API 0; a phone hello without an API
+  field is API 1 for the already shipped store app.
 - The engine dispatches allowed app API calls internally. No public engine
   listener, arbitrary destination proxy, or phone-management API is exposed.
   Chat streaming, explicit Stop, history, and normal tool approvals retain
@@ -104,7 +120,16 @@ cross-origin reads and is never cached.
   open PhoneLink in an already-running engine, to restore saved identities and
   approvals without pairing again. Phone retries alone do not activate a
   standby engine.
-- The PhoneLink tab owns linking and saved phones.
+- The computer's PhoneLink tab owns linking and saved phones. The store phone
+  app labels the same Settings area Computers and can unpair itself.
+- In the store app, online unpair sends an authenticated `phone_unpair` request;
+  the computer derives the phone identity from that relay session and reuses
+  its revoke path. The phone then deletes everything the app saved on it: local
+  and session storage (its link, drafts and settings), Kollab IndexedDB
+  databases, and Cache Storage. Then it returns to its first screen. Offline
+  erasure clears the same local data;
+  the computer keeps the saved phone entry until it is removed in Settings >
+  PhoneLink. Relinking from the first screen creates a fresh pairing.
 - The QR display preserves the SVG's full drawing frame when resized, including
   all three corner markers and the surrounding white margin.
 
@@ -247,13 +272,31 @@ assets, so opening the app never downloads executable UI from the paired
 computer. The computer remains the source of live Kollab data over the existing
 PhoneLink transport.
 
-The store loader shows a connection screen while PhoneLink connects and mounts
-the bundled UI after the connection is ready. If the computer is offline, the
-loader shows one offline screen with retry and relink actions instead of a
-partially initialized session UI. Browser Home Screen installs continue to use
-the signed app files served by the computer as described above.
+The store loader mounts its bundled UI after a compatible connection, and also
+mounts it from the installed bundle when the computer is offline. This keeps
+Settings > Computers available for local erasure; live agent data still needs
+the computer. Browser Home Screen installs continue to use the signed app files
+served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
+
+### Consent before the first pairing
+
+Before the scan and paste screen, the store app says where messages go: to the
+paired computer, and from there to the AI provider set up on it. **Agree and
+Continue** opens the scan screen and is remembered on the phone. **Not Now**
+goes back to the start screen, and nothing is sent. **Back** on the scan screen
+leads there too, or to the paired app on a phone that has a link. Unpairing
+erases the answer with everything else, so the next pairing asks again (#3380).
+
+### Demo mode
+
+The store app start screen offers **Pair a Computer** and **Try the Demo**.
+Demo mode runs the same bundled phone UI against a static, read-only sample
+workspace and never opens a relay connection. Sending, approving, or changing
+data is blocked; the persistent demo banner offers **Pair a Computer** to return
+to the scan and paste flow. The demo fixture is included only in the store
+bundle, not the browser WebUI build.
 
 Store builds do not load web plugin parts (#1203), since those are executable
 code served by the computer. Data available through the existing engine API

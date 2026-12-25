@@ -5,7 +5,7 @@ import { Providers } from "../src/components/panels/Providers";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import "../src/styles.css";
 
-type FixtureState = "populated" | "empty" | "long";
+type FixtureState = "populated" | "empty" | "long" | "chatgpt";
 
 declare global {
   interface Window {
@@ -16,6 +16,7 @@ declare global {
 function fixtureApi(state: FixtureState): EngineApi {
   const empty = state === "empty";
   const long = state === "long";
+  const chatgpt = state === "chatgpt";
   const anthropicProfileName = long
     ? "Anthropic API — Regional Research Cluster With Extended Deployment Name"
     : "Anthropic API";
@@ -29,11 +30,13 @@ function fixtureApi(state: FixtureState): EngineApi {
   const profiles: Profile[] = empty ? [] : [
     { name: anthropicProfileName, provider: "anthropic", model: sonnetModelName, api_key_set: true },
     { name: "OpenAI API", provider: "openai", model: "gpt-5.1", api_key_set: true },
+    ...(chatgpt ? [{ name: "openai-oauth", provider: "openai_responses", model: "gpt-6-luna" }] : []),
     { name: "Local Models", provider: "openai-compatible", model: "qwen3-32b", base_url: "http://localhost:1234/v1" },
   ];
   const loadouts: Loadout[] = empty ? [] : [
     { name: sonnetProfileName, provider_profile: anthropicProfileName, model: sonnetModelName, effort: "high" },
     { name: "GPT Balanced", provider_profile: "OpenAI API", model: "gpt-5.1", effort: "medium" },
+    ...(chatgpt ? [{ name: "GPT Fast", provider_profile: "openai-oauth", model: "gpt-6-luna" }] : []),
     { name: "Local Medium", provider_profile: "Local Models", model: "qwen3-32b", effort: "medium" },
   ];
   const jobs: Jobs = {
@@ -44,6 +47,7 @@ function fixtureApi(state: FixtureState): EngineApi {
   const choices: ModelChoice[] = [
     { profile: anthropicProfileName, provider: "anthropic", model: sonnetModelName, effort: "high" },
     { profile: "OpenAI API", provider: "openai", model: "gpt-5.1", effort: "medium" },
+    ...(chatgpt ? [{ profile: "openai-oauth", provider: "openai_responses", model: "gpt-6-luna", effort: "" }] : []),
     { profile: "Local Models", provider: "openai-compatible", model: "qwen3-32b", effort: "medium" },
   ];
 
@@ -64,7 +68,7 @@ window.setProvidersProofState = (state) => {
 };
 
 const requestedState = new URLSearchParams(window.location.search).get("state");
-const initialState: FixtureState = requestedState === "empty" || requestedState === "long"
+const initialState: FixtureState = requestedState === "empty" || requestedState === "long" || requestedState === "chatgpt"
   ? requestedState
   : "populated";
 window.setProvidersProofState(initialState);

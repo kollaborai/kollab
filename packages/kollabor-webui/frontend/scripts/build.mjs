@@ -13,13 +13,13 @@ const flag = process.argv.indexOf("--outDir");
 const out = path.resolve(root, flag > 0 ? process.argv[flag + 1] : "dist");
 process.chdir(root);
 
-await build({ root, build: { outDir: out, emptyOutDir: true } });
+await build({ root, configLoader: "native", build: { outDir: out, emptyOutDir: true } });
 
 const phone = path.join(out, "phonelink");
 const scratch = path.join(phone, ".build");
 async function bundle(mode) {
   process.env.KOLLAB_PHONE_OUT = scratch;
-  await build({ root, mode });
+  await build({ root, configLoader: "native", mode });
   const files = readdirSync(scratch, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
   const js = files.find((name) => name === (mode === "phone-app" ? "phone-app.js" : "out.js"));
   const css = files.find((name) => name.endsWith(".css"));

@@ -3,11 +3,12 @@ import { ArrowDownFilled, SearchNormal1Filled, Star1Filled, TickCircleFilled } f
 import type { EngineApi, ModelChoice, Profile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { marks } from "@/components/shell/CliBadge";
-import { choiceLabel, matchesChoice, sameChoice, withoutBuiltinDuplicates } from "@/components/shell/model-choice";
+import { ProviderMark, hasMark, profileMarkKey } from "@/components/icons/ProviderMark";
+import { choiceLabel, matchesChoice, sameChoice, withoutUnaddedBuiltins } from "@/components/shell/model-choice";
 import { loadModelChoices, rowsForProfiles, useModelChoices } from "@/components/shell/model-choices";
 import { cliHarness } from "@/utils/cli-harness";
 import { cn } from "@/lib/utils";
+import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 /**
  * "gpt-6-luna · max · codex-cli": the parts after the first in muted text. The level never shrinks: a
@@ -28,13 +29,20 @@ function ChoiceLabel({ parts }: { parts: string[] }) {
   );
 }
 
-const brandOf = (profile: string, provider: string) =>
-  provider === "acp" ? cliHarness({ provider, profile, harness: undefined })?.brand ?? null : null;
+/** A profile's mark key: the one the Providers list draws, else a built-in harness name such as codex-cli (#2766). */
+const markKeyOf = (profiles: readonly Profile[], profile: string, provider: string) => {
+  const saved = profiles.find((item) => item.name === profile);
+  const key = saved ? profileMarkKey(saved) : undefined;
+  if (hasMark(key)) return key;
+  // An adapter the engine reports is the answer, as in the Providers list; only a Profile without one is guessed by name.
+  if (saved?.acp_adapter) return null;
+  return provider === "acp" ? cliHarness({ provider, profile, harness: undefined })?.brand ?? null : null;
+};
 
-/** A profile's mark: the harness logo for Codex, Claude Code and Antigravity, else its first letter. */
-function ProfileMark({ profile, provider, className }: { profile: string; provider: string; className?: string }) {
-  const brand = brandOf(profile, provider);
-  if (brand) return <img src={marks[brand]} alt="" className={cn("shrink-0", className)} />;
+/** A profile's mark: its brand logo when it has one, else its first letter. */
+function ProfileMark({ profiles, profile, provider, className }: { profiles: readonly Profile[]; profile: string; provider: string; className?: string }) {
+  const key = markKeyOf(profiles, profile, provider);
+  if (key) return <ProviderMark id={key} decorative className={className} />;
   return (
     <span aria-hidden="true" className={cn("bg-foreground/10 grid shrink-0 place-items-center rounded font-semibold uppercase", className)}>
       {profile.slice(0, 1)}
@@ -69,6 +77,7 @@ export function ModelPicker({
   disabled,
   className,
   folder,
+  session = "",
   row,
   icon,
   wrapTrigger,
@@ -83,6 +92,8 @@ export function ModelPicker({
   className?: string;
   /** The workspace the picker lists for; empty is the engine's own folder. */
   folder?: string;
+  /** An agent on another computer: its own daemon lists the choices, and `folder` (a path there) is not sent. */
+  session?: string;
   /** Opened from a menu row (icon and label, no chevron) instead of a field. */
   row?: boolean;
   /** Row only: the row's icon. */
@@ -99,24 +110,27 @@ export function ModelPicker({
   // The page keeps one list per workspace (model-choices.ts): the engine folder's was asked for when the shell
   // loaded, so it is usually complete before this opens. Each opening asks again, quietly; the list held stays
   // up until the answer lands, and another folder's answer never lands in this one.
-  const workspace = folder?.trim() || "";
-  const { choices: loaded, discovering, incomplete, failed } = useModelChoices(api, workspace);
+  const workspace = session ? "" : folder?.trim() || "";
+  const { choices: loaded, discovering, incomplete, failed } = useModelChoices(api, workspace, session);
+  const addedProfiles = new Set(profiles.filter((profile) => !profile.is_builtin).map((profile) => profile.name));
+  const addedDiscovering = discovering.filter((profile) => addedProfiles.has(profile));
+  const addedIncomplete = incomplete.filter((profile) => addedProfiles.has(profile));
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
 
   useEffect(() => {
-    if (open) void loadModelChoices(api, { workspace });
-  }, [open, api, workspace]);
+    if (open) void loadModelChoices(api, { workspace, session });
+  }, [open, api, workspace, session]);
 
   const retry = () => {
-    void loadModelChoices(api, { retry: true, workspace });
+    void loadModelChoices(api, { retry: true, workspace, session });
     search.current?.focus();
   };
 
   const choices = useMemo<ModelChoice[]>(
     () =>
-      withoutBuiltinDuplicates(
+      withoutUnaddedBuiltins(
         loaded
           ? rowsForProfiles(loaded, profiles)
           : profiles.map((profile) => ({
@@ -219,10 +233,11 @@ export function ModelPicker({
     }
   };
   const current = profiles.find((profile) => profile.name === value.profile);
-  const label = <ChoiceLabel parts={choiceLabel(value, current)} />;
-  const brand = brandOf(value.profile, current?.provider || "");
+  const displayValue = { ...value, profile: providerProfileLabel(value.profile) };
+  const label = <ChoiceLabel parts={choiceLabel(displayValue, current)} />;
+  const markKey = markKeyOf(profiles, value.profile, current?.provider || "");
   // The chip wears the brand mark its rows do; the caller's glyph stays for providers without one.
-  const mark = brand ? <img src={marks[brand]} alt="" className="size-3.5 shrink-0" /> : null;
+  const mark = markKey ? <ProviderMark id={markKey} decorative className="size-3.5" /> : null;
 
   const railButton = (key: string, name: string, mark: ReactNode) => (
     <button
@@ -256,7 +271,7 @@ export function ModelPicker({
             size="sm"
             disabled={disabled}
             aria-label="Model"
-            aria-description={choiceLabel(value, current).filter(Boolean).join(" · ")}
+            aria-description={choiceLabel(displayValue, current).filter(Boolean).join(" · ")}
             className={cn("w-full min-w-0 justify-start font-normal", className, open && "bg-accent text-accent-foreground")}
           >
             {mark ?? icon}
@@ -292,11 +307,11 @@ export function ModelPicker({
           {railButton(FAVORITES, "Favorites", <Star1Filled className="size-4" />)}
           <span aria-hidden="true" className="h-1.5 shrink-0" />
           {railProfiles.map(([profile, provider]) =>
-            railButton(profile, profile, <ProfileMark profile={profile} provider={provider} className="size-5 text-[11px]" />),
+            railButton(profile, providerProfileLabel(profile), <ProfileMark profiles={profiles} profile={profile} provider={provider} className="size-5 text-[11px]" />),
           )}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
-          <label className="flex h-11 shrink-0 items-center gap-2 px-3">
+          <label className="bg-foreground/[0.05] m-2 flex h-9 pointer-coarse:h-11 shrink-0 items-center gap-2 rounded-lg px-2.5 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]">
             <SearchNormal1Filled className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
             <input
               ref={search}
@@ -328,14 +343,14 @@ export function ModelPicker({
               ) : null}
             </p>
           ) : null}
-          {loaded !== null && discovering.length > 0 ? (
+          {loaded !== null && addedDiscovering.length > 0 ? (
             <p role="status" className={STATUS}>
-              <span>Loading more model options: {discovering.join(", ")}…</span>
+              <span>Loading more model options: {addedDiscovering.join(", ")}…</span>
             </p>
           ) : null}
-          {loaded !== null && incomplete.length > 0 ? (
+          {loaded !== null && addedIncomplete.length > 0 ? (
             <p role="status" className={STATUS}>
-              <span>Some model options did not load: {incomplete.join(", ")}.</span>
+              <span>Some model options did not load: {addedIncomplete.join(", ")}.</span>
               <Button type="button" variant="ghost" size="xs" onClick={retry} className="-my-1 shrink-0">
                 Retry
               </Button>
@@ -343,7 +358,7 @@ export function ModelPicker({
           ) : null}
           <div ref={list} id={listId} role="listbox" aria-label="Models" className="max-h-80 min-h-24 overflow-y-auto px-1.5 pb-1.5">
             {shownGroups.map(([profile, entries]) => (
-              <div key={profile} role="group" aria-label={profile}>
+              <div key={profile} role="group" aria-label={providerProfileLabel(profile)}>
                 {entries.map(({ choice, index }) => {
                   const isCurrent = sameChoice(choice, value);
                   const isFavorite = favorites.has(keyOf(choice));
@@ -387,8 +402,8 @@ export function ModelPicker({
                           </button>
                         </span>
                         <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
-                          <ProfileMark profile={choice.profile} provider={choice.provider} className="size-3.5 text-[9px]" />
-                          <span className="truncate">{choice.profile}</span>
+                          <ProfileMark profiles={profiles} profile={choice.profile} provider={choice.provider} className="size-3.5 text-[9px]" />
+                          <span className="truncate">{providerProfileLabel(choice.profile)}</span>
                         </span>
                       </span>
                       {isCurrent ? (

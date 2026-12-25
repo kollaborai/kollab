@@ -34,6 +34,49 @@ this page holds the reference for one area. Read it before you change that area.
   - `hook.py` - Event bus integration at SECURITY priority (approval modes, risk assessment, response handling)
   - `README.md` - Permission system docs
 
+### Agent role labels
+
+`AgentManager` loads optional `display_name` and `division` from each bundle's
+`agent.json` and keeps them through runtime serialization and the metadata
+cache. The ID-derived title and an empty division are the defaults. The engine's
+`GET /prompts` and `GET /agents/bundles` carry both fields. Web UI role labels
+use the title for the applicable folder; IDs still drive commands, settings,
+and launches. Division grouping is separate from this metadata contract.
+
+The bundle response also carries an explicit `type` assignment. The sidebar
+resolves this per workspace and reads the type name and description from `/agent-types`.
+`AppSidebar` uses scoped row keys for pins. `AgentDock` presents those rows and
+the pin shelf. `AgentRooms` connects two existing `LiveChatStore` instances.
+The browser registers the two existing sessions at `/sessions/{id}/room-membership`.
+Each daemon binds the room, peer, conversation and authenticated queue owner.
+The agent sees its membership in the HUD on the next input. No extra agent
+or model request is created. A shared user message goes to both existing
+`/sessions/{id}/inputs` routes with the same ID, a fresh `room_exchange`
+key and the other `room_peer`. Both daemons require this key on follow-ups.
+The sending view releases it via `/sessions/{id}/room-stop` when the
+exchange ends. It never enters the transcript or agent prompt.
+
+`RoomComposer` shares `ComposerDock` and `ComposerSend` with solo chat. It
+keeps a separate draft, converts images once and retries only failed recipients.
+Follow-up invitations carry no images. Both daemons compare a digest of the
+original text and images. `SessionPanel` and `SessionViews` use the selected
+member’s authorized session. The room keeps both streams open across views.
+The roster supplies the instance ID that the session detail response omits.
+Each mascot beside the input reads its own live session activity and falls
+back to that agent's presence between updates. Only the activity reaches the
+mascot. Earlier messages keep their original portraits.
+
+Only `room_reply(invitation, message)` can publish an agent’s words. The daemon
+commits the post when the matching single-input turn finishes successfully.
+The sender’s open view watches both streams. A new post can invite the other
+agent through `state.chat_stream.room_reply` and `state.chat_stream.add_room_input`.
+Both daemons check the original question and the engine supplies the speaker.
+Native and ACP prompts receive the attributed text separately from user input.
+Ordinary final answers stay in the session. Loading history never invites a turn.
+Silence, repetition, Stop, disconnect, leaving the room or the five-minute
+deadline disarm follow-ups. There is no counter limiting the discussion.
+An agent without room RPC support returns HTTP 426. See `docs/specs/agent-dock.md`.
+
 ### Workspace filename discovery (`kollabor_agent`)
 
 Workspace filename discovery uses the agent package's `file-find` tool and
@@ -77,7 +120,8 @@ and launcher reaping uses bounded waits with terminate/kill escalation.
 
 - `terminal_renderer.py` - Main terminal rendering with status areas
 - `input_handler.py` - Raw mode input handling with key parsing
-- `render_layout.py` - Terminal layout management
+- `render_layout.py` - Terminal layout management; region heights count painted rows at the region's width
+- `cell_wrap.py` - Terminal-cell-aware wrapping (`wrap_cells`, `cell_width`); uses `wcwidth` (a `kollabor-tui` dependency) so wide and combining characters and ANSI codes are measured as display cells, not `len()`
 - `visual_effects.py` - Color palettes, visual effects, terminal color detection
 - `status_renderer.py` - Multi-area status display
 - `message_coordinator.py` - **CRITICAL** - Message flow AND render state coordination
@@ -128,6 +172,7 @@ Daemon-owned screens the web UI renders as Settings tabs (spec `docs/specs/webui
 - **Contract** (`base.py`): a `Panel` has `name`, `kind` (`form` | `picker` | `wizard`), `async describe(ctx, params)` (the screen as data) and `async act(ctx, action, payload)`. Return `ok_result(...)` / `error_result(msg, {path: text})`, or raise `PanelError(msg, errors=None, status=None)` for a request you cannot serve (400 default; 403 read-only, 404 unknown row/action, 503 service unavailable). Non-empty `errors` makes the route answer 400.
 - **Registry**: each `kollabor.panels.<module>` exports `PANELS: dict[str, Panel]`; a name's first dash segment is its module (`connect-join` lives in `connect.py`). Lookup is lazy (`get_panel`, `require_panel`, `list_panels`) and a missing module or name is "unknown panel" (404), never an import crash. `COMMAND_PANELS` maps slash commands to panels; `PANEL_LOCATIONS` holds the "Settings → Tab" label a web command answers with.
 - **Secrets**: build fields with `make_field(...)` (a secret keeps `is_set`, never its value; labels and managed paths are not editable). The one secret rule is `kollabor_config.secrets.is_secret_path`. Never log a payload: it can hold secrets and join codes.
+- **A button on a row**: give a `label` field `actions` (`make_field(..., actions=[{"id", "label", "confirm"}])`), handle the ids in `act()`, and return the fresh panel. For work that takes a while, put `poll` in `describe()` so a reopened panel follows it too; `kollabor/panels/voice.py` (voiceprint) is the example.
 - **Add a panel**: `kollabor/panels/<name>.py` with a `Panel` class and `PANELS = {Cls.name: Cls()}`; add the slash command to `COMMAND_PANELS` and a label to `PANEL_LOCATIONS`; keep action bodies to the payload contract in the spec's "deviations" section (row actions declare `payload_key`); add the tab in `packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx`.
 - **Network panels** (`connect`, `connect-*`): one daemon per folder runs the network and the others describe it read-only (`read_only: true`). The engine (`routes/panels.py:_network_owner`) sends a read-only chat's network panel calls and actions to the live session in the same folder that runs it. Shared handlers choose browser-safe guidance from the WebUI request's input source; terminal sessions retain CLI wording.
 - **Web commands**: a web-originated slash command that opens a fullscreen view (`AltViewStackManager.push`, `FullScreenManager.launch_plugin`) records the attempt in the `unavailable_attempts` ContextVar and raises `AltViewUnavailable`; `LocalStateService._run_web_slash_command` answers with one line and the turn ends. Pipe mode and `--detached` refuse the same way.
@@ -150,6 +195,10 @@ Both web UI pages set `viewport-fit=cover`, so iOS draws them under the status b
 ### Web UI trajectory history
 
 `TrajectoryView` owns the selected record ID shared by the Table and Waterfall layouts. Each selectable row exposes `aria-expanded`; `TrajectoryRecordDetail` opens directly below it and bounds long content in a scrolling text area. Escape closes the current row in either layout.
+
+### Web UI focus shade
+
+Keyboard focus in the Web UI is a shade, not a ring: the global `:focus-visible` rule in `frontend/src/styles.css` paints `--focus-shade-strength` (10% light, 16% dark) of the foreground over the focused element. An `input` or `textarea` that declares `bg-transparent` has no surface of its own, so the rule skips it and the field must show focus another way: its rounded wrapper takes `focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]` (the composer shell mixes into `--composer-bg` instead), or the field itself takes `focus-visible:bg-[...]` with the same value. `tests/composer-focus-shade-3046.test.ts` fails when a transparent text field has neither on itself nor on the wrapper right above it.
 
 ### Web UI Learn
 

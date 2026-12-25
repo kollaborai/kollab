@@ -11,6 +11,7 @@ import {
   RotateLeftFilled,
   SpeedometerFilled,
 } from "@aliimam/icons";
+import { MENU_CARDS, MenuHoverCard } from "@/components/shell/MenuHoverCard";
 import { Button } from "@/components/ui/button";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
@@ -114,6 +115,9 @@ function ContextCard({
     Math.max(0, (threshold / windowSize) * 100),
   );
   const automatic = context.threshold_source === "automatic";
+  const sourceLabel = context.threshold_source === "loadout"
+    ? "Profile"
+    : context.threshold_source ?? "unavailable";
   const heldAtLimit =
     automatic &&
     context.threshold != null &&
@@ -153,7 +157,7 @@ function ContextCard({
       setThreshold(rollback);
       setScope(scope);
       const detail = error instanceof Error ? error.message : String(error);
-      setResult(detail.replace(/\bloadouts?\b/gi, (term) => term.toLowerCase() === "loadouts" ? "Profiles" : "Profile"));
+      setResult(detail);
     } finally {
       savePending.current = false;
     }
@@ -328,7 +332,7 @@ function ContextCard({
           ? heldAtLimit
             ? `Automatic: held at the ${formatTokens(hardLimit)} limit`
             : "Automatic: 75% of the window"
-          : `Threshold source: ${context.threshold_source === "loadout" ? "Profile" : context.threshold_source ?? "unavailable"}`}
+          : `Threshold source: ${sourceLabel}`}
         {automatic ? <span className="sr-only"> automatic</span> : null}
       </p>
       {showControls ? (
@@ -586,61 +590,78 @@ export function SessionContextMeter({
       />
     ) : null;
 
+  // Only the row sits inside its hover card: a portaled card counts as inside whatever wraps it, so wrapping the
+  // whole meter opened the row's hover card over the open card (#3075).
   return (
     <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-label={label}
-        aria-expanded={expanded}
-        aria-controls="session-context-card"
-        aria-disabled={!available}
-        className={cn(
-          "session-panel-row h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11",
-          expanded && "bg-accent text-accent-foreground",
-        )}
-        onClick={() => {
-          if (available) setExpanded((open) => !open);
-        }}
-      >
-        <SpeedometerFilled className="size-3.5 shrink-0" />
-        <span className="shrink-0">Context</span>
-        {available ? (
-          <>
-            <span
-              aria-hidden="true"
-              className="bg-muted relative mx-1 h-1.5 min-w-8 flex-1 overflow-hidden rounded-full"
-            >
-              <span
-                className={cn(
-                  rowNearThreshold ? "bg-amber-500" : "bg-highlight",
-                  "absolute inset-y-0 left-0 rounded-full",
-                )}
-                style={{ width: `${percent}%` }}
-              />
-              {context?.threshold != null && windowSize ? (
+      <MenuHoverCard card={MENU_CARDS.context}>
+        <div className="w-full">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={label}
+            aria-description={reason ?? undefined}
+            aria-expanded={expanded}
+            aria-controls="session-context-card"
+            aria-disabled={!available}
+            className={cn(
+              "session-panel-row h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11",
+              expanded && "bg-accent text-accent-foreground",
+            )}
+            onClick={() => {
+              if (available) setExpanded((open) => !open);
+            }}
+          >
+            <SpeedometerFilled className="size-3.5 shrink-0" />
+            <span className="shrink-0">Context</span>
+            {available ? (
+              <>
                 <span
-                  className="bg-foreground/70 absolute inset-y-[-2px] z-10 w-0.5 -translate-x-1/2 rounded-full"
-                  style={{
-                    left: `${Math.min(100, (Math.min(context.threshold, context.hard_cap ?? windowSize) / windowSize) * 100)}%`,
-                  }}
-                />
-              ) : null}
-            </span>
-            <span className="text-muted-foreground shrink-0 tabular-nums">
-              {Math.round(percent)}%
-            </span>
-            <span className="sr-only">
-              {formatTokens(used)} / {formatTokens(windowSize)}
-            </span>
-          </>
-        ) : (
-          <span className="text-muted-foreground ml-auto truncate">
-            {reason ?? "Loading…"}
-          </span>
-        )}
-      </Button>
+                  aria-hidden="true"
+                  className="bg-muted relative mx-1 h-1.5 min-w-8 flex-1 overflow-hidden rounded-full"
+                >
+                  <span
+                    className={cn(
+                      rowNearThreshold ? "bg-amber-500" : "bg-highlight",
+                      "absolute inset-y-0 left-0 rounded-full",
+                    )}
+                    style={{ width: `${percent}%` }}
+                  />
+                  {context?.threshold != null && windowSize ? (
+                    <span
+                      className="bg-foreground/70 absolute inset-y-[-2px] z-10 w-0.5 -translate-x-1/2 rounded-full"
+                      style={{
+                        left: `${Math.min(100, (Math.min(context.threshold, context.hard_cap ?? windowSize) / windowSize) * 100)}%`,
+                      }}
+                    />
+                  ) : null}
+                </span>
+                <span className="text-muted-foreground shrink-0 tabular-nums">
+                  {Math.round(percent)}%
+                </span>
+                <span className="sr-only">
+                  {formatTokens(used)} / {formatTokens(windowSize)}
+                </span>
+              </>
+            ) : (
+              <span
+                className="text-muted-foreground ml-auto truncate"
+                title={reason ?? undefined}
+              >
+                {reason ? (
+                  <>
+                    <span>Unavailable</span>
+                    <span className="sr-only">{reason}</span>
+                  </>
+                ) : (
+                  "Loading…"
+                )}
+              </span>
+            )}
+          </Button>
+        </div>
+      </MenuHoverCard>
       {cardHost ? (card ? createPortal(card, cardHost) : null) : card}
     </>
   );

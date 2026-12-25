@@ -4,11 +4,13 @@ import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs"
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { RefreshFilled } from "@aliimam/icons";
 import Markdown from "react-markdown";
+import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import type { editor } from "monaco-editor";
 import { Button } from "@/components/ui/button";
 import { EmptyEditorState } from "./empty-editor-state";
 import { saveWorkspaceFile } from "@/components/code/file-save";
+import { openWorkspaceFile } from "@/components/code/open-file";
 import { isDiffTab, isDirty, setBufferSaveNotice, usePane, useEditorStore } from "@/components/code/editor-store";
 import { getFileAccentColor } from "./file-tree";
 import { StatusBar } from "./status-bar";
@@ -55,6 +57,8 @@ function defineVoidTheme(monaco: typeof import("monaco-editor"), accent: string)
   const activePalette = editorThemeColors(document.documentElement.classList.contains("dark"), {
     background: toHex(style.getPropertyValue("--background").trim()),
     foreground: toHex(style.getPropertyValue("--foreground").trim()),
+    added: toHex(style.getPropertyValue("--highlight").trim()),
+    removed: toHex(style.getPropertyValue("--destructive").trim()),
   });
   const hexToRgb = (hex: string) => {
     const h = hex.replace('#', '');
@@ -135,6 +139,8 @@ const EXT_TO_LANG: Record<string, string> = {
   ".ini": "ini",
   ".conf": "ini",
   ".txt": "plaintext",
+  "diff": "diff",
+  ".diff": "diff",
 };
 
 /** The `error.message` of a `{ success: false, error }` body, or the fallback. */
@@ -146,6 +152,33 @@ function errorMessageOf(payload: unknown, fallback: string): string {
     }
   }
   return fallback;
+}
+
+function markdownTarget(href: string | undefined, filePath: string, rootPath: string): { path: string; fragment: string } | null {
+  if (!href || href.startsWith("#")) return null;
+  try {
+    const encodedFilePath = filePath.split("/").map(encodeURIComponent).join("/");
+    const target = new URL(href, `file://${encodedFilePath}`);
+    if (target.protocol !== "file:" || target.host) return null;
+    const path = decodeURIComponent(target.pathname);
+    const root = rootPath.replace(/\/+$/, "") || "/";
+    const isInWorkspace = root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`);
+    if (!isInWorkspace || !/\.mdx?$/i.test(path)) return null;
+    return { path, fragment: target.hash.slice(1) };
+  } catch {
+    return null;
+  }
+}
+
+function scrollToMarkdownFragment(preview: HTMLElement | null, fragment: string): void {
+  if (!preview || !fragment) return;
+  try {
+    const id = decodeURIComponent(fragment);
+    const heading = Array.from(preview.querySelectorAll<HTMLElement>("[id]")).find((element) => element.id === id);
+    heading?.scrollIntoView?.({ block: "start" });
+  } catch {
+    // A malformed fragment cannot identify a heading.
+  }
 }
 
 interface EditorPaneProps {
@@ -177,10 +210,20 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   const [selectionLength, setSelectionLength] = useState(0);
   const [mdPreview, setMdPreview] = useState(true);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const patchDecorationIdsRef = useRef<string[]>([]);
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const pendingFragment = useRef<{ path: string; fragment: string } | null>(null);
 
   const isMarkdown = file ? (file.ext === ".md" || file.ext === ".mdx") : false;
   const statusRight = isMarkdown ? "right-[72px]" : "right-4";
+
+  useEffect(() => {
+    const target = pendingFragment.current;
+    if (!target || !file || file.loading || !mdPreview || target.path !== file.path) return;
+    scrollToMarkdownFragment(previewRef.current, target.fragment);
+    pendingFragment.current = null;
+  }, [file, mdPreview]);
 
   // reset to preview mode when switching to a markdown file
   const prevPathRef = useRef<string | null>(null);
@@ -277,9 +320,38 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
     return () => window.removeEventListener("keydown", handler);
   }, [handleSave, file, closeFileAction, setActiveFileAction, pane, paneId]);
 
+  const updatePatchLineColors = useCallback(
+    (editorInstance: editor.IStandaloneCodeEditor, currentFile: typeof file) => {
+      const model = editorInstance.getModel();
+      if (!model) return;
+
+      const decorations: editor.IModelDeltaDecoration[] = [];
+      if (currentFile?.virtual === true && (currentFile.ext === "diff" || currentFile.ext === ".diff")) {
+        model.getLinesContent().forEach((line, index) => {
+          if (line.startsWith("+++ ") || line.startsWith("--- ")) return;
+          const lineNumber = index + 1;
+          const range = {
+            startLineNumber: lineNumber,
+            startColumn: 1,
+            endLineNumber: lineNumber,
+            endColumn: model.getLineMaxColumn(lineNumber),
+          };
+          if (line.startsWith("+")) {
+            decorations.push({ range, options: { inlineClassName: "kollab-diff-added" } });
+          } else if (line.startsWith("-")) {
+            decorations.push({ range, options: { inlineClassName: "kollab-diff-removed" } });
+          }
+        });
+      }
+      patchDecorationIdsRef.current = editorInstance.deltaDecorations(patchDecorationIdsRef.current, decorations);
+    },
+    [],
+  );
+
   const handleEditorMount = useCallback(
     (editorInstance: editor.IStandaloneCodeEditor) => {
       editorRef.current = editorInstance;
+      updatePatchLineColors(editorInstance, file);
       editorInstance.onDidChangeCursorPosition((e) => {
         setCursorLine(e.position.lineNumber);
         setCursorColumn(e.position.column);
@@ -302,8 +374,12 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
         setPendingReveal(null);
       }
     },
-    [file, pendingReveal, setPendingReveal]
+    [file, pendingReveal, setPendingReveal, updatePatchLineColors]
   );
+
+  useEffect(() => {
+    if (editorRef.current) updatePatchLineColors(editorRef.current, file);
+  }, [file?.content, file?.ext, file?.path, file?.virtual, updatePatchLineColors]);
 
   // handle pending reveal when switching tabs (file path changes)
   useEffect(() => {
@@ -327,6 +403,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   }
 
   const language = EXT_TO_LANG[file.ext] ?? "plaintext";
+  const isPatch = file.virtual === true && language === "diff";
 
   const showMarkdownPreview = isMarkdown && mdPreview;
 
@@ -335,8 +412,44 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
       <div className="relative flex-1 overflow-hidden">
         {showMarkdownPreview ? (
           <div className="h-full overflow-y-auto">
-            <div className="mx-auto max-w-3xl px-8 py-8 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere] [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:break-word] [&_a]:text-highlight [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_pre]:my-3 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:bg-muted [&_pre]:p-3 [&_ul]:list-disc [&_ul]:pl-5">
-              <Markdown remarkPlugins={[remarkGfm]}>{file.content}</Markdown>
+            <div ref={previewRef} className="mx-auto max-w-3xl px-8 py-8 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere] [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:break-word] [&_a]:text-highlight [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_pre]:my-3 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:bg-muted [&_pre]:p-3 [&_ul]:list-disc [&_ul]:pl-5">
+              <Markdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeSlug]}
+                components={{
+                  a: ({ href, children, ...props }) => (
+                    <a
+                      href={href}
+                      {...props}
+                      onClick={(event) => {
+                        if (href?.startsWith("#")) {
+                          event.preventDefault();
+                          pendingFragment.current = null;
+                          scrollToMarkdownFragment(previewRef.current, href.slice(1));
+                          return;
+                        }
+                        const target = markdownTarget(href, file.path, rootPath);
+                        if (!target) return;
+                        event.preventDefault();
+                        pendingFragment.current = null;
+                        if (target.path === file.path) {
+                          scrollToMarkdownFragment(previewRef.current, target.fragment);
+                          return;
+                        }
+                        const fragmentTarget = target.fragment ? target : null;
+                        pendingFragment.current = fragmentTarget;
+                        void openWorkspaceFile(rootPath, target.path, { paneId, pin: true }).then((opened) => {
+                          if (!opened && pendingFragment.current === fragmentTarget) pendingFragment.current = null;
+                        });
+                      }}
+                    >
+                      {children}
+                    </a>
+                  ),
+                }}
+              >
+                {file.content}
+              </Markdown>
             </div>
           </div>
         ) : (
@@ -391,9 +504,9 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
                   cursorSmoothCaretAnimation: "on",
                   cursorBlinking: "phase",
                   roundedSelection: true,
-                  renderWhitespace: editorConfig.renderWhitespace,
+                  renderWhitespace: isPatch ? "none" : editorConfig.renderWhitespace,
                   tabSize: editorConfig.tabSize,
-                  wordWrap: editorConfig.wordWrap,
+                  wordWrap: file.virtual && language === "diff" ? "on" : editorConfig.wordWrap,
                   lineNumbers: editorConfig.lineNumbers,
                   overviewRulerBorder: false,
                   hideCursorInOverviewRuler: true,
@@ -409,7 +522,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
             variant="ghost"
             size="xs"
             onClick={() => setMdPreview((v) => !v)}
-            className="absolute top-2 right-4 z-10 font-mono text-[10px] text-muted-foreground"
+            className="absolute top-2 right-4 z-10 h-6 font-mono text-[10px] text-muted-foreground"
           >
             {mdPreview ? "edit" : "preview"}
           </Button>
@@ -417,18 +530,18 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
 
         {/* floating save indicator - offset right when md toggle is present */}
         {isDirty(file) && !saveError && (
-          <div className={`absolute top-2 z-10 flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground animate-in fade-in duration-300 ${statusRight}`}>
-            <span className="size-1 animate-pulse rounded-full bg-foreground/60" />
+          <div className={`absolute top-2 z-10 flex h-6 items-center gap-1.5 font-mono text-[10px] text-muted-foreground animate-in fade-in duration-300 ${statusRight}`}>
+            <span className="size-1 motion-safe:animate-pulse rounded-full bg-amber-500" />
             unsaved
           </div>
         )}
         {saving && (
-          <div className={`absolute top-2 z-10 font-mono text-[10px] text-muted-foreground ${statusRight}`}>
+          <div className={`absolute top-2 z-10 flex h-6 items-center font-mono text-[10px] text-muted-foreground ${statusRight}`}>
             saving...
           </div>
         )}
         {!saving && saveError && (
-          <div className={`absolute top-2 z-10 flex items-center gap-3 font-mono text-[10px] text-destructive ${statusRight}`}>
+          <div className={`absolute top-2 z-10 flex min-h-6 items-center gap-3 font-mono text-[10px] text-destructive ${statusRight}`}>
             <button
               type="button"
               title={saveError}

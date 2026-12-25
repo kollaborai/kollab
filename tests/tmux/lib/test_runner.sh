@@ -19,6 +19,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 python3 - "$SPEC_PATH" "$REPO_ROOT" <<'PY'
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -93,7 +94,7 @@ SPEC = _fill_ports(_load_spec(SPEC_PATH))
 CONFIG = SPEC.get("config") or {}
 NAME = str(SPEC.get("name") or SPEC_PATH.stem)
 SAFE_NAME = re.sub(r"[^A-Za-z0-9_.-]+", "-", NAME).strip("-") or "kollab-test"
-SOCKET_NAME = f"kollab-test-{os.getpid()}-{SAFE_NAME}"[:90]
+SOCKET_NAME = f"k-{os.getpid()}-{hashlib.sha256(NAME.encode()).hexdigest()[:12]}"
 SESSION_NAME = f"{SAFE_NAME}-{os.getpid()}"[:90]
 
 TERM_WIDTH = int(CONFIG.get("term_width", 120))
@@ -125,11 +126,8 @@ STARTED = False
 # applied as `env HOME=... <command>`, so a spec that sets its own HOME inside
 # its command (the throwaway-HOME specs) keeps it: the inner assignment wins.
 #
-# The hub's unix sockets live in /tmp/kollabor-hub/<hash of the project root>/,
-# outside HOME, and agents delete socket files they have no presence record
-# for. A spec that runs in this checkout (the owner's live folder) would share
-# that directory with the live agents, so such a spec also gets its own project
-# root (KOLLAB_PROJECT_ROOT, the knob behind `--project`).
+# Give the stack a private socket root as well as a project root. Discovery
+# scans every project in the socket root, regardless of HOME.
 #
 # Opt-outs, in config: "real_home": true runs against the real HOME (loud
 # warning; only for a spec that needs the developer's providers or data),
@@ -141,7 +139,14 @@ TEST_HOME: Path | None = None
 RUN_ENV: dict[str, str] = {"KOLLAB_NO_KEYRING": "1", "KOLLAB_PICKER_WARM": "0"}
 # Variables of the developer's shell a spec must not inherit: the web UI would
 # also listen on that address (their VPN) and hand out the engine token there.
-UNSET_ENV = ("KOLLAB_WEBUI_HOSTS",)
+UNSET_ENV = (
+    "KOLLAB_WEBUI_HOSTS",
+    "KOLLAB_RUNTIME_CHANNEL",
+    "KOLLAB_RUNTIME_ORIGINAL_HOME",
+    "KOLLAB_RUNTIME_ENV_PREPARED",
+    "KOLLAB_CONFIG_DIR",
+    "KOLLAB_VOICE_ROOT",
+)
 
 
 def _start_commands() -> list[str]:
@@ -158,16 +163,24 @@ def _setup_home() -> None:
     global TEST_HOME
     if REAL_HOME:
         return
-    TEST_HOME = Path(tempfile.mkdtemp(prefix="kollab-tmux-home-"))
+    TEST_HOME = Path(tempfile.mkdtemp(prefix="kollab-tmux-home-")).resolve()
     (TEST_HOME / "project").mkdir()
     if not FIRST_RUN:
-        kollab_dir = TEST_HOME / ".kollab"
-        kollab_dir.mkdir()
-        (kollab_dir / "config.json").write_text(
-            json.dumps({"application": {"setup_completed": True}}), encoding="utf-8"
-        )
-        (kollab_dir / "connect-guide-seen").touch()
+        # Source-mode `python main.py` switches HOME to `.kollab-dev`, then
+        # resolves its config beneath `.kollab-dev/.kollab`. Seed both channels
+        # because specs may also use an installed (stable) `kollab` command.
+        for kollab_dir in (
+            TEST_HOME / ".kollab",
+            TEST_HOME / ".kollab-dev" / ".kollab",
+        ):
+            kollab_dir.mkdir(parents=True)
+            (kollab_dir / "config.json").write_text(
+                json.dumps({"application": {"setup_completed": True}}),
+                encoding="utf-8",
+            )
+            (kollab_dir / "connect-guide-seen").touch()
     RUN_ENV["HOME"] = str(TEST_HOME)
+    RUN_ENV["KOLLAB_HUB_SOCKET_ROOT"] = str(TEST_HOME / "hs")
     if not any(HOME_ENV.search(command) for command in _start_commands()):
         RUN_ENV["KOLLAB_PROJECT_ROOT"] = str(TEST_HOME / "project")
 
@@ -198,20 +211,30 @@ def _home_pids(match: str = "") -> list[int]:
         capture_output=True,
         check=False,
     ).stdout
-    needle = f" HOME={TEST_HOME}"
+    if TEST_HOME is None:
+        return []
+    # Source startup moves HOME to its dev namespace directory.
+    needles = (
+        f" HOME={TEST_HOME}",
+        f" HOME={TEST_HOME / '.kollab-dev'}",
+    )
     pids = []
     for line in out.splitlines():
         pid_text, _, rest = line.strip().partition(" ")
         if match and not re.search(match, rest):
             continue
-        at = rest.find(needle)
-        while at != -1:
-            end = at + len(needle)
-            if end == len(rest) or rest[end].isspace():
-                pids.append(int(pid_text))
-                break
-            at = rest.find(needle, end)
-    return [pid for pid in pids if pid != os.getpid()]
+        for needle in needles:
+            at = rest.find(needle)
+            while at != -1:
+                end = at + len(needle)
+                if end == len(rest) or rest[end].isspace():
+                    pids.append(int(pid_text))
+                    break
+                at = rest.find(needle, end)
+            else:
+                continue
+            break
+    return [pid for pid in dict.fromkeys(pids) if pid != os.getpid()]
 
 
 def _stop_home_processes() -> None:
@@ -254,7 +277,8 @@ def _remove_home() -> None:
         return
     _stop_home_processes()
     # Shutdown owns socket removal. The read-only check preserves leftover state.
-    if cleanup_test_hub(TEST_HOME, TEST_HOME / "project", Path("/tmp/kollabor-hub")):
+    socket_root = TEST_HOME / "hs"
+    if cleanup_test_hub(TEST_HOME, TEST_HOME / "project", socket_root, private=True):
         shutil.rmtree(TEST_HOME, ignore_errors=True)
     else:
         print(f"[WARN] Hub state remains or path is uncertain; preserving isolated HOME for inspection: {TEST_HOME}")

@@ -1,6 +1,6 @@
 import type { MascotActivity, MascotMappedActivity } from "./types";
 
-const WORKING_ACTIVITIES = new Set<MascotActivity>(["typing", "reading", "searching", "messaging", "tasking"]);
+export const WORKING_ACTIVITIES = new Set<MascotActivity>(["typing", "reading", "searching", "messaging", "tasking"]);
 
 /** Resolve an authored state without hiding unsupported states from the app. */
 export function resolveActivity(

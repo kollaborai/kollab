@@ -202,80 +202,50 @@ async def test_advertise_publishes_quietly_when_socket_answers(caplog):
     hub._presence.publish.assert_called_once()
     assert not [r for r in caplog.records if "never answered a handshake" in r.message]
 
+
 @pytest.mark.asyncio
 async def test_degraded_advertise_completes_within_fork_parent_budget(caplog):
-    """zircon REQUEST_CHANGES @1ce1fc92: the fork parent (kollabor/daemon.py:115)
-    SIGKILLs the child and raises 'daemon hung' after 15s, but the advertise
-    gate sat BETWEEN bind and signal_daemon_ready with a 30s deadline -- a
-    socket that never answers got the child killed before the degraded
-    publish or the ready signal could happen (nt-shaped: the probe there is
-    a full HMAC handshake, so "accepting but never answering" burns the
-    whole deadline). The fake wait sleeps exactly the timeout it is GIVEN,
-    so this asserts the helper actually plumbs a parent-nested deadline
-    down (elapsed ~= deadline < 15s), not that a mock returned fast."""
+    """Charge the probe's full requested budget without waiting out a dead socket."""
     hub = HubPlugin(event_bus=MagicMock())
     hub._presence = MagicMock()
+    budgets = []
 
-    async def sleep_the_deadline_then_never_answer(path, timeout=30.0, interval=0.25):
-        await asyncio.sleep(timeout)
+    async def never_answer(path, timeout=30.0, interval=0.25):
+        budgets.append(timeout)
         return False
 
-    started = time.monotonic()
-    with patch.object(
-        hub_plugin,
-        "wait_until_socket_answers",
-        new=sleep_the_deadline_then_never_answer,
-    ):
+    with patch.object(hub_plugin, "wait_until_socket_answers", new=never_answer):
         with caplog.at_level(logging.ERROR, logger="plugins.hub.plugin"):
             await hub._advertise_presence_when_socket_answers("/no/such/endpoint")
-    elapsed = time.monotonic() - started
     hub._presence.publish.assert_called_once()
     assert any("never answered a handshake" in r.message for r in caplog.records)
-    assert elapsed < 15.0, (
-        f"advertise gate took {elapsed:.1f}s; the fork parent kills the "
-        "daemon at 15s (kollabor/daemon.py:115) -- deadline must nest inside it"
-    )
+    assert budgets and all(t > 0 for t in budgets) and sum(budgets) < 15.0, budgets
 
 
 @pytest.mark.asyncio
-async def test_ready_signal_does_not_wait_behind_the_advertise_gate(caplog):
-    """Live-fork evidence (lf6, 2026-11-05): child startup reached socket bind
-    ~14.7s after fork on a loaded machine -- the 15s fork-parent budget was
-    nearly consumed by startup BEFORE the gate. A gate (even 10s) placed
-    BEFORE signal_daemon_ready pushes the signal past the budget on any
-    slow start with a never-answering socket: bind 14.7s + gate 10s = the
-    child is killed at 15s with no ready signal. The ready pipe needs only
-    the deterministic socket path, so the signal must fire BEFORE the gate;
-    third-party presence stays gated (#692 contract is about presence)."""
+async def test_ready_signal_does_not_wait_behind_the_advertise_gate():
+    """Even a fast probe must follow the parent signal and precede publication."""
     import kollabor.daemon as daemon_mod
 
     hub = HubPlugin(event_bus=MagicMock())
     hub._presence = MagicMock()
+    events = []
+    endpoint = "/no/such/endpoint"
+    hub._presence.publish.side_effect = lambda: events.append(("published", None))
 
-    async def never_answer(path, timeout=30.0, interval=0.25):
-        await asyncio.sleep(timeout)
+    async def never_answer(path, **kwargs):
+        events.append(("probe", path))
         return False
 
-    signaled_at = {}
-    started = time.monotonic()
+    def record_signal(path):
+        events.append(("ready", path))
 
-    def _record_signal(path):
-        signaled_at["t"] = time.monotonic()
+    with patch.object(hub_plugin, "wait_until_socket_answers", new=never_answer):
+        with patch.object(daemon_mod, "signal_daemon_ready", new=record_signal):
+            await hub._signal_ready_then_advertise(endpoint)
+    assert events == [("ready", endpoint), ("probe", endpoint), ("published", None)]
 
-    with patch.object(
-        hub_plugin, "wait_until_socket_answers", new=never_answer
-    ):
-        with patch.object(daemon_mod, "signal_daemon_ready", new=_record_signal):
-            await hub._signal_ready_then_advertise("/no/such/endpoint")
-    gate_returned_at = time.monotonic()
-    hub._presence.publish.assert_called_once()
-    assert signaled_at, "ready signal never fired"
-    assert signaled_at["t"] - started < 1.0, (
-        f"ready signal fired {signaled_at['t'] - started:.1f}s in -- it waited "
-        "behind the advertise gate; on a slow start the fork parent kills the "
-        "child at 15s before the signal lands"
-    )
-    assert signaled_at["t"] <= gate_returned_at
+
 def test_gate_deadline_nests_inside_parent_and_outer_budgets():
     """Deadline nesting guard: gate < fork parent 15s (kollabor/daemon.py:115)
     < app-level wait_until_ready 30s (application.py:1611). Equal-or-greater

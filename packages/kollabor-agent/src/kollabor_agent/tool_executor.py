@@ -25,6 +25,7 @@ from kollabor_events.models import EventType
 
 from .file_operations_executor import FileOperationsExecutor
 from .mcp_integration import MCPIntegration
+from .runtime import room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
 from .shell_executor import ShellExecutor
 from .tool_output_budget import ToolOutputArtifactStore
@@ -1691,6 +1692,8 @@ class ToolExecutor:
         """
         if tool_type in {"terminal_status", "terminal_output", "terminal_kill"}:
             return "terminal"
+        if tool_type == "hub_reply":
+            return "hub-msg"  # the same send, kept in the thread it answers
 
         # Internal dispatch types — not agent-facing tools
         if tool_type in self._INTERNAL_TYPES:
@@ -1732,6 +1735,13 @@ class ToolExecutor:
         Returns:
             None if allowed, error message string if denied.
         """
+        # A room handler can be exempt from role checks. It still publishes
+        # to a peer, so enforce run limits even for XML and unadvertised calls.
+        if tool_type in ("room_reply", "room-reply") and not room_reply_allowed_by_run(
+            self._run_tools
+        ):
+            return "This run does not allow the room-reply tool."
+
         if not self._enforce_bundle_scope and self._run_tools is None:
             return None
 
@@ -1806,8 +1816,9 @@ class ToolExecutor:
         Args:
             tool_type: matches tool_type from parser registration
             handler: async function that executes the tool and returns ToolExecutionResult
-            bypass_scope: a control channel of the runtime itself (goal_report),
-                not an agent capability; bundle and run tool scopes never block it
+            bypass_scope: a control channel of the runtime itself (goal_report, the tags
+                the hub asks agents to answer with), not an agent capability; bundle
+                and run tool scopes never block it
         """
         self._plugin_handlers[tool_type] = handler
         if bypass_scope:
@@ -3411,6 +3422,8 @@ class ToolExecutor:
                 metadata["tool_output_path"] = result_dict["tool_output_path"]
             if "file_content_hash" in result_dict:
                 metadata["file_content_hash"] = result_dict["file_content_hash"]
+            if "file_read_complete" in result_dict:
+                metadata["file_read_complete"] = result_dict["file_read_complete"]
             # Propagate file path for context-service ledger ingestion
             file_path = (
                 tool_data.get("file")
@@ -3558,10 +3571,11 @@ class ToolExecutor:
                     error=f"Not a directory: {raw_path}",
                 )
 
-            # Update workspace + process cwd
+            # Update both tool roots only after changing the process cwd succeeds.
             old_workspace = str(self.workspace) if self.workspace else str(Path.cwd())
-            self.workspace = resolved
             os.chdir(str(resolved))
+            self.workspace = resolved
+            self.file_ops_executor.project_root = resolved
 
             logger.info(f"Workspace switched: {old_workspace} -> {resolved}")
 
@@ -4602,12 +4616,15 @@ class ToolExecutor:
                 async with session.post(
                     search_url, data=params, headers=headers, allow_redirects=True
                 ) as resp:
-                    if resp.status >= 400:
+                    if resp.status != 200:
+                        error = f"Search failed: HTTP {resp.status}"
+                        if resp.status == 202:
+                            error += "; the search site blocked the request. Use web-fetch to access known URLs."
                         return ToolExecutionResult(
                             tool_id=tool_id,
                             tool_type="web_search",
                             success=False,
-                            error=f"Search failed: HTTP {resp.status}",
+                            error=error,
                         )
                     html = await resp.text(errors="replace")
 

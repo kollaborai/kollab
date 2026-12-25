@@ -197,7 +197,7 @@ def _login_of(profile: Any) -> Optional[str]:
     from kollabor_ai.oauth.token_storage import stored_login_mark
 
     name = str(get("name", "") or "")
-    return stored_login_mark("openai", None if name in ("", "openai-oauth") else name)
+    return stored_login_mark("openai", None if name in ("", "openai-oauth") else name) or ""
 
 
 # The login a ChatGPT login fetch asked as, which its tokens name: the stored

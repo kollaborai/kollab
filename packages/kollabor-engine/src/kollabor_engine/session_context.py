@@ -12,4 +12,6 @@ class SessionReadContext:
 
     owner_id: str
     phone_id: str
+    timezone: str | None = None
+    language: str | None = None
     revoked: bool = False

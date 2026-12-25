@@ -116,6 +116,14 @@ def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
     return limit if scope is None else [name for name in scope if name in limit]
 
 
+def room_reply_allowed_by_run(run_tools: Optional[List[str]]) -> bool:
+    """A room invitation can extend a role, but never the run's explicit limits."""
+    return all(
+        limit is None or "room-reply" in limit
+        for limit in (run_tools, get_agent_tool_scope(None))
+    )
+
+
 def _bundle_tool_scope(agent: Any) -> Optional[List[str]]:
     """Return the active agent's bundle tool scope, if one is defined.
 
@@ -258,6 +266,12 @@ class AgentRuntime:
     description: str = ""
     """Human-readable description from agent.json.
     Displayed in agent lists, hub feed, mobile app."""
+
+    display_name: str = ""
+    """Human-readable role title from the bundle."""
+
+    division: str = ""
+    """Division declared by the bundle, if any."""
 
     profile: Optional[str] = None
     """Preferred LLM profile name (e.g. 'claude-sonnet').
@@ -513,6 +527,8 @@ class AgentRuntime:
             "tools": self.tools,
             "profile": self.profile,
             "description": self.description,
+            "display_name": self.display_name,
+            "division": self.division,
             "default_skills": self.default_skills,
             "capabilities": self.capabilities,
             "vault_enabled": self.vault_enabled,
@@ -576,6 +592,8 @@ class AgentRuntime:
             # definition
             "name": self.name,
             "description": self.description,
+            "display_name": self.display_name,
+            "division": self.division,
             "profile": self.profile,
             "source": self.source,
             "directory": str(self.directory) if self.directory else None,
@@ -707,6 +725,8 @@ class AgentRuntime:
             # definition
             name=agent.name,
             description=agent.description,
+            display_name=getattr(agent, "display_name", ""),
+            division=getattr(agent, "division", ""),
             profile=agent.profile,
             source=agent.source,
             directory=agent.directory,
@@ -753,6 +773,8 @@ class AgentRuntime:
         if agent is not None:
             rt.name = agent.name
             rt.description = agent.description
+            rt.display_name = getattr(agent, "display_name", "")
+            rt.division = getattr(agent, "division", "")
             rt.profile = agent.profile
             rt.source = agent.source
             rt.directory = str(agent.directory) if agent.directory else None
@@ -797,6 +819,8 @@ class AgentRuntime:
             "current_tool": self.current_tool,
             "capabilities": self.capabilities,
             # new fields (ignored by old readers)
+            "display_name": self.display_name,
+            "division": self.division,
             "org_name": self.org_name,
             "org_role": self.org_role,
             "org_level": self.org_level,
@@ -843,6 +867,8 @@ class AgentRuntime:
             "current_task",
             "current_tool",
             "capabilities",
+            "display_name",
+            "division",
             "org_name",
             "org_role",
             "org_level",

@@ -195,6 +195,10 @@ class StateService(Protocol):
         """Return the full profile registry with the active one marked."""
         ...
 
+    async def list_model_choices(self, refresh: bool = False) -> dict[str, Any]:
+        """The web UI model picker's rows for this daemon's own profiles (#2296)."""
+        ...
+
     # === Permissions ===
 
     async def get_permission_state(self) -> PermissionSnapshot:
@@ -229,6 +233,10 @@ class StateService(Protocol):
 
     async def get_processing_state(self) -> ProcessingSnapshot:
         """Return the current LLM processing / queue / task state."""
+        ...
+
+    async def is_provider_available(self) -> bool:
+        """Whether this daemon has a provider that can run a turn."""
         ...
 
     # === System ===
@@ -762,7 +770,8 @@ class StateService(Protocol):
         ...
 
     async def hub_connect_decide(self, enrollment_id: str, decision: str) -> str:
-        """Accept or reject one join request; "" when decided, else the reason."""
+        """Accept, accept and share the ChatGPT login ("share"), or reject one join
+        request; "" when decided, else the reason."""
         ...
 
     async def hub_knocks(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -881,6 +890,7 @@ class StateService(Protocol):
         thread_id: str | None = None,
         origin_context: dict[str, Any] | None = None,
         input_source: str | None = None,
+        prompt_context: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,

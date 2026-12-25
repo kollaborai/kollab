@@ -352,6 +352,12 @@ async def _engine_lifespan(app: FastAPI):
                 await dispatcher.shutdown()
             except Exception:
                 logger.exception("Plugin dispatcher shutdown failed")
+        from .routes.update import shutdown_update_service
+
+        try:
+            await shutdown_update_service(app)
+        except Exception:
+            logger.exception("Update check shutdown failed")
         phone_link = getattr(app.state, "phone_link", None)
         if phone_link is not None:
             try:
@@ -554,6 +560,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .routes.agent_types import router as agent_types_router
     from .routes.agents import router as agents_router
     from .routes.agents import skills_router
+    from .routes.device_settings import router as device_settings_router
     from .routes.hub import router as hub_router
     from .routes.phonelink import router as phonelink_router
     from .routes.plugins import router as plugins_router
@@ -564,6 +571,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(agents_router)
     app.include_router(agent_types_router)
     app.include_router(skills_router)
+    app.include_router(device_settings_router)
     app.include_router(hub_router)
     app.include_router(phonelink_router)
     app.include_router(plugins_router)
@@ -590,6 +598,10 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .routes.code import router as code_router
 
     app.include_router(code_router, dependencies=opens)
+
+    from .routes.update import router as update_router
+
+    app.include_router(update_router)
 
     @app.get("/health")
     async def health():

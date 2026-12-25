@@ -11,7 +11,21 @@ Version managed centrally in `pyproject.toml`:
 Files reading version: `kollabor/application.py`, `kollabor/cli.py`, `kollabor_config.loader`
 
 To prepare a release version, update the root and workspace metadata, frontend
-and desktop versions together, then run `scripts/check_version_parity.py`.
+and desktop versions together (`desktop/src-tauri/tauri.conf.json` and the iOS
+`gen/apple/project.yml` and `gen/apple/kollab-desktop_iOS/Info.plist`), then run
+`scripts/check_version_parity.py`.
+
+### PhoneLink API compatibility
+
+The computer supports the latest three PhoneLink app API versions. Bump the
+engine's `api_version` when a phone route change is breaking, then set
+`min_client_api` to the oldest API still supported (for API `N`,
+`max(1, N - 2)`). The phone app sets its own `api_version` and
+`min_host_api`; optional behavior is available only when the computer lists it
+in `features`. `MIN_HOST_VERSION` in
+`packages/kollabor-webui/frontend/src/phonelink/version-gate.ts` names the first
+release whose computer sends that API (0.33.0 for API 1): when raising
+`min_host_api`, or if the handshake ships in a different release, update it too.
 
 Build provenance is separate from the release version. Python wheel/binary
 builds embed the exact source branch and full HEAD SHA in `kollabor._build_info`;
@@ -28,9 +42,11 @@ a dedicated writer worktree and DRAFT PR, with the three required CI checks
 (`ci/security-scan`, `ci/standards-check`, `ci/tests`). Keep the integration
 checkout source-read-only.
 
-1. In a worktree branch `release/X.Y.Z` from current `origin/main`, bump every
-   package version and inter-package constraint to `X.Y.Z`, update `uv.lock`,
-   run `python scripts/changelog.py build` to fold `changes/` into
+1. In a worktree branch `release/X.Y.Z` from current `origin/main`, review
+   PhoneLink route changes and bump `api_version` for any breaking change;
+   verify `min_client_api` still keeps the latest three app API versions
+   supported. Then bump every package version and inter-package constraint to
+   `X.Y.Z`, update `uv.lock`, run `python scripts/changelog.py build` to fold `changes/` into
    `[Unreleased]`, and move `[Unreleased]` entries into matching byte-identical
    changelogs.
 2. Commit by explicit paths, push normally, and open a DRAFT release PR.
@@ -78,10 +94,22 @@ CPython 3.14 and every wheel, so it runs with no Python installed.
 `scripts/build_binary.py` builds and smoke-tests it for the machine it runs on,
 with wheels picked for macOS 11 and glibc 2.28, never for the build host;
 `.github/workflows/binaries.yml` runs it on each platform only for a `v*` tag
-(publish.yml calls it) or a manual run; PRs and branch pushes build no packages.
+(publish.yml calls it), a nightly (nightly.yml calls it) or a manual run; PRs and branch pushes build no packages.
 `install.sh` installs the binary first, and in a binary
 `/upgrade` swaps in the latest release's binary after checking its SHA-256 and
 that it starts (`kollabor/updates/auto_update.py:_upgrade_binary`).
+
+**Apple Silicon release builds run on the project's own Mac** (runner label `kollab-ci-macos-arm64`),
+both the CLI and the desktop app; hosted Apple Silicon machines are often unavailable. If one of those
+builds is cancelled with "The job was not acquired by Runner of type hosted", its `runs-on` asks for a
+hosted machine: move it to that label instead of rerunning it. That Mac only runs trusted code, so a
+job that a pull request from a fork can start stays on a hosted machine.
+`tests/unit/test_issue_3284_mac_cli_build_runner.py` fails when a job outside its short list can wait
+for a hosted Apple Silicon Mac, or asks for a runner label it does not know. The project's Mac takes
+one job at a time, so a queued job there is waiting its turn. To keep that queue short, a pull request
+runs `ci/agent-shell-sandbox-macos` only when `mac_sandbox_needed` in `scripts/ci_changed_lanes.py` picks
+it. That function lists every path the check depends on, from the agent runtime to the CI workflow. Every
+push to `main` runs the check.
 
 **Code that starts kollab again** (re-exec, service units, spawned daemons) uses
 `kollabor.binary.kollab_argv()`, never `sys.executable -m kollabor_cli_main`:

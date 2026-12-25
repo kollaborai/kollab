@@ -17,11 +17,11 @@ Application logs are written daily with rotation:
 ~/.kollab/projects/<encoded-path>/logs/kollab.log.2025-02-23
 ```
 
-Encoded path: `/home/user/myproject` → `home_user_myproject`
+Project directory names depend on the platform and the selected project state.
+To view logs, resolve the current project's location through Kollab:
 
-View logs in real-time:
 ```bash
-tail -f ~/.kollab/projects/$(pwd | sed 's/\//_/g')/logs/kollab.log
+tail -f "$(python -c 'from kollabor_config.config_utils import get_logs_dir; print(get_logs_dir())')/kollab.log"
 ```
 
 ## Debug Mode

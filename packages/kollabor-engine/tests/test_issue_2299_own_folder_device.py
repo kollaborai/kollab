@@ -32,11 +32,20 @@ def _folder(root, workspace, slug, device, *, room, folder_slug=None, **state):
 
 
 def _devices(root, network, *rows):
+    machine_id = "a" * 32
+    (root / "machine-id").write_text(f"{machine_id}\n")
     live = {
         "network": f"net-{network[:4]}",
         "device": "box",
         "remote": [
-            {"name": name, "device": device, "handle": f"{name}@{device}", "state": "idle"} for name, device in rows
+            {
+                "name": name,
+                "device": device,
+                "handle": f"{name}@{device}",
+                "state": "idle",
+                "machine_id": identity,
+            }
+            for name, device, identity in rows
         ],
     }
     blocks = aggregate_network_snapshot(home=root, workspace=HOME_FOLDER, live=live)["networks"]
@@ -49,7 +58,12 @@ def test_another_folder_of_this_computer_is_not_a_network_device(tmp_path):
     _folder(tmp_path, HOME_FOLDER, HOME_NET, "box", room="home-room", enabled=True)
     _folder(tmp_path, PROJECT, HOME_NET, "box-proj", room="home-room", folder_slug="unjoined", enabled=True)
 
-    assert _devices(tmp_path, HOME_NET, ("koordinator", "box-proj"), ("lapis", "server")) == ["server"]
+    assert _devices(
+        tmp_path,
+        HOME_NET,
+        ("koordinator", "box-proj", "a" * 32),
+        ("lapis", "server", "b" * 32),
+    ) == ["server"]
 
 
 def test_a_folder_that_turned_its_network_off_hides_nothing(tmp_path):
@@ -57,7 +71,7 @@ def test_a_folder_that_turned_its_network_off_hides_nothing(tmp_path):
     _folder(tmp_path, HOME_FOLDER, HOME_NET, "box", room="home-room", enabled=True)
     _folder(tmp_path, PROJECT, HOME_NET, "box-proj", room="home-room", folder_slug="unjoined", enabled=False)
 
-    assert _devices(tmp_path, HOME_NET, ("koordinator", "box-proj")) == ["box-proj"]
+    assert _devices(tmp_path, HOME_NET, ("koordinator", "box-proj", "b" * 32)) == ["box-proj"]
 
 
 def test_a_name_this_computer_has_on_another_network_hides_nothing(tmp_path):
@@ -67,4 +81,4 @@ def test_a_name_this_computer_has_on_another_network_hides_nothing(tmp_path):
     _folder(tmp_path, HOME_FOLDER, HOME_NET, "box", room="home-room", enabled=True)
     _folder(tmp_path, PROJECT, LAB_NET, "box-proj", room="lab-room", folder_slug="unjoined", enabled=True)
 
-    assert _devices(tmp_path, HOME_NET, ("koordinator", "box-proj")) == ["box-proj"]
+    assert _devices(tmp_path, HOME_NET, ("koordinator", "box-proj", "b" * 32)) == ["box-proj"]

@@ -55,7 +55,12 @@ export class PhoneTransport {
 export async function verifyManifest(manifest) { return manifest; }
 export async function verifyFile() {}`,
   ],
-  [`${virtualPrefix}app-shell`, `export function appRelink() { return null; }`],
+  [
+    `${virtualPrefix}app-shell`,
+    `export function appRelink() { return null; }
+export function notifyPhoneAppLinkState() {}
+export function setPhoneAppLinkBridge() {}`,
+  ],
 ]);
 
 const proofPlugin = {

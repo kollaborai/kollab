@@ -585,25 +585,46 @@ class GemEngine {
     return !this.failed && this.ensureRenderer();
   }
 
+  private configureRenderer(renderer: WebGLRenderer) {
+    renderer.setPixelRatio(1);
+    renderer.setClearColor(0x000000, 0);
+    renderer.autoClear = false;
+    renderer.outputColorSpace = SRGBColorSpace;
+    renderer.setSize(this.atlas, this.atlas, false);
+    renderer.setScissorTest(true);
+  }
+
   private ensureRenderer(): boolean {
     if (this.renderer) return true;
     if (this.failed || typeof document === "undefined") return false;
     try {
       const canvas = document.createElement("canvas");
       const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
-      renderer.setPixelRatio(1);
-      renderer.setClearColor(0x000000, 0);
-      renderer.autoClear = false;
-      renderer.outputColorSpace = SRGBColorSpace;
-      renderer.setSize(this.atlas, this.atlas, false);
-      renderer.setScissorTest(true);
+      this.configureRenderer(renderer);
       canvas.addEventListener("webglcontextlost", (event) => {
         event.preventDefault();
         this.lost = true;
+        cancelAnimationFrame(this.raf);
+        this.raf = 0;
+        this.lastTick = 0;
       });
       canvas.addEventListener("webglcontextrestored", () => {
+        // Three recreates its GL state on restore. Without the scissor test,
+        // clearing one slot erases every other body in the batch, leaving
+        // only the hats drawn on the separate 2D canvases.
+        renderer.setClearColor(0x000000, 0);
+        renderer.setScissorTest(true);
+        this.atlasCopy = null;
         this.lost = false;
-        this.avatars.forEach((avatar) => (avatar.dirty = true));
+        // Three.js recreates WebGLState on context restore, which resets
+        // GL_SCISSOR_TEST to false; without re-enabling it, each gem's clear()
+        // wipes the entire shared atlas and erases earlier gems in the batch.
+        this.configureRenderer(renderer);
+        this.avatars.forEach((avatar) => {
+          avatar.dirty = true;
+          avatar.lastRender = 0;
+          avatar.bounds = null;
+        });
         this.kick();
       });
       this.camera.position.set(0, 0, CAMERA_DISTANCE);
@@ -847,7 +868,7 @@ class GemEngine {
     const was = avatar.activity;
     if (BUSY.has(activity) && !BUSY.has(was)) avatar.busySince = now;
     // A real stretch of work that lands earns a short dance; a quick reply does not.
-    if (!this.still && BUSY.has(was) && activity === "idle" && now - avatar.busySince >= CELEBRATE_AFTER) {
+    if (!this.still && BUSY.has(was) && activity === "idle" && now - avatar.busySince >= CELEBRATE_AFTER && now - avatar.danceAt >= DANCE) {
       avatar.danceAt = now;
       avatar.burst = 0.6;
       avatar.glintCarry += 3;
@@ -906,14 +927,16 @@ class GemEngine {
     // A tool in hand or still being put away (the phone after messaging): no routine that draws hands too.
     const handsFull = handsTaken(avatar, t - avatar.activitySince);
     const same = rt.mode === mode;
-    if (rotate(rt, mode, t, start, { pin, handsFull }) && same) avatar.carry = { ...avatar.moves };
+    // The first idle routine starts plain so even a short visit can save a portrait.
+    const firstIdle = mode === "resting" && !rt.last && pin == null;
+    if (rotate(rt, mode, t, start, { pin: firstIdle ? 0 : pin, handsFull }) && same) avatar.carry = { ...avatar.moves };
     if (pin != null) rt.index = ((pin % count) + count) % count;
     return { r: ROUTINES[mode][rt.index] ?? ROUTINES[mode][0], c: { u: t - rt.since, t, seed: avatar.seed, desk: avatar.desk }, mode };
   }
 
-  /** The activity being shown: the short dance takes over idle after a long stretch of work. */
+  /** The activity being shown: a celebration finishes even if work resumes. */
   private shownActivity(avatar: Avatar, t: number): Activity {
-    return avatar.activity === "idle" && t - avatar.danceAt < DANCE ? "dance" : avatar.activity;
+    return (avatar.activity === "idle" || BUSY.has(avatar.activity)) && t - avatar.danceAt < DANCE ? "dance" : avatar.activity;
   }
 
   /** Seconds into the dance on show: the one after a long turn, or the Dance state's loop. */
@@ -946,6 +969,11 @@ class GemEngine {
   private tick = (now: number) => {
     this.raf = 0;
     if (this.lost || !this.renderer || document.hidden) return;
+    if (this.renderer.getContext?.().isContextLost?.()) {
+      this.lost = true;
+      this.lastTick = 0;
+      return;
+    }
     const t = now / 1000;
     const dt = this.lastTick ? Math.min(0.1, t - this.lastTick) : 1 / 60;
     this.lastTick = t;
@@ -966,7 +994,9 @@ class GemEngine {
       const index = (offset + i) % list.length;
       const avatar = list[index];
       if (!avatar.visible) continue;
-      if (avatar.queued && t >= avatar.queuedAt) {
+      // A reduced-motion paint may be the last frame until the next update.
+      // Apply the newest action now instead of leaving it behind a tool hold.
+      if (avatar.queued && (this.still || t >= avatar.queuedAt)) {
         this.changeActivity(avatar, avatar.queued, t);
         avatar.queued = null;
         avatar.dirty = true;
@@ -1379,6 +1409,7 @@ class GemEngine {
     // WebGL counts rows from the bottom.
     renderer.setViewport(sx, this.atlas - sy - px, px, px);
     renderer.setScissor(sx, this.atlas - sy - px, px, px);
+    renderer.setScissorTest(true);
     renderer.clear();
     renderer.render(this.scene, this.camera);
 
@@ -1457,9 +1488,20 @@ class GemEngine {
   private flush(batch: Pending[]) {
     const renderer = this.renderer;
     if (!batch.length || !renderer) return;
+    if (this.lost || renderer.getContext?.().isContextLost?.()) {
+      batch.length = 0;
+      return;
+    }
     let rows = 0;
     for (const p of batch) rows = Math.max(rows, p.sy + p.avatar.px);
-    if (!this.atlasCopy) this.atlasCopy = document.createElement("canvas").getContext("2d");
+    // Keep the previous portraits intact until the GL context is restored.
+    if (renderer.getContext().isContextLost()) {
+      batch.length = 0;
+      return;
+    }
+    if (!this.atlasCopy || this.atlasCopy.isContextLost?.()) {
+      this.atlasCopy = document.createElement("canvas").getContext("2d");
+    }
     const copy = this.atlasCopy;
     if (!copy) return;
     if (copy.canvas.width < this.atlas || copy.canvas.height < this.atlas) {

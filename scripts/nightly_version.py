@@ -7,8 +7,9 @@
 For release X.Y.Z in pyproject.toml a nightly is X.Y.(Z+1).devYYYYMMDDHHMM (UTC):
 newer than that release, older than the next one, newer than last night's.
 Stamped: every pyproject.toml version and kollabor-* constraint, the web
-bundle's package.json version, and the desktop app's SemVer prerelease version
-for the same nightly timestamp. The stamp is for a build only; never commit it.
+bundle's package.json version, the desktop app's SemVer prerelease version,
+and the generated iOS project/plist versions for the same nightly timestamp.
+The stamp is for a build only; never commit it.
 """
 
 from __future__ import annotations
@@ -53,6 +54,31 @@ def stamp(root: Path, version: str) -> None:
         if not count:
             raise SystemExit(f"{path} does not carry the release version; nothing was stamped")
         stamped.append((path, text))
+
+    ios_project = root / "desktop/src-tauri/gen/apple/project.yml"
+    project_text = ios_project.read_text(encoding="utf-8")
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        pattern = re.compile(
+            rf"(?P<prefix>^\s*{key}:\s*)(?P<quote>['\"]?){release}(?P=quote)"
+            rf"(?P<suffix>\s*(?:#.*)?$)",
+            re.M,
+        )
+        project_text, count = pattern.subn(
+            rf"\g<prefix>\g<quote>{version}\g<quote>\g<suffix>", project_text
+        )
+        if count != 1:
+            raise SystemExit(f"{ios_project} does not carry exactly one {key} at {release}")
+    stamped.append((ios_project, project_text))
+
+    ios_plist = root / "desktop/src-tauri/gen/apple/kollab-desktop_iOS/Info.plist"
+    plist_text = ios_plist.read_text(encoding="utf-8")
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        pattern = re.compile(rf"(<key>{key}</key>\s*<string>){release}(</string>)")
+        plist_text, count = pattern.subn(rf"\g<1>{version}\g<2>", plist_text)
+        if count != 1:
+            raise SystemExit(f"{ios_plist} does not carry exactly one {key} at {release}")
+    stamped.append((ios_plist, plist_text))
+
     for path, text in stamped:
         path.write_text(text, encoding="utf-8")
 

@@ -305,13 +305,13 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
         >
           <div className="relative flex max-h-full max-w-full flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
             <ViewerImage ref_={current.ref} sessionId={state?.sessionId} />
-            <div className="text-muted-foreground/80 flex items-center gap-4 text-sm">
+            <div className="text-white/80 flex items-center gap-4 text-sm">
               {items.length > 1 ? (
                 <button
                   type="button"
                   onClick={() => step(-1)}
                   disabled={index === 0}
-                  className="text-foreground/90 hover:bg-white/10 disabled:opacity-30 rounded-full p-1"
+                  className="text-white hover:bg-white/10 disabled:opacity-30 rounded-full p-1"
                   aria-label="Older image"
                 >
                   <ArrowLeft3Filled className="size-6" />
@@ -325,7 +325,7 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
                   type="button"
                   onClick={() => step(1)}
                   disabled={index === items.length - 1}
-                  className="text-foreground/90 hover:bg-white/10 disabled:opacity-30 rounded-full p-1"
+                  className="text-white hover:bg-white/10 disabled:opacity-30 rounded-full p-1"
                   aria-label="Newer image"
                 >
                   <ArrowRight2Filled className="size-6" />
@@ -335,7 +335,7 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={close}
-              className="text-foreground/90 hover:bg-white/10 absolute -top-2 end-0 translate-y-[-100%] rounded-full p-1"
+              className="text-white hover:bg-white/10 absolute -top-2 end-0 translate-y-[-100%] rounded-full p-1"
               aria-label="Close"
             >
               <CloseCircleFilled className="size-6" />

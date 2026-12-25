@@ -1,6 +1,6 @@
 ---
 name: kollabor-harness
-description: "Self-awareness of the Kollab harness. Use when the user asks to extend, configure, customize, hook, or add a plugin/command/setting to Kollabor — or when asking how their current environment works. Covers config (global + local + dot-notation), event bus + hooks (python + JSON), plugin SDK, slash commands, unified tool pipeline, permissions, stdout rules, dynamic system prompts, and testing."
+description: "Self-awareness of the Kollab harness and its operations. Use when the user asks how Kollab works, where its global or project state lives, how to schedule agent work, connect a network, configure the running app, or extend it with a plugin, command, hook, or setting. Covers runtime paths, schedules, network setup, config, events, plugins, commands, permissions, prompts, and testing."
 ---
 
 # kollabor-harness: know the ground you stand on
@@ -23,6 +23,107 @@ the harness works so you can change it from inside it.
 - generic python / shell / unrelated tasks
 - debugging unrelated codebases
 - the user is asking about kollabor.ai (the parent site) or kowork (web app)
+
+## operator guide: understand the running harness
+
+Use this section for questions about operating Kollab as it is installed or
+running. For a repository change, read `kollab-development` too. Treat paths,
+online state, configured devices, installed services, and relay health as live
+facts: inspect the current machine or ask the relevant status command rather
+than assuming the documented default is still true.
+
+### where state lives
+
+- The normal global root is `~/.kollab/`. Resolve it with
+  `kollabor_paths.get_config_directory()`; dev runtime uses the isolated
+  `<original-home>/.kollab-dev/.kollab/` root.
+- Global agents and skills are under `<global-root>/agents/` and
+  `<global-root>/skills/`. Project-local agent and skill bundles live in the
+  current project's `.kollab/agents/` and `.kollab/skills/` directories.
+- Project-local config is in `.kollab/` (or `.kollab-dev/` in the dev
+  runtime). Centralized project data such as conversations and logs is under
+  `<global-root>/projects/<encoded-project-path>/`.
+- When changing config, prefer `/config` or the owning API. Do not edit a
+  generated config value to conceal the source that creates it. Never expose
+  secrets while inspecting settings.
+
+### how a turn moves through Kollab
+
+The application orchestrates extracted packages. User input enters the event
+pipeline, plugins may inspect or transform it at hooks, the model request and
+tool calls run through their own hooks, and post-processing prepares the
+display. Find the exact caller and active event in source before explaining a
+specific behavior. Start with `kollabor/application.py`, the relevant package,
+and `docs/architecture/architecture-overview.md`.
+
+### choose the right scheduler
+
+Kollab has three different scheduling mechanisms. Ask what should persist and
+where the command should run before recommending one:
+
+1. **Web UI Settings → Schedules** is Kollab's persistent agent scheduler.
+   Schedules are stored under the global root in `schedules.json`, keep run history in
+   `schedules-runs.jsonl`, sync across joined devices, and fire on the device
+   that owns the target agent. An offline owner waits and catches up when it
+   returns. The current schedule spec says the TUI `/schedules` manager is not
+   implemented; check the current UI before directing someone to it.
+2. **`hub_cron_add` / `hub_cron_list` / `hub_cron_delete`** create jobs in the
+   running agent's memory. They are useful for short-lived reminders while
+   that agent remains running, but they disappear when that agent stops. The
+   tool enforces a 30-second minimum interval. Use the returned job ID to
+   inspect or delete a job. For example, the agent can call
+   `hub_cron_add` with `interval="1h"` and the reminder as `message`; pass
+   `to="agent@device"` only when another agent should receive it:
+
+   ```xml
+   <hub_cron_add to="agent@device" interval="1h">check the backup job and report its last run</hub_cron_add>
+   ```
+
+   Use `hub_cron_list` before adding a duplicate and delete finished jobs with
+   `hub_cron_delete` and the returned job ID.
+3. **The operating system's crontab** is appropriate when the host should
+   launch Kollab at a fixed time. Use `command -v kollab` to find the
+   executable; cron has a limited `PATH`, so put that absolute executable path
+   in the crontab or set its `PATH` explicitly. Run from the intended joined
+   folder. For example, after replacing the folder, executable, and agent:
+
+   ```cron
+   0 9 * * * cd /path/to/joined-folder && /absolute/path/to/kollab --hub msg agent@device "check the tunnel"
+   ```
+
+   Edit the host schedule with `crontab -e`. This is a host job, not a Kollab
+   Settings schedule.
+
+For current network delivery and persistent schedule behavior, consult
+`docs/guides/connect.md` and `docs/specs/webui-hub-cron-jobs.md` when that
+checkout is available. Check live status with `/connect status` or
+`kollab --hub status`; a saved schedule or cron entry does not prove that its
+agent or host is currently reachable.
+
+### connect agents and keep them reachable
+
+- Upgrade every computer to a compatible current Kollab version first. On the
+  already-connected device, open `/connect`; on the joining device, run
+  `/connect` and enter the one-device, five-minute code in its private form.
+  Approve the request on the first device. Never put a join code in a command,
+  chat message, or log.
+- Use `/connect status` to inspect devices and targets such as
+  `agent@device`. The network's `open` trust allows all agents on accepted
+  devices to message one another; `agents` requires an allowlist; `manual`
+  requires human authorization for first messages. Explain the trust choice
+  before changing it.
+- Before accepting a device, explain that the owner syncs its managed config,
+  MCP servers, agents, skills, and API-key profiles to that accepted device;
+  the settings are sealed for the recipient. Project-local state and sign-ins
+  do not sync.
+- A joined computer must keep Kollab running to receive work. In the joined
+  folder, `kollab service install` installs the platform service so it can
+  restart after a crash or reboot; `kollab --detached` runs only until reboot.
+- To keep your agent network independent of kollabor.ai, host your own
+  directory with `kollab relay serve --domain <domain>` and follow the
+  DNS/TLS and state backup instructions in `docs/guides/connect.md` and
+  `docs/operations/kollabor-ai-discovery-publication.md`. Do not invent DNS,
+  firewall, proxy, or service state; verify it on the host.
 
 ## the one-line model
 
@@ -1009,5 +1110,5 @@ before telling the user a feature/fix is done:
 - `kollabor/application.py` — TerminalLLMChat orchestration
 - `kollabor/llm/llm_coordinator.py` — LLM pipeline
 - `kollabor/config_hooks.py` — JSON hook loader
-- `plugins/example_context_plugin.py` — cleanest plugin example
+- `plugins/_example_context_plugin.py` — cleanest plugin example (the underscore keeps it from loading)
 - `plugins/hub/plugin.py` — reference for unified tool pipeline usage

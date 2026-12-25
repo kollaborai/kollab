@@ -1,9 +1,10 @@
 # Providers and Profiles
 
-Issues: #1667 (design, web UI), #908 (terminal UI), #2393 (environment-backed API keys). Design: the approved canvas v6
-(Providers page, Add Provider in three steps, Profiles table with job cells, launch with a
-Profile per member). This spec covers the whole app: data, engine, web UI, terminal UI,
-launch flows and CLI flags.
+Issues: #1667 (design, web UI), #908 (terminal UI), #2393 (environment-backed API keys),
+#2345 (OpenCode and Antigravity CLI harnesses), #3298 (copy ChatGPT sign-in code). Design:
+the approved canvas v6 (Providers page, Add Provider in three steps, Profiles table with job
+cells, launch with a Profile per member). This spec covers the whole app: data, engine, web UI,
+terminal UI, launch flows and CLI flags.
 
 ## Problem
 
@@ -26,8 +27,8 @@ Goal: one model for the whole app.
   Profile. One Profile can do several jobs.
 
 Non-goals: provider sign-in status, choosing which catalog models show, the "more providers"
-search, OpenCode and Antigravity tiles, and a folder per team member. Each is drawn as "not
-built yet" on the canvas and gets its own issue.
+search, and a folder per team member. The OpenCode and Antigravity CLI harnesses, originally
+shown as "not built yet" on the canvas, are available through Add Provider (#2345).
 
 ## Value and priority
 
@@ -50,6 +51,27 @@ even when the agent declares a Profile; if no Default job Profile is set, the ac
 connection supplies its own model. The New
 Session model picker is unchanged. Team launch continues to choose a Profile per member.
 
+For ChatGPT sign-in, the Connect step shows the one-time code with a copy icon beside it. The
+icon copies exactly the code, then shows a check mark for three seconds. If the browser blocks
+clipboard access, the dialog explains that copying failed and leaves the code selectable. The
+icon has an accessible name and a phone-sized touch target. The setup guide's sign-in step keeps
+its existing Copy button.
+
+In the web Add Provider step 1, **More API providers** searches OpenAI-format hosted APIs by
+provider name and displays each match's API host. The initial list is Cerebras, DeepInfra,
+DeepSeek, Fireworks AI, Groq, Hugging Face, Mistral, Moonshot (Kimi), Nebius Token Factory,
+Perplexity, Together AI, xAI, and Z.ai. Selecting a match chooses Custom Endpoint in OpenAI
+format and fills its provider name and documented base URL. The Connect step labels the key
+**API Key** without marking it optional. Any OpenAI-format API not listed can be configured
+through Custom Endpoint.
+
+The harness tiles include OpenCode and Antigravity CLI. Selecting OpenCode fills `opencode` with
+the `acp` argument; selecting Antigravity CLI fills `agy acp`. Each app runs its own ACP server
+and uses its own tools and sign-in (`opencode auth login` or `agy login`). When OpenCode is
+missing on macOS or Linux, Check Connection suggests `npm install -g @opencode/cli`. Windows
+package managers are unsupported, so Check Connection gives no npm suggestion there; use
+OpenCode's standalone CLI binary. Antigravity CLI has no install suggestion.
+
 For a direct API-key Provider, Connect lets the person paste a key or read it from an environment
 variable. The web dialog derives `KOLLAB_<NAME>_API_KEY` from the Name step, replacing each
 non-alphanumeric character with `_` and uppercasing the result; the terminal wizard offers the
@@ -62,6 +84,11 @@ variable is missing on the engine computer, connection checks and the terminal w
 
 The approved canvas (v6), one image per board state, in `docs/specs/1667-providers-and-profiles/`.
 Each lane builds to these; "Not built yet" labels mark the non-goals above.
+
+Choosing which catalog models show is built (#2343). Each model in Add Provider's Connect step
+and in a Provider's details has an on and off switch; All On and All Off act on the models the
+search shows. The Provider saves the switched-off names as `hidden_models`, every model picker
+(web and terminal) leaves them out, and the Provider's own default model always shows.
 
 | Image | What it shows |
 |---|---|
@@ -82,6 +109,8 @@ Each lane builds to these; "Not built yet" labels mark the non-goals above.
 | [phone-providers-light](1667-providers-and-profiles/1667-phone-providers-light.png) | The same in the light theme |
 | [phone-provider-custom](1667-providers-and-profiles/1667-phone-provider-custom.png) | Phone width: a custom endpoint's details |
 | [phone-provider-harness](1667-providers-and-profiles/1667-phone-provider-harness.png) | Phone width: a harness's details |
+
+The team launch sheet's folder per member control is built (#2346). Members can start in a different folder while remaining on the team's Hub, so their sessions still connect to the team.
 
 ## Surfaces
 
@@ -134,6 +163,11 @@ return `acp_command: ["••••••••"]` when a command is configured,
 they never serialize any executable, option name, or argument value. The adapter
 label is a fixed known adapter label or "ACP adapter configured". Only environment
 variable names are returned. No argument parser decides which saved input is safe.
+OpenCode (`opencode acp`) and Antigravity CLI (`agy acp`) use their executable names as fixed
+adapter labels, so saved profiles reopen with the matching harness tile. Other argument forms
+remain the generic "ACP adapter configured" label. A missing `opencode` executable on macOS or
+Linux reports `npm install -g @opencode/cli`; Windows receives no npm suggestion because package
+managers are unsupported there. No install command is suggested for `agy`.
 
 An unchanged whole-command marker on update preserves the stored command exactly.
 To change it, supply the complete executable and argument list; partial masked
@@ -189,6 +223,8 @@ secrets. Harness environment values show masked, as today.
 7. Terminal: `/profiles` lists the same table with job marks; the same picks change both UIs.
 8. Add a direct API-key Provider with an environment-backed key: only the variable name is saved;
    using that Profile reads the key from the engine environment.
+9. ChatGPT sign-in: copying the one-time code puts exactly that code on the clipboard and shows
+   a check mark for three seconds.
 
 ## Failure modes
 
@@ -201,6 +237,8 @@ secrets. Harness environment values show masked, as today.
   too, in one confirmation.
 - An environment-backed Profile's variable is unset: Check Connection and the terminal wizard
   show which variable is missing and let the person set it or paste a key.
+- The browser blocks copying a ChatGPT sign-in code: the dialog says copying failed and leaves
+  the code selectable.
 
 ## Decisions
 
@@ -245,7 +283,9 @@ activates its provider connection, model and effort in that member's session; si
 tests Profile selection, Default job resolution and fallback to the active connection. Lane 3: a
 tmux spec per panel. Issue #2393: test that an explicitly named environment key round-trips without
 saving its value, that a missing variable reports a clear error without falling back, and that
-web and terminal Add Provider preserve, clear and validate the selection.
+web and terminal Add Provider preserve, clear and validate the selection. Issue #3298: test that
+copying places the exact ChatGPT sign-in code on the clipboard and that clipboard refusal shows
+the failure message while leaving the code selectable.
 
 ## Measuring success
 

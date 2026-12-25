@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		3C66E52761F4F22238C06593 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = D901A9C083DB252F7D627C13 /* assets */; };
+		A1498BA162C1409E8A4B1C58 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B192ABF3E46F4B33B905D213 /* PrivacyInfo.xcprivacy */; };
 		600A12CD5D70FBC68F8C6208 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D6347BD90784B5EFDD03F3F2 /* Security.framework */; };
 		6CCF071C06D121EA1A8CE1B9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9BD0F4648F5EF7535AF338CB /* Assets.xcassets */; };
 		80993678BCCEABC0A426ADF8 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 673D51DAA276D9B48E65F822 /* QuartzCore.framework */; };
@@ -29,6 +30,7 @@
 		654C44962CD39991746F98D6 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		673D51DAA276D9B48E65F822 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		9BD0F4648F5EF7535AF338CB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B192ABF3E46F4B33B905D213 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
 		9EEB29C427D6A1781447028C /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
 		A78115C8A0D5E50463A972D2 /* desktop.rs */ = {isa = PBXFileReference; path = desktop.rs; sourceTree = "<group>"; };
 		CABA05F40CD990A01AF39922 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -83,6 +85,7 @@
 			isa = PBXGroup;
 			children = (
 				D901A9C083DB252F7D627C13 /* assets */,
+				B192ABF3E46F4B33B905D213 /* PrivacyInfo.xcprivacy */,
 				9BD0F4648F5EF7535AF338CB /* Assets.xcassets */,
 				654C44962CD39991746F98D6 /* LaunchScreen.storyboard */,
 				0B518B38B7078363EEC17833 /* Externals */,
@@ -215,6 +218,7 @@
 				6CCF071C06D121EA1A8CE1B9 /* Assets.xcassets in Resources */,
 				8FE715ADC0142474ADECD862 /* LaunchScreen.storyboard in Resources */,
 				3C66E52761F4F22238C06593 /* assets in Resources */,
+				A1498BA162C1409E8A4B1C58 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -345,7 +349,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = ai.kollabor.kollab;
 				PRODUCT_NAME = "Kollab";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1";
 				VALID_ARCHS = arm64;
 			};
 			name = debug;
@@ -376,7 +380,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = ai.kollabor.kollab;
 				PRODUCT_NAME = "Kollab";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1";
 				VALID_ARCHS = arm64;
 			};
 			name = release;

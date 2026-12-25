@@ -12,6 +12,7 @@ import {
 } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { LampChargeFilled, ArrowDownFilled } from "@aliimam/icons";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import {
   useScrollLock,
   useAuiState,
@@ -30,16 +31,17 @@ const ANIMATION_DURATION = 200;
 
 const ReasoningPreviewContext = createContext(false);
 
-const reasoningVariants = cva("aui-reasoning-root mb-4 w-full", {
+const reasoningVariants = cva("aui-reasoning-root mb-1 w-full", {
   variants: {
     variant: {
-      outline: "bg-muted/50 rounded-lg px-3 py-2",
-      ghost: "",
-      muted: "bg-muted/50 rounded-lg px-3 py-2",
+      outline: "bg-muted/40 dark:bg-card/70 rounded-lg px-2.5 py-1.5",
+      ghost:
+        "data-open:-mx-2.5 data-open:w-[calc(100%+1.25rem)] data-open:rounded-lg data-open:bg-muted/40 dark:data-open:bg-card/70 data-open:px-1 data-open:py-1",
+      muted: "bg-muted/40 dark:bg-card/70 rounded-lg px-2.5 py-1.5",
     },
   },
   defaultVariants: {
-    variant: "outline",
+    variant: "ghost",
   },
 });
 
@@ -110,7 +112,7 @@ function ReasoningRoot({
     <Collapsible
       ref={collapsibleRef}
       data-slot="reasoning-root"
-      data-variant={variant}
+      data-variant={variant ?? "ghost"}
       open={isOpen}
       onOpenChange={handleOpenChange}
       className={cn(
@@ -136,34 +138,11 @@ function ReasoningFade({
   className,
   ...props
 }: React.ComponentProps<"div"> & { side?: "top" | "bottom" }) {
-  if (side === "top") {
-    return (
-      <div
-        data-slot="reasoning-fade"
-        className={cn(
-          "aui-reasoning-fade pointer-events-none absolute inset-x-0 top-0 z-10 h-8",
-          "bg-[linear-gradient(to_bottom,var(--color-background),transparent)]",
-          "group-data-[variant=muted]/reasoning-root:bg-[linear-gradient(to_bottom,hsl(var(--muted)/0.5),transparent)]",
-          "fade-in-0 animate-in",
-          "duration-(--animation-duration)",
-          className,
-        )}
-        {...props}
-      />
-    );
-  }
-
   return (
     <div
       data-slot="reasoning-fade"
-      className={cn(
-        "aui-reasoning-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8",
-        "bg-[linear-gradient(to_top,var(--color-background),transparent)]",
-        "group-data-[variant=muted]/reasoning-root:bg-[linear-gradient(to_top,hsl(var(--muted)/0.5),transparent)]",
-        "fade-in-0 animate-in",
-        "duration-(--animation-duration)",
-        className,
-      )}
+      data-side={side}
+      className={cn("aui-reasoning-fade pointer-events-none hidden", className)}
       {...props}
     />
   );
@@ -178,41 +157,52 @@ function ReasoningTrigger({
   active?: boolean;
   duration?: number;
 }) {
-  const durationText = duration ? ` (${duration}s)` : "";
+  const durationText = duration ? ` · ${duration}s` : "";
+  const label = active ? `Thinking${durationText}` : `Reasoning${durationText}`;
 
   return (
     <CollapsibleTrigger
       data-slot="reasoning-trigger"
       className={cn(
-        "aui-reasoning-trigger group/trigger text-muted-foreground hover:text-foreground flex max-w-[75%] origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-reasoning-trigger group/trigger text-muted-foreground hover:text-foreground hover:bg-muted/50 -ms-1.5 flex max-w-full origin-left items-center gap-2 rounded-md px-1.5 py-1 text-xs transition-[color,background-color,scale] active:scale-[0.99] pointer-coarse:min-h-11 group-data-[variant=ghost]/reasoning-root:group-data-open/reasoning-root:ms-0 group-data-[variant=ghost]/reasoning-root:group-data-open/reasoning-root:w-full",
         className,
       )}
       {...props}
     >
-      <LampChargeFilled
-        data-slot="reasoning-trigger-icon"
-        className="aui-reasoning-trigger-icon size-4 shrink-0"
-      />
+      {active ? (
+        <MetaballLoader
+          size={13}
+          data-slot="reasoning-trigger-icon"
+          className="aui-reasoning-trigger-icon shrink-0"
+          aria-hidden="true"
+        />
+      ) : (
+        <LampChargeFilled
+          data-slot="reasoning-trigger-icon"
+          aria-hidden="true"
+          className="aui-reasoning-trigger-icon text-muted-foreground/75 size-3.5 shrink-0"
+        />
+      )}
       <span
         data-slot="reasoning-trigger-label"
-        className="aui-reasoning-trigger-label-wrapper relative inline-block leading-none tabular-nums"
+        className="aui-reasoning-trigger-label-wrapper relative inline-block text-start leading-5 font-medium tabular-nums group-data-[variant=ghost]/reasoning-root:group-data-open/reasoning-root:grow"
       >
-        <span>Reasoning{durationText}</span>
+        <span>{label}</span>
         {active ? (
           <span
             aria-hidden
             data-slot="reasoning-trigger-shimmer"
             className="aui-reasoning-trigger-shimmer shimmer pointer-events-none absolute inset-0 motion-reduce:animate-none"
           >
-            Reasoning{durationText}
+            {label}
           </span>
         ) : null}
       </span>
       <ArrowDownFilled
         data-slot="reasoning-trigger-chevron"
+        aria-hidden="true"
         className={cn(
-          "aui-reasoning-trigger-chevron mt-0.5 size-4 shrink-0",
-          "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+          "aui-reasoning-trigger-chevron size-3 shrink-0 opacity-60 transition-[transform,opacity] duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] group-hover/trigger:opacity-100 motion-reduce:transition-none",
           "-rotate-90",
           "group-data-open/trigger:rotate-0",
           "group-data-panel-open/trigger:rotate-0",
@@ -227,13 +217,11 @@ function ReasoningContent({
   children,
   ...props
 }: React.ComponentProps<typeof CollapsibleContent>) {
-  const isPreview = useContext(ReasoningPreviewContext);
-
   return (
     <CollapsibleContent
       data-slot="reasoning-content"
       className={cn(
-        "aui-reasoning-content text-muted-foreground relative overflow-hidden text-sm outline-none",
+        "aui-reasoning-content text-muted-foreground relative overflow-hidden text-xs outline-none",
         "group/collapsible-content ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
         "data-closed:animate-collapsible-up",
         "data-open:animate-collapsible-down",
@@ -245,9 +233,7 @@ function ReasoningContent({
       )}
       {...props}
     >
-      <ReasoningFade side="top" />
       {children}
-      {isPreview ? <ReasoningFade /> : null}
     </CollapsibleContent>
   );
 }
@@ -310,24 +296,23 @@ function ReasoningText({
       ref={scrollRef}
       data-slot="reasoning-text"
       className={cn(
-        "aui-reasoning-text relative z-0 max-h-64 overflow-y-auto ps-6 pt-2 pb-2 leading-relaxed text-pretty",
+        "aui-reasoning-text relative z-0 max-h-56 overflow-y-auto ps-7 pe-2 pt-0.5 pb-1.5 leading-relaxed text-pretty",
+        isPreview && "max-h-40 [mask-image:linear-gradient(to_bottom,black_82%,transparent)]",
         "transform-gpu transition-[transform,opacity] ease-[cubic-bezier(0.32,0.72,0,1)]",
         "motion-reduce:animate-none",
         "group-data-open/collapsible-content:animate-in",
         "group-data-closed/collapsible-content:animate-out",
         "group-data-open/collapsible-content:fade-in-0",
         "group-data-closed/collapsible-content:fade-out-0",
-        "group-data-open/collapsible-content:slide-in-from-top-4",
-        "group-data-closed/collapsible-content:slide-out-to-top-4",
-        "group-data-open/collapsible-content:blur-in-[2px]",
-        "group-data-closed/collapsible-content:blur-out-[2px]",
+        "group-data-open/collapsible-content:slide-in-from-top-2",
+        "group-data-closed/collapsible-content:slide-out-to-top-2",
         "group-data-open/collapsible-content:duration-(--animation-duration)",
         "group-data-closed/collapsible-content:duration-(--animation-duration)",
         className,
       )}
       {...props}
     >
-      <div ref={contentRef} className="aui-reasoning-text-content space-y-4">
+      <div ref={contentRef} className="aui-reasoning-text-content space-y-2.5">
         {children}
       </div>
     </div>

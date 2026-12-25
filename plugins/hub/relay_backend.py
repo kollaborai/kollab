@@ -14,6 +14,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import secrets
 import sys
 import time
@@ -67,6 +68,27 @@ LINK_WITHDRAWAL_SECONDS = 5 * 60
 
 class RelayBackendError(RuntimeError):
     """The shared relay backend is unavailable or returned invalid data."""
+
+
+def _validate_source_byte_budget(
+    source_ip: str, byte_cost: int, capacity: int, rate: float
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    if (
+        not isinstance(source_ip, str)
+        or type(byte_cost) is not int
+        or byte_cost < 1
+        or type(capacity) is not int
+        or capacity < 1
+        or isinstance(rate, bool)
+        or not isinstance(rate, (int, float))
+        or not math.isfinite(rate)
+        or rate < 0
+    ):
+        raise RelayBackendError("invalid source byte budget parameters")
+    try:
+        return ipaddress.ip_address(source_ip)
+    except ValueError as exc:
+        raise RelayBackendError("invalid source address for byte budget") from exc
 
 
 class RelayRouteTooLargeError(ValueError):
@@ -124,6 +146,7 @@ class InMemoryBackend:
         self.limits = limits
         self.connections: dict[str, tuple[str, str]] = {}
         self.source_counts: Counter[str] = Counter()
+        self.source_byte_buckets: dict[str, tuple[float, float]] = {}
         self.rooms: dict[str, dict[str, PeerRecord]] = {}
         self.enrollment_offers: dict[str, dict[str, Any]] = {}
         self.enrollment_lookup_index: dict[str, str] = {}
@@ -178,6 +201,41 @@ class InMemoryBackend:
             self.source_counts[quota_ip] -= 1
             if self.source_counts[quota_ip] <= 0:
                 del self.source_counts[quota_ip]
+
+    async def consume_source_byte_budget(
+        self,
+        source_ip: str,
+        byte_cost: int,
+        *,
+        capacity: int,
+        rate: float,
+    ) -> bool:
+        address = _validate_source_byte_budget(source_ip, byte_cost, capacity, rate)
+        if byte_cost > capacity:
+            return False
+        now = time.monotonic()
+        source = address.compressed
+        bucket = self.source_byte_buckets.get(source)
+        if bucket is None:
+            if len(self.source_byte_buckets) >= self.limits.max_connections_per_node:
+                if rate > 0:
+                    refill_seconds = capacity / rate
+                    for old_source, (_, updated_at) in tuple(
+                        self.source_byte_buckets.items()
+                    ):
+                        if now - updated_at >= refill_seconds:
+                            self.source_byte_buckets.pop(old_source, None)
+                if len(self.source_byte_buckets) >= self.limits.max_connections_per_node:
+                    return False
+            tokens, updated_at = float(capacity), now
+        else:
+            tokens, updated_at = bucket
+        tokens = min(capacity, tokens + max(0.0, now - updated_at) * rate)
+        admitted = tokens >= byte_cost
+        if admitted:
+            tokens -= byte_cost
+        self.source_byte_buckets[source] = (tokens, now)
+        return admitted
 
     async def register_room(
         self, room_hash: str, member: PeerRecord
@@ -829,6 +887,30 @@ redis.call('ZADD', KEYS[2], now + tonumber(ARGV[3]), ARGV[1])
 redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[3]) * 2)
 redis.call('PEXPIRE', KEYS[2], tonumber(ARGV[3]) * 2)
 return 1
+"""
+
+_CONSUME_SOURCE_BYTE_BUDGET = """
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + tonumber(t[2]) / 1000
+local cost = tonumber(ARGV[1])
+local capacity = tonumber(ARGV[2])
+local rate = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+local tokens = tonumber(redis.call('HGET', KEYS[1], 'tokens'))
+local updated = tonumber(redis.call('HGET', KEYS[1], 'updated'))
+if not tokens or not updated then
+  tokens = capacity
+  updated = now
+end
+tokens = math.min(capacity, tokens + math.max(0, now - updated) / 1000 * rate)
+local admitted = 0
+if tokens >= cost then
+  tokens = tokens - cost
+  admitted = 1
+end
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'updated', now)
+redis.call('PEXPIRE', KEYS[1], ttl)
+return admitted
 """
 
 _CONSUME_ENROLLMENT_RATE = """
@@ -1738,6 +1820,41 @@ class RedisRelayBackend:
         except Exception as exc:
             raise RelayBackendError("enrollment rate limiter is unavailable") from exc
 
+    async def consume_source_byte_budget(
+        self,
+        source_ip: str,
+        byte_cost: int,
+        *,
+        capacity: int,
+        rate: float,
+    ) -> bool:
+        try:
+            address = _validate_source_byte_budget(
+                source_ip, byte_cost, capacity, rate
+            )
+            if byte_cost > capacity:
+                return False
+            source_hash = hashlib.sha256(address.packed).hexdigest()
+            ttl_ms = (
+                max(1_000, math.ceil(capacity / rate * 1_000) + 1_000)
+                if rate > 0
+                else 60_000
+            )
+            result = await self._redis.eval(
+                _CONSUME_SOURCE_BYTE_BUDGET,
+                1,
+                self._source_byte_budget_key(source_hash),
+                byte_cost,
+                capacity,
+                rate,
+                ttl_ms,
+            )
+            return int(result) == 1
+        except Exception as exc:
+            if isinstance(exc, RelayBackendError):
+                raise
+            raise RelayBackendError("source byte budget is unavailable") from exc
+
     async def consume_enrollment_nonce(
         self,
         principal_hash: str,
@@ -2419,6 +2536,10 @@ class RedisRelayBackend:
     @staticmethod
     def _ip_key(source_hash: str) -> str:
         return f"kollab:relay:quota:{{ip-{source_hash}}}:leases"
+
+    @staticmethod
+    def _source_byte_budget_key(source_hash: str) -> str:
+        return f"kollab:relay:byte:{{ip-{source_hash}}}:budget"
 
     @staticmethod
     def _enrollment_key(offer_id: str) -> str:

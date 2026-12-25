@@ -59,7 +59,7 @@ def _error_code(response):
     """The failure envelope's code, after checking the envelope's shape."""
     payload = response.json()
     assert payload["success"] is False
-    assert set(payload["error"]) == {"code", "message"}
+    assert {"code", "message"} <= set(payload["error"])
     return payload["error"]["code"]
 
 
@@ -281,7 +281,9 @@ async def test_delete_refuses_an_unmerged_branch_until_it_is_forced(client, mach
     await _act(client, machine, "switch_branch", branchName="main")
 
     safe = await _act(client, machine, "delete_branch", branchName="wip")
-    forced = (await _act(client, machine, "delete_branch", branchName="wip", force=True)).json()["data"]
+    forced = (await _act(
+        client, machine, "delete_branch", branchName="wip", force=True, expectedTip=safe.json()["error"]["tip"]
+    )).json()["data"]
 
     assert safe.status_code == 409
     assert _error_code(safe) == "not_fully_merged"
@@ -329,9 +331,9 @@ async def test_stash_create_apply_and_drop(client, machine):
     _git(machine.repo, "checkout", "--", "tracked.txt")
 
     dropped = await _act(client, machine, "drop_stash", stashCommit=commit)
-    assert dropped.status_code == 409
-    assert _error_code(dropped) == "stash_drop_unavailable"
-    assert len(_git(machine.repo, "stash", "list").splitlines()) == 1
+    assert dropped.status_code == 200
+    assert dropped.json()["data"]["ok"] is True
+    assert len(_git(machine.repo, "stash", "list").splitlines()) == 0
 
 
 @pytest.mark.asyncio

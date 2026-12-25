@@ -19,7 +19,7 @@ Profiles define how you connect to LLM providers. Each profile specifies the pro
 | `provider` | string | `openai`, `anthropic`, `azure_openai`, `gemini`, `openai_responses`, `openrouter`, `custom`, `auto` |
 | `model` | string | Model identifier (e.g., `gpt-5.6-terra`, `claude-sonnet-5`) |
 | `api_key` | string | API authentication key |
-| `base_url` | string | Custom endpoint URL (for custom providers) |
+| `base_url` | string | Custom endpoint URL; starts with `https://`, or with `http://` for a server on this computer (`localhost`, `127.0.0.1`, `[::1]`) |
 | `temperature` | float | Sampling randomness (0.0-2.0, default: 0.7) |
 | `max_tokens` | int | Maximum output tokens to generate (default: 16384; must be an integer, not a boolean; standard Responses providers send this as `max_output_tokens`, while ChatGPT OAuth/Codex uses its backend default) |
 | `timeout` | float | Request timeout in seconds (default: 60.0) |
@@ -30,10 +30,10 @@ Create profiles on-the-fly using `KOLLAB_{NAME}_{FIELD}`:
 
 ```bash
 # Syntax: KOLLAB_<PROFILE_NAME>_<FIELD>=value
-KOLLAB_WORK_PROVIDER=anthropic
-KOLLAB_WORK_API_KEY="<your-anthropic-api-key>"
-KOLLAB_WORK_MODEL=claude-sonnet-5
-KOLLAB_WORK_TEMPERATURE=0.5
+export KOLLAB_WORK_PROVIDER=anthropic
+export KOLLAB_WORK_API_KEY="<your-anthropic-api-key>"
+export KOLLAB_WORK_MODEL=claude-sonnet-5
+export KOLLAB_WORK_TEMPERATURE=0.5
 
 kollab --llm work
 ```
@@ -103,6 +103,16 @@ Kollab uses a layered configuration system. Settings are loaded and merged in th
 ```
 
 Default location for user-wide settings. Created automatically on first run.
+Set `KOLLAB_CONFIG_DIR` to select another global state directory, including for
+the engine token. A nonempty value takes precedence in both stable and dev
+channels; surrounding whitespace is removed and `~` is expanded. An unset or
+blank value uses the channel's default directory. The plugin store is the
+exception: installed plugins and `plugins.json` stay under `~/.kollab/plugins/`
+and `~/.kollab/plugins.json` whatever `KOLLAB_CONFIG_DIR` says, and the engine's
+plugin install, update and remove jobs read that same location (#3005).
+Agent file tools deny access to plugin code and plugin data under both the
+default and custom configuration roots, as well as their engine tokens. This
+does not prevent shell commands from accessing files as the user.
 Creating a missing config file writes to that requested path, even when the current project already has a local config.
 
 Config files are written whole (a temporary file renamed over the old one, mode
@@ -116,7 +126,9 @@ repair it as a JSON object or restore a valid backup, then reload before saving.
 If another process changes a config file after it was loaded, saving is refused;
 reload before retrying so the other writer's changes are preserved. Backups keep
 the original bytes and file mode, and a new backup does not overwrite an older
-one. Reloading a valid empty object (`{}`) clears that layer's in-memory settings.
+one. Reloading a valid empty object (`{}`), a missing file, or a file that
+cannot be read or parsed clears that layer's in-memory settings. A JSON value
+that is not an object also clears the layer.
 
 ### Project Config
 

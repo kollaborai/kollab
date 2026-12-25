@@ -119,6 +119,13 @@ async def offer(request: Request, body: dict = Body(default_factory=dict)):
     )
 
 
+@router.post("/review-invite")
+async def review_invite(request: Request, body: dict = Body(default_factory=dict)):
+    # This operator-only local endpoint never includes the configured token in
+    # its response or event records. The token is deliberately not an actor field.
+    return await _call(request, "review_offer", body.get("token", ""))
+
+
 @router.post("/phones/{identifier}/approve")
 async def approve(request: Request, identifier: str, body: dict = Body(default_factory=dict)):
     return await _call(

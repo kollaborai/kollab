@@ -181,7 +181,7 @@ describe("context threshold control (#2114)", () => {
   it("rolls back and shows an engine error, and keeps controls for stored overrides", async () => {
     current = context({ threshold_source: "loadout" });
     setContextThreshold.mockRejectedValueOnce(
-      new Error("Loadout threshold save failed"),
+      new Error("Profile threshold save failed"),
     );
     const slider = await mount();
     expect(host.textContent).toContain("Reset To Automatic");
@@ -197,7 +197,7 @@ describe("context threshold control (#2114)", () => {
 
   it("returns to This Agent when the Loadout scope cannot be saved", async () => {
     current = context({ threshold_source: "session" });
-    setContextThreshold.mockRejectedValueOnce(new Error("No active loadout"));
+    setContextThreshold.mockRejectedValueOnce(new Error("No active Profile"));
     await mount();
     const loadout = [...host.querySelectorAll("button")].find((item) =>
       item.textContent?.includes("Profile"),

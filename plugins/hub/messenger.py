@@ -1462,7 +1462,7 @@ class AgentSocketServer:
                     await writer.drain()
                     return
 
-                if action == "message":
+                if action in ("message", "context_ledger_update"):
                     msg = HubMessage.from_dict(msg_data)
                     if require_auth:
                         if (
@@ -1929,19 +1929,16 @@ class AgentSocketServer:
                                 payload = result
                         except Exception as exc:
                             logger.debug(f"network_status callback error: {exc}")
-                    resp = (
-                        json.dumps(
-                            {
-                                "type": "network_status",
-                                "network": payload.get("network", ""),
-                                "device": payload.get("device", ""),
-                                "trust": payload.get("trust", ""),
-                                "agents": payload.get("agents", []),
-                            },
-                            default=str,
-                        )
-                        + "\n"
-                    )
+                    frame: Dict[str, Any] = {
+                        "type": "network_status",
+                        "network": payload.get("network", ""),
+                        "device": payload.get("device", ""),
+                        "trust": payload.get("trust", ""),
+                        "agents": payload.get("agents", []),
+                    }
+                    if isinstance(payload.get("knocks"), dict):
+                        frame["knocks"] = payload["knocks"]  # who is knocking here (#3037)
+                    resp = json.dumps(frame, default=str) + "\n"
                     writer.write(resp.encode())
                     await writer.drain()
 
@@ -2085,10 +2082,12 @@ class AgentSocketServer:
         if not self._on_network_attach:
             return {"type": "error", "msg": "this agent cannot open agents from the network"}
         try:
-            path = await (self._on_network_attach(to, quiet=True) if quiet else self._on_network_attach(to))
+            reply = await (self._on_network_attach(to, quiet=True) if quiet else self._on_network_attach(to))
         except Exception as exc:
             return {"type": "error", "msg": str(exc) or type(exc).__name__}
-        return {"type": "network_attach", "socket_path": path}
+        if isinstance(reply, str):
+            reply = {"socket_path": reply}
+        return {**reply, "type": "network_attach"}
 
     async def _network_send_frames(self, to: str, content: str, wait_seconds: int):
         """The frames that answer one `network_send`: the handler's stream, or

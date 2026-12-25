@@ -2,7 +2,7 @@
   "name": "loadout-remove-provider",
   "description": "Remove a provider from /providers with confirmation; its connection disappears from config.",
   "config": {
-    "command": "bash -lc 'R=$(pwd); cd \"$R\"; HOME=\"$HOME\" KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" /home/almazan/dev/kollab/.venv/bin/python \"$R/main.py\" --no-daemon'",
+    "command": "bash -lc 'R=$(pwd); cd \"$R\"; HOME=\"$HOME\" KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
     "app_init_sleep": 4,
     "show_captures": true,
     "term_width": 120,

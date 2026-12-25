@@ -4,7 +4,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inventoryControls } from "./inventory-webui-controls.mjs";
+import { controlCandidateKeys, inventoryControls } from "./inventory-webui-controls.mjs";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -13,9 +13,7 @@ export async function regenWorkflowInventory({
   file = path.join(root, "tests/webui-workflow-inventory.json"),
 } = {}) {
   const inventory = JSON.parse(await readFile(file, "utf8"));
-  inventory.staticControlCandidates.candidates = (await inventoryControls(root)).candidates.map(
-    ({ file: source, line, column, tag }) => `${source}:${line}:${column}:${tag}`,
-  );
+  inventory.staticControlCandidates.candidates = controlCandidateKeys((await inventoryControls(root)).candidates).sort();
   await writeFile(file, `${JSON.stringify(inventory, null, 2)}\n`);
   return inventory.staticControlCandidates.candidates.length;
 }

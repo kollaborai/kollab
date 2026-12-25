@@ -75,7 +75,10 @@ elif tool == "codesign" and "--display" in args:
 elif tool == "ditto":
     pathlib.Path(args[-1]).write_text("stapled" if (app / "stapled").exists() else "unstapled")
 elif tool == "xcrun":
-    if args[:2] == ["notarytool", "submit"]:
+    if args[:2] == ["notarytool", "history"]:
+        if os.environ.get("MOCK_NOTARY_HISTORY_FAIL"):
+            sys.exit(125)
+    elif args[:2] == ["notarytool", "submit"]:
         print(json.dumps({"id": "fixture-submission", "status": os.environ.get("MOCK_NOTARY_STATUS", "Accepted")}))
         if os.environ.get("MOCK_NOTARY_FAIL"):
             sys.exit(124)
@@ -295,7 +298,10 @@ class SigningContractTests(unittest.TestCase):
                         self.env[name] = "fixture-value"
                 result = self.run_script("preflight")
                 self.assertEqual(result.returncode == 0, mask in (0b00011, 0b11100), result.stderr)
-        self.assertEqual(self.calls(), [])
+        history = [args for tool, args in self.calls() if tool == "xcrun"]
+        self.assertEqual([args[:2] for args in history], [["notarytool", "history"], ["notarytool", "history"]])
+        self.assertEqual(sum("--apple-id" in args for args in history), 1)
+        self.assertEqual(sum("--key" in args for args in history), 1)
 
     def test_empty_api_secret_strings_fall_back_to_apple_id_auth(self):
         # The workflow step passes all nine env entries; the API ones are
@@ -330,7 +336,8 @@ class SigningContractTests(unittest.TestCase):
             nested = str(self.app / "Contents/Resources" / path)
             self.assertIn(["codesign", ["--verify", "--strict", nested]], calls)
             self.assertIn(["codesign", ["--display", "--verbose=4", nested]], calls)
-        submit = next(index for index, call in enumerate(calls) if call[0] == "xcrun")
+        submit = next(index for index, call in enumerate(calls)
+                      if call[0] == "xcrun" and call[1][:2] == ["notarytool", "submit"])
         last_signing = max(index for index, (tool, args) in enumerate(calls) if tool == "codesign" and "--sign" in args)
         self.assertLess(last_signing, submit, "everything is signed before notarization")
         self.assertIn(["security", ["list-keychains", "-d", "user", "-s", "/fixture/login with spaces.keychain-db", "/fixture/extra.keychain-db"]], calls)
@@ -457,13 +464,15 @@ class SigningContractTests(unittest.TestCase):
                      ("notarize-dmg", str(self.scratch / "image.zip"))):
             with self.subTest(args=args):
                 self.assertNotEqual(self.run_script(*args).returncode, 0)
-        self.assertNotIn("xcrun", {call[0] for call in self.calls()})
+        self.assertNotIn(["notarytool", "submit"],
+                         [args[:2] for tool, args in self.calls() if tool == "xcrun"])
         self.signed()
         self.env.pop("APPLE_PASSWORD")
         result = self.run_script("notarize-dmg", str(self.make_dmg()))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("APPLE_PASSWORD", result.stderr)
-        self.assertNotIn("xcrun", {call[0] for call in self.calls()})
+        self.assertNotIn(["notarytool", "submit"],
+                         [args[:2] for tool, args in self.calls() if tool == "xcrun"])
 
     def test_notarize_dmg_unsigned_mode_fails(self):
         dmg = self.make_dmg()

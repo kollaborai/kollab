@@ -15,15 +15,18 @@ import os
 from pathlib import Path
 from kollabor_agent.shell_executor import ShellExecutor
 
+agent_sandbox = AGENT_SANDBOX
+mode = "sandboxed" if agent_sandbox else "unsandboxed"
+
 async def main():
     work = Path.cwd()
-    echo = await ShellExecutor(agent_sandbox=True).run("echo hi", cwd=work, timeout=20)
-    assert echo.success, f"sandboxed echo failed: {echo.error} {echo.stderr}"
+    echo = await ShellExecutor(agent_sandbox=agent_sandbox).run("echo hi", cwd=work, timeout=20)
+    assert echo.success, f"{mode} echo failed: {echo.error} {echo.stderr}"
     assert echo.stdout.strip() == "hi", f"unexpected echo output: {echo.stdout!r}"
-    status = await ShellExecutor(agent_sandbox=True).run("git status --short", cwd=work, timeout=20)
-    assert status.success, f"sandboxed git status failed: {status.error} {status.stderr}"
-    print("sandboxed echo hi: passed")
-    print("sandboxed git status: passed")
+    status = await ShellExecutor(agent_sandbox=agent_sandbox).run("git status --short", cwd=work, timeout=20)
+    assert status.success, f"{mode} git status failed: {status.error} {status.stderr}"
+    print(f"{mode} echo hi: passed")
+    print(f"{mode} git status: passed")
 
 asyncio.run(main())
 '''
@@ -32,7 +35,13 @@ asyncio.run(main())
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
-    runtime = parser.parse_args().runtime.resolve()
+    parser.add_argument(
+        "--no-sandbox",
+        action="store_true",
+        help="smoke shell execution without the unavailable Windows OS sandbox",
+    )
+    args = parser.parse_args()
+    runtime = args.runtime.resolve()
     assert runtime.is_file() and os.access(runtime, os.X_OK), f"runtime is not executable: {runtime}"
 
     with tempfile.TemporaryDirectory(prefix="kollab-agent-shell-smoke-") as scratch:
@@ -48,7 +57,11 @@ def main() -> None:
             "PEX_INTERPRETER": "1",
         }
         result = subprocess.run(
-            [str(runtime), "-c", SMOKE],
+            [
+                str(runtime),
+                "-c",
+                SMOKE.replace("AGENT_SANDBOX", str(not args.no_sandbox)),
+            ],
             cwd=work,
             env=env,
             check=False,
@@ -62,7 +75,8 @@ def main() -> None:
                 f"packaged runtime agent shell smoke failed ({result.returncode}):\n"
                 f"{result.stderr[-4000:]}"
             )
-        expected = {"sandboxed echo hi: passed", "sandboxed git status: passed"}
+        mode = "unsandboxed" if args.no_sandbox else "sandboxed"
+        expected = {f"{mode} echo hi: passed", f"{mode} git status: passed"}
         missing = expected.difference(result.stdout.splitlines())
         if missing:
             raise SystemExit(

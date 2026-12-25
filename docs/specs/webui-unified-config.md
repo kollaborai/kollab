@@ -172,6 +172,11 @@ carry none.
 A field that saves outside the panel's save target carries `save_path` (the
 file, as `~/...`); the web footer under the save button then lists the files
 of the changed fields instead of the panel's one file (#412).
+A `label` row may also carry `actions` (`[{id, label, confirm}]`: buttons on the
+row that run at once and leave unsaved edits alone; a `confirm` text is shown
+before the second press runs it), `progress` (0 to 1) and `body` (a text to read).
+The voiceprint row uses all three (#3165). Another computer's panel drops the
+buttons.
 `editable` is false for `label` rows, for the loadout rows that
 `_with_loadout_rows` injects, and for managed paths.
 
@@ -238,7 +243,9 @@ and usable by any panel:
 - `reveal`: a one-time secret in an action response (`{label, value,
   expires_at, status}`), shown with a countdown.
 - `poll`: `{action, payload, every_s}` in an action response, re-sent until
-  the panel reports a final state.
+  the panel reports a final state. A panel's own description may carry it too, for
+  work that is already running when the panel opens. A lost answer (5xx) does not
+  end it.
 
 ### rpc + routes
 
@@ -445,3 +452,13 @@ before changing this spec. changes from v1:
   (phase 5), plus the history redaction fix for typed join codes.
 - **factual fixes:** search covers section titles; `PROVIDERS`/`_STEPS`
   lines; `persist=True`; how config is reached; the test port labeled.
+
+## Settings on a connected device
+
+Network → Devices lists the current device and reachable agents grouped by their device. Select an agent to see its workspace and effective edit access and to open App Settings or Agent Settings on that host. The Settings caption identifies the destination. Existing Project, Global, agent and session scopes apply on the destination.
+
+The engine retains the authenticated device key and agent ID that opened the session. Settings requests use that binding and resolve the workspace on the target. They do not use a client-supplied filesystem path. The destination rechecks membership, halt and agent access and requires Open effective trust to edit. The destination's **Allow Remote Edits** preference defaults to on and applies across its workspaces. Turning it off keeps authorized reads available. This preference is changed on the destination itself.
+
+The remote settings channel exposes explicit settings operations, each sent as `POST /sessions/{session_id}/agent-settings/{operation}`. Remote configuration, voice and goals use the existing daemon settings panels. Agent definitions, Agent Types, model choices, loadouts, prompt libraries, plugin preferences and session profile overrides use their existing writers. Managed settings keep their existing constraints. Remote prompt previews show stored text. Live prompt rendering and includes that point outside the agent libraries are available on the destination. Credential entry, provider connection setup, PhoneLink enrollment, biometric security, plugin lifecycle and network authorization use their owning device's flows. An unsupported or disconnected target yields an error instead of falling back to the requester.
+
+Remote editing is a policy of the destination computer, shared by every daemon on it that uses the same config directory. It is the file `remote-agent-edits` in the config directory (`KOLLAB_CONFIG_DIR` applies) holding `on` or `off`. A missing file means on, so open networks allow remote edits by default; a file that cannot be read means off. `GET /device-settings/remote-edits` returns `{"remote_edits": <bool>}`. Both routes sit behind the engine's bearer-token check, so a missing or invalid token gets 401 first. `PUT` with the same body changes it and answers 403 unless the call comes from loopback with a valid engine token, so the policy changes only through a local caller that holds the engine token, such as that computer's own web UI, and 400 unless the body's `remote_edits` is a boolean (an oversized body is refused earlier with 413). A remote edit needs both open network trust and this policy on; with it off, settings stay readable to authorized peers and their edits are refused.

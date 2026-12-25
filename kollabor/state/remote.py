@@ -294,7 +294,7 @@ class RemoteStateService(StateService):
         if not isinstance(result, dict):
             raise TypeError("state.set_context_threshold expected dict")
         if result.get("error_code") == "context_threshold_save_failed":
-            raise RuntimeError(str(result.get("error") or "Loadout threshold save failed"))
+            raise RuntimeError(str(result.get("error") or "Profile threshold save failed"))
         if result.get("error"):
             _raise_for_error(result)
         return ContextCompactionSnapshot.from_dict(result)
@@ -323,6 +323,13 @@ class RemoteStateService(StateService):
                 f"state.list_profiles expected dict, got {type(result).__name__}"
             )
         return ProfileListSnapshot.from_dict(result)
+
+    async def list_model_choices(self, refresh: bool = False) -> dict[str, Any]:
+        """The daemon's own model picker rows (#2296), as ``GET /profiles/choices`` sends them."""
+        result = await self._rpc.call("state.list_model_choices", {"refresh": bool(refresh)}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError(f"state.list_model_choices expected dict, got {type(result).__name__}")
+        return result
 
     # === Permissions ===
 
@@ -389,6 +396,17 @@ class RemoteStateService(StateService):
                 f"state.get_processing_state expected dict, got {type(result).__name__}"
             )
         return ProcessingSnapshot.from_dict(result)
+
+    async def is_provider_available(self) -> bool:
+        """Ask the daemon whether it has a provider that can run a turn."""
+        logger.debug("state rpc: is_provider_available")
+        result = await self._rpc.call(
+            "state.is_provider_available", {}, timeout=self._timeout
+        )
+        available = result.get("available") if isinstance(result, dict) else None
+        if not isinstance(available, bool):
+            raise TypeError("state.is_provider_available expected {available: bool}")
+        return available
 
     # === System ===
 
@@ -1243,6 +1261,7 @@ class RemoteStateService(StateService):
         thread_id: str | None = None,
         origin_context: dict[str, Any] | None = None,
         input_source: str | None = None,
+        prompt_context: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -1259,6 +1278,7 @@ class RemoteStateService(StateService):
                 "request_id": request_id,
                 "thread_id": thread_id,
                 "origin_context": origin_context,
+                **({"prompt_context": prompt_context} if prompt_context is not None else {}),
                 **({"private_goal_reply": True, "private_goal_reply_id": private_goal_reply_id,
                     "goal_conversation_uid": goal_conversation_uid} if private_goal_reply else {}),
                 **({"input_source": input_source} if input_source is not None else {}),

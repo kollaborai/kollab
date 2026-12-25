@@ -1,4 +1,11 @@
 import sodium from "libsodium-wrappers";
+import {
+  APP_API_VERSION,
+  MIN_HOST_API,
+  evaluateVersionGate,
+  hostHas as hasHostFeature,
+  type VersionGateResult,
+} from "./version-gate.ts";
 
 import {
   decodePhoneFrame,
@@ -82,6 +89,25 @@ const PHONE_DIAGNOSTIC_EVENTS = new Set([
   "relay_host_session_changed",
   "relay_error",
 ]);
+
+/** Current browser locale advertised during the authenticated phone hello. */
+export function phoneLocaleHello(): { timezone?: string; language?: string } {
+  const locale: { timezone?: string; language?: string } = {};
+  try {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (typeof timezone === "string" && timezone.length <= 128) locale.timezone = timezone;
+  } catch {
+    // Locale metadata is optional; unavailable browser APIs must not block pairing.
+  }
+  try {
+    const language = navigator.language;
+    if (typeof language === "string" && language.length <= 64) locale.language = language;
+  } catch {
+    // Locale metadata is optional; unavailable browser APIs must not block pairing.
+  }
+  return locale;
+}
+
 type PhoneCloseReason =
   | "normal"
   | "going_away"
@@ -145,11 +171,15 @@ export type PhoneIdentity = {
   room: string;
   host: string;
   expires: number;
+  /** Permanent operator-created App Store / Play review invitation. */
+  review?: boolean;
   /** The phone's Ed25519 public key; its private keys are sealed in IndexedDB. */
   key?: string;
   /** Only where the browser cannot keep sealed WebCrypto keys. */
   seed?: string;
   approved: boolean;
+  computerName?: string;
+  lastSeen?: number;
 };
 type PhoneKeys = { sign: CryptoKey; box: CryptoKey };
 type Pending = {
@@ -729,6 +759,7 @@ export async function phoneIdentity(): Promise<PhoneIdentity> {
       room: parameters.get("room") ?? "",
       host: parameters.get("host") ?? "",
       expires: Number(parameters.get("expires")),
+      review: parameters.get("review") === "1",
       seed: hex(sodium.randombytes_buf(32)),
       approved: false,
     };
@@ -739,7 +770,8 @@ export async function phoneIdentity(): Promise<PhoneIdentity> {
       !KEY.test(identity.host) ||
       !Number.isSafeInteger(identity.expires) ||
       identity.expires <= Date.now() / 1000 ||
-      identity.expires > Date.now() / 1000 + 330
+      (!identity.review && identity.expires > Date.now() / 1000 + 330) ||
+      (parameters.has("review") && !identity.review)
     ) {
       throw new Error(
         "This QR code has expired or is invalid. Create a new one on your computer.",
@@ -1028,15 +1060,18 @@ export class PhoneTransport {
   private waking: Promise<void> | null = null;
   private lastWakeProbeAt = Number.NEGATIVE_INFINITY;
   private reconnectCount = 0;
+  private lastSeenSavedAt = 0;
   private diagnosticQueue: PhoneDiagnostic[] = [];
   private flushingDiagnostics: Promise<void> | null = null;
-  private onState: (state: string, code?: string) => void;
+  private onState: (state: string, code?: string, gate?: VersionGateResult) => void;
+  private versionGate: VersionGateResult | null = null;
+  private hostFeatures: string[] = [];
 
   readonly identity: PhoneIdentity;
 
   constructor(
     identity: PhoneIdentity,
-    onState: (state: string, code?: string) => void,
+    onState: (state: string, code?: string, gate?: VersionGateResult) => void,
   ) {
     // No parameter property: Node's type-stripping test runner rejects it.
     this.identity = identity;
@@ -1053,6 +1088,28 @@ export class PhoneTransport {
 
   get muxEnabled(): boolean {
     return this.mux;
+  }
+
+  hostHas(feature: string): boolean {
+    return hasHostFeature(this.hostFeatures, feature);
+  }
+
+  /** Ask the paired computer to remove the phone identified by this session. */
+  async unpair(): Promise<void> {
+    const result = await this.request("phone_unpair", {}, undefined, 10_000);
+    if (result.revoked !== true) throw lost();
+  }
+
+  private noteHostSeen(): void {
+    const now = Date.now();
+    this.identity.lastSeen = now;
+    if (now - this.lastSeenSavedAt < 60_000) return;
+    this.lastSeenSavedAt = now;
+    try {
+      localStorage.setItem(STORAGE, JSON.stringify(this.identity));
+    } catch {
+      // Keep the current timestamp in memory; a later response can persist it.
+    }
   }
 
   private syncPhoneWsFlag(enabled: boolean): void {
@@ -1192,6 +1249,7 @@ export class PhoneTransport {
 
   connect(): Promise<void> {
     if (this.closed) return Promise.reject(lost());
+    if (this.versionGate) return Promise.resolve();
     if (this.opening) return this.opening;
     if (this.incoming && this.outgoing && this.socket?.readyState === WebSocket.OPEN)
       return Promise.resolve();
@@ -1209,7 +1267,7 @@ export class PhoneTransport {
 
   /** Recheck the relay promptly when the page returns to the foreground or network. */
   wake(): Promise<void> {
-    if (this.closed || !this.identity.approved) return Promise.resolve();
+    if (this.closed || this.versionGate || !this.identity.approved) return Promise.resolve();
     if (this.retry !== null) {
       clearTimeout(this.retry);
       this.retry = null;
@@ -1230,7 +1288,7 @@ export class PhoneTransport {
 
   private async wakeNow() {
     if (this.opening) await this.opening.catch(() => undefined);
-    if (this.closed || !this.identity.approved) return;
+    if (this.closed || this.versionGate || !this.identity.approved) return;
     const pendingRetry = this.retry;
     if (pendingRetry !== null) {
       clearTimeout(pendingRetry);
@@ -1408,6 +1466,11 @@ export class PhoneTransport {
     return url.origin;
   }
 
+  /** A paired phone, or one whose pairing link can still be approved. */
+  private canReconnect() {
+    return this.identity.approved || this.identity.expires > Date.now() / 1000;
+  }
+
   private async open() {
     const relayOrigin = this.relayOrigin();
     await sodium.ready;
@@ -1419,6 +1482,7 @@ export class PhoneTransport {
     this.clearHostMissingTimer();
     this.hostMissingSince = 0;
     this.onState("connecting", this.pairingCode);
+    this.hostFeatures = [];
     const relay = new URL(relayOrigin);
     const scheme = relay.protocol === "https:" ? "wss:" : "ws:";
     if (
@@ -1524,7 +1588,13 @@ export class PhoneTransport {
           } else if (frame.type === "error") {
             const request = this.pending.get(frame.id);
             if (request) request.reject(lost());
-            else if (!settled) throw lost();
+            else {
+              // Mux relay sends have their own IDs, outside the request map.
+              // An error for one means a packet was dropped; reset the session
+              // so active mux operations fail instead of continuing across a gap.
+              this.reportDiagnostic("relay_error");
+              throw lost();
+            }
           }
         } catch {
           clearTimeout(timer);
@@ -1559,8 +1629,12 @@ export class PhoneTransport {
         this.hostMissingSince = 0;
         this.resetPacketSession();
         if (!this.closed) {
+          if (this.versionGate) {
+            this.onState("version-gate", undefined, this.versionGate);
+            return;
+          }
           this.onState("offline", this.pairingCode);
-          if (this.identity.approved && !this.retry) {
+          if (this.canReconnect() && !this.retry) {
             this.reconnectCount += 1;
             this.reportDiagnostic("relay_reconnecting", {
               retry_count: this.reconnectCount,
@@ -1575,7 +1649,7 @@ export class PhoneTransport {
               const opening = this.opening;
               void (async () => {
                 if (opening) await opening.catch(() => undefined);
-                if (!this.closed && this.identity.approved)
+                if (!this.closed && this.canReconnect())
                   await this.connect().catch(() => undefined);
               })();
             }, delayMs);
@@ -1607,6 +1681,9 @@ export class PhoneTransport {
             "phone_session",
             {
               public_key: hex(ephemeral.publicKey),
+              ...phoneLocaleHello(),
+              api_version: APP_API_VERSION,
+              min_host_api: MIN_HOST_API,
               pq_kem: PQ_KEM,
               pq_public_key: pqPublicKeyB64,
               mux: true,
@@ -1631,6 +1708,20 @@ export class PhoneTransport {
             throw error;
         }
       }
+      const helloGate = evaluateVersionGate(response);
+      const gate =
+        response.error_code === "app_too_old" && helloGate.outcome !== "app-too-old"
+          ? { ...helloGate, outcome: "app-too-old" as const }
+          : helloGate;
+      if (gate.outcome !== "compatible") {
+        this.versionGate = gate;
+        this.onState("version-gate", undefined, gate);
+        sodium.memzero(ephemeral.privateKey);
+        pq.secretKey.fill(0);
+        this.closeSocket(socket);
+        return;
+      }
+      this.hostFeatures = gate.features;
       if (response.protocol !== PHONE_PROTOCOL || !KEY.test(response.public_key))
         throw lost();
 
@@ -1747,6 +1838,9 @@ export class PhoneTransport {
       this.syncPhoneWsFlag(false);
     }
     this.identity.approved = true;
+    if (typeof response.computer_name === "string" && response.computer_name.trim())
+      this.identity.computerName = response.computer_name.trim().slice(0, 80);
+    this.identity.lastSeen = Date.now();
     this.reconnectCount = 0;
     this.reportDiagnostic("relay_socket_opened");
     let saved = true;
@@ -1818,6 +1912,7 @@ export class PhoneTransport {
     if (body.kind !== "response" || !payload) throw lost();
     const pending = this.pending.get(payload.reply_to);
     if (!pending || payload.method !== pending.method) return;
+    this.noteHostSeen();
     if (payload.error) {
       pending.reject(
         new Error(

@@ -74,11 +74,11 @@ export function makeFixtures(options = {}) {
   };
   const poolEntries = options.poolEntries ?? [localCoder];
   const initialSessions = options.sessions ?? [];
-  const offlineAgents = [
+  let offlineAgents = [
     ...(options.offline ?? []),
     ...(options.additionalOfflineAgents ?? []),
   ];
-  const agents = { agents: poolEntries, live: [], active: [], available: poolEntries.map((entry) => entry.name) };
+  const agents = { agents: poolEntries, live: options.liveAgents ?? [], active: [], available: poolEntries.map((entry) => entry.name) };
   const profiles = {
     active: "default",
     providers: [],
@@ -158,6 +158,7 @@ export function makeFixtures(options = {}) {
 
     if (endpoint === "/sessions" && method === "POST") {
       createPayload = request.postDataJSON();
+      const restoredPick = createPayload.restore_pick && options.restoredPick;
       createdSession = {
         session_id: "learn-regression-session",
         name: "Learn regression session",
@@ -166,7 +167,21 @@ export function makeFixtures(options = {}) {
         profile: createPayload.profile ?? "default",
         workspace: createPayload.workspace ?? "/learn-demo",
         external: false,
+        ...(restoredPick
+          ? {
+              profile: restoredPick.profile,
+              provider: restoredPick.provider,
+              model: restoredPick.model,
+              effort: restoredPick.effort,
+              pick_restore: { ...restoredPick },
+            }
+          : {}),
       };
+      if (createPayload.restore_pick) {
+        offlineAgents = offlineAgents.filter(
+          (agent) => agent.identity !== createPayload.identity || agent.workspace !== createPayload.workspace,
+        );
+      }
       resolveCreate(createPayload);
       return json(route, createdSession);
     }
@@ -348,6 +363,7 @@ export function streamSnapshot(sessionId, history) {
         .filter((media) => media.ref && !media.failed)
         .map((media) => ({ type: "image", url: `/media/${encodeURIComponent(media.ref)}` })),
     ],
+    ...(Array.isArray(message.media) ? { media: message.media } : {}),
     created_at: "2026-11-26T00:00:00Z",
   }));
   return {
@@ -513,6 +529,12 @@ export async function waitForSessionReady(page, {
   }, { timeout: remainingTimeout() });
 }
 
+/** Learn opens from the footer's Help menu (#2301). */
+async function openLearn(page) {
+  await page.getByRole("button", { name: "Help", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Learn", exact: true }).click();
+}
+
 export async function waitForLesson(page, title) {
   await page.getByRole("heading", { level: 1, name: title, exact: true }).waitFor({ state: "visible" });
 }
@@ -658,16 +680,22 @@ async function main() {
     const fixtures = makeFixtures({ discoveryFailureOnce: true, discoveryProgressOnce: true });
     const shell = await openPage(browser, baseUrl, fixtures);
     await shell.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).waitFor({ state: "visible" });
+    await shell.page.getByRole("button", { name: "Help", exact: true }).waitFor({ state: "visible" });
     await shell.page.getByText(/Learn Test Hub/).waitFor({ state: "visible" });
 
     await shell.page.getByText("Remote Coder", { exact: true }).waitFor({ state: "visible" });
 
     // Regress startup, Hub listing, agent launch, and profile selection with explicit API fixtures.
-    // Learn lives with the footer icons; contextual help stays in its related controls.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    // Learn lives in the footer's Help menu; contextual help stays in its related controls.
+    await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
+    // Learn is a lazily loaded modal dialog: once it mounts, Radix sets aria-hidden on the app root, so a plain
+    // role query for the footer Help button matches nothing. Wait for the dialog, then read the hidden button (#3006).
     await waitForLesson(shell.page, "Connect");
+    assert.equal(
+      await shell.page.getByRole("button", { name: "Help", exact: true, includeHidden: true }).getAttribute("aria-current"),
+      "page",
+    );
     await shell.page.keyboard.press("Escape");
     await shell.page.waitForFunction(() => location.pathname === "/" && document.activeElement?.id === "app-main-pane");
 
@@ -734,7 +762,9 @@ async function main() {
     });
 
     // A live mocked peer demonstrates the existing Hub-to-remote-session selection path.
-    const remoteAgentButton = shell.page.getByRole("button", { name: "Remote Coder Idle", exact: true });
+    const remoteAgentButton = shell.page.locator('[data-sidebar="sidebar"]')
+      .getByRole("button", { name: "Remote Coder", exact: true });
+    await remoteAgentButton.getByText("Idle", { exact: true }).waitFor({ state: "visible" });
     try {
       await waitForSessionReady(shell.page, {
         sidebarTitleIncludes: "Open Remote Coder on remote-build",
@@ -747,8 +777,8 @@ async function main() {
       });
     } catch (reason) {
       const diagnostic = {
-        remoteButtonActive: await remoteAgentButton.getAttribute("data-active"),
-        remoteButtonText: await remoteAgentButton.innerText(),
+        remoteButtonActive: await remoteAgentButton.getAttribute("data-active", { timeout: 1_000 }).catch(() => null),
+        remoteButtonText: await remoteAgentButton.innerText({ timeout: 1_000 }).catch(() => null),
         sessionControlsText: await sessionControls.innerText().catch(() => null),
         remoteRequests: fixtures.requests.filter((request) => request.endpoint.includes("remote-session-1")),
         recentSessionRequests: fixtures.requests.filter((request) => request.endpoint.startsWith("/sessions")).slice(-10),
@@ -761,14 +791,14 @@ async function main() {
     assert.ok(fixtures.requests.some((request) => request.endpoint === "/sessions/remote-session-1"));
 
     // Learn route entry/exit must preserve the existing main pane and restore keyboard focus.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
     await waitForLesson(shell.page, "Connect");
     await shell.page.getByRole("button", { name: "Close Learn", exact: true }).click();
     await shell.page.waitForFunction(() => location.pathname === "/" && document.activeElement?.id === "app-main-pane");
 
     // Topic navigation is a reference flow without completion controls.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    await openLearn(shell.page);
     const topics = shell.page.getByRole("navigation", { name: "Learn topics" });
     assert.equal(await topics.getByRole("button").count(), 11);
     await topics.getByRole("button", { name: "Agents", exact: true }).focus();

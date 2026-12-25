@@ -31,6 +31,8 @@ RELAY_METHODS = frozenset(
         "relay.enroll_device",
         "relay.enrollment_offer",
         "relay.attach",
+        "relay.agent_settings",
+        "state.set_active_profile",
     }
 )
 

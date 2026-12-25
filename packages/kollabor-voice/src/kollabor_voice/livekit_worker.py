@@ -1,9 +1,8 @@
 """LiveKit voice worker: one livekit-agents AgentSession per voice session.
 
 Run by the Engine with the prepared voice interpreter and Kollab's exact
-`kollabor_voice` package path. `KOLLAB_VOICE_WORKER_CONFIG` is JSON containing
-livekit_url, worker_token, room, voice_session_id, generation, engine_url and
-engine_token.
+`kollabor_voice` package path. The Engine writes the JSON worker configuration
+to stdin so its engine token is not inherited through the process environment.
 
 The session mirrors ~/dev/livekit-demo: Silero VAD, the local v1-mini turn
 detector, VAD interruptions. Speech-to-text and text-to-speech are nodes over
@@ -24,6 +23,7 @@ import json
 import logging
 import os
 import signal
+import sys
 import time
 import urllib.request
 import uuid
@@ -78,8 +78,8 @@ class WorkerConfig:
     engine_token: str
 
     @classmethod
-    def from_env(cls, env=os.environ) -> "WorkerConfig":
-        raw = json.loads(env["KOLLAB_VOICE_WORKER_CONFIG"])
+    def from_json(cls, payload: str | bytes) -> "WorkerConfig":
+        raw = json.loads(payload)
         return cls(**{k: raw[k] for k in cls.__dataclass_fields__})
 
 
@@ -668,7 +668,7 @@ class Worker:
             if ready.state == "error":  # includes "Parakeet is not selected"
                 self.error("models_not_ready", ready.detail, ready.retryable)
                 raise AdapterError("models_not_ready", ready.detail, ready.retryable)
-            key = (ready.state, ready.bytes_done)
+            key = (ready.state, ready.bytes_done, ready.detail)
             if key != last:
                 last = key
                 if ready.state == "downloading":
@@ -814,7 +814,11 @@ class Worker:
         frames = rebatch(_single(AudioFrame(1, STT_RATE, samples)))
         try:
             async for event in self.adapter.transcribe(self.binding, frames):
-                if event.kind == "transcript" and event.text:
+                if event.kind == "speaker_rejected":
+                    self.error(
+                        "speaker_rejected", "Speaker Gate left out a line of speech."
+                    )
+                elif event.kind == "transcript" and event.text:
                     pieces.append(event.text)
                     language = event.language or language
                     stt_ms += event.stt_ms or 0
@@ -962,7 +966,7 @@ class Worker:
 
 async def amain() -> None:
     logging.basicConfig(level=logging.INFO)
-    config = WorkerConfig.from_env()
+    config = WorkerConfig.from_json(sys.stdin.buffer.read())
     worker = Worker(config, LiveKitRoom(), SpeechAdapter(), EnginePoster(config))
     await worker.run()
 

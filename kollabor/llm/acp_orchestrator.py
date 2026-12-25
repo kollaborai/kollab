@@ -635,6 +635,11 @@ class ACPOrchestrator:
                 "hub_agents to collaborate, and task_checkpoint and task_complete for Hub tasks given to you. "
                 "A thread handle may be used only after you received or started it."
             )
+            identity_lines = getattr(self.hub_plugin, "_identity_lines", None)
+            if callable(identity_lines):
+                lines = identity_lines()
+                if lines:
+                    self._runner._preface += "\n\n" + "\n".join(lines)
             self._binding_conversation_id = self._conversation_id()
             self._resume_requested = binding is not None
             await self._runner.start(binding=binding)
@@ -656,7 +661,7 @@ class ACPOrchestrator:
                             (n[len(prefix):] for n in self.restore_notices if n.startswith(prefix)), ""
                         )
                         raise ValueError(
-                            f"ACP loadout {label} {value!r} was not applied "
+                            f"ACP Profile {label} {value!r} was not applied "
                             f"(harness reports {reported!r})" + (f": {reason}" if reason else "")
                         )
             self._announce_restore_notices()
@@ -778,6 +783,7 @@ class ACPOrchestrator:
         operator_inputs: tuple[dict[str, str], ...] = (),
         queue_handoff: Any = None,
         queue_handoff_batch: object | None = None,
+        prompt_context: str | None = None,
     ) -> ACPAdmission:
         if self.closing_reason:
             raise ACPError(self.closing_reason)
@@ -821,8 +827,16 @@ class ACPOrchestrator:
         kwargs = {"images": images} if images else {}
         if queue_handoff_batch is not None:
             kwargs["queue_handoff_batch"] = queue_handoff_batch
+        # The handoff carries model-only room context separately from the
+        # recorded human text and the small locale hint supplied by a phone.
+        if queue_handoff is not None:
+            room_context = queue_handoff.room_prompt or getattr(queue_handoff, "membership_context", None)
+            prompt_context = "\n\n---\n\n".join(
+                part for part in (prompt_context, room_context) if part
+            )
+        prompt = f"{prompt_context}\n\n---\n\n{text}" if prompt_context else text
         admission = self._runner.admit(
-            text, request_id=request_id, source=source, thread_id=thread_id, origin=origin,
+            prompt, request_id=request_id, source=source, thread_id=thread_id, origin=origin,
             **kwargs,
         )
         turn_key = (admission.generation, admission.turn_id)
@@ -1686,21 +1700,25 @@ class ACPOrchestrator:
         # sender sent none. The steering- fallback is for callers with neither (#1371).
         return_joined = bool(request_id or record_request_id)
         record_request_id = record_request_id or request_id or f"steering-{uuid.uuid4().hex}"
-        self._record_user(
-            record_request_id,
-            text,
-            "steering",
-            thread_id,
-            hub_note=(origin or {}).get("hub_note"),
-            **(
-                {
-                    "joined_request_id": active.request_id,
-                    "joined_turn_id": active.turn_id,
-                }
-                if owner_correlatable
-                else {}
-            ),
-        )
+        try:
+            self._record_user(
+                record_request_id,
+                text,
+                "steering",
+                thread_id,
+                hub_note=(origin or {}).get("hub_note"),
+                **(
+                    {
+                        "joined_request_id": active.request_id,
+                        "joined_turn_id": active.turn_id,
+                    }
+                    if owner_correlatable
+                    else {}
+                ),
+            )
+        except Exception as exc:
+            # Delivery already succeeded; reporting rejection would invite a duplicate.
+            logger.error("ACP steering history write failed (%s)", type(exc).__name__)
         self._parents.pop(record_request_id, None)
         if owner_correlatable and return_joined:
             return {

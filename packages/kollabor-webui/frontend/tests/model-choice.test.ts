@@ -146,7 +146,7 @@ test("an ACP pick switches the harness, then sets its model and level in one act
   const shown = await applyModelChoice(api, { session_id: "s1", profile: "openai-oauth" }, codexLunaMax);
   assert.deepEqual([shown.model, shown.effort], ["gpt-6-luna", "max"]);
   assert.deepEqual(calls, [
-    ["profile", "s1", "codex-cli"],
+    ["profile", "s1", "codex-cli", undefined, undefined, false], // the pick after it records the model; the switch alone would write an empty one (#2312)
     ["panel", "s1", "model", "pick", { model: "gpt-6-luna", level: "max", profile: "codex-cli" }],
     ["get", "s1"],
   ]);

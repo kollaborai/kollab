@@ -91,7 +91,7 @@ def validate_acp_loadout(loadout: Loadout) -> None:
                    if getattr(loadout, name) is not None]
     if unsupported:
         raise InvalidACPLoadoutError(
-            f"ACP loadout {loadout.name!r} cannot set {', '.join(unsupported)}"
+            f"ACP Profile {loadout.name!r} cannot set {', '.join(unsupported)}"
         )
 
 
@@ -252,16 +252,17 @@ class LoadoutManager:
         """Explicit loadouts (sorted by name), then implicit ones.
 
         Implicit loadouts are synthesized from ``provider_profiles()``, in
-        profile order. A provider's models are its cached live catalog when
-        that has entries, plus the profile's own model (#558); otherwise its
-        bundled registry models, in the registry's curated per-provider order.
+        profile order. A provider's models are its cached live catalog when it
+        has entries, or its bundled registry models as a cold-cache fallback.
+        The profile's configured model is included either way (#2343).
         An implicit loadout is dropped when its name collides with an explicit
         loadout or with an implicit already emitted for an earlier provider
         profile -- first provider profile wins.
 
         The catalog is read from cache only, so this stays synchronous and
         never blocks. A provider whose catalog has not been fetched yet
-        contributes its registry models (possibly none) -- call
+        contributes its registry models (possibly none) and its configured
+        model, if any -- call
         ``refresh_catalogs()`` to warm it. This is what lets proxy providers
         with no bundled registry entries (OpenRouter) appear at all.
         """
@@ -302,8 +303,8 @@ class LoadoutManager:
         return result
 
     def models_for_profile(self, profile: Any) -> List[str]:
-        """The models a native provider profile serves: its registry models,
-        then its cached live catalog."""
+        """The models a native provider profile exposes: its catalog or
+        registry fallback, plus its configured model."""
         provider = (profile.get_provider() or "").lower()
         registry_provider = _REGISTRY_PROVIDER_ALIASES.get(provider, provider)
         # A live catalog with entries is the provider's list (#558): a
@@ -311,9 +312,9 @@ class LoadoutManager:
         # at the provider. The registry seeds only a cold or failed fetch,
         # or a provider with no listing API. Registry "custom"/"local"
         # entries are generic placeholders that match no real endpoint
-        # (#447), so those endpoints list only what their live catalog
-        # serves; cold or failed fetches leave the section empty, which
-        # renders the panel's existing "no models" note with its retry hint.
+        # (#447), so those endpoints use their live catalog instead of registry
+        # placeholders. The profile's configured model is still included below
+        # when that catalog is cold or unavailable.
         catalog = self._cached_catalog(profile)
         if catalog or provider in _LOCAL_ENDPOINT_PROVIDERS:
             model_names = []
@@ -324,12 +325,14 @@ class LoadoutManager:
         model_names.extend(
             str(entry.get("id") or "") for entry in catalog if entry.get("id")
         )
-        if catalog:
-            get_model = getattr(profile, "get_model", None)
-            own_model = (get_model() if callable(get_model) else "") or ""
-            if own_model:
-                model_names.append(own_model)
-        return model_names
+        get_model = getattr(profile, "get_model", None)
+        own_model = (get_model() if callable(get_model) else "") or ""
+        if own_model:
+            model_names.append(own_model)
+        # A model switched off in Providers stays out of every picker; the
+        # profile's own model always shows (#2343).
+        hidden = set(getattr(profile, "hidden_models", ()) or ())
+        return [name for name in model_names if name not in hidden or name == own_model]
 
     def list_choices(
         self, acp_options: Optional[Dict[str, Dict[str, List[str]]]] = None
@@ -591,6 +594,22 @@ class LoadoutManager:
             logger.error(f"Loadout not found (or not explicit): {name}")
             return False
 
+        if self.config is None:
+            logger.error("No config available to persist loadout")
+            return False
+
+        updated = self._updated_loadout_dict(existing, fields)
+        if updated is None:
+            return False
+
+        raw = self._raw_explicit_dict()
+        raw[name] = updated
+        return bool(self.config.save_key(self.CONFIG_KEY, raw))
+
+    def _updated_loadout_dict(
+        self, existing: Loadout, fields: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Build an updated explicit record, rejecting unknown fields."""
         allowed = {
             "provider_profile",
             "model",
@@ -603,21 +622,16 @@ class LoadoutManager:
         unknown = set(fields) - allowed
         if unknown:
             logger.error(f"Unknown loadout field(s): {', '.join(sorted(unknown))}")
-            return False
+            return None
 
         provider_profile = fields.get("provider_profile", existing.provider_profile)
         if "provider_profile" in fields and (
             self.profile_manager.get_profile(provider_profile) is None
         ):
             logger.error(f"Unknown provider profile: {provider_profile}")
-            return False
+            return None
 
-        if self.config is None:
-            logger.error("No config available to persist loadout")
-            return False
-
-        raw = self._raw_explicit_dict()
-        raw[name] = self._build_loadout_dict(
+        return self._build_loadout_dict(
             provider_profile,
             fields.get("model", existing.model),
             fields.get("temperature", existing.temperature),
@@ -626,7 +640,6 @@ class LoadoutManager:
             fields.get("description", existing.description),
             fields.get("compaction_threshold_k", existing.compaction_threshold_k),
         )
-        return bool(self.config.save_key(self.CONFIG_KEY, raw))
 
     def delete(self, name: str) -> bool:
         """Delete an explicit loadout. Refuses implicit/unknown names."""
@@ -697,6 +710,55 @@ class LoadoutManager:
             return bool(save_keys(changes))
         if len(changes) > 1:
             logger.error("Cannot atomically repoint jobs while renaming Profile %s", old)
+            return False
+        return bool(self.config.save_key(self.CONFIG_KEY, raw))
+
+    def rename_and_update(self, old: str, new: str, **fields: Any) -> bool:
+        """Rename and edit an explicit loadout, repointing jobs in one save."""
+        existing = self._explicit_loadouts().get(old)
+        if existing is None:
+            logger.error(f"Loadout not found (or not explicit): {old}")
+            return False
+
+        new = (new or "").strip()
+        if not new:
+            logger.error("Loadout name cannot be empty")
+            return False
+
+        raw = self._raw_explicit_dict()
+        if new != old and new in raw:
+            logger.error(f"Loadout already exists: {new}")
+            return False
+
+        if self.config is None:
+            logger.error("No config available to persist loadout")
+            return False
+
+        updated = self._updated_loadout_dict(existing, fields)
+        if updated is None:
+            return False
+
+        if new != old:
+            raw.pop(old)
+        raw[new] = updated
+
+        changes: Dict[str, Any] = {self.CONFIG_KEY: raw}
+        if new != old:
+            from kollabor_ai.jobs import JOBS, get_jobs
+
+            jobs = get_jobs(self.config)
+            for job in JOBS:
+                for field in ("use", "fallback"):
+                    if getattr(jobs[job], field) == old:
+                        changes[f"kollabor.llm.jobs.{job}.{field}"] = new
+
+        save_keys = getattr(self.config, "save_keys", None)
+        if callable(save_keys):
+            return bool(save_keys(changes))
+        if len(changes) > 1:
+            logger.error(
+                "Cannot atomically repoint jobs while renaming Profile %s", old
+            )
             return False
         return bool(self.config.save_key(self.CONFIG_KEY, raw))
 
@@ -868,9 +930,9 @@ class LoadoutManager:
                 effort = next((o for o in options if str(o.get("category") or "").lower() in {"thought_level", "effort"}
                                or o.get("id") == "effort"), None)
                 if model_value and (not model or model.get("currentValue") != model_value):
-                    raise ValueError("ACP harness did not apply the loadout model")
+                    raise ValueError("ACP harness did not apply the Profile model")
                 if loadout.effort and (not effort or effort.get("currentValue") != loadout.effort):
-                    raise ValueError("ACP harness did not apply the loadout effort")
+                    raise ValueError("ACP harness did not apply the Profile effort")
                 if not self.profile_manager.set_active_profile(loadout.provider_profile):
                     raise ValueError("ACP profile is no longer available")
                 # Save only after the harness confirmed the complete loadout,

@@ -78,7 +78,7 @@ function serviceStatus(service: PluginService, now: number): string {
   }
 }
 
-function pluginStatus(entry: PluginEntry, record: PluginRecord | undefined): string {
+export function pluginStatus(entry: PluginEntry, record: PluginRecord | undefined): string {
   const failure = failureOf(entry, record);
   if (failure !== null)
     return record?.status === "failed" || entry.state === "error" ? "Failed to Load" : "Error";
@@ -272,6 +272,8 @@ export function pluginRowControls(entry: Pick<PluginEntry, "kind" | "shadowed" |
   };
 }
 
+export const SURFACE_LABELS = { both: "Terminal and web UI", terminal: "Terminal only", web: "Web UI only" } as const;
+
 function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange, onDirtyChange, onRemoved, operationBusy, detailRef }: {
   entry: PluginEntry; record: PluginRecord | undefined; api: EngineApi; remote: boolean; now: number; onUpdate: (id: string, opener: HTMLElement) => void;
   onBusyChange: (busy: boolean) => void; onDirtyChange?: (count: number) => void; onRemoved: () => void; operationBusy: boolean; detailRef: RefObject<HTMLElement | null>;
@@ -374,6 +376,8 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
         {entry.kind === "built-in" ? "Built In" : entry.kind === "dev" ? "Development" : "Installed"}
         {managed && entry.source ? ` · ${entry.source}` : ""}
       </p>
+      {entry.description ? <p className="mt-2 break-words text-sm">{entry.description}</p> : null}
+      {entry.surface ? <p className="text-muted-foreground mt-1 break-words text-xs">Works In: {SURFACE_LABELS[entry.surface]}</p> : null}
       {inventoryOmissionSummary ? <p role="status" className="text-muted-foreground text-xs">{inventoryOmissionSummary}</p> : null}
       {stopping ? <p role="status" className="text-muted-foreground mt-2 text-sm">Waiting for the plugin to stop.</p> : null}
       {error && confirmation === null ? <p role="alert" className="text-destructive mt-2 break-words text-sm">{error}</p> : null}
@@ -525,7 +529,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
       {snapshot.off ? <p className="text-muted-foreground mb-4 text-sm">Plugins are off for this page. Remove <code>?plugins=off</code> and reload.</p> : null}
       {remote ? <p className="text-muted-foreground mb-4 text-sm">Manage plugins on this computer</p> : null}
       {inventory.error ? <p role="alert" className="text-destructive mb-4 break-words text-sm">{inventory.error}</p> : null}
-      {!snapshot.listed && !snapshot.off ? <p className="text-muted-foreground mb-4 text-sm">Loading plugins…</p> : null}
+      {!snapshot.listed && !snapshot.off && !inventory.error ? <p className="text-muted-foreground mb-4 text-sm">Loading plugins…</p> : null}
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] md:gap-8">
         <nav ref={listRef} tabIndex={-1} aria-label="Plugin list" className="min-w-0">
           {groups.filter((group) => group.entries.length || group.title === "Installed").map((group) => (
@@ -541,7 +545,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
               {group.title === "Installed" && !group.entries.length && snapshot.listed && !inventory.error && !snapshot.off ? (
                 <p className="text-muted-foreground rounded-xl bg-foreground/[0.035] px-3 py-2.5 text-[13px]">No plugins yet.</p>
               ) : null}
-              <div className="flex flex-col overflow-hidden rounded-xl bg-foreground/[0.035] p-1">
+              {group.entries.length ? <div className="flex flex-col overflow-hidden rounded-xl bg-foreground/[0.035] p-1">
                 {group.entries.map((entry) => {
                   const key = entryKey(entry);
                   const isSelected = selected !== undefined && entryKey(selected) === key;
@@ -587,7 +591,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                     </Button>
                   );
                 })}
-              </div>
+              </div> : null}
             </section>
           ))}
         </nav>

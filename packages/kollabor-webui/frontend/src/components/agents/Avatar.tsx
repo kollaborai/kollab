@@ -12,7 +12,7 @@ import {
 } from "react";
 import { ApiError, type AvatarSpec, type EngineApi } from "@/api";
 import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
-import { GEM_PAD } from "@/components/gems/gem-specs";
+import { GEM_PAD, isPoolGem } from "@/components/gems/gem-specs";
 import { useGemAppearance, useGemLook, useLookKey } from "@/components/gems/gem-appearance";
 import { projectMascotHostSelection } from "@/components/mascots/catalog-projection";
 import { mountMascotHost } from "@/components/mascots/host";
@@ -103,7 +103,7 @@ function useAvatarPicture(avatar: AvatarSpec | null | undefined, folder: string)
 export function MascotAvatar({ spot, maxScale, size = 32, ...props }: AvatarProps & { spot: string; maxScale?: number }) {
   const [shown, ref] = useWheelSize<HTMLSpanElement>(spot, size, maxScale);
   return (
-    <span ref={ref} className="inline-flex shrink-0">
+    <span ref={ref} data-mascot-spot={spot} data-gem={props.gem} className="inline-flex shrink-0">
       <Avatar {...props} size={shown} />
     </span>
   );
@@ -123,6 +123,7 @@ export function Avatar({ avatar, displayName, folder, animationPriority, ...gem 
   const lookKey = useLookKey(gem.gem, where);
   const look = useGemLook(lookKey);
   const shown = look.avatar ?? avatar;
+  const color = look.color ?? gem.color ?? (isPoolGem(gem.gem) ? undefined : look.bornColor);
   if (shown?.kind === "mascot") {
     return (
       <CharacterAvatar
@@ -132,7 +133,7 @@ export function Avatar({ avatar, displayName, folder, animationPriority, ...gem 
         folder={folder}
         animationPriority={animationPriority}
         gem={{ ...gem, where }}
-        color={look.color ?? gem.color}
+        color={color}
       />
     );
   }
@@ -143,7 +144,7 @@ export function Avatar({ avatar, displayName, folder, animationPriority, ...gem 
       displayName={displayName}
       folder={folder ?? ""}
       {...gem}
-      color={look.color ?? gem.color}
+      color={color}
     />
   );
 }

@@ -189,6 +189,18 @@ try {
         await emptyDialog.waitFor({ state: "visible" });
         assert.equal(await emptyDialog.getAttribute("data-step"), "provider");
       }
+      if (width === 1440 && theme === "dark") {
+        await setFixtureState(page, "chatgpt");
+        await page.getByRole("button", { name: "ChatGPT", exact: true }).waitFor({ state: "visible" });
+        await page.getByRole("button", { name: "Add Provider" }).click();
+        const chatgptDialog = page.getByRole("dialog", { name: "Add Provider" });
+        await chatgptDialog.getByRole("button", { name: /ChatGPT/ }).click();
+        await chatgptDialog.getByRole("button", { name: "Next" }).click();
+        assert.equal(await chatgptDialog.getAttribute("data-step"), "connect");
+        assert.equal(await chatgptDialog.getByRole("textbox", { name: "Name" }).count(), 0);
+        await chatgptDialog.getByText("Sign in with the ChatGPT account").waitFor({ state: "visible" });
+        await capture(page, "issue-2653-chatgpt-provider-label.png");
+      }
     }
   }
 

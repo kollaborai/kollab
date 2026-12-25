@@ -21,11 +21,12 @@ Peer-to-peer agent mesh with persistent identity.
 - `voice_transcription.py` - Telegram CLI transcription owner on Linux: a standalone child subreaper, launched with `python3`, owns one private artifact directory and waits for kernel-confirmed child exhaustion before reading output or deleting files. Cancellation and timeout kill and reap adopted descendants, including detached writers. It requires `/proc`. Other platforms do not use it: `messaging_bridge.py` `_transcribe_unsupervised` runs `whisper` directly, kills and reaps only that process, and removes its private directory after it exits. A missing `whisper` makes the owner exit 127, which the bridge names in the log. Do not replace the Linux ownership with pipe EOF or sampled process trees.
 - `email_bridge.py` - Email wake: IMAP IDLE (stdlib) on one inbox, read-only with `BODY.PEEK`; mail that arrives after start becomes a direct hub message that wakes `plugins.hub.email_target_agent` (empty = coordinator). That agent runs the watcher itself (`_email_inbox_loop`, `_runs_email_watch`); it shares `_run_bridge_inbox` and `BridgePollLock` with the Telegram bridge. Guide `docs/guides/email-wake-setup.md`
 - `network_attach.py` - Open an agent on another device of the network as a full chat: its own socket over the sealed device channel. The device running it decides by its trust, as for messages (`RelayAgentBridge.attach_target`: `open` every member device, `agents` only the agents that device may message, `manual` none); the engine opens `agent@device` session ids through it (`kollabor_engine/remote_attach.py`)
+- `login_sync.py`, `login_sync_service.py` - The shared ChatGPT login: `login_sync.py` holds the rules without I/O (which record wins, the list a login travels to, the refresh window), `login_sync_service.py` runs them over the sealed device channel. Only a person puts a device on the list (`/connect share`, or `s` on a join request); exactly one device refreshes. Only the first network a computer joined has it. Spec `docs/specs/agent-network-simple-flow.md` section 9; live proof `tests/live/m5`
 - `vault.py` - Three-tier persistent memory (stream, working, crystallized)
 - `crystal_store.py` - Structured crystal entries with IDs, keywords, dedup, nudge retrieval
 - `text_utils.py` - Keyword extraction, stemming, relevance scoring for crystal nudge
 - `scratchpad.py` - Ephemeral agent notes (survives compaction)
-- `nudge_engine.py` - Behavioral nudges (scratchpad reminders, task checkpoints)
+- `nudge_engine.py` - Behavioral nudges (scratchpad reminders, task checkpoints, and file-watch reminders when other agents are working)
 - `feed.py` - Dashboard content generator
 - `org_launcher.py` - Launch a team (`/hub org`, `--hub org`, `--org`) as detached processes; each gets its seat's instructions in `KOLLAB_LAUNCH_BRIEF`
 
@@ -34,6 +35,7 @@ Peer-to-peer agent mesh with persistent identity.
 - Presence carries the running tool (`current_tool`: bare name and type, never its arguments), kept from the display tap's `tool_start`/`tool_result`/`turn_complete` (`HubPlugin._follow_tool`, the tap's `on_event`) and dropped at idle. The engine's `GET /agents` `live` rows pass it on, so every web UI sidebar gem acts out its agent's tool with no chat open; the open chat's gem reads its session's event stream instead. Agents on other computers carry state and tool in their device's relay directory rows (`LocalAgentDirectory.publishable_agents` -> `remote_agents` -> `network_status` -> the engine's network rows). Each device reads its peers every 15 s, and every 3 s a peer whose agent is at work (`RelayAgentBridge._busy_peers`), so a remote gem picks up work up to 15 s late and then follows its tools within ~3 s
 - First agent becomes coordinator via `flock()` on `hub.lock`
 - Designations come from the folder's roster (`plugins.hub.roster`, default `gems`: lapis, peridot, ruby with color castes); a persona is a name, look, agent bundle, role and prompt, and `kollab --as [roster/]name` takes one from any roster. Teams are reporting chains of personas; the engine serves `GET /rosters`, `GET /teams`, `POST /teams/{name}/launch`
+- Web roster and team views name the bundle using its `display_name` from the selected folder's `/agents/bundles` response, with an ID-derived fallback. Persona names and launch IDs stay distinct from the bundle title.
 - Open channel: all agents see all messages (like Slack)
 - Mailbox delivery claims every source record under the mailbox root's shared
   file lock before invoking a receiver. Callback cancellation or failure holds
@@ -41,6 +43,15 @@ Peer-to-peer agent mesh with persistent identity.
   an automatic retry. Refusal releases the claim, and successful delivery
   removes the record or atomically replaces it with a receipt. The orphan
   sweep removes empty directories only. See `docs/specs/hub-message-flow.md`.
+- Task review: a finished task counts as approved when its report arrives. While
+  the card's `qa_receipt_review_pending` is set (`task_ledger.py`), the agent in
+  its `report_to` can still decide: `<task_reject>` makes the card active again
+  and sends it back to the worker, `<task_approve>` adds a note and is final. See
+  `docs/features/tasks.md`.
+- The tags the hub itself asks agents to write (`task_approve`, `task_reject`,
+  `task_snooze`, `lane_claim`, `lane_release`, `file_watch`, `file_unwatch`)
+  register with `bypass_scope=True`, so a role's tool list cannot refuse them.
+  Register a new tag of this kind the same way.
 - Off-box mesh: `plugins.hub.endpoint_enabled` binds a TCP/TLS listener sharing the
   same `_handle_connection` handler; remote agents complete the same Ed25519 handshake.
   Default OFF (unix socket only). The endpoint always forces auth and refuses to bind
@@ -109,8 +120,11 @@ kollab --attach lapis@devbox     # attach over ssh: `where` on devbox + ssh -L (
 
 Stop-all scope (#669, #875, #1408): `/hub stop all` typed in a session stops every agent in that
 session's hub folder and lists live agents in other folders; the agent `hub_stop` tool stops only
-agents its caller started. The hub folder is `/tmp/kollabor-hub/<hash>/`, keyed by `KOLLAB_PROJECT_ROOT`
-or the git root, so a test rig with its own root has its own hub.
+agents its caller started. On POSIX, the hub folder defaults to
+`/tmp/kollabor-hub/<hash>/` (or `/tmp/kollabor-hub-dev/<hash>/` for the dev
+runtime), keyed by `KOLLAB_PROJECT_ROOT` or the git root. Set
+`KOLLAB_HUB_SOCKET_ROOT` to a private root for an isolated test stack; use a
+scratch HOME too, since discovery also checks older presence records there.
 
 **Starting/stopping agents:**
 ```bash
@@ -171,7 +185,7 @@ that do not wake the receiving agent.
   retrying.
 - Saved session state is restored into the first model request after a Hub
   session restart, including for solo agents.
-- A native call the model writes into its reply as text (`<functions.NAME>{json}</functions.NAME>`, `<tool_call>{"name": ...}</tool_call>`) parses as an MCP call by name; `resolve_text_tool_call` (`kollabor_agent/tool_call_contract.py`) sends it to the built-in or plugin tool it names before scope and permission checks, as `normalize_native_tool_call` does for real native calls. Its result returns in the XML batch, never as a provider tool result (the provider never issued that call id). Beside real native calls such a block only echoes them and never runs (`is_text_written_call`); a `<tool_call>` with no name is a `malformed_tool`, never a tool named "unknown"
+- A native call the model writes into its reply as text (`<functions.NAME>{json}</functions.NAME>`, `<tool_call>{"name": ...}</tool_call>`) parses as an MCP call by name. A call tagged with its function name (`<file_edit>...</file_edit>`, `<terminal><command>...</command></terminal>`) is first rewritten to the `<functions.NAME>` form (`_read_function_name_tags`, `kollabor_ai/response_parser.py`, #3234). A tool tag quoted inside another call's text (a vault note, a hub message, file content, a heredoc) is text and never runs (`_hide_quoted_calls`, #3242); `resolve_text_tool_call` (`kollabor_agent/tool_call_contract.py`) sends it to the built-in or plugin tool it names before scope and permission checks, as `normalize_native_tool_call` does for real native calls. Its result returns in the XML batch, never as a provider tool result (the provider never issued that call id). Beside real native calls such a block only echoes them and never runs (`is_text_written_call`); a `<tool_call>` with no name is a `malformed_tool`, never a tool named "unknown"
 - See `docs/specs/unified-tool-pipeline.md` for full design
 
 **Troubleshooting hub bugs -- DO NOT GUESS, read the data:**

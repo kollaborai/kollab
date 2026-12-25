@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import plistlib
 import re
 import sys
 import tomllib
@@ -36,6 +37,8 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$")
 
 FRONTEND_PACKAGE_JSON = Path("packages/kollabor-webui/frontend/package.json")
 TAURI_CONF = Path("desktop/src-tauri/tauri.conf.json")
+IOS_PROJECT = Path("desktop/src-tauri/gen/apple/project.yml")
+IOS_INFO_PLIST = Path("desktop/src-tauri/gen/apple/kollab-desktop_iOS/Info.plist")
 
 
 def pyproject_version(path: Path) -> str:
@@ -106,6 +109,29 @@ def tauri_conf_version(path: Path) -> str:
     return version
 
 
+def ios_project_version(path: Path, key: str) -> str:
+    text = path.read_text(encoding="utf-8")
+    pattern = re.compile(
+        rf"^\s*{re.escape(key)}:\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s#]+))\s*(?:#.*)?$",
+        re.M,
+    )
+    matches = pattern.findall(text)
+    if len(matches) != 1:
+        raise ValueError(f"{path}: expected exactly one {key} property, found {len(matches)}")
+    value = next(part for part in matches[0] if part)
+    return value
+
+
+def ios_info_plist_version(path: Path, key: str) -> str:
+    try:
+        value = plistlib.loads(path.read_bytes())[key]
+    except (KeyError, plistlib.InvalidFileException) as error:
+        raise ValueError(f"{path}: could not read {key}: {error}") from error
+    if not isinstance(value, str):
+        raise ValueError(f"{path}: {key} is not a string: {value!r}")
+    return value
+
+
 def collect_versions(root: Path) -> dict[str, str]:
     """Return {surface: version} for every versioned file under root.
 
@@ -134,6 +160,18 @@ def collect_versions(root: Path) -> dict[str, str]:
     if not tauri.is_file():
         raise FileNotFoundError(f"missing versioned file: {tauri}")
     versions["desktop tauri.conf.json"] = tauri_conf_version(tauri)
+
+    ios_project = root / IOS_PROJECT
+    if not ios_project.is_file():
+        raise FileNotFoundError(f"missing versioned file: {ios_project}")
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        versions[f"desktop iOS project.yml {key}"] = ios_project_version(ios_project, key)
+
+    ios_plist = root / IOS_INFO_PLIST
+    if not ios_plist.is_file():
+        raise FileNotFoundError(f"missing versioned file: {ios_plist}")
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        versions[f"desktop iOS Info.plist {key}"] = ios_info_plist_version(ios_plist, key)
 
     return versions
 
@@ -179,7 +217,13 @@ def main() -> int:
         versions = collect_versions(args.root)
         expected = args.expected.removeprefix("v") or versions["pyproject.toml (engine)"]
         drift = find_drift(expected, versions)
-    except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError, tomllib.TOMLDecodeError) as error:
+    except (
+        FileNotFoundError,
+        ValueError,
+        KeyError,
+        json.JSONDecodeError,
+        tomllib.TOMLDecodeError,
+    ) as error:
         print(f"version parity check could not run: {error}", file=sys.stderr)
         return 2
 

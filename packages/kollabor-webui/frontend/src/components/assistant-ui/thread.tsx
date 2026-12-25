@@ -46,8 +46,9 @@ import {
   useMediaViewer,
   useSessionMedia,
 } from "@/components/media/media-view";
-import { agentStatus, bundleName } from "@/components/panels/panel-model";
+import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { cn } from "@/lib/utils";
 import {
   loadComposerAttachments,
@@ -72,6 +73,7 @@ import {
 } from "@/voice-mode";
 import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-room";
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
+import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
 import { PermissionResponseContext, type PermissionArgs } from "@/components/PermissionTool";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
@@ -79,8 +81,8 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
-import { composerAction, isWaitingRow } from "@/queue-state";
-import type { AgentPoolEntry, MediaEntry, NetworkAgent, SlashCommand } from "@/api";
+import { composerAction } from "@/queue-state";
+import { engineApi, type AgentBundleEntry, type AgentPoolEntry, type AgentSkill, type MediaEntry, type NetworkAgent, type SessionState, type SlashCommand } from "@/api";
 import {
   matchPluginCommand,
   pluginCommandCatalogReady,
@@ -151,6 +153,37 @@ type PendingPluginSubmission = {
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
+type AssistantActivityPart = {
+  type: string;
+  status?: { type?: string };
+  result?: unknown;
+};
+
+export function hasActiveActivityPart(parts: readonly AssistantActivityPart[]): boolean {
+  return parts.some(
+    (part) =>
+      (part.type === "tool-call" &&
+        (part.status?.type === "running" || part.result === undefined)) ||
+      (part.type === "reasoning" && part.status?.type === "running"),
+  );
+}
+
+export const AssistantActivityIndicator: FC<{ hasActiveActivityPart: boolean }> = ({
+  hasActiveActivityPart,
+}) => {
+  if (hasActiveActivityPart) return null;
+  return (
+    <span
+      data-slot="aui_assistant-message-indicator"
+      role="status"
+      className="text-muted-foreground inline-flex items-center gap-2 py-1 text-xs"
+      aria-label="Assistant is working"
+    >
+      <MetaballLoader size={14} aria-hidden="true" />
+    </span>
+  );
+};
+
 /**
  * Optional component overrides for the thread. `AssistantMessage` and
  * `Welcome` replace whole sections; the remaining slots override how the
@@ -191,6 +224,8 @@ export type ThreadProps = {
   draftKey?: string | null | undefined;
   /** Daemon-backed queue shown in the sticky composer footer. */
   queuePanel?: ReactNode | undefined;
+  /** A notice drawn just above the queue, such as a ringing knock (#3037). */
+  composerNotice?: ReactNode | undefined;
   /** A harness session takes no Send Now: it steers a message into its running turn. */
   harness?: boolean | undefined;
 };
@@ -248,16 +283,73 @@ export const ComposerPlaceholderContext = createContext("Send a message...");
 export const ComposerLockContext = createContext("");
 
 /** The chat's project folder and the agents on the network's other computers (agent@device), for @. */
-export const ComposerHubContext = createContext<{ workspace: string; remote: readonly NetworkAgent[] }>({
+export const ComposerHubContext = createContext<{
+  workspace: string;
+  remote: readonly NetworkAgent[];
+  bundles?: readonly AgentBundleEntry[];
+  sessionId?: string;
+}>({
   workspace: "",
   remote: [],
 });
 
+export type SessionSkillEntry = {
+  name: string;
+  description: string;
+  layer?: AgentSkill["layer"];
+};
+
+/**
+ * Resolves the exact loadable and unloadable skills for the active session.
+ * When live daemon state reports `agent.available_skills`, it is the source of
+ * truth (it already applies the active agent's skill allowlist and includes
+ * skills discovered outside GET /skills). Library metadata enriches descriptions.
+ */
+export function resolveSessionSkills(
+  sessionState: SessionState | null | undefined,
+  library: readonly AgentSkill[],
+): { loadable: SessionSkillEntry[]; unloadable: SessionSkillEntry[] } {
+  const byName = new Map<string, AgentSkill>();
+  for (const skill of library) {
+    if (skill?.name) byName.set(skill.name, skill);
+  }
+  const enrich = (name: string): SessionSkillEntry => {
+    const known = byName.get(name);
+    return {
+      name,
+      description: known?.description ?? "",
+      layer: known?.layer,
+    };
+  };
+  const agent = sessionState?.agent;
+  const rawActive = agent && Array.isArray(agent.active_skills) ? agent.active_skills : null;
+  const activeList = rawActive
+    ? Array.from(new Set(rawActive.filter((item): item is string => typeof item === "string" && item.trim().length > 0)))
+    : null;
+  const activeSet = new Set(activeList ?? []);
+
+  const rawAvailable = agent && Array.isArray(agent.available_skills) ? agent.available_skills : null;
+  const availableList = rawAvailable
+    ? Array.from(
+        new Set(rawAvailable.filter((item): item is string => typeof item === "string" && item.trim().length > 0)),
+      )
+    : [];
+  const loadable = availableList
+    .filter((name) => !activeSet.has(name))
+    .sort((a, b) => a.localeCompare(b))
+    .map(enrich);
+  const unloadable = (activeList ?? [])
+    .slice()
+    .sort((a, b) => a.localeCompare(b))
+    .map(enrich);
+  return {
+    loadable,
+    unloadable,
+  };
+}
+
 /** Whether the session takes Send Now. A harness session does not. */
 const SendNowAllowedContext = createContext(true);
-
-/** The ids of the input rows the chat store has queued and not yet started or joined. */
-const QueuedIdsContext = createContext<ReadonlySet<string>>(new Set());
 
 /**
  * The new-chat layout (a centered composer and the welcome) shows for an empty chat whose stream
@@ -266,6 +358,14 @@ const QueuedIdsContext = createContext<ReadonlySet<string>>(new Set());
  */
 export const isNewChatView = (rows: readonly ChatRow[], connection: ConnectionState): boolean =>
   rows.length === 0 && connection === "live";
+
+export const composerStyle = {
+  ["--thread-max-width" as string]: "44rem",
+  ["--composer-bg" as string]:
+    "color-mix(in oklab, var(--color-muted) 45%, var(--color-background))",
+  ["--composer-radius" as string]: "var(--radius-md)",
+  ["--composer-padding" as string]: "8px",
+};
 
 export const Thread: FC<ThreadProps> = ({
   components = EMPTY_COMPONENTS,
@@ -278,34 +378,29 @@ export const Thread: FC<ThreadProps> = ({
   attachmentsEnabled = true,
   draftKey,
   queuePanel,
+  composerNotice,
   harness = false,
 }) => {
   const store = useChatStore();
-  // The queued input rows by id, so each user row finds its queued note in O(1).
-  const queuedIds = useMemo(
-    () => new Set(store.rows.filter((row) => isWaitingRow(row, store.inputs)).map((row) => row.id)),
-    [store.rows, store.inputs],
-  );
-  const isEmpty = isNewChatView(store.rows, store.connection);
+  const isEmpty = !store.awaitingSnapshot && isNewChatView(store.rows, store.connection);
 
   return (
     <SendNowAllowedContext.Provider value={!harness}>
-      <QueuedIdsContext.Provider value={queuedIds}>
-        <ThreadComponentsContext.Provider value={components}>
-          <ThreadRoot
-            isEmpty={isEmpty}
-            agents={agents}
-            commands={commands}
-            commandCatalogStatus={commandCatalogStatus}
-            onRetryCommands={onRetryCommands}
-            onOpenPanel={onOpenPanel}
-            onOpenWelcome={onOpenWelcome}
-            attachmentsEnabled={attachmentsEnabled}
-            draftKey={draftKey}
-            queuePanel={queuePanel}
-          />
-        </ThreadComponentsContext.Provider>
-      </QueuedIdsContext.Provider>
+      <ThreadComponentsContext.Provider value={components}>
+        <ThreadRoot
+          isEmpty={isEmpty}
+          agents={agents}
+          commands={commands}
+          commandCatalogStatus={commandCatalogStatus}
+          onRetryCommands={onRetryCommands}
+          onOpenPanel={onOpenPanel}
+          onOpenWelcome={onOpenWelcome}
+          attachmentsEnabled={attachmentsEnabled}
+          draftKey={draftKey}
+          queuePanel={queuePanel}
+          composerNotice={composerNotice}
+        />
+      </ThreadComponentsContext.Provider>
     </SendNowAllowedContext.Provider>
   );
 };
@@ -321,6 +416,7 @@ const ThreadRoot: FC<{
   attachmentsEnabled: boolean;
   draftKey: ThreadProps["draftKey"];
   queuePanel: ThreadProps["queuePanel"];
+  composerNotice: ThreadProps["composerNotice"];
 }> = ({
   isEmpty,
   agents,
@@ -332,10 +428,14 @@ const ThreadRoot: FC<{
   attachmentsEnabled,
   draftKey,
   queuePanel,
+  composerNotice,
 }) => {
   const { Welcome = ThreadWelcome, ComposerLeading } = useContext(ThreadComponentsContext);
   const viewportRef = useRef<HTMLDivElement>(null);
   const store = useChatStore();
+  // The composer is docked while loading, even if the first snapshot will
+  // put the mascot in the centered greeting. Wait for the actual layout.
+  const layoutReady = !store.awaitingSnapshot && (isEmpty || store.rows.length > 0);
   const olderBanner = useOlderBanner(store.olderStatus);
   // Before the first snapshot nothing is on screen: the conversation's load line, or its failure, stands in for the
   // banner. A failed stream's line outranks a failed page of older rows.
@@ -385,13 +485,7 @@ const ThreadRoot: FC<{
   return (
     <ThreadPrimitive.Root
       className="aui-root aui-thread-root bg-transparent @container flex h-full flex-col"
-      style={{
-        ["--thread-max-width" as string]: "44rem",
-        ["--composer-bg" as string]:
-          "color-mix(in oklab, var(--color-muted) 30%, var(--color-background))",
-        ["--composer-radius" as string]: "1.75rem",
-        ["--composer-padding" as string]: "8px",
-      }}
+      style={composerStyle}
     >
       <ThreadPrimitive.Viewport
         ref={viewportRef}
@@ -431,7 +525,8 @@ const ThreadRoot: FC<{
         }}
         onScroll={(event) => requestLoadOlder(event.currentTarget)}
         data-slot="aui_thread-viewport"
-        className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll"
+        data-thread-ready={layoutReady || undefined}
+        className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-pb-28"
       >
         <div className="mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-4 pt-4">
           {/* Auto margins on the welcome and the footer center them together
@@ -448,9 +543,10 @@ const ThreadRoot: FC<{
             // A reply streams as several rows (text, tool steps, more text). Pieces that follow one
             // another read as one reply: tighter spacing, and only the last piece keeps the action row.
             className={cn(
-              "mb-14 flex flex-col gap-y-6 empty:hidden",
-              "[&>[data-role=assistant]+[data-role=assistant]]:-mt-3.5",
+              "mb-10 flex flex-col gap-y-5 empty:hidden",
+              "[&>[data-role=assistant]+[data-role=assistant]]:-mt-2",
               "[&>[data-role=assistant]:has(+[data-role=assistant])_[data-slot$=assistant-message-footer]]:hidden",
+              "[&>[data-role=assistant]:has(+[data-role=assistant])_[data-slot$=assistant-message-indicator]]:hidden",
             )}
           >
             <ThreadPrimitive.Messages>
@@ -460,12 +556,13 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "aui-thread-viewport-footer safe-bottom bg-transparent flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
+              "aui-thread-viewport-footer safe-bottom flex flex-col gap-2.5 overflow-visible pb-4 md:pb-6",
               isEmpty
-                ? "mb-auto"
-                : "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
+                ? "mb-auto bg-transparent"
+                : "sticky bottom-0 z-10 mt-auto bg-background pt-2 dark:bg-black before:pointer-events-none before:absolute before:inset-x-0 before:-top-8 before:h-8 before:bg-gradient-to-t before:from-background before:to-transparent dark:before:from-black",
             )}
           >
+            {composerNotice}
             {queuePanel}
             {/* Keep transient status in the sticky footer so its mount/unmount
                 does not change the positions of transcript rows above it. */}
@@ -490,19 +587,17 @@ const ThreadRoot: FC<{
               </div>
             ) : null}
             <ThreadScrollToBottom />
-            <div data-slot="aui_composer-dock" className="flex min-w-0 items-end gap-2 sm:gap-3">
-              {!isEmpty && ComposerLeading ? <ComposerLeading /> : null}
-              <Composer
-                agents={agents}
-                commands={commands}
-                commandCatalogStatus={commandCatalogStatus}
-                onRetryCommands={onRetryCommands}
-                onOpenPanel={onOpenPanel}
-                onOpenWelcome={onOpenWelcome}
-                attachmentsEnabled={attachmentsEnabled}
-                draftKey={draftKey}
-              />
-            </div>
+            <Composer
+              leading={layoutReady && !isEmpty ? ComposerLeading : undefined}
+              agents={agents}
+              commands={commands}
+              commandCatalogStatus={commandCatalogStatus}
+              onRetryCommands={onRetryCommands}
+              onOpenPanel={onOpenPanel}
+              onOpenWelcome={onOpenWelcome}
+              attachmentsEnabled={attachmentsEnabled}
+              draftKey={draftKey}
+            />
           </ThreadPrimitive.ViewportFooter>
         </div>
       </ThreadPrimitive.Viewport>
@@ -540,10 +635,10 @@ const ThreadScrollToBottom: FC = () => {
     <ThreadPrimitive.ScrollToBottom asChild>
       <TooltipIconButton
         tooltip="Scroll to Bottom"
-        variant="outline"
-        className="aui-thread-scroll-to-bottom z-10 self-center rounded-md p-4 disabled:invisible"
+        variant="ghost"
+        className="aui-thread-scroll-to-bottom bg-popover text-foreground hover:bg-accent dark:bg-popover dark:hover:bg-accent absolute -top-11 left-1/2 z-20 size-8 -translate-x-1/2 rounded-md p-1.5 shadow-md pointer-coarse:-top-13 pointer-coarse:size-11 disabled:hidden"
       >
-        <ArrowCircleDownFilled />
+        <ArrowCircleDownFilled className="size-4" aria-hidden="true" />
       </TooltipIconButton>
     </ThreadPrimitive.ScrollToBottom>
   );
@@ -560,6 +655,7 @@ const ThreadWelcome: FC = () => {
 };
 
 const Composer: FC<{
+  leading?: ComponentType | undefined;
   agents: readonly AgentPoolEntry[];
   commands: readonly SlashCommand[];
   commandCatalogStatus: NonNullable<ThreadProps["commandCatalogStatus"]>;
@@ -568,7 +664,7 @@ const Composer: FC<{
   onOpenWelcome: (() => void) | undefined;
   attachmentsEnabled: boolean;
   draftKey: ThreadProps["draftKey"];
-}> = ({ agents, commands, commandCatalogStatus, onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled, draftKey }) => {
+}> = ({ leading: ComposerLeading, agents, commands, commandCatalogStatus, onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled, draftKey }) => {
   const aui = useAui();
   // The mic starts the LiveKit room in this browser; /voice (the computer
   // running the agent listens) stays a typed command, and its status line shows.
@@ -582,7 +678,7 @@ const Composer: FC<{
   // A delayed submit can outlive the render that scheduled it.
   const lockRef = useRef(lock);
   lockRef.current = lock;
-  const { workspace, remote: remoteAgents } = useContext(ComposerHubContext);
+  const { workspace, remote: remoteAgents, bundles = [], sessionId } = useContext(ComposerHubContext);
   // The mic only exists where the session's live command list has /voice.
   const voiceAvailable = commands.some(
     (command) => command.name === "voice" && command.enabled !== false,
@@ -887,6 +983,8 @@ const Composer: FC<{
       event.preventDefault();
       const pendingSubmission = pendingPluginSubmitRef.current;
       if (!pendingSubmission) {
+        const form = composerFormRef.current ?? document.getElementById(composerFormId);
+        if (!(form instanceof HTMLFormElement)) return true;
         const timer = window.setTimeout(
           () => replayPendingPluginSubmit(true),
           PLUGIN_COMMAND_SUBMISSION_WAIT_MS,
@@ -1118,8 +1216,10 @@ const Composer: FC<{
         ...(args.permission_id ? { permission_id: args.permission_id } : {}),
       });
       if (outcome !== "answered") setBusySubmitError("The approval changed before it could be answered. Try again.");
-    } catch {
-      setBusySubmitError("Could not answer the pending approval. Try again.");
+    } catch (reason) {
+      setBusySubmitError(isBiometricApprovalRequiredError(reason)
+        ? reason.message
+        : "Could not answer the pending approval. Try again.");
     }
   };
   const queuedMessageHasContent = aui.composer.getState().text.trim().length > 0 ||
@@ -1217,6 +1317,73 @@ const Composer: FC<{
     onOpenPanel(request);
   };
 
+  const [skillLibrary, setSkillLibrary] = useState<readonly AgentSkill[]>([]);
+  const [sessionSkillState, setSessionSkillState] = useState<{
+    sessionId: string | undefined;
+    state: SessionState | null;
+  }>({ sessionId: undefined, state: null });
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const loadedLibraryWorkspace = useRef<string | null>(null);
+  const loadedSessionSkillId = useRef<string | undefined>(undefined);
+  const skillsFetchIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const needsSkillsCatalog = /^\/(?:sk|skill|skills)(?:\s|$)/i.test(composerText.trimStart());
+
+  useEffect(() => {
+    if (sessionSkillState.sessionId !== sessionId) {
+      loadedSessionSkillId.current = undefined;
+      setSessionSkillState({ sessionId, state: null });
+    }
+  }, [sessionId, sessionSkillState.sessionId]);
+
+  useEffect(() => {
+    if (!needsSkillsCatalog) return;
+    const fetchId = ++skillsFetchIdRef.current;
+    const needLibrary = loadedLibraryWorkspace.current !== workspace;
+    const needInitialSession = Boolean(sessionId) && loadedSessionSkillId.current !== sessionId;
+    if (needInitialSession || (!sessionId && needLibrary)) {
+      setSkillsLoading(true);
+    }
+    const libraryPromise = needLibrary
+      ? engineApi.listSkills(workspace)
+      : Promise.resolve(null);
+    const statePromise = sessionId
+      ? engineApi.getSessionState(sessionId)
+      : Promise.resolve(null);
+    void Promise.allSettled([statePromise, libraryPromise])
+      .then(([stateResult, libraryResult]) => {
+        if (!mountedRef.current || skillsFetchIdRef.current !== fetchId) return;
+        if (libraryResult.status === "fulfilled" && libraryResult.value && Array.isArray(libraryResult.value.skills)) {
+          loadedLibraryWorkspace.current = workspace;
+          setSkillLibrary(libraryResult.value.skills);
+        }
+        if (sessionId && stateResult.status === "fulfilled" && stateResult.value) {
+          loadedSessionSkillId.current = sessionId;
+          setSessionSkillState({ sessionId, state: stateResult.value });
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current && skillsFetchIdRef.current === fetchId) {
+          setSkillsLoading(false);
+        }
+      });
+  }, [needsSkillsCatalog, sessionId, workspace]);
+
+  const { loadable: loadableSkills, unloadable: unloadableSkills } = useMemo(
+    () =>
+      resolveSessionSkills(
+        sessionSkillState.sessionId === sessionId ? sessionSkillState.state : null,
+        skillLibrary,
+      ),
+    [sessionId, sessionSkillState, skillLibrary],
+  );
+
   const commandItems = useMemo<readonly ComposerPaletteItem[]>(
     () => {
       const visibleCommands = webPaletteCommands(commands)
@@ -1227,6 +1394,12 @@ const Composer: FC<{
           );
           return categoryCompare || left.name.localeCompare(right.name);
         });
+      const activeHubAgents = agents.filter(
+        (agent) =>
+          agent.name &&
+          agent.active &&
+          (!workspace || !agent.project || agent.project.replace(/\/+$/, "") === workspace.replace(/\/+$/, "")),
+      );
 
       return visibleCommands.flatMap((command) => {
         const aliases = command.aliases?.filter(Boolean) ?? [];
@@ -1259,34 +1432,160 @@ const Composer: FC<{
           secondary: commandSecondary(command),
           insertText: command.name,
           category,
+          aliases,
           depth: 0,
           icon: "command",
         };
 
-        const nestedSubcommands: ComposerPaletteItem[] = subcommands.map(
-          (subcommand, index) => ({
-            id: `${command.name}::${subcommand.name}::${index}`,
-            label: subcommand.name,
+        const nestedSubcommands: ComposerPaletteItem[] = [];
+        for (const [index, subcommand] of subcommands.entries()) {
+          const subName = subcommand.name.trim();
+          const subLower = subName.toLowerCase();
+          const isSkillSlot =
+            command.name.toLowerCase() === "skills" &&
+            (subLower === "load" || subLower === "unload");
+          const isAgentSetSlot =
+            command.name.toLowerCase() === "agent" && subLower === "set";
+
+          nestedSubcommands.push({
+            id: `${command.name}::${subName}::${index}`,
+            label: subName,
             description: subcommand.description || "Run this subcommand",
             type: "command",
             searchText: [
               command.name,
               ...aliases,
-              subcommand.name,
+              subName,
               subcommand.args,
               subcommand.description,
             ]
               .filter(Boolean)
               .join(" "),
-            insertText: `${command.name} ${subcommand.name}`,
+            insertText: `${command.name} ${subName}`,
             commandPath: command.name,
             parentId: command.name,
             category,
+            strictArgSlot: isSkillSlot,
             depth: 1,
             args: subcommand.args,
             icon: "command",
-          }),
-        );
+          });
+
+          if (isSkillSlot) {
+            const slotSkills = subLower === "unload" ? unloadableSkills : loadableSkills;
+            for (const skill of slotSkills) {
+              nestedSubcommands.push({
+                id: `${command.name}::${subName}::skill::${skill.name}`,
+                label: skill.name,
+                description:
+                  skill.description ||
+                  (subLower === "unload" ? "Unload active skill" : "Load skill on active agent"),
+                type: "command",
+                searchText: [skill.name, skill.description]
+                  .filter(Boolean)
+                  .join(" "),
+                secondary: subLower === "unload" ? "loaded" : skill.layer,
+                insertText: `${command.name} ${subName} ${skill.name}`,
+                commandPath: `${command.name} ${subName}`,
+                parentId: command.name,
+                subcommand: subLower,
+                category,
+                depth: 2,
+                icon: "command",
+              });
+            }
+            continue;
+          }
+
+          if (isAgentSetSlot) {
+            for (const bundle of bundles) {
+              if (!bundle.name) continue;
+              nestedSubcommands.push({
+                id: `${command.name}::${subName}::agent::${bundle.name}`,
+                label: bundle.name,
+                description: bundle.description || bundle.display_name || "Agent bundle",
+                type: "command",
+                searchText: [bundle.name, bundle.display_name, bundle.description]
+                  .filter(Boolean)
+                  .join(" "),
+                insertText: `${command.name} ${subName} ${bundle.name}`,
+                commandPath: `${command.name} ${subName}`,
+                parentId: command.name,
+                subcommand: subLower,
+                category,
+                depth: 2,
+                icon: "agent",
+              });
+            }
+            continue;
+          }
+
+          const pipeChoices = extractPipeChoices(subcommand.args);
+          if (pipeChoices.length > 0) {
+            for (const choice of pipeChoices) {
+              nestedSubcommands.push({
+                id: `${command.name}::${subName}::choice::${choice}`,
+                label: choice,
+                description: subcommand.description || `Run /${command.name} ${subName} ${choice}`,
+                type: "command",
+                searchText: [choice, subName, command.name].join(" "),
+                insertText: `${command.name} ${subName} ${choice}`,
+                commandPath: `${command.name} ${subName}`,
+                parentId: command.name,
+                subcommand: subLower,
+                category,
+                depth: 2,
+                icon: "command",
+              });
+            }
+            continue;
+          }
+
+          const firstArgToken = subcommand.args?.trim().split(/\s+/, 1)[0] ?? "";
+          if (
+            command.name.toLowerCase() === "hub" &&
+            /^<(?:agent|identity|name)(?:\|all)?>$/i.test(firstArgToken)
+          ) {
+            if (/\|all>$/i.test(firstArgToken)) {
+              nestedSubcommands.push({
+                id: `${command.name}::${subName}::agent::all`,
+                label: "all",
+                description: "Every active agent in this project",
+                type: "command",
+                searchText: "all every agent",
+                insertText: `${command.name} ${subName} all`,
+                commandPath: `${command.name} ${subName}`,
+                parentId: command.name,
+                subcommand: subLower,
+                category,
+                depth: 2,
+                icon: "broadcast",
+              });
+            }
+            for (const agent of activeHubAgents) {
+              nestedSubcommands.push({
+                id: `${command.name}::${subName}::agent::${agent.name}`,
+                label: agent.name,
+                description:
+                  agent.personality ||
+                  (agent.agent_type && roleNameFromBundles(agent.agent_type, bundles)) ||
+                  "Online Kollab agent",
+                type: "command",
+                searchText: [agent.name, agent.identity, agent.personality]
+                  .filter(Boolean)
+                  .join(" "),
+                status: agentStatus(agent.state),
+                insertText: `${command.name} ${subName} ${agent.name}`,
+                commandPath: `${command.name} ${subName}`,
+                parentId: command.name,
+                subcommand: subLower,
+                category,
+                depth: 2,
+                icon: "agent",
+              });
+            }
+          }
+        }
 
         const nestedParameters: ComposerPaletteItem[] = parameterOptions.map(
           ({ choice, parameterName, description }, index) => ({
@@ -1316,7 +1615,7 @@ const Composer: FC<{
         return [parent, ...nestedSubcommands, ...nestedParameters];
       });
     },
-    [commands],
+    [commands, loadableSkills, unloadableSkills, bundles, agents, workspace],
   );
 
   const pluginItems = useMemo(
@@ -1336,51 +1635,6 @@ const Composer: FC<{
   ) && commandCatalogStatus !== "loading"
     ? "Loading plugin commands."
     : slashCatalogNotice(commandCatalogStatus, pluginItems.length > 0);
-
-  const nestedCommandNames = useMemo(() => {
-    const names = new Set<string>();
-
-    for (const command of commands) {
-      const hasSubcommands = command.subcommands?.some((item) =>
-        item.name.trim(),
-      );
-      const hasParameterChoices = command.parameters?.some((parameter) =>
-        parameter.choices?.some(Boolean),
-      );
-
-      if (!hasSubcommands && !hasParameterChoices) continue;
-
-      names.add(command.name.toLowerCase());
-      for (const alias of command.aliases ?? []) {
-        if (alias) names.add(alias.toLowerCase());
-      }
-    }
-
-    return names;
-  }, [commands]);
-
-  const handleComposerKeyDown = (
-    event: KeyboardEvent<HTMLTextAreaElement>,
-  ) => {
-    if (
-      event.key !== " " ||
-      event.shiftKey ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey
-    ) {
-      return;
-    }
-
-    // assistant-ui stops trigger detection at whitespace. Keep the command
-    // trigger active for the one space that means “show this command's
-    // subcommands”; ordinary message spaces still go through unchanged.
-    const composerText = event.currentTarget.value;
-    if (!/^\/[A-Za-z0-9][A-Za-z0-9_-]*$/.test(composerText)) return;
-    if (!nestedCommandNames.has(composerText.slice(1).toLowerCase())) return;
-
-    event.preventDefault();
-  };
 
   // While a turn runs, Enter admits this message to the daemon queue for the
   // next turn. Cmd+Enter (Ctrl+Enter off a Mac) admits it and requests Send
@@ -1422,13 +1676,14 @@ const Composer: FC<{
         description:
           agent.personality ||
           agent.role_aliases?.filter(Boolean).join(" · ") ||
-          (agent.agent_type && bundleName(agent.agent_type)) ||
+          (agent.agent_type && roleNameFromBundles(agent.agent_type, bundles)) ||
           "Online Kollab agent",
         type: "agent" as const,
         searchText: [
           agent.name,
           agent.identity,
           agent.agent_type,
+          agent.agent_type && roleNameFromBundles(agent.agent_type, bundles),
           agent.personality,
           ...(agent.role_aliases ?? []),
         ]
@@ -1478,7 +1733,7 @@ const Composer: FC<{
       ...onlineAgents,
       ...networkAgents,
     ];
-  }, [agents, remoteAgents, workspace]);
+  }, [agents, remoteAgents, workspace, bundles]);
 
   return (
     <ComposerPrimitive.Unstable_TriggerPopoverRoot>
@@ -1495,6 +1750,7 @@ const Composer: FC<{
           title="Commands"
           emptyMessage="No matching commands"
           emptyHint="Keep typing to refine the command search."
+          isLoading={skillsLoading}
           onInserted={openPanelForItem}
         />
         {slashNotice && composerText.trimStart().startsWith("/") ? (
@@ -1528,9 +1784,9 @@ const Composer: FC<{
           <section
             data-slot="pending-approval-dock"
             aria-label="Pending approval"
-            className="bg-muted/60 mx-auto flex w-full max-w-(--thread-max-width) items-center justify-between gap-3 rounded-lg px-3 py-2"
+            className="bg-muted dark:bg-card mb-2 flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg px-3 py-2"
           >
-            <div className="min-w-0 text-xs">
+            <div className="min-w-[11rem] flex-1 text-xs">
               <p className="font-medium text-foreground">
                 Permission required: {pendingApproval[0].args.tool_name || "tool"}
               </p>
@@ -1547,7 +1803,7 @@ const Composer: FC<{
                 variant="outline"
                 disabled={!respondToPermission}
                 onClick={() => { void answerAndSend("approve"); }}
-                className="pointer-coarse:min-h-11"
+                className="bg-background text-foreground hover:bg-background/80 dark:bg-secondary dark:hover:bg-secondary/80 pointer-coarse:min-h-11"
               >
                 Allow once
               </Button>
@@ -1564,61 +1820,111 @@ const Composer: FC<{
             </div>
           </section>
         ) : null}
-        <ComposerPrimitive.AttachmentDropzone
-          asChild
-          disabled={!attachmentsEnabled}
+        <ComposerDock
+          leading={ComposerLeading ? <ComposerLeading /> : null}
+          attachmentsEnabled={attachmentsEnabled}
+          draftRestoreSnapshot={draftRestoreSnapshot}
+          onKeyDown={handleBusyEnter}
+          placeholder={lock || (isMobile ? "Message…" : placeholder)}
+          disabled={Boolean(lock)}
+          notice={orphanTokenNotice ? (
+            <p role="status" className="aui-composer-orphan-notice text-muted-foreground/90 px-1 text-xs leading-4">
+              {orphanTokenNotice}
+            </p>
+          ) : null}
+          voice={voiceAvailable ? <>
+            {terminalVoice.on ? <VoiceStatus activity={terminalVoice.activity} /> : null}
+            <VoiceRoomBar />
+          </> : null}
         >
-          <div
-            data-slot="aui_composer-shell"
-            className="flex w-full flex-col gap-2 rounded-(--composer-radius) bg-(--composer-bg) focus-within:bg-[color-mix(in_oklab,var(--color-muted)_45%,var(--color-background))] p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[background-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))] dark:shadow-none"
-          >
-            {orphanTokenNotice ? (
-              <p
-                role="status"
-                className="aui-composer-orphan-notice text-muted-foreground/90 px-1 text-xs leading-4"
-              >
-                {orphanTokenNotice}
-              </p>
-            ) : null}
-            <ComposerAttachments draftRestoreSnapshot={draftRestoreSnapshot} />
-            {voiceAvailable && terminalVoice.on ? (
-              <VoiceStatus activity={terminalVoice.activity} />
-            ) : null}
-            {voiceAvailable ? <VoiceRoomBar /> : null}
-            <div
-              className="aui-composer-row flex items-end gap-1.5"
-              onKeyDown={handleBusyEnter}
-            >
-              {attachmentsEnabled ? <ComposerAddAttachment /> : null}
-              <ComposerPrimitive.Input
-                placeholder={lock || (isMobile ? "Message…" : placeholder)}
-                disabled={Boolean(lock)}
-                className="aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
-                rows={1}
-                // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
-                maxRows={composerText ? undefined : 1}
-                autoFocus
-                enterKeyHint="send"
-                aria-label="Message input"
-                addAttachmentOnPaste={attachmentsEnabled}
-                onKeyDown={handleComposerKeyDown}
-              />
-              <ComposerSlot
-                voice={voiceAvailable ? voice : null}
-                running={isRunning}
-                permissionStop={permissionStop}
-                onBeforeSend={sendFromComposer}
-                onSteer={submitBusyMessage}
-                onStop={stopRun}
-                sendsNow={sendsNowAvailable}
-              />
-            </div>
-          </div>
-        </ComposerPrimitive.AttachmentDropzone>
+          <ComposerSlot
+            voice={voiceAvailable ? voice : null}
+            running={isRunning}
+            permissionStop={permissionStop}
+            onBeforeSend={sendFromComposer}
+            onSteer={submitBusyMessage}
+            onStop={stopRun}
+            sendsNow={sendsNowAvailable}
+          />
+        </ComposerDock>
       </ComposerPrimitive.Root>
     </ComposerPrimitive.Unstable_TriggerPopoverRoot>
   );
 };
+
+/** One input, drop zone, and attachment row for solo chats and rooms. */
+export function ComposerDock({
+  leading, notice, voice, children, placeholder, label = "Message input",
+  attachmentsEnabled, disabled = false, draftRestoreSnapshot = null, onKeyDown,
+}: {
+  leading?: ReactNode;
+  notice?: ReactNode;
+  voice?: ReactNode;
+  children: ReactNode;
+  placeholder: string;
+  label?: string;
+  attachmentsEnabled: boolean;
+  disabled?: boolean;
+  draftRestoreSnapshot?: { key: string | null; text: string } | null;
+  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+}) {
+  const composerText = useAuiState((s) => s.composer.text);
+  return (
+    <div data-slot="aui_composer-dock" className="flex min-w-0 items-end gap-2 sm:gap-3">
+      {leading}
+      <ComposerPrimitive.AttachmentDropzone
+        asChild
+        disabled={!attachmentsEnabled}
+      >
+        <div
+          data-slot="aui_composer-shell"
+          className="flex w-full min-w-0 flex-1 flex-col gap-2 rounded-(--composer-radius) bg-(--composer-bg) focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),var(--composer-bg))] p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[background-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))] dark:shadow-none"
+        >
+          {notice}
+          <ComposerAttachments draftRestoreSnapshot={draftRestoreSnapshot} />
+          {voice}
+          <div
+            className="aui-composer-row flex items-end gap-1.5"
+            onKeyDown={onKeyDown}
+          >
+            {attachmentsEnabled ? <ComposerAddAttachment /> : null}
+            <ComposerPrimitive.Input
+              placeholder={placeholder}
+              disabled={disabled}
+              className="aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
+              rows={1}
+              // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
+              maxRows={composerText ? undefined : 1}
+              autoFocus
+              enterKeyHint="send"
+              aria-label={label}
+              addAttachmentOnPaste={attachmentsEnabled}
+            />
+            {children}
+          </div>
+        </div>
+      </ComposerPrimitive.AttachmentDropzone>
+    </div>
+  );
+}
+
+function extractPipeChoices(args?: string): string[] {
+  const firstToken = args?.trim().split(/\s+/, 1)[0] ?? "";
+  if (
+    !firstToken ||
+    firstToken.includes("<") ||
+    firstToken.includes(">") ||
+    !firstToken.includes("|")
+  ) {
+    return [];
+  }
+  const unwrapped = firstToken.replace(/^\[|\]$/g, "");
+  const parts = unwrapped
+    .split("|")
+    .map((part) => part.trim())
+    .filter((part) => /^[a-z0-9_-]+$/i.test(part));
+  return parts.length >= 2 ? parts : [];
+}
 
 function prettyCommandName(name: string): string {
   const words = name
@@ -1665,10 +1971,10 @@ export const composerSlotMode = (
 // visibility off so it leaves the tab order) until the composer root's
 // data-mode names it; visibility flips at the end of the fade-out.
 const SLOT_BUTTON =
-  "absolute inset-0 size-9 rounded-full p-1 scale-50 opacity-0 invisible transition-all duration-200 ease-out motion-reduce:transition-none";
+  "absolute inset-0 size-9 pointer-coarse:size-11 rounded-full p-1 scale-50 opacity-0 invisible transition-all duration-200 ease-out motion-reduce:transition-none";
 // The mic opens a feature, so it gets a hover card (MenuHoverCard) instead of a tooltip; this is the look
 // TooltipIconButton gives the other slot buttons.
-const MIC_BUTTON = "aui-button-icon size-6 p-1 active:scale-90";
+const MIC_BUTTON = "aui-button-icon p-1 active:scale-90";
 const SLOT_SHOWS_MIC =
   "group-data-[mode=mic]/composer:scale-100 group-data-[mode=mic]/composer:opacity-100 group-data-[mode=mic]/composer:visible";
 const SLOT_SHOWS_SEND =
@@ -1707,6 +2013,48 @@ const VoiceStatus: FC<{ activity: VoiceActivity | null }> = ({ activity }) => {
     </div>
   );
 };
+
+export function ComposerSend({ onBeforeSend, disabled, label = "Send message" }: {
+  onBeforeSend?: (event: { preventDefault: () => void }) => void;
+  disabled?: boolean;
+  label?: string;
+}) {
+  return (
+    <ComposerPrimitive.Send asChild onClick={onBeforeSend} disabled={disabled}>
+      <TooltipIconButton
+        tooltip="Send Message"
+        side="top"
+        type="button"
+        variant="default"
+        className={cn(SLOT_BUTTON, SLOT_SHOWS_SEND)}
+        aria-label={label}
+      >
+        <ArrowUpFilled className="size-5" />
+      </TooltipIconButton>
+    </ComposerPrimitive.Send>
+  );
+}
+
+export function ComposerStop({ onStop, disabled, room = false }: {
+  onStop: () => void;
+  disabled?: boolean;
+  room?: boolean;
+}) {
+  return (
+    <TooltipIconButton
+      tooltip={room ? "Stop Room Replies" : "Stop Generating"}
+      side="top"
+      type="button"
+      variant="default"
+      disabled={disabled}
+      className={cn(SLOT_BUTTON, "scale-100 opacity-100 visible", !room && "!left-auto !right-1")}
+      aria-label={room ? "Stop room replies" : "Stop generating"}
+      onClick={() => onStop()}
+    >
+      <StopCircleFilled className="size-3.5 fill-current" />
+    </TooltipIconButton>
+  );
+}
 
 const ComposerSlot: FC<{
   voice: VoiceMode | null;
@@ -1749,7 +2097,7 @@ const ComposerSlot: FC<{
               className={cn(MIC_BUTTON, SLOT_BUTTON, SLOT_SHOWS_LISTENING)}
               aria-label="Stop listening"
             >
-              <Microphone2Filled className="size-5 animate-pulse" />
+              <Microphone2Filled className="size-5 animate-pulse motion-reduce:animate-none" aria-hidden="true" />
             </Button>
           </MenuHoverCard>
         </>
@@ -1767,52 +2115,12 @@ const ComposerSlot: FC<{
           <ArrowUpFilled className="size-5" />
         </TooltipIconButton>
       ) : (
-        <ComposerPrimitive.Send asChild onClick={onBeforeSend}>
-          <TooltipIconButton
-            tooltip="Send Message"
-            side="top"
-            type="button"
-            variant="default"
-            className={cn(SLOT_BUTTON, SLOT_SHOWS_SEND)}
-            aria-label="Send message"
-          >
-            <ArrowUpFilled className="size-5" />
-          </TooltipIconButton>
-        </ComposerPrimitive.Send>
+        <ComposerSend onBeforeSend={onBeforeSend} />
       )}
       {running ? (
-        <TooltipIconButton
-          tooltip="Stop Generating"
-          side="top"
-          type="button"
-          variant="default"
-          className={cn(
-            SLOT_BUTTON,
-            "!left-auto !right-1 scale-100 opacity-100 visible",
-          )}
-          aria-label="Stop generating"
-          onClick={() => {
-            onStop();
-          }}
-        >
-          <StopCircleFilled className="size-3.5 fill-current" />
-        </TooltipIconButton>
+        <ComposerStop onStop={onStop} />
       ) : permissionStop ? (
-        <TooltipIconButton
-          tooltip="Stop Generating"
-          side="top"
-          type="button"
-          variant="default"
-          disabled={permissionStop.cancelling}
-          onClick={() => { void permissionStop.cancel(); }}
-          className={cn(
-            SLOT_BUTTON,
-            "!left-auto !right-1 scale-100 opacity-100 visible",
-          )}
-          aria-label="Stop generating"
-        >
-          <StopCircleFilled className="size-3.5 fill-current" />
-        </TooltipIconButton>
+        <ComposerStop disabled={permissionStop.cancelling} onStop={() => { void permissionStop.cancel(); }} />
       ) : null}
       {permissionStop?.error ? (
         <span
@@ -1848,9 +2156,17 @@ const AssistantMessage: FC = () => {
     return typeof value === "string" ? value : undefined;
   });
   const rowStatus = useAuiState((s) => s.message.metadata.custom.chatRowStatus);
+  const isEmptyReply = useAuiState((s) => {
+    if (s.message.metadata.custom.chatRowKind !== "reply") return false;
+    const parts = s.message.parts;
+    if (parts.length === 0) return true;
+    const part = parts[0];
+    return parts.length === 1 && part?.type === "text" && part.text.trim() === "";
+  });
   const partsPreview = chatStreamPartsPreviewFromCustom(
     useAuiState((s) => s.message.metadata.custom),
   );
+  const hasActiveActivity = useAuiState((s) => hasActiveActivityPart(s.message.parts));
 
   const ACTION_BAR_PT = "pt-1.5";
   // Keep the action bar inside the contained root's paint box, then cancel its reserved space in flow.
@@ -1868,8 +2184,14 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
+        data-has-active-activity={hasActiveActivity ? "true" : undefined}
         className="text-foreground px-2 leading-relaxed wrap-break-word pointer-fine:text-sm"
       >
+        {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
+          <p data-slot="aui_empty-reply-notice" role="status" className="text-muted-foreground">
+            The model sent an empty reply.
+          </p>
+        ) : null}
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType({
             reasoning: ["group-chainOfThought", "group-reasoning"],
@@ -1880,7 +2202,7 @@ const AssistantMessage: FC = () => {
           {({ part, children }) => {
             switch (part.type) {
               case "group-chainOfThought":
-                return <div data-slot="aui_chain-of-thought">{children}</div>;
+                return <div data-slot="aui_chain-of-thought" className="mb-2 flex flex-col gap-1">{children}</div>;
               case "group-tool":
                 if (ToolGroup) {
                   return <ToolGroup group={part}>{children}</ToolGroup>;
@@ -1889,6 +2211,7 @@ const AssistantMessage: FC = () => {
                   <ToolGroupRoot variant="ghost">
                     <ToolGroupTrigger
                       count={part.indices.length}
+                      indices={part.indices}
                       active={part.status.type === "running"}
                     />
                     <ToolGroupContent>{children}</ToolGroupContent>
@@ -1987,15 +2310,7 @@ const AssistantMessage: FC = () => {
               case "data":
                 return part.dataRendererUI;
               case "indicator":
-                return (
-                  <span
-                    data-slot="aui_assistant-message-indicator"
-                    className="animate-pulse font-sans"
-                    aria-label="Assistant is working"
-                  >
-                    {"●"}
-                  </span>
-                );
+                return <AssistantActivityIndicator hasActiveActivityPart={hasActiveActivity} />;
               default:
                 return null;
             }
@@ -2023,13 +2338,13 @@ const AssistantActionBar: FC = () => {
     <ActionBarPrimitive.Root
       hideWhenRunning
       autohide="not-last"
-      className="aui-assistant-action-bar-root text-muted-foreground animate-in fade-in col-start-3 row-start-2 -ms-1 flex gap-1 duration-200"
+      className="aui-assistant-action-bar-root text-muted-foreground/75 animate-in fade-in col-start-3 row-start-2 -ms-1 flex items-center gap-0.5 duration-200"
     >
       {canUseCompleteTextActions ? (
         <ActionBarPrimitive.Copy asChild>
-          <TooltipIconButton tooltip="Copy">
+          <TooltipIconButton tooltip="Copy" className="hover:text-foreground">
             <AuiIf condition={(s) => s.message.isCopied}>
-              <TickCircleFilled className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
+              <TickCircleFilled className="text-highlight animate-in zoom-in-50 fade-in duration-200 ease-out" />
             </AuiIf>
             <AuiIf condition={(s) => !s.message.isCopied}>
               <CopyFilled className="animate-in zoom-in-75 fade-in duration-150" />
@@ -2042,7 +2357,7 @@ const AssistantActionBar: FC = () => {
         <ActionBarMorePrimitive.Trigger asChild>
           <TooltipIconButton
             tooltip="More"
-            className="data-[state=open]:bg-accent"
+            className="hover:text-foreground data-[state=open]:bg-accent"
           >
             <MoreFilled />
           </TooltipIconButton>
@@ -2051,11 +2366,11 @@ const AssistantActionBar: FC = () => {
           side="bottom"
           align="start"
           sideOffset={6}
-          className="aui-action-bar-more-content bg-popover/95 text-popover-foreground data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:animate-out data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-[8rem] overflow-hidden rounded-xl border p-1.5 shadow-lg backdrop-blur-sm"
+          className="aui-action-bar-more-content bg-popover text-popover-foreground data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:animate-out data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-[8rem] overflow-hidden rounded-lg p-1 shadow-md"
         >
           {canUseCompleteTextActions ? (
             <ActionBarPrimitive.ExportMarkdown asChild>
-              <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none">
+              <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-sm outline-none select-none">
                 <ImportFilled className="size-4" />
                 Export as Markdown
               </ActionBarMorePrimitive.Item>
@@ -2078,6 +2393,14 @@ export const UserText: FC<{ text?: string; providerMetadata?: unknown }> = ({ te
   const rowStatus = useAuiState((s) => s.message.metadata.custom.chatRowStatus);
   const partsPreview = chatStreamPartsPreviewFromCustom(
     useAuiState((s) => s.message.metadata.custom),
+  );
+  const hasActiveActivityPart = useAuiState((s) =>
+    s.message.parts.some(
+      (part) =>
+        (part.type === "tool-call" &&
+          (part.status?.type === "running" || part.result === undefined)) ||
+        (part.type === "reasoning" && part.status?.type === "running"),
+    ),
   );
   if (partsPreview) {
     return (
@@ -2131,13 +2454,12 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
   return (
     <>
       {segments.map((segment, index) => {
-        // A live row shows its pictures as image parts, so its token
-        // segments render as nothing instead of duplicating the attached
-        // picture next to them (#1140 review). Typed [[imageN]] escapes
-        // keep their literal text. The check runs before resolving: a live
-        // row carries no media list, so resolving would misclassify.
-        if (imageParts > 0 && segment.kind === "token") return null;
         const resolved = resolveMediaSegment(segment, media);
+        // Image parts already display successful slots. Keep a failed or
+        // missing slot literal when the engine supplies its dense media list;
+        // older live rows without that metadata still suppress token text.
+        if (imageParts > 0 && segment.kind === "token" &&
+            (!media?.length || resolved.kind === "thumb")) return null;
         if (resolved.kind === "text") {
           return (
             <span key={index} className="whitespace-pre-wrap">
@@ -2178,71 +2500,13 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
   );
 };
 
-// The row under a message that waits for the running turn to end. The thread's
-// rows clip what hangs outside them, so the note has a row of its own, and the
-// row grows to hold a refused Send Now's reason when it wraps on a narrow screen.
-// On a touch screen the row is at least 30px: Send Now's 44px target reaches 14px
-// above the line and 14px under it.
-const QUEUED_NOTE_ROW = "col-start-2 min-h-4 any-pointer-coarse:min-h-[30px]";
-
-// What the message is waiting for, and the way to send it into the turn at
-// once (#1102). A session that cannot take a message that way (a harness
-// session) gets the word alone.
-const QueuedMessageNote: FC<{ inputId: string }> = ({ inputId }) => {
-  const store = useChatStore();
-  const sendNowAllowed = useContext(SendNowAllowedContext);
-  const [sendNowFailure, setSendNowFailure] = useState<string | null>(null);
-  return (
-    <TooltipProvider delayDuration={600}>
-      <div className={cn("aui-user-message-queued text-muted-foreground flex items-start justify-end gap-2 text-xs leading-4", QUEUED_NOTE_ROW)}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span>Queued</span>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Sent when the agent finishes this turn</TooltipContent>
-        </Tooltip>
-        {sendNowAllowed ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="link"
-                className="text-foreground h-4 p-0 text-xs leading-4 any-pointer-coarse:-mt-[14px] any-pointer-coarse:h-[44px] any-pointer-coarse:min-w-[44px]"
-                onClick={() => {
-                  setSendNowFailure(null);
-                  store.sendNow(inputId).catch((reason) => {
-                    setSendNowFailure(
-                      reason instanceof Error && reason.message
-                        ? reason.message
-                        : "Send Now failed. Try again.",
-                    );
-                  });
-                }}
-              >
-                Send Now
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">The agent reads it at its next step</TooltipContent>
-          </Tooltip>
-        ) : null}
-        {sendNowFailure ? <span role="alert">{sendNowFailure}</span> : null}
-      </div>
-    </TooltipProvider>
-  );
-};
-
 export const UserMessage: FC = () => {
   const id = useAuiState((s) => s.message.id);
   const failed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed");
   // A failed row the page added itself never reached the daemon; a failed row from the stream did, and its turn failed.
   const sendFailed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed" && s.message.metadata.custom.chatRowLocal === true);
-  const queued = useContext(QueuedIdsContext).has(id);
   const chat = useChatStore();
   const goalReply = chat.goalReplies[id];
-  // A message that was queued keeps the note's row, empty, once it is sent:
-  // the rows under it stay where they are.
-  const [wasQueued, setWasQueued] = useState(queued);
-  if (queued && !wasQueued) setWasQueued(true);
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -2253,7 +2517,7 @@ export const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 whitespace-pre-wrap wrap-break-word empty:hidden pointer-fine:text-sm">
+        <div className="aui-user-message-content peer bg-secondary text-foreground rounded-md px-3.5 py-2 leading-relaxed whitespace-pre-wrap wrap-break-word empty:hidden pointer-fine:text-sm">
           <MessagePrimitive.Parts
             components={{ Text: UserText, Image: AuthenticatedMessageImage }}
           />
@@ -2304,7 +2568,6 @@ export const UserMessage: FC = () => {
           <UserActionBar />
         </div>
       </div>
-      {queued ? <QueuedMessageNote inputId={id} /> : wasQueued ? <div aria-hidden className={QUEUED_NOTE_ROW} /> : null}
     </MessagePrimitive.Root>
   );
 };

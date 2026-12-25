@@ -11,7 +11,7 @@ describe("Settings pages carry the design's surfaces (#2038)", () => {
       'relative -ml-2.5 hidden w-full shrink-0 overflow-y-auto pt-1 pb-3 lg:block lg:w-[var(--prompts-roles-width)]',
     );
     expect(prompts).toContain('current && "bg-foreground/[0.1] hover:bg-foreground/[0.1]"');
-    expect(prompts).toContain('<label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5">');
+    expect(prompts).toContain('<label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]">');
     expect(prompts).toContain("lg:bg-foreground/[0.03] lg:px-5");
     expect(prompts).not.toContain("bg-highlight/15");
   });

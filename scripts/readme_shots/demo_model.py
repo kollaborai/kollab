@@ -60,9 +60,7 @@ def answer(route: str, body: dict) -> str:
                 return (f"Done. All {count} checkout tests pass.\n"
                         "- Claude Code CLI: fixed coupon rounding\n- Lapis: reviewed the diff")
             return "The checkout suite still has a failure."
-    # Presence notes, startup traffic, and anything outside the scripted turns
-    # must not become plausible looking demo replies.
-    return ""
+    return ""  # silent outside its story
 
 
 class Handler(BaseHTTPRequestHandler):

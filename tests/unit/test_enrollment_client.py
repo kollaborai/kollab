@@ -1821,6 +1821,8 @@ async def test_issuer_requires_explicit_decision_after_proof(
     assert relay.state.approvals == []
 
     result = await issuer.decide(round_id, decision=decision_name)
+    device_key = result.pop("device_key")  # for the bridge; no caller past it sees a key
+    assert re.fullmatch(r"[0-9a-f]{64}", device_key)
     assert result == {"status": expected_status, "receipt_id": round_id}
     await task
 

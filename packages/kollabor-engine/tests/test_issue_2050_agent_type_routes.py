@@ -68,7 +68,9 @@ async def test_list_sorted_counts_effective_bundles_and_handles_agent_layers(cli
     assert response.status_code == 200
     body = response.json()
     assert [item["slug"] for item in body["types"]] == sorted(item["slug"] for item in body["types"])
-    assert body["count"] == 2
+    assert body["count"] == len(body["types"])
+    # Bundled roles are built-in types (#2972); the two created types are listed too.
+    assert {first.json()["slug"], second.json()["slug"]} <= {item["slug"] for item in body["types"]}
     counts = {item["slug"]: item["agents"] for item in body["types"]}
     assert counts[first.json()["slug"]] >= 1
     assert counts[second.json()["slug"]] == 1

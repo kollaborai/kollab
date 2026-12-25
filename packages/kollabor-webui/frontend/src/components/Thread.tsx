@@ -21,7 +21,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import type { AgentPoolEntry, NetworkAgent, SlashCommand } from "@/api";
+import type { AgentBundleEntry, AgentPoolEntry, NetworkAgent, SlashCommand } from "@/api";
 import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { Activity } from "@/components/gems/gem-face";
 import { resolveAgentSender, type HubNote } from "@/hub-notes";
@@ -31,6 +31,7 @@ import type { PanelOpenRequest } from "@/components/panels/panel-model";
 import { PermissionPromptDataUI, PermissionToolUI } from "@/components/PermissionTool";
 import { agentName } from "@/utils/session-display";
 import { cn } from "@/lib/utils";
+import { PluginTaggedMarkdown } from "@/plugins/renderers";
 import { composerDraftStorageKey } from "../composer-draft";
 
 type WelcomeGem = { name: string; pool?: AgentPoolEntry; activity?: Activity | null; onOpen?: () => void };
@@ -185,7 +186,15 @@ export const HubNoteView: FC<{
         <div className="text-muted-foreground mb-1 flex flex-wrap items-center gap-1 text-xs font-medium">
           <span>{label}</span>
         </div>
-        <div data-slot="kollab_hub-note-content" className="text-foreground leading-relaxed whitespace-pre-wrap wrap-anywhere pointer-fine:text-sm">{children}</div>
+        <div
+          data-slot="kollab_hub-note-content"
+          className={cn(
+            "text-foreground leading-relaxed wrap-anywhere pointer-fine:text-sm",
+            typeof children !== "string" && "whitespace-pre-wrap",
+          )}
+        >
+          {typeof children === "string" ? <PluginTaggedMarkdown text={children} /> : children}
+        </div>
         {footer}
       </div>
     </div>
@@ -352,7 +361,7 @@ const HubSent: ToolCallMessagePartComponent<HubSendArgs, unknown> = (props) => {
           ) : null
         }
       >
-        <p className="whitespace-pre-wrap">{text}</p>
+        {text}
       </HubNoteView>
     </div>
   );
@@ -367,6 +376,7 @@ const HUB_SEND_TOOL_UIS = ["hub_msg", "hub_reply", "hub_broadcast"].map((toolNam
 // over ToolFallback — see components/assistant-ui/thread.tsx.
 export const Thread: FC<{
   agents?: readonly AgentPoolEntry[];
+  bundles?: readonly AgentBundleEntry[];
   commands?: readonly SlashCommand[];
   commandCatalogStatus?: "loading" | "ready" | "empty" | "unavailable" | "fallback";
   onRetryCommands?: () => void;
@@ -393,12 +403,14 @@ export const Thread: FC<{
 
   /** Daemon-backed queue mounted above the composer. */
   queuePanel?: ReactNode;
+  /** A notice drawn just above the queue and the composer, such as a ringing knock (#3037). */
+  composerNotice?: ReactNode;
   /** A harness session takes no Send Now: it steers a message into its running turn. */
   harness?: boolean;
-}> = ({ agents = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, harness = false }) => (
+}> = ({ agents = [], bundles = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, composerNotice, harness = false }) => (
   <PoolContext.Provider value={agents}>
   <WhereContext.Provider value={device || workspace}>
-  <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents }}>
+  <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents, bundles, sessionId }}>
     <WelcomeContext.Provider
       value={
         identity
@@ -432,6 +444,7 @@ export const Thread: FC<{
             attachmentsEnabled={attachmentsEnabled}
             draftKey={composerDraftStorageKey(identity, sessionId)}
             queuePanel={queuePanel}
+            composerNotice={composerNotice}
             harness={harness}
           />
         </ComposerLockContext.Provider>

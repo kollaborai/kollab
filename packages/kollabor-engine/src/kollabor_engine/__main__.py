@@ -4,10 +4,37 @@ import argparse
 import asyncio
 import atexit
 import logging
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+
+def _should_use_dev_runtime() -> bool:
+    """Whether this engine launch runs from a source checkout or dev build."""
+    checkout = Path(__file__).resolve().parents[4]
+    if (checkout / "pyproject.toml").is_file() and (checkout / "packages").is_dir():
+        return True
+    try:
+        from kollabor.version import get_kollabor_version
+
+        version = get_kollabor_version()
+    except Exception:
+        version = ""
+    return version == "source" or ".dev" in version or os.environ.get(
+        "KOLLAB_RUNTIME_CHANNEL", ""
+    ).strip().lower() == "dev"
+
+
+def _prepare_runtime_namespace() -> None:
+    """Use the same isolated runtime channel as Kollab's direct CLI launch."""
+    use_dev_runtime = _should_use_dev_runtime()
+    os.environ["KOLLAB_RUNTIME_CHANNEL"] = "dev" if use_dev_runtime else "stable"
+    if use_dev_runtime:
+        from kollabor_config.config_utils import prepare_runtime_environment
+
+        prepare_runtime_environment()
 
 
 def _build_engine_log_path(now: datetime | None = None) -> Path:
@@ -118,6 +145,7 @@ def main():
         parser.print_help()
         sys.exit(1)
 
+    _prepare_runtime_namespace()
     _configure_logging(args.log_level, _build_engine_log_path())
 
     import uvicorn  # type: ignore[import-not-found]

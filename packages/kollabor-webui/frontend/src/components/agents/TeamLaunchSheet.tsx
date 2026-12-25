@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { ArrowCircleLeftFilled, RefreshFilled, FlashFilled, RotateLeftFilled } from "@aliimam/icons";
 import type { EngineApi, Loadout, Team, TeamLaunchResult } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
-import { effectiveTeam, launchLines, teamRows } from "@/components/agents/team-model";
+import { effectiveTeam, launchLines, teamRowRoleLabel, teamRows } from "@/components/agents/team-model";
 import type { TeamSelectionPreference } from "@/components/agents/team-preferences";
-import { bundleName, titleCase } from "@/components/panels/panel-model";
+import { roleNameFromBundles, titleCase } from "@/components/panels/panel-model";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -47,6 +48,7 @@ export function TeamLaunchSheet({
   onBack: () => void;
   onLaunched: () => void;
 }) {
+  const bundles = useRoleBundles(api, folder);
   const [selectedProfile, setSelectedProfile] = useState(TEAM_DEFAULT_PROFILE);
   const [memberProfileValues, setMemberProfiles] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -56,6 +58,7 @@ export function TeamLaunchSheet({
       ]),
     ),
   );
+  const [memberFolders, setMemberFolders] = useState<Record<string, string>>({});
   const [mission, setMission] = useState("");
   const [launching, setLaunching] = useState(false);
   const [feedback, setFeedback] = useState<LaunchFeedback | null>(null);
@@ -68,6 +71,7 @@ export function TeamLaunchSheet({
         ]),
       ),
     );
+    setMemberFolders({});
     setSelectedProfile(TEAM_DEFAULT_PROFILE);
   }, [team]);
   useEffect(() => setFeedback(null), [folder, team.name]);
@@ -109,9 +113,19 @@ export function TeamLaunchSheet({
             return memberProfiles[name] !== savedProfile ? [[name, selected]] : [];
           }),
       );
+      const changedFolders = Object.fromEntries(
+        team.members
+          .filter((member) => selectedSet.has(member.persona.name))
+          .flatMap((member) => {
+            const name = member.persona.name;
+            const selected = memberFolders[name] ?? folder;
+            return selected && selected !== target ? [[name, selected]] : [];
+          }),
+      );
       const result: TeamLaunchResult = await api.launchTeam(team.name, target, "", {
         members: selectedMembers,
         memberProfiles: changedProfiles,
+        memberFolders: changedFolders,
         lead: preference.lead,
         mission: mission.trim(),
       });
@@ -126,7 +140,7 @@ export function TeamLaunchSheet({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pointer-coarse:pr-12">
+      <div className="flex shrink-0 items-center gap-2 px-5 pr-12 pt-2 pointer-coarse:pt-1.5">
         <Button type="button" variant="ghost" size="sm" onClick={onBack} className="pointer-coarse:min-h-11">
           <ArrowCircleLeftFilled className="size-4" />
           Teams
@@ -261,7 +275,7 @@ export function TeamLaunchSheet({
                     </span>
                   </div>
                   <span className="order-1 text-muted-foreground truncate text-xs sm:order-2">
-                    {bundleName(member.agent || member.persona.agent)}
+                    {roleNameFromBundles(member.agent || member.persona.agent, bundles)}
                   </span>
                   <span className="order-2 text-muted-foreground text-xs sm:hidden">Profile</span>
                   <Select
@@ -291,24 +305,33 @@ export function TeamLaunchSheet({
                       ))}
                     </SelectContent>
                   </Select>
-                  <div className="order-4 hidden sm:block">
-                    <Select disabled value="Team Folder">
-                      <SelectTrigger
-                        aria-label={`Folder for ${member.persona.display_name}`}
-                        className="min-h-11 w-full pointer-coarse:min-h-11"
-                      >
-                        <SelectValue>Team Folder</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent><SelectItem value="Team Folder">Team Folder</SelectItem></SelectContent>
-                    </Select>
+                  <span className="order-3 text-muted-foreground text-xs sm:hidden">Folder</span>
+                  <div className="order-3 sm:order-4">
+                    <WorkspacePicker
+                      api={api}
+                      id={`team-launch-member-folder-${name}`}
+                      ariaLabel={`Folder for ${member.persona.display_name}`}
+                      absolute
+                      className="min-h-11"
+                      value={memberFolders[name] ?? folder}
+                      displayValue={
+                        memberFolders[name] && memberFolders[name] !== folder
+                          ? memberFolders[name].split(/[\\/]/).filter(Boolean).pop() || memberFolders[name]
+                          : "Team Folder"
+                      }
+                      displayValueMono={Boolean(memberFolders[name] && memberFolders[name] !== folder)}
+                      onChange={(path) => {
+                        const next = { ...memberFolders };
+                        if (path === folder || (!path && !folder)) delete next[name];
+                        else next[name] = path;
+                        setMemberFolders(next);
+                      }}
+                    />
                   </div>
                 </div>
               );
             })}
           </fieldset>
-          <p className="text-muted-foreground mt-2 text-xs">
-            Folder per member: Not built yet. Every member starts in the Folder above.
-          </p>
         </section>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -375,9 +398,17 @@ export function TeamLaunchSheet({
                     {row.member.persona.display_name}
                     {row.lead ? <span className="text-muted-foreground font-normal"> · Lead</span> : null}
                   </span>
-                  <span className="text-muted-foreground min-w-0 break-words text-xs">
-                    {row.member.role || bundleName(row.member.agent)}
-                  </span>
+                  {teamRowRoleLabel(
+                    row,
+                    roleNameFromBundles(row.member.agent || row.member.persona.agent, bundles),
+                  ) ? (
+                    <span className="text-muted-foreground min-w-0 break-words text-xs">
+                      {teamRowRoleLabel(
+                        row,
+                        roleNameFromBundles(row.member.agent || row.member.persona.agent, bundles),
+                      )}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>

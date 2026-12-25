@@ -30,10 +30,11 @@ const team: Team = {
   members: [seat("lead", null), seat("manager", "lead"), seat("writer", "manager"), seat("analyst", "lead")],
 };
 
-test("team member count reserves the coarse-pointer dialog close target", () => {
+test("team member count reserves the dialog close target for every pointer type", () => {
   const source = readFileSync(new URL("../src/components/agents/TeamLaunchSheet.tsx", import.meta.url), "utf8");
   const memberRow = /<div className="([^"]+)">(?:(?!<\/div>)[\s\S])*?<span className="[^"]*ml-auto[^"]*">\{team\.members\.length\} members/.exec(source);
-  assert.match(memberRow?.[1] ?? "", /pointer-coarse:pr-12/);
+  assert.match(memberRow?.[1] ?? "", /(?:^|\s)pr-12(?:\s|$)/);
+  assert.doesNotMatch(memberRow?.[1] ?? "", /(?:^|\s)pointer-coarse:pr-12(?:\s|$)/);
 });
 
 test("selection preview re-parents retained members without mutating the source team", () => {

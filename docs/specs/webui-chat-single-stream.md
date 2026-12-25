@@ -44,6 +44,7 @@ Non-goals:
 
 - A sent message appears at once and stays one bubble. Queued, joined to the running turn, or started as its own turn, it is the same bubble updated in place.
 - The working state ends when the turn the message started or joined ends, in every client.
+- An assistant reply with no visible content shows a short empty-reply notice in its turn and keeps its Copy and More actions.
 - Another client's message, a prompt answered in the agent's terminal, a hub note or a compaction updates the open chat in place. The pane does not go blank and the reader's scroll position holds. Only switching chats remounts the thread.
 - A dropped connection that recovers shows no error. One that cannot recover shows a notice in plain words with a way to retry (#1452).
 - No branch picker appears unless the person edited a message to branch.
@@ -55,6 +56,8 @@ Owning files: admission and the transcript in `kollabor/llm/llm_coordinator.py` 
 **Ids.** A client picks the id of each input it sends; the web UI already does, as the `add-message` id. The daemon makes one when a sender has none (the TUI, hub messages, goals). That id is the row's id for the life of the row: queued, joined, saved, shown. No path creates a second id for an input. A resend with a known id is answered with the input's current state instead of making a second input.
 
 **Rows.** `{id, seq, kind, role, turn_id, status, parts, created_at}`. `kind` is one of `input`, `reply`, `tool`, `note` (hub notes, today glued into user text as `<agent_hud>`), `prompt`, or `marker` (compaction, errors shown in the thread). A hub message carries a `hub-note` part built from the daemon's structured hub fields (`from`, `to`, `text`, `observed`, optional `kind`, `thread_id`, `reply_to`, `is_direct`, `presence`), never parsed from text: a hub message that starts no turn is a `note` row with that part and no input lifecycle; one that starts a turn is an `input` row whose id is the hub message id, with the full input lifecycle and the part inside its parts.
+
+The engine HTTP relay may add an optional `media` array to user rows in snapshots, replacements, row upserts and older-row pages. It matches the row id to the mirrored history input id and attaches the dense stored-image slots, including failed placeholders. The field is absent when no local slots are available. This is an HTTP response enrichment; the daemon row contract remains the shape above. Each slot is `{ref, mime, failed?}`.
 
 **Lifecycle.** Each input moves `queued`, then `started` or `joined`, then `ended`, with `ended.outcome` one of `completed`, `failed` or `cancelled`. `joined` names the turn it joined, and the input ends when that turn ends. A state never goes back, and an input that belongs to a turn ends only after that turn's `turn.state` `ended`, whatever its outcome. A turn never goes back either: once its `turn.state` is `ended`, no later `turn.state` or snapshot shows it `running`. Every input reaches `ended` exactly once. Three inputs end with no turn: one the person cancels while it is queued (`cancelled`), one the daemon refuses, for example because the queue is full (`failed`), and a message recorded without asking for a reply, which is never queued (`completed`). A queued input never completes without a turn.
 

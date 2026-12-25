@@ -91,7 +91,7 @@ async def test_llm_describe_groups_current_default_and_empty_providers(llm_ctx):
     panel = await LLM.describe(llm_ctx, {})
     json.dumps(panel)
     rows = {r["id"]: r for r in panel["rows"]}
-    assert rows["mine"]["group"] == "Loadouts" and rows["mine"]["badges"] == ["default"]
+    assert rows["mine"]["group"] == "Profiles" and rows["mine"]["badges"] == ["default"]
     assert rows["claude-x"]["group"] == "Models — Anthropic" and rows["claude-x"]["current"]
     assert not rows["gpt-y"]["current"]
     assert [g["group"] for g in panel["empty_groups"]] == ["Models — OpenRouter"]
@@ -159,6 +159,17 @@ async def test_llm_new_from_the_active_model_saves_without_a_base_name(llm_ctx):
     forged = {**payload, "context": {**form["context"], "model": "x" * 300}}
     with pytest.raises(PanelError):
         await LLM.act(llm_ctx, "save", forged)
+
+
+@pytest.mark.asyncio
+async def test_llm_new_without_model_does_not_suggest_loadout(llm_ctx, monkeypatch):
+    monkeypatch.setattr(
+        llm_panel,
+        "build_active_profile_base",
+        lambda _profile_manager: Loadout("", "anthropic", ""),
+    )
+    form = (await LLM.act(llm_ctx, "new", {}))["open"]
+    assert form["sections"][0]["fields"][0]["value"] == "profile"
 
 
 # -- /model -------------------------------------------------------------------

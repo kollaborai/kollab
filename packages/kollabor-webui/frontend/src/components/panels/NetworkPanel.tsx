@@ -10,7 +10,7 @@ import { PanelSummary } from "./PanelSummary";
 import { PickerList } from "./PickerList";
 import { networkSummaryRows, optionLabel, titleCase } from "./panel-model";
 
-export type NetworkSection = "overview" | "access" | "knocks";
+export type NetworkSection = "overview" | "access" | "knocks" | "devices";
 
 /** A native single-choice group, using the app's compact button treatment. */
 function TrustControl({
@@ -125,6 +125,8 @@ export function NetworkPanel({
   errors,
   busy,
   onSectionChange,
+  devices,
+  showRequests = true,
   onDraftChange,
   onRowAction,
   onToolbarAction,
@@ -133,6 +135,8 @@ export function NetworkPanel({
   panel: PanelPicker;
   rootPanel: PanelPicker;
   section: NetworkSection;
+  devices?: React.ReactNode;
+  showRequests?: boolean;
   draft: Draft;
   errors: Record<string, string>;
   busy: boolean;
@@ -161,6 +165,7 @@ export function NetworkPanel({
       <TabsList aria-label="Network sections" className={cn(segmentedTrack, "h-auto justify-start")}>
         <TabsTrigger className={segmentedTab} value="overview" disabled={busy}>Overview</TabsTrigger>
         <TabsTrigger className={segmentedTab} value="access" disabled={busy || !canAccess}>Access</TabsTrigger>
+        {devices ? <TabsTrigger className={segmentedTab} value="devices" disabled={busy}>Devices</TabsTrigger> : null}
         <TabsTrigger className={segmentedTab} value="knocks" disabled={busy || !canKnock}>Knocks</TabsTrigger>
       </TabsList>
       <TabsContent value="overview" className="min-w-0 space-y-4">
@@ -180,7 +185,7 @@ export function NetworkPanel({
         {rootPanel.notice ? <p className="rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}
         {trust ? <TrustControl field={trust} busy={busy} error={errors[trust.path]} onChange={(value) => onControlChange(trust, value)} /> : null}
         {deviceName ? <DeviceNameControl field={deviceName} draft={draft} busy={busy} error={errors[deviceName.path]} onDraftChange={onDraftChange} onSave={(value) => onControlChange(deviceName, value, true)} /> : null}
-        <PickerList
+        {showRequests ? <PickerList
           panel={accessPanel}
           draft={draft}
           onDraftChange={onDraftChange}
@@ -191,8 +196,9 @@ export function NetworkPanel({
           onRowAction={onRowAction}
           onToolbarAction={onToolbarAction}
           onControlChange={onControlChange}
-        />
+        /> : null}
       </TabsContent>
+      {devices ? <TabsContent value="devices" className="min-w-0">{devices}</TabsContent> : null}
       <TabsContent value="knocks" className="min-w-0">
         {panel.panel === "connect-knocks" ? (
           <PickerList panel={panel} draft={draft} onDraftChange={onDraftChange} busy={busy} errors={errors} compactControls onRowAction={onRowAction} onToolbarAction={onToolbarAction} onControlChange={onControlChange} />

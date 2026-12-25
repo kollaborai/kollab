@@ -23,6 +23,10 @@ When Kollab lists saved conversations, it skips malformed JSON lines and valid
 JSON values that are not objects, preserving metadata from the other readable
 records in the file.
 
+If a session is reset while an interrupted voice reply is being trimmed, the
+cut finishes in the original conversation. Later messages in that conversation
+remain threaded past any reply that was removed.
+
 ## Storage Structure
 
 ```
@@ -59,6 +63,9 @@ Selecting a conversation in `/sessions` resumes it. The resume system restores t
 full message history so the LLM has context from the previous session. Use
 `/branch <session_id> <message_index>` to create a new session from a saved
 conversation at a specific message.
+
+Session previews include assistant text from all text blocks, including text
+following tool calls, with longer previews shortened to 100 characters.
 
 ### Reading History in the Web UI
 

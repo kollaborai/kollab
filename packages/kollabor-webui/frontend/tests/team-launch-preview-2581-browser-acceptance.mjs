@@ -72,8 +72,12 @@ async function respond(route) {
     const agents = [{ name: "local-coder", display_name: "Local Coder", agent: "coder", available: true, active: false, pool: true }];
     body = { agents, live: [], active: [], available: ["local-coder"] };
   }
+  if (endpoint === "/workspaces/browse") {
+    const folder = url.searchParams.get("path") || "/learn-demo";
+    body = { path: folder, name: folder.split("/").pop(), parent: "/", dirs: [] };
+  }
   if (endpoint === "/workspaces") {
-    body = { home: { path: "/learn-demo", name: "Learn demo", live: false }, recent: [] };
+    body = { home: { path: "/learn-demo", name: "Learn demo", live: false }, recent: [{ path: "/other-demo", name: "Other demo", live: false }] };
   }
   if (endpoint.endsWith("/events")) {
     return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
@@ -87,6 +91,7 @@ async function main() {
   const server = await preview({
     root: frontendRoot,
     configFile: path.join(frontendRoot, "vite.config.ts"),
+    configLoader: "native",
     preview: { host: "127.0.0.1", port: 0, strictPort: false },
   });
   let browser;
@@ -117,17 +122,78 @@ async function main() {
     });
     await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     try {
-      await page.getByTestId("new-session-options").waitFor({ state: "visible", timeout: 10000 });
+      await page.getByRole("button", { name: "Agents", exact: true }).dispatchEvent("click");
+      await page.getByRole("heading", { name: "Agents", exact: true }).waitFor({ state: "visible", timeout: 10000 });
+      await page.getByRole("tab", { name: /Teams/ }).dispatchEvent("click");
+      await page.locator('section[aria-label="Preview Team"]').waitFor({ state: "visible", timeout: 10000 });
     } catch (error) {
       console.error(`Page text: ${await page.locator("body").innerText()}`);
       console.error(`Mocked requests: ${requests.join(", ")}`);
       throw error;
     }
-    await page.getByTestId("new-session-options").click();
-    await page.getByRole("button", { name: "Launch a Team", exact: true }).click();
-    await page.locator('section[aria-label="Preview Team"]').waitFor({ state: "visible" });
+    if (process.env.KOLLAB_FOLDER_PROOF === "1") {
+      const picker = page.locator("#agents-folder");
+      await page.getByRole("heading", { name: "Agents", exact: true }).click();
+      const proofOutput = process.env.KOLLAB_PROOF_OUTPUT_DIR || "/tmp/kollab-issue-2597";
+      mkdirSync(proofOutput, { recursive: true });
+      for (const width of [1280, 820, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const theme of ["dark", "light"]) {
+          await page.evaluate((mode) => {
+            document.documentElement.classList.toggle("dark", mode === "dark");
+            document.body.classList.remove("dark");
+            document.documentElement.style.colorScheme = mode;
+          }, theme);
+          const style = await picker.evaluate((node) => {
+            const css = getComputedStyle(node);
+            return { background: css.backgroundColor, shadow: css.getPropertyValue("--tw-shadow").trim(), border: css.borderTopWidth };
+          });
+          assert.notEqual(style.background, "rgba(0, 0, 0, 0)", "folder picker retains its fill");
+          assert.match(style.shadow, /^(0 0 #0000|0 0 rgb\(0 0 0 \/ 0\)|0 0 rgba\(0, 0, 0, 0\)|none)$/);
+          assert.equal(style.border, "0px");
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+          await page.screenshot({ path: path.join(proofOutput, `folder-${width}-${theme}.png`) });
+        }
+      }
+      await picker.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await picker.evaluate((node) => node.matches(":focus-visible")), true);
+      assert.match(await picker.evaluate((node) => getComputedStyle(node).boxShadow), /inset/, "keyboard focus shades the picker");
+      await page.screenshot({ path: path.join(proofOutput, "folder-focus-390-light.png") });
+      await page.keyboard.press("Enter");
+      const pathInput = page.getByRole("textbox", { name: "Folder path" });
+      await pathInput.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await pathInput.evaluate((node) => node.matches(":focus-visible")), true);
+      assert.match(await pathInput.evaluate((node) => getComputedStyle(node).boxShadow), /inset/);
+      assert.equal(await pathInput.evaluate((node) => getComputedStyle(node).outlineStyle), "none");
+      await page.getByRole("button", { name: /Other demo/ }).click();
+      assert.match(await picker.innerText(), /other-demo/);
+      await picker.click();
+      await page.getByRole("button", { name: /Learn demo/ }).click();
+      assert.match(await picker.innerText(), /Learn demo/);
+    }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('section[aria-label="Preview Team"]').getByRole("button", { name: "Configure & Launch", exact: true }).click();
+    const teamSection = page.locator('section[aria-label="Preview Team"]');
+    const aliceRow = teamSection.locator("li").filter({ hasText: "Alice" });
+    const aliceButton = aliceRow.getByRole("button", { name: /^Alice/ });
+    await aliceButton.waitFor({ state: "visible" });
+    assert.equal((await aliceButton.innerText()).match(/Lead/g)?.length, 1, "lead role should appear once on Alice's roster row");
+    await page.evaluate(() => {
+      document.documentElement.classList.remove("dark");
+      document.body.classList.remove("dark");
+      document.documentElement.style.colorScheme = "light";
+    });
+    const proofOutput = process.env.KOLLAB_PROOF_OUTPUT_DIR || "/tmp/kollab-issue-2581";
+    mkdirSync(proofOutput, { recursive: true });
+    await page.screenshot({ path: path.join(proofOutput, "teams-list-390-light.png"), fullPage: true });
+    if (process.env.KOLLAB_TEAMS_LIST_ONLY === "1") {
+      console.log("Team roster lead row passed at 390px; saved teams-list-390-light.png.");
+      return;
+    }
+    await teamSection.getByRole("button", { name: "Configure & Launch", exact: true }).click();
     await page.getByRole("heading", { name: "Launch Preview Team", exact: true }).waitFor({ state: "visible" });
 
     const tree = page.locator('section[aria-labelledby="team-launch-preview-heading"]');
@@ -153,8 +219,6 @@ async function main() {
       document.body.classList.remove("dark");
       document.documentElement.style.colorScheme = "light";
     });
-    const proofOutput = process.env.KOLLAB_PROOF_OUTPUT_DIR || "/tmp/kollab-issue-2581";
-    mkdirSync(proofOutput, { recursive: true });
     await page.screenshot({ path: path.join(proofOutput, "team-launch-error-390-light.png"), fullPage: true });
     console.log("Team launch reporting-tree phone preview passed at 390px.");
   } finally {

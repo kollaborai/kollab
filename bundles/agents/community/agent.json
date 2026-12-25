@@ -1,4 +1,6 @@
 {
+  "display_name": "Community",
+  "division": "Kollab Maintainers",
   "description": "Community and docs agent - drafts specific, welcoming replies, answers usage questions from the docs, curates good-first-issue candidates, and flags docs gaps for kollaborai/kollab. Every public reply is a draft for approval.",
   "tools": [
     "terminal",

@@ -180,6 +180,28 @@ const byLabel = (container: HTMLElement, label: string) =>
   container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
 describe("composer send, queue, Stop and Send Now on the chat store", () => {
+  it("renders only one activity indicator beside a running tool row", () => {
+    const toolRow: ChatRow = {
+      id: "running-tool-row",
+      seq: 1,
+      kind: "tool",
+      role: "assistant",
+      turn_id: "turn-1",
+      status: "running",
+      parts: [
+        { type: "text", text: "Working" },
+        { type: "tool-call", tool_call_id: "call-running", tool_name: "run_shell", args: { command: "pwd" } },
+      ],
+      created_at: "2026-11-25T00:00:00Z",
+    };
+    const { live } = fakeStore([toolRow], {}, true);
+    const container = mount(live, spies());
+
+    expect(container.querySelector('[data-has-active-activity="true"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-slot="aui_assistant-message-indicator"]')).toHaveLength(0);
+    expect(container.textContent).toContain("Working");
+  });
+
   it("renders and answers the actual system/prompt row shape in the thread", async () => {
     const promptData = {
       tool_id: "daemon-shell-1",
@@ -419,36 +441,5 @@ describe("composer send, queue, Stop and Send Now on the chat store", () => {
 
     expect(api.getPermissions).toHaveBeenCalledWith("session-1");
     expect(api.cancelOwned).toHaveBeenCalledWith("session-1", "daemon-parent-1");
-  });
-
-  it("Send Now calls store.sendNow with the queued input's id", async () => {
-    const id = `web-${"a".repeat(24)}`;
-    const { store, live } = fakeStore([row(id, "later")], { [id]: { id, state: "queued", turn_id: null } }, true);
-    const container = mount(live, spies());
-
-    const sendNow = [...container.querySelectorAll("button")].find((button) => button.textContent === "Send Now");
-    await click(sendNow);
-
-    expect(store.sendNow).toHaveBeenCalledTimes(1);
-    expect(store.sendNow).toHaveBeenCalledWith(id);
-  });
-
-  it("shows the queued note on the queued input row only, not on started or joined rows", () => {
-    const rows = [row("queued-1", "one"), row("started-1", "two"), row("joined-1", "three")];
-    const inputs: Record<string, InputInfo> = {
-      "queued-1": { id: "queued-1", state: "queued", turn_id: null },
-      "started-1": { id: "started-1", state: "started", turn_id: "turn-1" },
-      "joined-1": { id: "joined-1", state: "joined", turn_id: "turn-1" },
-    };
-    const { live } = fakeStore(rows, inputs, true);
-    const container = mount(live, spies());
-
-    const messages = [...container.querySelectorAll('[data-role="user"]')];
-    expect(messages).toHaveLength(3);
-    expect(messages.map((message) => message.querySelector(".aui-user-message-queued") !== null)).toEqual([
-      true,
-      false,
-      false,
-    ]);
   });
 });

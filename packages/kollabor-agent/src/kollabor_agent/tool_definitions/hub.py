@@ -364,7 +364,7 @@ hub_spawn = ToolDefinition(
             name="llm",
             type="string",
             required=False,
-            description="LLM profile or loadout; ACP profiles include claude-code and codex-cli.",
+            description="Provider or Profile name; ACP providers include claude-code and codex-cli.",
         ),
         ToolParameter(
             name="name",

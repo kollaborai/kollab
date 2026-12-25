@@ -31,6 +31,7 @@ preflight() {
       [ -n "${!name:-}" ] || fail "Apple ID notarization requires $name"
     done
   fi
+  verify_notary_credentials
 }
 
 # Reject symlinks, existing unrelated directories and paths outside this job's temp dir.
@@ -192,12 +193,29 @@ check_signature_details() {
 # One complete notarization authentication set, selected the same way for the
 # app and the dmg: the API key trio, else Apple ID. Sets NOTARY_AUTH.
 notary_auth_args() {
+  local key_file=${1:-}
   if [ -n "${APPLE_API_KEY:-}" ]; then
-    printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$APPLE_SIGNING_STATE_DIR/notary-key.p8"
-    NOTARY_AUTH=(--key "$APPLE_SIGNING_STATE_DIR/notary-key.p8" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+    [ -n "$key_file" ] || fail 'a temporary key file is required for API notarization'
+    printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key_file"
+    NOTARY_AUTH=(--key "$key_file" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
   else
     NOTARY_AUTH=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
   fi
+}
+
+# Ask Apple to accept the notarization login before anything is built (#2602).
+verify_notary_credentials() {
+  local -a NOTARY_AUTH=()
+  local state_dir='' status=0
+  if [ -n "${APPLE_API_KEY:-}" ]; then
+    state_dir=$(mktemp -d "${TMPDIR:-/tmp}/kollab-notary-preflight.XXXXXX") || fail 'cannot create temporary notary credentials directory'
+    notary_auth_args "$state_dir/notary-key.p8"
+  else
+    notary_auth_args
+  fi
+  xcrun notarytool history "${NOTARY_AUTH[@]}" >/dev/null || status=$?
+  [ -z "$state_dir" ] || rm -rf "$state_dir"
+  [ "$status" -eq 0 ] || fail 'Apple rejected the notarization credentials'
 }
 
 check_notary_result() {
@@ -216,7 +234,7 @@ PY
 
 notarize() {
   local app="$1" auth=() submission_status=0
-  notary_auth_args
+  notary_auth_args "$APPLE_SIGNING_STATE_DIR/notary-key.p8"
   auth=("${NOTARY_AUTH[@]}")
   ditto -c -k --sequesterRsrc --keepParent "$app" "$APPLE_SIGNING_STATE_DIR/notary-upload.zip"
   xcrun notarytool submit "$APPLE_SIGNING_STATE_DIR/notary-upload.zip" "${auth[@]}" --wait --timeout 30m --output-format json > "$APPLE_SIGNING_STATE_DIR/notary-result.json" || submission_status=$?
@@ -227,22 +245,19 @@ notarize() {
   spctl --assess --type execute --verbose=2 "$app"
 }
 
-# Item 5: notarize and staple a built dmg, not only the app inside it, so
-# Gatekeeper accepts the whole image on a clean Mac. Runs in its own owned
-# state directory (the app build already cleaned its keychain state).
+# Item 5: sign, notarize and staple a built dmg, not only the app inside it,
+# so Gatekeeper accepts the whole image on a clean Mac. An unsigned image takes
+# a stapled ticket but fails the distribution check (#2812). Runs in its own
+# owned state directory (the app build already cleaned its keychain state).
 notarize_dmg() {
   local dmg=$1 submission_status=0
   [ "$mode" = developer-id ] || fail 'notarize-dmg applies to developer-id builds'
   case "$dmg" in /*.dmg) ;; *) fail 'the image must be an absolute .dmg path' ;; esac
   [ -f "$dmg" ] || fail "no dmg at $dmg"
-  : "${RUNNER_TEMP:?RUNNER_TEMP is required}" "${APPLE_SIGNING_STATE_DIR:?APPLE_SIGNING_STATE_DIR is required}"
-  check_state_path
-  mkdir "$APPLE_SIGNING_STATE_DIR"
-  : > "$APPLE_SIGNING_STATE_DIR/.owned-by-kollab"
-  trap cleanup_on_exit EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  notary_auth_args
+  prepare_keychain
+  codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$dmg"
+  codesign --verify --strict "$dmg"
+  notary_auth_args "$APPLE_SIGNING_STATE_DIR/notary-key.p8"
   xcrun notarytool submit "$dmg" "${NOTARY_AUTH[@]}" --wait --timeout 30m --output-format json > "$APPLE_SIGNING_STATE_DIR/notary-result.json" || submission_status=$?
   check_notary_result "$submission_status"
   xcrun stapler staple "$dmg"

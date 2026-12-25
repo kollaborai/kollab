@@ -20,6 +20,7 @@ import re
 import secrets
 import tempfile
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,7 +56,13 @@ MODES = ("everyone", "contacts", "nobody")
 # The knock screen reloads every couple of seconds: a load this recent means a
 # human is looking at it, so the main pane stays quiet about what it shows.
 SCREEN_OPEN_SECONDS = 6.0
+# How long a call's outcome line stays in `summary()`, which the web UI shows
+# because its windows never get the main-pane line (#3037).
+NOTICE_SECONDS = 120
+MAX_NOTICES = 5
 ROUTE = re.compile(r"[0-9a-f]{16}\Z")
+# Every hint is a closing sentence or an aside: ". /connect knocks to stop", " (/connect name)".
+_COMMAND_HINT = re.compile(r" \(/connect [^)]*\)|\. /connect .*\Z")
 _ID = re.compile(r"[0-9a-f]{32}\Z")
 _KNOCK_BODY = frozenset({"v", "kind", "from", "to", "id", "device", "text", "sent_at"})
 _ANSWER_BODY = frozenset({"v", "kind", "from", "to", "id", "answer", "device"})
@@ -73,6 +80,11 @@ def validate_text(value: Any) -> str:
     ):
         raise ValueError("knock text must be 1 to 2048 bytes of printable text")
     return text
+
+
+def without_command(line: str) -> str:
+    """A knock line for a screen with buttons: the `/connect ...` hint the terminal needs is dropped."""
+    return _COMMAND_HINT.sub("", line)
 
 
 def clock_text(seconds: float) -> str:
@@ -270,6 +282,7 @@ class KnockService:
         self._answers: dict[str, asyncio.Future] = {}
         self._tasks: set[asyncio.Task] = set()
         self._screen_seen = float("-inf")  # time.monotonic() of the last screen load
+        self.notices: deque[tuple[float, str]] = deque(maxlen=MAX_NOTICES)  # (when, outcome line)
         client.set_knock_handler(self.on_frame)
 
     # --- settings and small helpers ------------------------------------------
@@ -309,6 +322,8 @@ class KnockService:
         if shown_on_screen and time.monotonic() - self._screen_seen < SCREEN_OPEN_SECONDS:
             return
         if line:
+            if not shown_on_screen:  # an outcome, not a ringing or missed knock the summary lists
+                self.notices.append((self._clock(), without_command(line)))
             try:
                 self._notify(line)
             except Exception:
@@ -667,6 +682,27 @@ class KnockService:
             "blocked": [{"route": r, "device": d} for r, d in sorted(self.store.blocked.items())],
             "contacts": [
                 {"route": r, "expected": a} for r, a in sorted(self.store.contacts.items())
+            ],
+        }
+
+    def summary(self) -> dict[str, Any]:
+        """Who is knocking, how many were missed, and the latest call outcomes.
+
+        What a web window shows whichever chat is open (#3037). Device names and
+        this device's own lines only, never a stranger's text or a key, and
+        reading it does not count as the knock screen being open.
+        """
+        now = self._clock()
+        return {
+            "ringing": [
+                _spoken(entry.device, entry.key)
+                for entry in sorted(self.ringing.values(), key=lambda e: -e.ends)
+            ],
+            "missed": len(self.store.missed),
+            "notices": [
+                {"at": int(at), "text": line}
+                for at, line in self.notices
+                if now - at < NOTICE_SECONDS
             ],
         }
 

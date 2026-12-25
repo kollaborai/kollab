@@ -5,13 +5,16 @@ The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app
 Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-unified-config.md).
 
 Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
+Successful panel actions and the Session connected indicator use the theme highlight; failed actions show an error color.
 
 ## App Settings areas
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
+| Sidebar Settings | Preview agent names, activity, provider icons, models and dock motion. | **Save** applies the display preferences in this browser. |
+| Agent Types | Shared role names, prompt sections, tools and skills. | **Save Agent Type** writes a new version on the selected engine. |
 | Configuration | Core configuration fields, in collapsed sections with a count per section. Plugin settings have their own Plugins area. Checkboxes, sliders, dropdowns and text fields; managed settings are read-only. | The footer saves to **Project** (`.kollab/config.json` in the workspace) or **Globally** (`~/.kollab/config.json`). The two real paths are printed on the buttons. Only values that differ from the defaults are written. |
-| Providers | Provider connections and model catalogs, plus Profiles assigned to Default, Voice and Utility jobs. Add Provider opens the connection flow; existing providers can be inspected, refreshed and edited. | The engine's provider profile and job APIs. |
+| Providers | Provider connections and model catalogs, plus Profiles assigned to Default, Voice and Utility jobs. Add Provider opens the connection flow; existing providers can be inspected, refreshed and edited. Set a model as default in its Models list before switching off the previous default; Edit Provider also lets you enter the default model. | The engine's provider profile and job APIs. |
 | Network | Overview shows the network and this device. Access contains trust, device name, join requests, and New Join Code. Knocks contains incoming and outgoing knocks, missed knocks, blocked routes, contacts, and who may knock. | The network state the terminal `/connect` and `/connect knocks` use. |
 | PhoneLink | Link a phone with an expiring QR code and local approval over the existing Kollab connection. | Private phone identities on this computer; no provider credential sync to the phone. |
 | Voice | Transcript context, speech engine, Kokoro and VibeVoice settings, plus transcription, microphone and current readiness (terminal `/voice config`). | **Save for This Device**, to `~/.kollab/voice/preferences.json` on the device running Kollab. Saving never starts listening. |
@@ -20,14 +23,38 @@ Settings rows, selected choices, and list boxes use theme-aware foreground shade
 
 A change that is not saved yet is marked "changed" on its field; closing the dialog with unsaved changes asks first.
 
+On phones, Gem Studio opens as a full-screen sheet with a compact preview and a scrolling column of controls.
+
+## Sidebar Settings
+
+Open **App Settings → Sidebar Settings**. The shortcut in an agent's
+actions menu opens the same page. Preview **Agent Names**, **Last Activity**,
+**Provider Icons**, **Model Names** and **Dock Motion**. Select **Save** to
+keep them in this browser, even when viewing an agent on another device.
+**Reset Display** previews the defaults. Select **Save** to apply them.
+Pins, folders and rooms stay in place.
+The blue dot marks new activity observed while another chat was open.
+Amber indicates an approval is waiting. Provider icons identify recognized
+connections. A custom endpoint can have no matching logo.
+
 ## Agent Settings
 
-The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
+The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings opens on Session from an agent row or a live agent's gem. Session is the first area. Edits go to the agent it was opened for, even while another chat is active.
+
+The black Top Hat has a light rim around its crown and band so its shape stays visible against dark backgrounds.
+
+On narrow screens, the gem preview stays visible as you scroll through appearance options in Agent Settings or Gem Studio.
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
-| Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+| Session | That agent's model and profile override, and its Hub switch. The model picker offers profiles, model search, favorites and effort choices, including harness models. Picks apply immediately. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+
+The built-in gem hats include outlines on pale details so their shapes remain visible against light backgrounds.
+
+A gem finishing a longer task completes its celebration before showing resumed work. Errors and offline status appear immediately.
+
+Within Gem Studio, the Hat tab lists holiday groups in the same order as the Season choices.
 
 ## Version and build identity
 
@@ -35,10 +62,11 @@ Settings → Agent Settings → Session → Versions shows the engine, frontend 
 
 ## Network sections
 
-The Network area has three compact sections:
+The Network area has four sections:
 
 - **Overview** shows the daemon's current network, trust, device, connection, and agent details. Its Knocks Address is plain text from the connection that owns the network, with a Copy action only when the daemon explicitly permits it. A missing address reads **Unavailable**. Copy reports the browser's actual result; it does not open the address.
-- **Access** shows Trust as one choice among the options supplied by the daemon. Changing a choice uses the existing trust action and its permission semantics. The device-name field has an explicit **Save** button; its unsaved text stays intact when switching sections or changing Trust. Pending join requests keep their Accept and confirmed Reject actions. **New Join Code** still shows a one-time reveal with no Copy action.
+- **Access** shows Trust as one choice among the options supplied by the daemon. Changing a choice uses the existing trust action and its permission semantics. The device-name field has an explicit **Save** button; its unsaved text stays intact when switching sections or changing Trust. Pending join requests refresh automatically every two seconds while Access is visible and keep their Accept and confirmed Reject actions. **New Join Code** still shows a one-time reveal with no Copy action while requests refresh.
+- **Devices** lists this computer and agents on connected devices. Select a device and agent to see the workspace and open its App Settings or Agent Settings. The settings header names the destination. Open network trust lets members edit supported settings by default. Turn off **Allow Remote Edits** on this computer to keep authorized remote access read-only. Credentials and device authorization use the target device's own controls.
 - **Knocks** shows the existing `/connect knocks` controls and rows: Who May Knock, expected and blocked routes, incoming and outgoing knocks, missed knocks, blocked routes, and contacts. Expected and blocked route text stays local until **Apply** or Enter; a successful submission clears only that field, while rejection keeps its text and field error. Who May Knock still changes immediately. Row confirmations and **Clear Missed** keep their existing actions. Refresh reloads this section without leaving it or discarding an unsaved device name.
 
 Sections do not create another network state or action path. Join forms and wizards still open on the existing panel stack and return with Back. A read-only or unavailable network shows its existing notice and no extra actions; a device with no network retains **Start a New Network** and **Join With a Code** in Overview.
@@ -79,6 +107,17 @@ One process per workspace runs the network. When that is another chat in the sam
 ## Config reloads
 
 The daemon polls the config files once a second and reloads when another process saved, so a terminal `/config` Global save reaches a running daemon (and its web UI) within a second or two.
+
+## Keyboard focus
+
+The web UI shows keyboard focus mainly as a change in surface shade rather
+than a ring (#2947). A global `:focus-visible` rule in
+`packages/kollabor-webui/frontend/src/styles.css` replaces the outline and Tailwind
+rings on most controls (a few components still set their own ring) and paints an inset shadow in the control's own text color at
+`--focus-shade-strength` (10% in light, 16% in dark). It skips `html`, `body`
+and dialogs. Under forced colors the control uses the system `Highlight` and
+`HighlightText` colors instead. Selection and hover styles are separate from the focus rule. A ring that
+marks a validation error can be hidden while the control has focus.
 
 ## Testing
 

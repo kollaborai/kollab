@@ -1,8 +1,9 @@
 import type { DefaultLoadout, ModelChoice, Profile } from "@/api";
 
 /**
- * An applicable default loadout wins. Otherwise New Session uses the active profile's last completed model while
- * available. With no usable completed choice, blank model and effort leave the profile or harness defaults in control.
+ * An applicable default loadout wins, on a harness too: applyModelChoice gives a harness its model and level (#2743).
+ * Otherwise New Session uses the active profile's last completed model while available. With no usable completed
+ * choice, blank model and effort leave the profile or harness defaults in control.
  */
 export function startingChoice(
   profiles: Pick<
@@ -12,7 +13,7 @@ export function startingChoice(
   active: string | undefined,
   loadout?: DefaultLoadout | null,
 ): ModelChoice {
-  if (loadout && loadout.provider !== "acp" && profiles.some((profile) => profile.name === loadout.profile)) {
+  if (loadout && profiles.some((profile) => profile.name === loadout.profile)) {
     return { profile: loadout.profile, provider: loadout.provider, model: loadout.model, effort: loadout.effort };
   }
   const activeProfile = profiles.find((profile) => profile.name === active) ?? profiles[0];

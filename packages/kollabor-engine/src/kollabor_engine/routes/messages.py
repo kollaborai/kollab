@@ -64,6 +64,18 @@ def _request_read_context(request: Request | None) -> SessionReadContext | None:
     return context if isinstance(context, SessionReadContext) else None
 
 
+def phone_locale_context_line(context: SessionReadContext | None) -> str | None:
+    """Build model-only context from the authenticated phone's saved locale."""
+    if context is None or (not context.timezone and not context.language):
+        return None
+    details = []
+    if context.timezone:
+        details.append(f"time zone {context.timezone}")
+    if context.language:
+        details.append(f"language {context.language}")
+    return "The user is on their phone: " + ", ".join(details) + "."
+
+
 def _subscribe(session, context: SessionReadContext | None):
     if context is None:
         return session.subscribe()
@@ -514,6 +526,9 @@ async def send_message(
             "thread_id": body.thread_id,
             "origin_context": body.origin_context,
         }
+        prompt_context = phone_locale_context_line(read_context)
+        if prompt_context is not None:
+            kwargs["prompt_context"] = prompt_context
         if request is not None:
             kwargs["input_source"] = UserInputSource.WEBUI.value
         if private_goal:
@@ -735,13 +750,13 @@ def _assistant_message_content(command: Dict[str, Any]) -> MessageContent:
     return ""
 
 
-def _save_sent_media(content: MessageContent, session_id: str) -> List[Dict[str, str]]:
-    """Store a sent message's image parts; return their refs in part order.
+def _save_sent_media(content: MessageContent, session_id: str) -> List[MediaSlot]:
+    """Store image parts and return one dense media slot per attempted part.
 
     Empty for a text-only message or when this engine keeps no local
     conversation storage (a remote daemon writes its history elsewhere).
-    A decode failure drops that image with a log line rather than failing
-    the send: the turn itself is unaffected (#1088).
+    A decode failure leaves a failed placeholder at its original position
+    and logs the error; the turn itself is unaffected (#1088, #1148).
     """
     if not isinstance(content, list) or not contains_image_content(content):
         return []
@@ -750,7 +765,7 @@ def _save_sent_media(content: MessageContent, session_id: str) -> List[Dict[str,
     from .. import media_store
 
     conversations_dir = get_project_data_dir() / "conversations"
-    saved: List[Dict[str, str]] = []
+    saved: List[MediaSlot] = []
     for part in content:
         if not isinstance(part, dict) or part.get("type") != "image":
             continue
@@ -768,6 +783,7 @@ def _save_sent_media(content: MessageContent, session_id: str) -> List[Dict[str,
             media_store.record_failed(
                 conversations_dir, session_id, mime or "application/octet-stream"
             )
+            saved.append({"ref": "", "mime": "", "failed": True})
             logger.warning("sent image not stored: %s", error)
             continue
         saved.append({"ref": record.ref, "mime": record.mime})
@@ -1758,6 +1774,7 @@ async def assistant_transport(
 
     input_source = UserInputSource.WEBUI.value if request is not None else None
     read_context = _request_read_context(request)
+    prompt_context = phone_locale_context_line(read_context)
 
     try:
         from assistant_stream import RunController, create_run
@@ -3181,6 +3198,11 @@ async def assistant_transport(
                             {
                                 "content": item["content"],
                                 "request_id": item["request_id"],
+                                **(
+                                    {"prompt_context": prompt_context}
+                                    if prompt_context is not None
+                                    else {}
+                                ),
                             }
                             for item in force_batch_items
                         ],
@@ -3316,6 +3338,8 @@ async def assistant_transport(
                     kwargs = {"request_id": request_id}
                     if input_source is not None:
                         kwargs["input_source"] = input_source
+                    if prompt_context is not None:
+                        kwargs["prompt_context"] = prompt_context
                     if private_goal:
                         uid = body.state.get("conversationUid") if isinstance(body.state, dict) else None
                         kwargs.update(private_goal_reply=True, goal_conversation_uid=uid)

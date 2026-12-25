@@ -99,6 +99,7 @@ APPLICATION_METHODS = frozenset(
         "phone_session",
         "phone_http",
         "phone_diagnostic",
+        "phone_unpair",
     }
 )
 MAX_APPLICATION_PAYLOAD = 24 * 1024
@@ -165,6 +166,12 @@ def link_binding(first: str, second: str) -> str:
 # Frames a client may send: a burst, then a steady rate (a token bucket on the real clock).
 SEND_BURST = 20.0
 SEND_RATE_PER_SECOND = 8
+# Timer wakeups can land just before the next token is available.
+SEND_WAIT_GRACE_SECONDS = 0.05
+RAW_SEND_ERROR_TTL_SECONDS = 30.0
+MAX_RAW_SEND_ERROR_HANDLERS = 4096
+KNOCK_SEND_ERROR_TTL_SECONDS = 30.0
+MAX_KNOCK_SEND_ERROR_HANDLERS = 256
 
 
 @dataclass
@@ -296,6 +303,10 @@ class RelayClient:
         self._next_connection_listener_id = 0
         self._retry_count = 0
         self._pending: dict[str, tuple[str, asyncio.Future]] = {}
+        self._raw_send_error_handlers: dict[
+            str, tuple[float, Callable[[str], None]]
+        ] = {}
+        self._knock_send_error_handlers: dict[str, float] = {}
         self._application_pending: dict[str, _ApplicationPending] = {}
         self._request_handler: RequestHandler | None = None
         self._raw_message_handler: RawMessageHandler | None = None
@@ -486,6 +497,8 @@ class RelayClient:
         self.state.links = []
         self.state.vouched_by = {}
         self.state.revoked = []
+        self.state.login_group = {}
+        self.state.login_told = []
         self._store.save()
 
     async def leave(self) -> None:
@@ -575,6 +588,12 @@ class RelayClient:
                 refused,
             )
             self._store.save()
+
+    def remember_login(self, group: dict, told: list[str]) -> None:
+        """Keep who shares this device's ChatGPT login and what the human was told."""
+        self._adopt_bridge_fields()
+        self.state.login_group, self.state.login_told = group, told
+        self._store.save()
 
     def add_config_recipient(self, key: str) -> None:
         """Remember a device accepted with a join code: it gets the sealed config.
@@ -881,6 +900,8 @@ class RelayClient:
             if not future.done():
                 future.set_exception(RelayError("relay disconnected"))
         self._pending.clear()
+        self._raw_send_error_handlers.clear()
+        self._knock_send_error_handlers.clear()
         for pending in self._application_pending.values():
             if not pending.future.done():
                 pending.future.set_exception(RelayError("relay disconnected"))
@@ -1164,19 +1185,27 @@ class RelayClient:
         if len(raw.encode()) > MAX_FRAME:
             raise RelayError("relay frame too large")
         async with self._send_lock:
-            for waited in (False, True):
+            wait_deadline_ns = None
+            while True:
                 now = time.monotonic()
                 self._tokens = min(
                     SEND_BURST,
                     self._tokens + (now - self._token_time) * SEND_RATE_PER_SECOND,
                 )
                 self._token_time = now
-                if self._tokens >= 1:
+                if self._tokens >= 1.0:
                     break
-                if waited:
+                wait_for_token = (1 - self._tokens) / SEND_RATE_PER_SECOND
+                if wait_deadline_ns is None:
+                    wait_deadline_ns = time.monotonic_ns() + int(
+                        (wait_for_token + SEND_WAIT_GRACE_SECONDS) * 1_000_000_000
+                    )
+                remaining_ns = wait_deadline_ns - time.monotonic_ns()
+                if remaining_ns <= 0:
                     raise RelayError("relay send rate limit reached")
-                # One wait, sized to refill a token: a burst is smoothed out, not dropped.
-                await asyncio.sleep((1 - self._tokens) / SEND_RATE_PER_SECOND)
+                await asyncio.sleep(
+                    min(wait_for_token, remaining_ns / 1_000_000_000)
+                )
             if self._ws is None or self._ws.closed:
                 raise RelayError("relay is not connected")
             if before_send is not None:
@@ -1469,6 +1498,7 @@ class RelayClient:
         *,
         expected_local_session: str | None = None,
         expected_peer_session: str | None = None,
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
         """Send a pre-sealed canonical base64 ciphertext directly to an approved peer."""
         validate_key(key)
@@ -1477,20 +1507,88 @@ class RelayClient:
         msg_id = message_id if message_id is not None else secrets.token_hex(16)
         if not isinstance(msg_id, str) or not ID.fullmatch(msg_id):
             raise RelayError("invalid relay message id")
+
+        self._remember_raw_send_error(
+            msg_id,
+            on_error or self._log_raw_send_error,
+        )
+
+        send_may_have_started = False
+
         async def check_session() -> None:
+            nonlocal send_may_have_started
             if (
                 self._state != "online"
                 or key not in self.state.approvals
                 or key not in self._peers
-                or (expected_local_session is not None and self._session_id != expected_local_session)
-                or (expected_peer_session is not None and self._peers.get(key) != expected_peer_session)
+                or (
+                    expected_local_session is not None
+                    and self._session_id != expected_local_session
+                )
+                or (
+                    expected_peer_session is not None
+                    and self._peers.get(key) != expected_peer_session
+                )
             ):
                 raise RelayError("peer approval or relay session changed before send")
+            # The next step is the transport send, whose await may time out
+            # after the writer accepts bytes. Keep its owner for any rejection.
+            send_may_have_started = True
 
-        await self._send_frame(
-            {"type": "send", "to": key, "id": msg_id, "ciphertext": ciphertext},
-            before_send=check_session,
+        try:
+            await self._send_frame(
+                {"type": "send", "to": key, "id": msg_id, "ciphertext": ciphertext},
+                before_send=check_session,
+            )
+        except BaseException:
+            if not send_may_have_started:
+                self._raw_send_error_handlers.pop(msg_id, None)
+            raise
+
+    @staticmethod
+    def _log_raw_send_error(code: str) -> None:
+        _LOGGER.warning("relay rejected a raw send: %s", code)
+
+    def _remember_raw_send_error(
+        self, message_id: str, handler: Callable[[str], None]
+    ) -> None:
+        now = time.monotonic()
+        while self._raw_send_error_handlers:
+            request_id = next(iter(self._raw_send_error_handlers))
+            expires_at, _ = self._raw_send_error_handlers[request_id]
+            if expires_at <= now:
+                self._raw_send_error_handlers.pop(request_id, None)
+            else:
+                break
+        if (
+            message_id in self._raw_send_error_handlers
+            or message_id in self._knock_send_error_handlers
+        ):
+            raise RelayError("relay message id already has an error handler")
+        if len(self._raw_send_error_handlers) >= MAX_RAW_SEND_ERROR_HANDLERS:
+            raise RelayError("relay send error tracking capacity reached")
+        self._raw_send_error_handlers[message_id] = (
+            now + RAW_SEND_ERROR_TTL_SECONDS,
+            handler,
         )
+
+    def _remember_knock_send_error(self, message_id: str) -> None:
+        now = time.monotonic()
+        while self._knock_send_error_handlers:
+            request_id = next(iter(self._knock_send_error_handlers))
+            expires_at = self._knock_send_error_handlers[request_id]
+            if expires_at <= now:
+                self._knock_send_error_handlers.pop(request_id, None)
+            else:
+                break
+        if (
+            message_id in self._knock_send_error_handlers
+            or message_id in self._raw_send_error_handlers
+        ):
+            raise RelayError("relay message id already has a knock error handler")
+        if len(self._knock_send_error_handlers) >= MAX_KNOCK_SEND_ERROR_HANDLERS:
+            raise RelayError("relay knock error tracking capacity reached")
+        self._knock_send_error_handlers[message_id] = now + KNOCK_SEND_ERROR_TTL_SECONDS
 
     async def _apply_frame(self, frame):
         if frame.get("type") == "peers":
@@ -1532,11 +1630,46 @@ class RelayClient:
                     control[2].set_exception(
                         RelayError("relay transport error: " + code)
                     )
-            if request_id is not None and not pending and not application:
-                # The directory refused a knock or an answer this device sent.
-                self._dispatch_knock(
-                    {"type": "knock_result", "id": request_id, "result": "refused"}
-                )
+            raw_send_error = (
+                self._raw_send_error_handlers.pop(request_id, None)
+                if request_id is not None
+                else None
+            )
+            raw_send_tracked = False
+            if raw_send_error is not None:
+                expires_at, handler = raw_send_error
+                if expires_at > time.monotonic():
+                    raw_send_tracked = True
+                    self._counts["raw_send_errors"] += 1
+                    try:
+                        handler(code)
+                    except Exception:
+                        _LOGGER.exception("raw relay send error handler failed")
+            knock_send_error = (
+                self._knock_send_error_handlers.pop(request_id, None)
+                if request_id is not None
+                else None
+            )
+            knock_send_tracked = False
+            if knock_send_error is not None:
+                if knock_send_error > time.monotonic():
+                    knock_send_tracked = True
+                    result = (
+                        "busy"
+                        if code in ("rate_limited", "backend_unavailable")
+                        else "refused"
+                    )
+                    self._dispatch_knock(
+                        {"type": "knock_result", "id": request_id, "result": result}
+                    )
+            if (
+                request_id is not None
+                and not pending
+                and not application
+                and not raw_send_tracked
+                and not knock_send_tracked
+            ):
+                self._counts["unmatched_send_errors"] += 1
         elif frame.get("type") in ("lookup_result", "links_result"):
             control = self._control
             echo = control[1] if control else None
@@ -1549,6 +1682,8 @@ class RelayClient:
             ):
                 control[2].set_result(frame)
         elif frame.get("type") in KNOCK_FRAMES:
+            if frame.get("type") == "knock_result":
+                self._knock_send_error_handlers.pop(frame.get("id"), None)
             self._dispatch_knock(frame)
         elif frame.get("type") == "message":
             try:
@@ -1708,27 +1843,37 @@ class RelayClient:
     async def send_knock(
         self, to: str, knock_id: str, ticket: dict, ciphertext: str
     ) -> None:
-        await self._send_frame(
-            {
-                "type": "knock",
-                "to": to,
-                "id": knock_id,
-                "ticket": ticket,
-                "ciphertext": ciphertext,
-            }
-        )
+        self._remember_knock_send_error(knock_id)
+        try:
+            await self._send_frame(
+                {
+                    "type": "knock",
+                    "to": to,
+                    "id": knock_id,
+                    "ticket": ticket,
+                    "ciphertext": ciphertext,
+                }
+            )
+        except BaseException:
+            self._knock_send_error_handlers.pop(knock_id, None)
+            raise
 
     async def send_knock_answer(
         self, knock_id: str, ticket: dict, ciphertext: str
     ) -> None:
-        await self._send_frame(
-            {
-                "type": "knock_answer",
-                "id": knock_id,
-                "ticket": ticket,
-                "ciphertext": ciphertext,
-            }
-        )
+        self._remember_knock_send_error(knock_id)
+        try:
+            await self._send_frame(
+                {
+                    "type": "knock_answer",
+                    "id": knock_id,
+                    "ticket": ticket,
+                    "ciphertext": ciphertext,
+                }
+            )
+        except BaseException:
+            self._knock_send_error_handlers.pop(knock_id, None)
+            raise
 
     async def _receive_encrypted(self, frame):
         if not frame.keys() >= {"type", "from", "session", "id", "ciphertext"}:

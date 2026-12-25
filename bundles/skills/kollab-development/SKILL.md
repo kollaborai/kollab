@@ -51,10 +51,32 @@ consumers or the maintainer, rather than inventing them.
    contract being changed. If none exists, write one from
    `docs/specs/TEMPLATE.md` before coding; amend that spec in place with the
    implementation. Bug fixes use the `Fix brief` shape in
-   `docs/specs/FIX_BRIEF.md` in the issue or PR body. Record actual unresolved
+   `docs/specs/FIX_BRIEF.md` in the issue or PR body. Every PR body carries
+   `## Fix brief` (`Root cause:`, `Regression test:`) and `## How to see it`, or
+   review fails it. Record actual unresolved
    decisions without inventing another version of the design.
 5. For DNS, `/connect`, relay, A2A, or deployment work, read
    [relay-change-guide.md](references/relay-change-guide.md) before editing.
+
+## Filing and unblocking issues
+
+- Follow the fields in `.github/ISSUE_TEMPLATE/bug_report.yml` or
+  `feature_request.yml`. Include `docs/specs/FIX_BRIEF.md` for bug fixes or a
+  concrete spec link and acceptance criteria for a feature. Record a priority.
+- Check `bundles/skills/oss-maintainers/references/labels.json` and the current
+  GitHub label list before setting a status. Label creation or edits require a
+  human-approved taxonomy batch; do not create or assign a status label before
+  it exists. Until the required label is available, state the issue's readiness
+  in its body, keep it out of PR Chain's ready handoff, and record unresolved
+  prerequisites there and as native GitHub blocked-by dependencies.
+- Once available, set `status/ready-for-agent` only when the issue is buildable.
+  For dependent work, set `status/blocked` while prerequisites remain unresolved,
+  then replace it with `status/ready-for-agent` when they clear. A stale
+  `status/blocked` label excludes an issue even if it is otherwise eligible.
+  Use `status/ready-for-human` only for an actual outstanding human gate.
+- Verify the issue's final GitHub labels and dependency links after creation or
+  transition. Check existing PR/worktree ownership before handing a ready
+  issue to another builder so a manual lane and PR Chain do not duplicate work.
 
 ## Writer worktrees and releases
 
@@ -125,6 +147,10 @@ existing implementation before copying a prompt's illustrative code.
 
 ## Change the whole contract, without collecting unrelated work
 
+- The web UI, the desktop app and the phone app work without a terminal. Never tell the
+  person there to run a command, install a program or edit a file: Kollab does it by itself,
+  or a button does. This holds for error, setup and engine text, and also when an issue
+  offers such a message as the easy way. A reviewer fails a PR that breaks it.
 - Update all actual callers, both protocol ends, command help, examples and the
   canonical spec when the contract changes. Search for the old names and paths.
 - Replace obsolete code in the affected feature when the requested change makes

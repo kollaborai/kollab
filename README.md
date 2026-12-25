@@ -91,7 +91,7 @@ Keep these three names separate:
   prompt, prompt sections, allowed tools, and declared skills.
 - **Provider/Profile** — the Provider is the model connection; a Profile names
   that connection with a model and effort. See
-  [Providers and Profiles](docs/features/providers.md).
+  [Providers and Profiles](https://github.com/kollaborai/kollab/blob/main/docs/features/providers.md).
 
 Copy a saved profile in the terminal with `/model copy <source-profile> <new-name>`,
 then switch with `/model set <new-name>`. The Web UI Profiles panel also has a
@@ -106,7 +106,7 @@ is redacted in the edit form, saving other fields
 preserves it; a separate control explicitly replaces it with the visible URL.
 Environment-backed API keys are not copied: set
 `KOLLAB_<NEW_PROFILE>_API_KEY` (or `KOLLAB_API_KEY`) before copying an
-environment-backed profile. See [Providers and Profiles](docs/features/providers.md)
+environment-backed profile. See [Providers and Profiles](https://github.com/kollaborai/kollab/blob/main/docs/features/providers.md)
 for setup and job selection.
 
 This launch runs the `coder` bundle under the `lapis` identity with the
@@ -302,12 +302,36 @@ the engine it started) and starts both again, e.g. after an update. For separate
 development loops, see the [engine README](https://github.com/kollaborai/kollab/blob/main/packages/kollabor-engine/README.md)
 and [web UI README](https://github.com/kollaborai/kollab/blob/main/packages/kollabor-webui/README.md).
 
-The sidebar groups local agents by workspace; remote agents remain nested by
-network and computer, then workspace. Move Up and Move Down in an agent row's
-menu set its order within that workspace, and the engine shares it across clients
-and restarts. Claude Code and Codex agents open like any other, with their tool
-calls and file changes as tool and diff cards. New Session has a folder picker,
-and the layout fits a phone.
+The sidebar groups agents by computer and workspace, with remote computers under
+their networks. Fold a group or use **Find Agent** to search across folders.
+Drag a row to sort its workspace across clients. Drag it to the top to pin it
+as your primary, or use **Pin Agent** from its menu. Drag between pins to see
+where the agent will land. The star marks the first pin. It has no effect
+on agent permissions or coordinator roles.
+
+Drop beside a pin to join its row or just below the row to start another.
+Mix rows of up to four agents. Choose **Pins per row** in Sidebar Settings
+to return to an automatic layout or a fixed number of columns.
+
+Hover or focus an agent to see its type and activity. Scroll over a mascot to
+resize the portraits. Use **App Settings → Sidebar Settings** to show or hide names, last
+activity, provider icons and model names, or to turn off dock motion.
+
+Drop one running agent on the center of another's portrait or choose **New Room** from its
+menu. Name the room, then send a message to both existing sessions. Each
+agent keeps its own history and permissions. While the room is open, each can
+post to the room, answer you privately or stay quiet. A post goes directly
+into the other agent’s prompt, without Hub messaging. Use the round stop button
+in the composer to prevent more follow-ups. Work already in progress can finish.
+Choose an agent in the right panel to inspect that agent's tools or settings.
+The room input still sends to both agents. Use **Open Direct Chat** for a
+private message.
+
+When your phone connects to this computer, it shares your pins, primary
+agent, custom rows and rooms. After updating, open each desktop browser
+with saved pins or rooms once to import them. Display settings and folded folders stay
+on each device. Use the room's three-dot menu to select **Rename Room** or
+**Remove Room** and then **Confirm Removal**. Both chats stay intact.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/kollaborai/kollab/main/docs/media/shot-roster-dark.webp" alt="The Kollab sidebar: four agents on one computer (Koordinator, Claude Code, Codex, Lapis) with harness labels." width="53%">
@@ -335,12 +359,12 @@ KOLLAB_WEBUI_HOSTS=192.168.1.20 kollab --web-ui
 
 The WebUI is direct-bind only: wildcards, public interfaces, forwarded client
 headers and reverse proxies are rejected.
-See [PhoneLink](docs/features/phone-access.md) before connecting a phone.
+See [PhoneLink](https://github.com/kollaborai/kollab/blob/main/docs/features/phone-access.md) before connecting a phone.
 
 The sidebar's **Learn** entry opens a guided tour of networks, devices, workspaces,
 agents, profiles, the koordinator, Hub messaging, voice, and system prompts.
 Lesson progress is saved in this browser; **What's New**
-uses the canonical changelog. See the [Learn feature guide](docs/features/learn.md).
+uses the canonical changelog. See the [Learn feature guide](https://github.com/kollaborai/kollab/blob/main/docs/features/learn.md).
 
 ## Apps
 
@@ -416,7 +440,7 @@ nightly builds of `main` (binary installs only), set
 `kollabor.updates.include_prereleases` to `true` in the global
 `~/.kollab/config.json`; the newer of nightly or stable is installed. pip, uv,
 pipx and Kollab.app installs ignore that setting
-([Nightly builds](docs/configuration.md#nightly-builds)).
+([Nightly builds](https://github.com/kollaborai/kollab/blob/main/docs/configuration.md#nightly-builds)).
 
 Python package managers:
 
@@ -457,13 +481,37 @@ Homebrew packaging is prepared separately after a release wheel is published and
 the formula SHA is available. Maintainer notes live in
 [homebrew-tap/README.md](https://github.com/kollaborai/kollab/blob/main/homebrew-tap/README.md).
 
+## Uninstall
+
+macOS and Linux:
+
+```bash
+curl -sS https://raw.githubusercontent.com/kollaborai/kollab/main/uninstall.sh | bash
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/kollaborai/kollab/main/uninstall.ps1 | iex
+```
+
+It stops running Kollab processes, removes `kollab service` units, and removes every
+install it finds: the binary from the installer, `uv tool`, `pipx`, `pip`, Homebrew and
+the desktop app (Kollab.app, the Linux .deb or AppImage, the Windows installer). It lists
+everything first and asks before changing anything. A source checkout is left alone.
+
+Your settings, conversations and API keys stay. To delete those too, add `--purge`
+(`bash -s -- --purge`; on Windows,
+`& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kollaborai/kollab/main/uninstall.ps1))) -Purge`).
+`--dry-run` / `-DryRun` shows the list and changes nothing.
+
 ## Quick Start
 
-New here? Launch Kollab and run **`/setup`** — a guided wizard walks you through
-picking a provider, entering your API key, choosing a model, optionally testing
-the connection, and saving it as your active profile. No env vars or JSON
-required. (ChatGPT sign-in delegates to `/login`; Azure/advanced is configured
-in `config.json` — see [docs/providers.md](https://github.com/kollaborai/kollab/blob/main/docs/providers.md).)
+New here? Launch Kollab. While no provider is set up, the first launch opens
+**Add Provider** by itself: pick a provider, enter its API key, choose a model,
+and it becomes your active profile. No env vars or JSON required. Run
+**`/setup`** to open it again any time. (ChatGPT sign-in delegates to `/login`;
+Azure/advanced is configured in `config.json` — see [docs/providers.md](https://github.com/kollaborai/kollab/blob/main/docs/providers.md).)
 
 Prefer environment variables? Kollab also auto-detects common provider vars:
 
@@ -474,6 +522,8 @@ Prefer environment variables? Kollab also auto-detects common provider vars:
 | `GEMINI_API_KEY` | Google | Gemini models |
 | `OPENROUTER_API_KEY` | OpenRouter | Gateway to many providers |
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI | Requires Azure endpoint and model settings |
+| `KOLLAB_OLLAMA_PROVIDER=custom`, `KOLLAB_OLLAMA_BASE_URL`, `KOLLAB_OLLAMA_MODEL` | Ollama | No API key. Then run `kollab --llm ollama` |
+| `KOLLAB_LMSTUDIO_PROVIDER=custom`, `KOLLAB_LMSTUDIO_BASE_URL`, `KOLLAB_LMSTUDIO_MODEL` | LM Studio | No API key. Start LM Studio's local server, then run `kollab --llm lmstudio` |
 
 ```bash
 export OPENAI_API_KEY="<your-openai-api-key>"
@@ -566,7 +616,7 @@ cat document.txt | kollab "summarize this" -p
 git diff | kollab "write a concise commit message" -p --timeout 30s
 ```
 
-See [pipe mode](docs/features/pipe-mode.md) for JSON fields and exit codes.
+See [pipe mode](https://github.com/kollaborai/kollab/blob/main/docs/features/pipe-mode.md) for JSON fields and exit codes.
 
 ### Launch Agents
 

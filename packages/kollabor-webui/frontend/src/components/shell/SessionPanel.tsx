@@ -68,6 +68,8 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { CliBadge } from "@/components/shell/CliBadge";
 import { TodoCard } from "@/components/shell/TodoCard";
 import { SessionContextMeter } from "@/components/shell/SessionContextMeter";
+import { SessionKnocks } from "@/components/shell/SessionKnocks";
+import { KNOCKS_OPEN_EVENT, knocksOpenPending } from "@/knocks-card";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { cliHarness } from "@/utils/cli-harness";
@@ -260,11 +262,13 @@ export function SessionPanel({
   onSessionUpdated,
   onOpenSettings,
   onHistoryCleared,
+  room,
   todo = "",
   view,
   onViewChange,
   sheetOpen,
   onSheetOpenChange,
+  knocks = null,
 }: {
   api: EngineApi;
   session: Session;
@@ -280,7 +284,9 @@ export function SessionPanel({
   onSessionUpdated: (session: Session) => void;
   onOpenSettings: () => void;
   /** Called once the engine has cleared the history; resets the open thread. */
-  onHistoryCleared: () => Promise<void>;
+  onHistoryCleared?: () => Promise<void>;
+  /** Select a member for session tools without changing who receives the room draft. */
+  room?: { picker: ReactNode; openChat: () => void };
   /** The agent's latest todo block (`latestTodoBlock`), shown as a card under the panel; empty when it has none. */
   todo?: string;
   view: SessionView;
@@ -288,6 +294,8 @@ export function SessionPanel({
   /** The phone sheet, opened from the chat header. */
   sheetOpen: boolean;
   onSheetOpenChange: (open: boolean) => void;
+  /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
+  knocks?: { ringing: number; missed: number } | null;
 }) {
   const isMobile = useIsMobile(SIDEBAR_BREAKPOINT);
   const hasFolder = Boolean(session.workspace);
@@ -295,7 +303,7 @@ export function SessionPanel({
   // Plugin tabs follow kollab's own; a plugin tab that needs a folder hides with Code Editor.
   const views: readonly ViewTab[] = [
     ...VIEWS.filter(([id]) => hasFolder || !FOLDER_VIEWS.includes(id)),
-    ...pluginViews(plugins, hasFolder),
+    ...(room ? [] : pluginViews(plugins, hasFolder)),
   ];
   const [open, setOpen] = useState(storedOpen);
   const opener = useRef<HTMLElement | null>(null);
@@ -304,6 +312,7 @@ export function SessionPanel({
   );
   const [approvalOptionsOpen, setApprovalOptionsOpen] = useState(false);
   const [contextCardHost, setContextCardHost] = useState<HTMLDivElement | null>(null);
+  const [knocksCardHost, setKnocksCardHost] = useState<HTMLDivElement | null>(null);
   const [mcp, setMcp] = useState<SessionMcp | null>(null);
   const [mcpDefinitions, setMcpDefinitions] = useState<
     Record<string, McpServerConfig>
@@ -488,6 +497,7 @@ export function SessionPanel({
   };
 
   const clearHistory = async () => {
+    if (room || !onHistoryCleared) return;
     try {
       await api.clearHistory(session.session_id);
       await onHistoryCleared();
@@ -529,6 +539,17 @@ export function SessionPanel({
     setOpen(next);
     storeOpen(next);
   };
+  // The knock notice's View opens this chat's Knocks card (#3075): the panel or the phone's sheet comes out first.
+  useEffect(() => {
+    const show = () => (isMobile ? onSheetOpenChange(true) : toggle(true));
+    if (knocksOpenPending(session.session_id)) show();
+    const onOpen = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === session.session_id) show();
+    };
+    window.addEventListener(KNOCKS_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(KNOCKS_OPEN_EVENT, onOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- toggle and the sheet setter are stable in effect
+  }, [session.session_id, isMobile]);
   // A dialog opens over the chat; on a phone the sheet steps aside for it.
   const openDialog = (show: () => void) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -546,12 +567,14 @@ export function SessionPanel({
     <div className={cn("flex min-w-0 flex-col text-xs", cardSurface === "sheet" ? "gap-2 md:gap-3" : "gap-3")}>
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
-          <h2 className="break-words text-sm font-semibold">{sessionLabel}</h2>
-          <TooltipProvider>
-            <HoverHelp text={session.session_id} className="text-muted-foreground min-w-0 truncate">
-              {formatSessionName(session.name, session.session_id)}
-            </HoverHelp>
-          </TooltipProvider>
+          {room ? room.picker : <>
+            <h2 className="break-words text-sm font-semibold">{sessionLabel}</h2>
+            <TooltipProvider>
+              <HoverHelp text={session.session_id} className="text-muted-foreground min-w-0 truncate">
+                {formatSessionName(session.name, session.session_id)}
+              </HoverHelp>
+            </TooltipProvider>
+          </>}
         </div>
         {action}
       </div>
@@ -587,18 +610,20 @@ export function SessionPanel({
       <div className="flex min-w-0 flex-col gap-0.5">
         <ModelPicker
           api={api}
-          profiles={profiles}
+          // An agent on another computer resolves picks against that computer's profiles, not these (#2296).
+          profiles={session.device ? [] : profiles}
           value={{
             profile: session.profile || profiles[0]?.name || "default",
             model: session.model || "",
             effort: session.effort || "",
           }}
           onPick={(choice) => void changeProfile(choice)}
-          disabled={!profiles.length}
+          disabled={!session.device && !profiles.length}
           row
           icon={<CpuFilled className="size-3.5" />}
           className={ROW}
           folder={session.workspace || ""}
+          session={session.device ? session.session_id : ""}
           wrapTrigger={(trigger, pickerOpen) => (
             <MenuHoverCard card={MENU_CARDS.model} off={pickerOpen}>
               {trigger}
@@ -673,20 +698,25 @@ export function SessionPanel({
             </span>
           </Button>
         </MenuHoverCard>
-        <PluginMenuRows rowClassName={ROW} onOpen={openDialog} />
+        {!room && <PluginMenuRows rowClassName={ROW} onOpen={openDialog} />}
         <MenuHoverCard card={MENU_CARDS.settings}>
           <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(onOpenSettings)}>
             <Setting2Filled className="size-3.5" /><span>Settings</span>
           </Button>
         </MenuHoverCard>
-        <MenuHoverCard card={MENU_CARDS.newChat}>
+        {room ? (
+          <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(room.openChat)}>
+            <MessageTextFilled className="size-3.5" /><span>Open Direct Chat</span>
+          </Button>
+        ) : onHistoryCleared && <MenuHoverCard card={MENU_CARDS.newChat}>
           <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => void clearHistory()}>
             <MessageAddFilled className="size-3.5" /><span>New Chat</span>
           </Button>
-        </MenuHoverCard>
-        <MenuHoverCard card={MENU_CARDS.context}>
-          <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
-        </MenuHoverCard>
+        </MenuHoverCard>}
+        <SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} />
+        {knocks ? (
+          <SessionKnocks api={api} sessionId={session.session_id} counts={knocks} cardHost={cardSurface === "panel" ? knocksCardHost : null} cardSurface={cardSurface} />
+        ) : null}
       </div>
     </div>
   );
@@ -719,6 +749,7 @@ export function SessionPanel({
             )}
           </aside>
           <div ref={setContextCardHost} />
+          <div ref={setKnocksCardHost} />
           {todo ? <TodoCard block={todo} /> : null}
         </div>
       ) : (

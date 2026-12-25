@@ -132,8 +132,17 @@ existing package, artifact, tag, and publication gates below.
       `python -m kollabor_engine serve --port 7433`.
 - [ ] Docker installed-user runtime smoke path passes when runtime/package
       behavior changed.
+- [ ] The network end-to-end check passes on a real model when networking,
+      the relay, joins or knocks changed:
+      `OPENROUTER_API_KEY=... tests/docker/network_e2e/run.sh` (three Docker
+      machines: one joins the first's network by code, they message each other,
+      and the third knocks in from its own network; see
+      `tests/docker/network_e2e/README.md`, #2142).
 - [ ] tmux/raw-JSONL smoke evidence is captured for user-visible CLI/TUI/runtime
       behavior.
+- [ ] The project's Mac runner (`kollab-ci-macos-arm64`) is online; every Apple Silicon release build
+      needs it: `gh api repos/kollaborai/kollab/actions/runners --jq '.runners[]|{status,labels:[.labels[].name]}'`
+      (needs an admin account).
 - [ ] CI passes on the release commit.
 
 ## Recommended Local Commands
@@ -158,6 +167,92 @@ For Docker runtime validation:
 scripts/docker-runtime.sh build
 scripts/docker-runtime.sh smoke
 ```
+
+## Mobile apps
+
+`.github/workflows/mobile.yml` builds the iOS IPA on macOS and the Android AAB
+on Linux. Pull requests that touch the phone app, Tauri project, or workflow run
+unsigned compilation rehearsals. Rehearsal and release artifacts are retained
+for three days. Android currently targets API 37 and uses NDK 29.0.14206865;
+the job checks every bundled native library's ELF `PT_LOAD` alignment and fails
+below 16 KB.
+
+### GitHub Actions secrets
+
+Add these as repository Actions secrets. The iOS build uses Tauri CLI 2.12.0's
+manual-signing support, which imports the distribution certificate into a
+temporary keychain and reads the provisioning profile from the environment.
+The Android Gradle release variant reads the upload key from the runner's
+temporary directory. Neither key is stored in the repository.
+
+| Secret | How to create it |
+| --- | --- |
+| `IOS_DIST_CERTIFICATE` | In the Apple Developer account for team `7C5H84NP44`, create an Apple Distribution certificate. Export its certificate and private key from Keychain Access as a password-protected `.p12`, then store its base64 contents. |
+| `IOS_DIST_CERTIFICATE_PASSWORD` | The password chosen when exporting that `.p12` file. |
+| `IOS_APPSTORE_PROFILE` | Create an App Store Connect provisioning profile for bundle ID `ai.kollabor.kollab`, linked to the distribution certificate, download the `.mobileprovision`, and store its base64 contents. |
+| `APPLE_API_KEY` | The key ID of an App Store Connect API key with the App Manager role. |
+| `APPLE_API_ISSUER` | The issuer ID shown with that App Store Connect API key. |
+| `APPLE_API_PRIVATE_KEY` | The contents of the downloaded API key `.p8` file. Apple only lets you download this private key once. |
+| `ANDROID_UPLOAD_KEYSTORE` | Generate an upload key with `keytool -genkeypair -v -storetype JKS -keystore kollab-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias kollab-upload`, register its certificate as the Play upload key, then store the JKS file's base64 contents. |
+| `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | The keystore password chosen by `keytool`. |
+| `ANDROID_UPLOAD_KEY_ALIAS` | The alias passed to `keytool` (for the command above, `kollab-upload`). |
+| `ANDROID_UPLOAD_KEY_PASSWORD` | The key password chosen by `keytool`. |
+| `PLAY_SERVICE_ACCOUNT_JSON` | Create a Google Cloud service account, enable the Google Play Android Developer API, invite the service account in Play Console with permission to manage releases on testing tracks, and store its downloaded JSON key. |
+
+Encode certificate, provisioning-profile, and keystore files without line
+breaks. macOS uses `base64 -i file | tr -d '\n'`; Linux uses `base64 -w0 file`.
+The API `.p8` and Play service-account JSON secrets are their raw file contents.
+
+The Apple API secrets already used by desktop notarization are shared with the
+iOS upload step. TestFlight upload requires all three Apple API secrets and all
+three iOS distribution secrets. Play upload requires the four Android upload
+secrets and `PLAY_SERVICE_ACCOUNT_JSON`. The pinned
+`r0adkll/upload-google-play` action uses the Play Developer API edit flow to
+place the signed AAB on the `internal` track; it does not publish to production.
+
+### Rehearsal and release
+
+A matching pull request runs the unsigned rehearsal automatically. To rehearse
+a branch manually, dispatch the workflow with uploads disabled:
+
+```bash
+gh workflow run mobile.yml --ref <branch> -f upload=false
+```
+
+Pull requests always use unsigned builds and cannot upload to either store.
+A manual dispatch signs builds when the signing secrets are configured. The
+default `upload=false` only builds and stores the artifacts; setting it to
+`true` enables uploads when all required upload secrets are also present.
+
+The release controller calls the mobile workflow from the immutable release
+tag source with uploads enabled. It runs beside the package and GitHub
+release jobs and does not hold them: a failed phone build leaves the run red
+without blocking the CLI release. After preparing and tagging a release as
+described above, start it from reviewed `main`:
+
+```bash
+gh workflow run publish.yml --ref main -f tag=vX.Y.Z
+```
+
+With the iOS secrets configured, the workflow uploads the IPA to TestFlight
+through `xcrun altool`. With the Android secrets configured, it uploads the AAB
+to the Play internal track. The upload steps are skipped when their required
+secrets are absent; build artifacts are still produced and are unsigned when
+the platform's signing secrets are absent. The production track and App Store
+submission remain a manual owner action after review.
+
+Both platform build numbers are the seconds since 2026-01-01 UTC, taken when the
+job starts, so a direct mobile run and a `publish.yml` run never reuse a number.
+Each platform's store builds queue one at a time. iOS sets the number as
+`CFBundleVersion` through Tauri's `bundle > iOS > bundleVersion` config, and
+Android sets it as Gradle `versionCode`. iOS does not use Tauri's
+`--build-number`: that appends the number to the app version, and App Store
+Connect rejects a four-part `CFBundleVersion` such as `0.32.0.29921487`.
+The iOS short version and Android `versionName` come from the release version
+in `pyproject.toml`, checked with `scripts/check_version_parity.py`. Android
+Gradle keeps its existing Tauri-property fallbacks for local builds that do not
+set the CI environment variables. Before artifact upload, CI also reads the IPA
+plist and verifies `CFBundleShortVersionString` against the release version.
 
 ## Publishing
 
@@ -208,9 +303,11 @@ scripts/docker-runtime.sh smoke
    the same workflow; absent version inputs use `pyproject.toml`, while a
    supplied tag must match it. macOS and Linux desktop asset names therefore
    use the same source version in every workflow context.
-   Unsigned macOS users must use Finder's Control-click > Open flow on first
-   launch (see `desktop/README.md`). Apple signing/notarization preparation
-   remains available without changing the unsigned release default.
+   A release builds the macOS apps with `apple_signing_mode: developer-id`:
+   each `.app` is Developer ID signed, notarized and stapled, and so is each
+   `.dmg` (#2602). The Apple repository secrets in
+   `desktop/docs/apple-signing.md` must be set first; a missing or partial set
+   fails the build before it starts. Nightly builds stay unsigned.
    Windows is built by the `desktop-windows` job for every publishing run: a
    native runtime, an NSIS installer and its `.sha256`, unsigned (SmartScreen:
    More info, then Run anyway; the release notes say so). The installer ships

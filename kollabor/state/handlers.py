@@ -73,11 +73,13 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.get_context_compaction_snapshot
         state.get_active_profile
         state.list_profiles
+        state.list_model_choices      (#2296: the picker of an engine on another computer)
         state.get_permission_state
         state.get_mcp_state
         state.get_hub_state
         state.set_hub_participation   (hub on/off without a restart)
         state.get_processing_state
+        state.is_provider_available   (first-run setup in an attached window, #3351)
         state.get_system_info
         state.list_commands
         state.open_generated_artifact
@@ -113,7 +115,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.hub_enroll              (private typed enrollment submission)
         state.hub_enroll_status       (where a submitted join request stands)
         state.hub_connect_snapshot    (Connect screen data for an attached window)
-        state.hub_connect_decide      (accept or reject one join request)
+        state.hub_connect_decide      (accept, accept and share the login, or reject)
         state.hub_knocks              (one knock action on the relay's owner)
         state.get_panel               (describe a kollabor.panels panel)
         state.panel_action            (run one panel action)
@@ -228,6 +230,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         listing = await state_service.list_profiles()
         return listing.to_dict()
 
+    async def _list_model_choices(params: dict[str, Any]) -> dict[str, Any]:
+        return await state_service.list_model_choices(refresh=bool(params.get("refresh", False)))
+
     async def _get_permission_state(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_permission_state()
         return snapshot.to_dict()
@@ -252,6 +257,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
     async def _get_processing_state(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_processing_state()
         return snapshot.to_dict()
+
+    async def _is_provider_available(params: dict[str, Any]) -> dict[str, Any]:
+        return {"available": await state_service.is_provider_available()}
 
     async def _get_system_info(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_system_info()
@@ -676,7 +684,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             set(params) != {"enrollment_id", "decision"}
             or not isinstance(enrollment_id, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}", enrollment_id)
-            or decision not in {"accept", "reject"}
+            or decision not in {"accept", "share", "reject"}
         ):
             return {"error": "invalid connect decision"}
         try:
@@ -699,7 +707,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             result = await state_service.hub_knocks(action, args)
         except Exception:
             return {"error": "knocks are unavailable"}
-        if not isinstance(result, dict) or set(result) not in ({"text"}, {"snapshot"}):
+        if not isinstance(result, dict) or set(result) not in ({"text"}, {"snapshot"}, {"summary"}):
             return {"error": "knocks are unavailable"}
         return result
 
@@ -807,6 +815,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
                 "thread_id": params.get("thread_id"),
                 "origin_context": params.get("origin_context"),
             }
+            if params.get("prompt_context") is not None:
+                kwargs["prompt_context"] = params["prompt_context"]
             if params.get("input_source") is not None:
                 kwargs["input_source"] = params["input_source"]
             if params.get("private_goal_reply") is True:
@@ -954,11 +964,13 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.set_context_threshold": _set_context_threshold,
         "state.get_active_profile": _get_active_profile,
         "state.list_profiles": _list_profiles,
+        "state.list_model_choices": _list_model_choices,
         "state.get_permission_state": _get_permission_state,
         "state.get_mcp_state": _get_mcp_state,
         "state.get_hub_state": _get_hub_state,
         "state.set_hub_participation": _set_hub_participation,
         "state.get_processing_state": _get_processing_state,
+        "state.is_provider_available": _is_provider_available,
         "state.get_system_info": _get_system_info,
         # Goal layer: attach clients execute /goal daemon-side where the
         # conversation identity, store, and driver live

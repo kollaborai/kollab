@@ -13,6 +13,7 @@ import random
 import re
 import tempfile
 import time
+import traceback
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -59,6 +60,7 @@ from kollabor_ai.providers.openai_responses_transformer import (
     OpenAIResponsesTransformer,
 )
 from kollabor_ai.providers.registry import ProviderRegistry, create_config_from_profile
+from kollabor_ai.providers.security import LoggingRedactor
 from kollabor_ai.providers.transformers import ToolCallAccumulator
 from kollabor_ai.raw_log import (
     LocalMessage,
@@ -203,6 +205,7 @@ class APICommunicationService:
 
         # Token usage tracking
         self.last_token_usage: Dict[str, int] = {}
+        self.last_call_identity: Optional[tuple[str, str]] = None
         # True when the provider omitted usage and the streaming path had to
         # expose a local estimate. Consumers can label that value instead of
         # presenting it as exact accounting.
@@ -536,6 +539,26 @@ class APICommunicationService:
     def provider_type(self) -> str:
         return self._profile.provider if self._profile else ""
 
+    @property
+    def effective_provider_type(self) -> str:
+        """Provider that will receive the next request, including voice swaps."""
+        provider = getattr(self, "_provider", None)
+        return str(
+            getattr(provider, "provider_name", None)
+            or getattr(self, "provider_type", "")
+        )
+
+    @property
+    def effective_model(self) -> str:
+        """Model configured on the provider that will receive the next request."""
+        provider = getattr(self, "_provider", None)
+        config = getattr(provider, "config", None)
+        return str(
+            getattr(config, "model", None)
+            or getattr(provider, "model", None)
+            or getattr(self, "model", "")
+        )
+
     def cancel_current_request(self):
         """Cancel the current API request, including any retry backoff."""
         self.cancel_requested = True
@@ -673,6 +696,11 @@ class APICommunicationService:
                 if self._profile.name != "openai-oauth"
                 else None
             )
+            if profile_name is None:
+                # Read before the login, so a change in between is seen as one.
+                mtime = storage.login_mtime(provider_name)
+                if mtime is not None:
+                    self._oauth_login_mtime = mtime
             tokens = await storage.load_tokens(
                 provider_name,
                 auto_refresh=True,
@@ -698,6 +726,9 @@ class APICommunicationService:
                         tokens.account_id
                     )
 
+                elif self._profile.extra_headers:
+                    self._profile.extra_headers.pop("ChatGPT-Account-Id", None)
+
                 # Resolve generic model name to latest available
                 if self._profile.model in ("codex", ""):
                     await self._resolve_oauth_model(tokens)
@@ -706,7 +737,7 @@ class APICommunicationService:
                     "OAuth token refresh failed - token may be expired. Use /login openai to re-authenticate."
                 )
         except Exception as e:
-            logger.warning(f"OAuth token refresh error: {e}")
+            logger.warning("OAuth token refresh error (%s)", type(e).__name__)
 
     async def _resolve_oauth_model(self, tokens) -> None:
         """Resolve generic 'codex' model name to the latest available model."""
@@ -790,6 +821,12 @@ class APICommunicationService:
     @guard_goal_image_diagnostics
     async def call_llm(self, *args: Any, **kwargs: Any) -> str:
         """Make a provider request, inside a plugin run's time and token limits."""
+        # Snapshot before any await: voice turns may restore the provider as
+        # soon as this request returns, before the queue consumes its usage.
+        self.last_call_identity = (
+            self.effective_provider_type,
+            self.effective_model,
+        )
         guard = guard_from_env()
         if guard is None:
             return await self._call_llm(*args, **kwargs)
@@ -979,7 +1016,7 @@ class APICommunicationService:
                 # carries provider names, login hints, and redactions — none of
                 # it is classification signal (#549, #720).
                 info = structured_error_info(e)
-                error_str = redact_error_media(str(e))
+                error_str = LoggingRedactor.redact(redact_error_media(str(e)))
                 error_code = getattr(e, "error_code", "") or info.error_code or ""
                 is_rate_limit = info.error_class == "rate_limit"
                 is_empty_response = info.error_class == "empty_response"
@@ -1133,7 +1170,12 @@ class APICommunicationService:
                 # boundary constructors already sanitize and redact them.
                 if isinstance(e, ProviderError):
                     raise e from None
-                if goal_image_diagnostics_active() or error_str != str(e):
+                rendered_chain = "".join(traceback.format_exception(e))
+                if (
+                    goal_image_diagnostics_active()
+                    or error_str != str(e)
+                    or LoggingRedactor.redact(rendered_chain) != rendered_chain
+                ):
                     raise ProviderError(
                         error_str, provider_name, error_code=error_code or None
                     ) from None
@@ -1161,6 +1203,35 @@ class APICommunicationService:
             return  # backoff elapsed untouched, retry as normal
         raise asyncio.CancelledError("API request cancelled during retry backoff")
 
+    def _global_oauth(self) -> bool:
+        """Whether this service uses the machine's ChatGPT login file."""
+        return self._profile.auth_type == "oauth" and self._profile.name == "openai-oauth"
+
+    async def _reload_global_oauth(self) -> None:
+        """Follow the login file: another process, or a network device, may have
+        refreshed, replaced or removed the login since the last request."""
+        from kollabor_ai.oauth import OAuthTokenStorage
+
+        storage = OAuthTokenStorage()
+        mtime = storage.login_mtime("openai")
+        seen = getattr(self, "_oauth_login_mtime", None)
+        if mtime is None:
+            if seen is not None or storage.is_off("openai"):
+                removed = (
+                    "The ChatGPT login was removed from this computer. "
+                    "Sign in again (/login openai, or Settings > Providers)."
+                )
+                raise AuthenticationError(removed, "openai", safe_message=removed)
+            return
+        if mtime == seen:
+            return
+        self._oauth_login_mtime = mtime
+        before = (self._profile.api_key, (self._profile.extra_headers or {}).get("ChatGPT-Account-Id"))
+        await self._refresh_oauth_token()
+        after = (self._profile.api_key, (self._profile.extra_headers or {}).get("ChatGPT-Account-Id"))
+        if after != before:
+            await self._initialize_provider()
+
     async def _call_provider(
         self,
         messages: List[Dict[str, Any]],
@@ -1181,15 +1252,27 @@ class APICommunicationService:
                 )
             return await self._call_provider_nonstream(messages, tools)
 
+        if self._global_oauth():
+            await self._reload_global_oauth()
         rejected_key = self._profile.api_key
         try:
-            return await send()
+            result = await send()
         except AuthenticationError:
             if self._profile.auth_type != "oauth" or not (
                 await self._refresh_oauth_after_401(rejected_key)
             ):
                 raise
-        return await send()
+            rejected_key = self._profile.api_key
+            result = await send()
+        if self._global_oauth() and rejected_key != getattr(self, "_oauth_served_key", None):
+            from kollabor_ai.oauth import OAuthTokenStorage
+
+            self._oauth_served_key = rejected_key
+            try:
+                await OAuthTokenStorage().login_served("openai", rejected_key)
+            except OSError as error:  # bookkeeping never costs the answer
+                logger.warning("could not record the served login (%s)", type(error).__name__)
+        return result
 
     async def _refresh_oauth_after_401(self, rejected_key: str) -> bool:
         """Refresh the OAuth token after a 401 and rebuild the provider.
@@ -1200,7 +1283,23 @@ class APICommunicationService:
         async with self._oauth_refresh_lock:
             expected_generation = getattr(self, "_provider_generation", 0)
             if self._profile.api_key == rejected_key:
-                await self._refresh_oauth_token(expected_generation)
+                restored = None
+                if self._global_oauth():
+                    from kollabor_ai.oauth import OAuthTokenStorage
+
+                    restored = await OAuthTokenStorage().login_rejected("openai", rejected_key)
+                    if expected_generation != getattr(self, "_provider_generation", 0):
+                        return False
+                if restored:
+                    self._profile.api_key = restored.access_token
+                    if not self._profile.extra_headers:
+                        self._profile.extra_headers = {}
+                    if restored.account_id:
+                        self._profile.extra_headers["ChatGPT-Account-Id"] = restored.account_id
+                    else:
+                        self._profile.extra_headers.pop("ChatGPT-Account-Id", None)
+                else:
+                    await self._refresh_oauth_token(expected_generation)
                 if expected_generation != getattr(self, "_provider_generation", 0):
                     return False
                 if self._profile.api_key == rejected_key:

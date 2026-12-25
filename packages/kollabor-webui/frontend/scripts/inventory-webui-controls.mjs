@@ -51,6 +51,16 @@ export function extractControlCandidates(text, filename) {
   return candidates;
 }
 
+export function controlCandidateKeys(candidates) {
+  const occurrences = new Map();
+  return candidates.map(({ file, tag }) => {
+    const identity = `${file}:${tag}`;
+    const occurrence = (occurrences.get(identity) ?? 0) + 1;
+    occurrences.set(identity, occurrence);
+    return `${identity}:${occurrence}`;
+  });
+}
+
 async function sourceFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];

@@ -26,6 +26,7 @@ it("keeps the active agent prompt when an older definition request finishes last
   const first = deferred<AgentDefinition>();
   const second = deferred<AgentDefinition>();
   const api = {
+    listAgentBundles: vi.fn().mockResolvedValue({ bundles: [] }),
     getAgentDefinition: vi.fn((name: string) => name === "a" ? first.promise : second.promise),
   } as unknown as EngineApi;
   const host = document.createElement("div");
@@ -51,6 +52,7 @@ it("keeps the active agent type when an older section save finishes last", async
   const second = deferred<AgentDefinition>();
   const oldSave = deferred<AgentType>();
   const api = {
+    listAgentBundles: vi.fn().mockResolvedValue({ bundles: [] }),
     getAgentDefinition: vi.fn((name: string) => name === "a" ? first.promise : second.promise),
     getAgentType: vi.fn((slug: string) => Promise.resolve(agentType(slug))),
     updateAgentType: vi.fn(() => oldSave.promise),

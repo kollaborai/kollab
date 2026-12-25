@@ -144,7 +144,7 @@ async def test_attached_acp_row_is_refused_before_profile_switch_rpc():
 def test_picker_offers_only_existing_loadout_rows():
     view, *_rest = _picker()
 
-    assert view._build_sections() == [("Loadouts", [])]
+    assert view._build_sections() == [("Profiles", [])]
 
 
 def test_profile_switch_cannot_accept_a_caller_owned_profile_snapshot():

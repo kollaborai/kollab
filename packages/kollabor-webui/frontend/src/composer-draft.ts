@@ -38,7 +38,14 @@ function openAttachmentDatabase(): Promise<IDBDatabase | null> {
           database.createObjectStore(ATTACHMENT_STORE);
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const database = request.result;
+        database.onversionchange = () => {
+          database.close();
+          attachmentDatabase = null;
+        };
+        resolve(database);
+      };
       request.onerror = () => resolve(null);
       request.onblocked = () => resolve(null);
     } catch {

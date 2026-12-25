@@ -45,7 +45,6 @@ async function render(profiles: Profile[] = []) {
 async function signIn() {
   await click("ChatGPT");
   await click("Next");
-  await click("Next");
   await click("Sign In With ChatGPT");
   await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
 }

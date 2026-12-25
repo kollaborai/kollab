@@ -22,9 +22,11 @@ describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
     const storeMain = loader.match(
       /async function storeMain\(\) \{([\s\S]*?)\n\}\n\nif \(__KOLLAB_STORE_BUILD__\)/,
     )?.[1];
-    expect(storeMain).toBeTruthy();
-    const stylesheetReady = storeMain?.indexOf("style.onload =");
-    const appScript = storeMain?.indexOf('script.src = "./dist/phonelink/app/phone-app.js";');
+    expect(storeMain).toContain("await loadBundledPhoneApp(root);");
+    const loadBundled = loader.match(/async function loadBundledPhoneApp\([\s\S]*?\n\}\n/)?.[0];
+    expect(loadBundled).toBeTruthy();
+    const stylesheetReady = loadBundled?.indexOf("style.onload =");
+    const appScript = loadBundled?.indexOf('script.src = "./dist/phonelink/app/phone-app.js";');
     expect(stylesheetReady).toBeGreaterThanOrEqual(0);
     expect(appScript).toBeGreaterThan(stylesheetReady ?? -1);
   });
@@ -45,7 +47,9 @@ describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
       : undefined;
     expect(startupCheck).toBeTruthy();
     expect(startupCheck).toMatch(/if\s*\(__KOLLAB_STORE_BUILD__\)\s*return/);
-    expect(app).toMatch(/\{!__KOLLAB_STORE_BUILD__ && \(updateStatus \|\| desktopUpdateProgress\) \?/);
+    expect(app).toMatch(/\{!__KOLLAB_STORE_BUILD__ && \(shouldShowUpdateNotice\(\{[\s\S]*?\}\) \|\| desktopUpdateProgress\) \?/);
+    expect(app).toContain("dismissedVersion: updateInfo?.dismissed_version ?? null");
+    expect(app).toContain("snoozedVersion: updateInfo?.snoozed_version ?? null");
   });
 
   it("keeps the app hidden while the store connection is offline", () => {

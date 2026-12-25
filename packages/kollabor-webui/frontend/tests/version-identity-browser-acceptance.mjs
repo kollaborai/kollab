@@ -22,7 +22,7 @@ async function main() {
 
     const synchronized = await openPage(browser, baseUrl, makeFixtures({ engineVersion: `${packageVersion}+${bundleSha.slice(0, 8)}` }));
     await synchronized.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await synchronized.page.getByRole("button", { name: "Learn", exact: true }).waitFor({ state: "visible" });
+    await synchronized.page.getByRole("button", { name: "Help", exact: true }).waitFor({ state: "visible" });
     await synchronized.page.getByRole("button", { name: "Reload", exact: true }).waitFor({ state: "hidden" });
     await synchronized.page.screenshot({ path: path.join(screenshotDir, "version-build-synced.png"), fullPage: true });
     await synchronized.context.close();

@@ -260,6 +260,7 @@ Shown in the palette and in `/connect help`:
 /connect deny <device> [agent]     revoke a device's access, cancel affected work
 /connect attach [allow|deny <device>]  who may open this computer's agents from theirs
 /connect revoke <device>           remove a device or peer
+/connect share <device>            share this computer's ChatGPT login with a device
 /connect leave [domain]            disconnect, forget the network and stop reconnecting
 /connect help [all]                this list; all adds the manual-trust and reset commands
 ```
@@ -302,7 +303,7 @@ Removed. Each prints its redirect for one release instead of running:
  network      laptop-kollab-net  via kollabor.ai   trust: open
  this device  laptop-kollab
  join code    7QK4-M2XP   one device, expires in 4:58
- requests     home-server wants to join   device ID abcd…ef01   [a]ccept [r]eject
+ requests     home-server wants to join   device ID abcd…ef01   [a]ccept [s]hare login [r]eject
  knocks       1 waiting   /connect knocks
  online       koordinator (this device)
               koordinator@home-server
@@ -321,10 +322,10 @@ Removed. Each prints its redirect for one release instead of running:
   the matching next step. Relay health alone does not prove that the session
   can create an offer.
 - Requests and the roster refresh about every two seconds. With more than one
-  request, Up and Down select a row; `a` accepts and `r` rejects it. Accepting
-  prints what it queued for the device: the request's profile settings and one
-  api key when the active profile has one, nothing else (an OAuth login never
-  travels; each device runs `/login`). After each decision the next request
+  request, Up and Down select a row; `a` accepts it, `s` accepts it and shares
+  this computer's ChatGPT login with it, and `r` rejects it. Accepting
+  prints what it queued for the device: settings, agents, skills, MCP servers
+  and API keys, plus the ChatGPT login after `s`. After each decision the next request
   needs a fresh keypress. A duplicate device name or any other refusal is
   printed on the screen.
 - Rows that do not fit the terminal split or end in `…`; nothing wraps. A
@@ -544,6 +545,10 @@ deferred or client-local:
 ## Slash Commands (Human Input)
 
 type / in the input box to open the command menu.
+
+The parsed command retains all arguments in order. In its extracted parameter
+map, bare long and short flags are boolean; use `--key=value` for an explicit
+long-option value. Individual command handlers interpret their arguments.
 
 ### system
 
@@ -1127,7 +1132,8 @@ grant (see below).
     - marks the task as complete in the ledger
     - automatically sends a QA review request to the agent's manager
       (the report_to field from the task card)
-    - manager receives the result and can approve or reject
+    - the task counts as approved once the manager's agent receives the result;
+      the manager can still send it back with <task_reject>
 
   example:
     <task_complete id="auth-review-001">reviewed all 3 permission files.
@@ -1140,9 +1146,9 @@ grant (see below).
     <task_approve id="task-id">reviewer notes</task_approve>
 
   how it works:
-    - marks the task as QA approved in the ledger
+    - optional: a finished task already counts as approved when its result arrives
+    - records the reviewer's notes in the ledger and makes the approval final
     - sends approval notification to the assignee
-    - typically used by managers reviewing their reports' work
 
   example:
     <task_approve id="auth-review-001">looks good, merge it</task_approve>
@@ -1153,7 +1159,8 @@ grant (see below).
     <task_reject id="task-id">reason for rejection</task_reject>
 
   how it works:
-    - marks the task as QA rejected in the ledger
+    - marks the task as QA rejected in the ledger and makes it active again
+    - works until the reviewer approves it with <task_approve>
     - sends rejection with reason back to the assignee
     - assignee should rework and resubmit via <task_complete>
 

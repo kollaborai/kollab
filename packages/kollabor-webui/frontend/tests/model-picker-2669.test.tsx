@@ -109,7 +109,11 @@ describe("model picker (#2669)", () => {
   });
 
   it("has no brand mark on the chip for a provider without one", async () => {
-    await open({ profile: "OpenAI", model: "gpt-6", effort: "" });
+    // OpenAI has a mark since #2689; a custom endpoint still has none.
+    await open({ profile: "Local", model: "qwen", effort: "" }, [
+      ...profiles,
+      { name: "Local", provider: "openai_compatible", base_url: "http://localhost:1234/v1" },
+    ]);
     expect(host.querySelector('button[aria-label="Model"] img')).toBeNull();
   });
 
@@ -129,12 +133,13 @@ describe("model picker (#2669)", () => {
     expect(selected[0]!.closest('[role="group"]')?.getAttribute("aria-label")).toBe("claude-code");
   });
 
-  it("lists built-ins when the user has added no provider with the same command", async () => {
+  it("omits built-ins when the user has not added a provider", async () => {
     await open({ profile: "claude-code", model: "haiku", effort: "low" }, [
       acp("claude-code", { is_builtin: true }),
       acp("codex-cli", { is_builtin: true }),
     ]);
-    expect(rail()).toEqual(expect.arrayContaining(["claude-code", "codex-cli"]));
+    expect(rail()).not.toContain("codex-cli");
+    expect(groups()).toContain("claude-code");
   });
 
   it("hides covered built-ins in the profile fallback while model choices load", async () => {

@@ -1,4 +1,6 @@
 {
+  "display_name": "Agent",
+  "division": "Core",
   "description": "General-purpose agent - investigates first, then acts",
   "tools": ["*"],
   "skills": [

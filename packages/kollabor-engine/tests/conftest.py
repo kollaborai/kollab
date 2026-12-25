@@ -13,6 +13,12 @@ for route_module in pkgutil.iter_modules(routes.__path__):
 
 
 @pytest.fixture(autouse=True)
+def _stable_runtime_channel(monkeypatch):
+    """Keep engine tests on stable defaults unless a test selects dev."""
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "stable")
+
+
+@pytest.fixture(autouse=True)
 def restore_voice_revoke_listeners():
     """Keep app-created voice listeners from leaking into later tests."""
     from kollabor_agent.voice_admission import VOICE_ADMISSION_CAPABILITIES

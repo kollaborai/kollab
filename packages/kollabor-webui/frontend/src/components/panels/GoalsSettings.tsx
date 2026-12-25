@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { EngineApi, PanelField, Profile } from "@/api";
+import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 function Field({ id, label, help, aside, children }: { id: string; label: string; help?: string; aside?: ReactNode; children: ReactNode }) {
   return <div className="flex min-w-0 flex-col gap-1.5 py-2.5">
@@ -90,7 +91,7 @@ export function GoalsSettings({ api, sessionId, profiles }: { api: EngineApi; se
         <SelectContent>
           <SelectItem value={SAME_PROFILE}>Same as the goal's profile</SelectItem>
           {values.reviewer_profile && !profiles.some((p) => p.name === values.reviewer_profile) ? <SelectItem value={String(values.reviewer_profile)}>{String(values.reviewer_profile)} (unavailable)</SelectItem> : null}
-          {profiles.map((p) => <SelectItem key={p.name} value={p.name}>{p.name}{p.model ? ` · ${p.model}` : ""}</SelectItem>)}
+          {profiles.map((p) => <SelectItem key={p.name} value={p.name}>{providerProfileLabel(p.name)}{p.model ? ` · ${p.model}` : ""}</SelectItem>)}
         </SelectContent>
       </Select>
     </Field>

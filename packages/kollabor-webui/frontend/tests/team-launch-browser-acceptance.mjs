@@ -236,14 +236,54 @@ async function main() {
     await page.getByRole("heading", { name: "Launch Test Team", exact: true }).waitFor({ state: "visible" });
 
     const longLabel = "Cloud & Infrastructure Security Engineer";
-    await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).uncheck();
     const treePreview = page.locator('section[aria-labelledby="team-launch-preview-heading"]');
+    const leadRow = treePreview.locator("li").filter({ hasText: "Alice" });
+    assert.equal(
+      (await leadRow.innerText()).replace(/\s+/g, " ").trim(),
+      "Alice · Lead",
+      "the lead marker must not repeat a Lead role",
+    );
+    await page.screenshot({
+      path: path.join(proofOutput, "team-launch-reporting-tree-lead.png"),
+      fullPage: true,
+    });
+    await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).uncheck();
     await treePreview.getByText(`Not selected: ${longLabel}`, { exact: true }).waitFor({ state: "visible" });
     const carolRow = treePreview.locator("li").filter({ hasText: "Carol" });
     assert.equal(await carolRow.evaluate((node) => node.style.paddingLeft), "1.25rem");
 
-    await page.locator("#team-launch-folder").click();
+    const assertFocusShade = async (control) => {
+      await control.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      const focus = await control.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { visible: node.matches(":focus-visible"), shadow: style.boxShadow, outline: style.outlineStyle };
+      });
+      assert.equal(focus.visible, true);
+      assert.match(focus.shadow, /inset/, "keyboard focus uses surface shading");
+      assert.equal(focus.outline, "none", "keyboard focus has no outline");
+    };
+    await assertFocusShade(page.locator("#team-launch-folder"));
+    await page.keyboard.press("Enter");
+    await assertFocusShade(page.getByRole("textbox", { name: "Folder path" }));
     await page.getByRole("button", { name: /Other demo/ }).click();
+    await assertFocusShade(page.locator("#team-launch-profile"));
+    const launchButton = page.getByRole("button", { name: "Launch Team", exact: true });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+      await assertFocusShade(launchButton);
+      await page.emulateMedia({ forcedColors: "active" });
+      const forcedFocus = await launchButton.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { background: style.backgroundColor, color: style.color, adjustment: style.forcedColorAdjust };
+      });
+      assert.equal(forcedFocus.adjustment, "none", `forced colors preserve focus contrast in ${theme} theme`);
+      assert.notEqual(forcedFocus.background, "rgba(0, 0, 0, 0)");
+      assert.notEqual(forcedFocus.color, "rgba(0, 0, 0, 0)");
+      await page.emulateMedia({ forcedColors: "none" });
+    }
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
     await page.getByRole("checkbox", { name: "Include Dana", exact: true }).waitFor({ state: "visible" });
     assert.equal(await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).count(), 0);
 
@@ -269,7 +309,7 @@ async function main() {
         if (width !== 390) {
           // Member cells follow the column headers: Agent Type, Profile, then Folder, and the Profile fits.
           const left = async (locator) => (await locator.boundingBox()).x;
-          const carolFolder = page.getByRole("combobox", { name: "Folder for Carol", exact: true });
+          const carolFolder = page.getByRole("button", { name: "Folder for Carol", exact: true });
           assert.ok(await left(carolProfile) < await left(carolFolder), `Carol's Profile comes before her Folder at ${width}px`);
           assert.equal(
             await carolProfile.locator("span").first().evaluate((node) => node.scrollWidth <= node.clientWidth),
@@ -314,6 +354,7 @@ async function main() {
       lead: "alice",
       mission,
       member_profiles: { carol: "Luna Fast" },
+      member_folders: {},
     });
     await page.getByRole("status").waitFor({ state: "visible" });
     assert.deepEqual(pageErrors, [], "browser reported runtime errors");

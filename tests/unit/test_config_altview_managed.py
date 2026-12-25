@@ -104,7 +104,7 @@ def test_a_synced_loadout_shows_managed_by_the_primary_with_the_value_from_disk(
     (loadout,) = find(view, "kollabor.llm.active_profile")
     (model,) = find(view, "kollabor.llm.profiles.anthropic.model")
     assert isinstance(loadout, LabelWidget) and isinstance(model, LabelWidget)
-    assert "Loadout" in text_of(loadout) and "anthropic" in text_of(loadout)
+    assert "Profile" in text_of(loadout) and "anthropic" in text_of(loadout)
     assert "old-loadout" not in text_of(
         loadout
     )  # the stale in-memory value is not shown
@@ -203,7 +203,7 @@ def test_the_loadout_rows_lead_the_llm_settings_section(tmp_path, monkeypatch):
     index = view._sections.index("LLM Settings")
 
     assert [w.get_label() for w in view._section_widgets[index][:2]] == [
-        "Loadout",
+        "Profile",
         "Enable Streaming",
     ]
 
@@ -212,10 +212,13 @@ def test_search_finds_a_managed_row_by_its_label(tmp_path, monkeypatch):
     sync_to(tmp_path, monkeypatch, SYNCED, SYNCED_KEYS)
     view = opened(STALE)
 
-    view._search_query = "loadout"
+    view._search_query = "profile"
 
-    assert "LLM Settings" in [view._sections[i] for i in view._visible_sections()]
-    assert "Loadout" in [w.get_label() for w in view._visible_widgets()]
+    visible_sections = view._visible_sections()
+    llm_settings = view._sections.index("LLM Settings")
+    assert llm_settings in visible_sections
+    view._sel_section = visible_sections.index(llm_settings)
+    assert "Profile" in [w.get_label() for w in view._visible_widgets()]
 
 
 @pytest.mark.parametrize("record_text", ["{not json", '{"version": 7}'])

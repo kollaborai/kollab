@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import plistlib
 import subprocess
 import sys
 import tomllib
@@ -40,6 +41,27 @@ def _tauri_conf(path: Path, version: str) -> None:
     )
 
 
+def _ios_project(path: Path, version: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "targets:\n"
+        "  kollab-desktop_iOS:\n"
+        "    info:\n"
+        "      properties:\n"
+        f"        CFBundleShortVersionString: {version}\n"
+        f'        CFBundleVersion: "{version}"\n',
+        encoding="utf-8",
+    )
+
+
+def _ios_info_plist(path: Path, version: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as output:
+        plistlib.dump(
+            {"CFBundleShortVersionString": version, "CFBundleVersion": version}, output
+        )
+
+
 def _make_repo(root: Path, *, engine: str = RELEASE, packages: int = 2,
                frontend: str = RELEASE, tauri: str = RELEASE) -> Path:
     """Build a minimal repo tree with every versioned surface at a version."""
@@ -48,6 +70,10 @@ def _make_repo(root: Path, *, engine: str = RELEASE, packages: int = 2,
         _pyproject(root / f"packages/pkg-{i}" / "pyproject.toml", engine)
     _package_json(root / "packages/kollabor-webui/frontend/package.json", frontend)
     _tauri_conf(root / "desktop/src-tauri/tauri.conf.json", tauri)
+    _ios_project(root / "desktop/src-tauri/gen/apple/project.yml", tauri)
+    _ios_info_plist(
+        root / "desktop/src-tauri/gen/apple/kollab-desktop_iOS/Info.plist", tauri
+    )
     return root
 
 
@@ -62,7 +88,11 @@ def test_collect_versions_reads_every_surface(tmp_path: Path) -> None:
     assert versions["pkg-1 (pyproject.toml)"] == RELEASE
     assert versions["kollabor-webui frontend (package.json)"] == RELEASE
     assert versions["desktop tauri.conf.json"] == RELEASE
-    assert len(versions) == 5
+    assert versions["desktop iOS project.yml CFBundleShortVersionString"] == RELEASE
+    assert versions["desktop iOS project.yml CFBundleVersion"] == RELEASE
+    assert versions["desktop iOS Info.plist CFBundleShortVersionString"] == RELEASE
+    assert versions["desktop iOS Info.plist CFBundleVersion"] == RELEASE
+    assert len(versions) == 9
 
 
 def test_collect_versions_missing_file_raises(tmp_path: Path) -> None:
@@ -141,7 +171,7 @@ def test_main_exits_zero_when_in_parity(tmp_path: Path) -> None:
     root = _make_repo(tmp_path)
     result = _run_cli("--root", str(root))
     assert result.returncode == 0, result.stderr
-    assert f"all 5 surfaces at {RELEASE}" in result.stdout
+    assert f"all 9 surfaces at {RELEASE}" in result.stdout
 
 
 def test_main_exits_one_on_drift_and_names_the_surface(tmp_path: Path) -> None:

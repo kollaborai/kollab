@@ -337,6 +337,7 @@ async def test_remote_agents_row_shape_and_device_fallback_for_older_peers(bridg
     device = default_device_name(right.workspace)
     assert row == {
         "name": "sapphire",
+        "machine_id": right.directory.rows[0].machine_id,
         "device": device,
         "handle": format_handle("sapphire", device),
         "state": "waiting",
@@ -348,6 +349,9 @@ async def test_remote_agents_row_shape_and_device_fallback_for_older_peers(bridg
         "acp_waiting": False,
         "agent_type": "",
         "current_tool": None,
+        # This test's agents publish no role metadata, so the row says "" (#2608).
+        "display_name": "",
+        "division": "",
         # This test's agents publish no version, so the row says "" (#1093).
         "version": "",
         "build": "",

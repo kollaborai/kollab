@@ -54,7 +54,7 @@ class SlashCommandExecutor:
             if not command_def:
                 error_result = CommandResult(
                     success=False,
-                    message=f"Unknown command: /{command.name}",
+                    message=f"Unknown command /{command.name}",
                     display_type="error",
                 )
                 await self._emit_command_error(

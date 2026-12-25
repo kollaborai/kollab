@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { inventoryControls } from "../scripts/inventory-webui-controls.mjs";
+import { controlCandidateKeys, inventoryControls } from "../scripts/inventory-webui-controls.mjs";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -20,7 +20,7 @@ test("the MCP retry control has a static inventory disposition", async () => {
   );
 
   assert.ok(retryControl, "SessionPanel must expose the MCP retry action as a control candidate");
-  const candidateId = `${retryControl.file}:${retryControl.line}:${retryControl.column}:${retryControl.tag}`;
+  const candidateId = controlCandidateKeys(candidates)[candidates.indexOf(retryControl)];
   assert.ok(
     inventory.staticControlCandidates.candidates.includes(candidateId),
     `missing static inventory disposition for ${candidateId}`,

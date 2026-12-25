@@ -90,6 +90,11 @@ format).
 registers the tools at session start and routes incoming tool_calls
 to `ToolExecutor`.
 
+When a reply includes both a native call and an equivalent XML tool tag,
+the native call executes once and the matching tag is hidden. Tags with
+different arguments still execute. Native-style `<tool_call>` and
+`<functions.NAME>` text blocks beside native calls remain suppressed.
+
 
 ## Complete tool inventory — XML mode
 
@@ -154,6 +159,7 @@ from typing import Optional, Dict, List
 
 With line range filter via `<lines>` sub-element (the tag is
 `lines="400-450"` in xml-speak; internally it's a `lines_spec`):
+The start line must not exceed the end line; a reversed range returns an error.
 
 ```
 ✓ Read 51 lines from plugins/hub/plugin.py (lines 400-450):
@@ -166,7 +172,9 @@ With line range filter via `<lines>` sub-element (the tag is
 ```
 
 With offset/limit (the `<offset>` + `<limit>` sub-elements, claude
-code style):
+code style): Both values must be non-negative integers. The offset is
+zero-indexed, and a limit of zero selects no lines. Negative values return an
+error.
 
 ```
 ✓ Read 100 lines from plugins/hub/plugin.py (lines 1-100):
@@ -1129,9 +1137,19 @@ literal:
 directive: <directive text>
 result: analysis: pattern X found in 17 of 20 samples
 
-review and approve with: <task_approve id="task-001">notes</task_approve>
-or reject: <task_reject id="task-001">reason</task_reject>
+this counts as approved, so a good result needs no answer.
+to send it back for rework: <task_reject id="task-001">what to change</task_reject>
 ```
+
+The reviewer's hub approves the card when this message arrives. Until the
+reviewer writes `<task_approve>`, `<task_reject>` still makes it active again. A
+reviewer on an ACP harness is told to message the worker with `hub_msg` instead,
+because its replies never reach the tag parser.
+
+These tags work for every role, also when its `tools` list leaves them out: the
+hub registers the tags it asks agents to write (`task_approve`, `task_reject`,
+`task_snooze`, `lane_claim`, `lane_release`, `file_watch`, `file_unwatch`) with
+`bypass_scope=True`. `<hub_reply>` follows `hub-msg`.
 
 For `<task_approve>` the reviewer-to-assignee message is:
 
@@ -1545,7 +1563,7 @@ native tools:
 - `resume_conversation_plugin.py` — conversation resumption
 - `mcp_status_plugin.py` — MCP server status display
 - `mcp_plugin.py` — MCP server integration
-- `example_context_plugin.py` — reference example
+- `_example_context_plugin.py` — reference example
 
 ### Tool result flow back to the agent
 
@@ -1699,6 +1717,12 @@ the call is dispatched to `ToolExecutor`, and the tag is stripped
 from the stored assistant content.
 
 ### XML mode documentation files
+
+> Update (#2605): built-in tool docs are now generated from the tool registry
+> (`SystemPromptBuilder._get_registry_tool_reference`), and the static
+> `tool-reference/` pages for built-in tools (terminal, file-read, file-edit,
+> file-append, directory) were removed. Only `context.md`, `web.md` and
+> `on-demand.md` remain in that folder.
 
 The markdown docs that train agents on xml syntax live at:
 
@@ -1960,6 +1984,12 @@ protocol differs but the backend doesn't.
 
 
 ## The drift problem
+
+> Update (#2605): built-in tool docs are now generated from the tool registry
+> (`SystemPromptBuilder._get_registry_tool_reference`), and the static
+> `tool-reference/` pages for built-in tools (terminal, file-read, file-edit,
+> file-append, directory) were removed. Only `context.md`, `web.md` and
+> `on-demand.md` remain in that folder.
 
 The XML mode documentation (`bundles/agents/_base/sections/tool-reference/*.md`)
 and the native mode definitions (`mcp_integration._get_file_operation_tools()`)

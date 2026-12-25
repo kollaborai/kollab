@@ -28,9 +28,15 @@ input while keeping the voice session active; the control changes to **Unmute
 microphone** and shows **Microphone muted** until input resumes. The pulsing
 composer mic or the stop button ends the voice session.
 
+Brief event-stream interruptions reconnect automatically, and healthy voice
+events reset the retry delay. PhoneLink calls stay active while the phone bridge
+is in the LiveKit room, even if its event stream reconnects.
+
 The first start sets voice up, and the strip shows each step: it installs voice
 support (once, a few minutes), starts the voice service, then loads or downloads
-the models. Stop works at any point. The voice service keeps the code of the
+the models. Cancel works at any point: the installation and the downloads end
+within about ten seconds, unless another chat waits for the same setup. The next
+start goes on with the models already downloaded. The voice service keeps the code of the
 Kollab that started it, so after an update voice replaces a service running
 other code the next time it starts with no chat using it (`/voice status` shows
 which code runs, as Service code). A page that goes away without stopping voice
@@ -70,7 +76,7 @@ latest transcript. The web UI shows the same line above the message box while
 - `/voice context` shows the transcript window sent with each request (default 10 lines).
 - `/voice context 20` changes it to 20 lines; the allowed range is 1–50.
 - `/voice enroll` saves your voiceprint from your next 30 seconds of speech; `/voice
-  enroll forget` deletes it. See [Echo cancellation and the speaker gate](#echo-cancellation-and-the-speaker-gate).
+  enroll forget` deletes it. Settings → Voice has buttons for both. See [Echo cancellation and the speaker gate](#echo-cancellation-and-the-speaker-gate).
 - `/voice config` opens Voice Configuration in the TUI or Settings → Voice in the web UI.
   Change the transcript context there, then save for this device.
   Select Whisper Base or Parakeet v3 under Transcription Engine (see
@@ -118,7 +124,7 @@ Data lives in `~/.kollab/voice/`:
 - `consumers/`: per-chat cursors and pending records for interrupted delivery.
 - `admissions.sqlite3`: durable request identities used to avoid duplicate turns.
 - `preferences.json`: device voice settings; never microphone activation.
-- `voiceprint.json`: your voiceprint from `/voice enroll`, 192 numbers made by the
+- `voiceprint.json`: your voiceprint, 192 numbers made by the
   speaker model, never audio. Readable only by you; never synced or sent.
 - `logs/service.log`: setup and worker diagnostics.
 
@@ -200,15 +206,28 @@ up as heard speech. Talking over voice gets harder, though: while voice speaks,
 the canceller also turns down your words, so an interruption is heard less
 reliably. See the [measurements](../../packages/kollabor-voice/bench/README.md#echo-cancellation).
 
-**Speaker Gate** passes only your voice to the agent. Turn voice on, run
-`/voice enroll` and talk for 30 seconds, alone in a quiet room; it prints a
-passage you can read. Lines heard while voice speaks, and lines unlike the rest,
-are left out of the voiceprint. Nothing you say during enrollment reaches the
-agent; the status row counts the seconds. Then turn on Speaker Gate. Each line
-of a second or more is compared with your voiceprint; a line below Speaker
-Threshold (default 0.45) is marked another speaker. It stays in the transcript
-as context for later turns and never reaches the agent. Lines under a
-second are not checked and pass. `/voice status` shows both filters.
+**Speaker Gate** passes only your voice to the agent. It needs a voiceprint:
+
+- **Web:** Settings → Voice → Echo and Speaker → **Record Voiceprint**. Read the
+  text aloud, alone in a quiet room; a bar counts the 30 seconds and it stops by
+  itself. **Cancel** ends it, **Record Again** makes a new voiceprint (the saved
+  one stays until the new one is done), **Delete** asks first. The recording uses
+  the microphone of the computer running Kollab. If voice is off, it is turned on
+  for the recording and off again after it. Closing Settings ends the recording
+  within 15 seconds. If another chat or a voice conversation in the browser is
+  using voice, turn that off first.
+- **Terminal:** turn voice on and run `/voice enroll`; it prints a passage you can
+  read, and the status row counts the seconds.
+
+Lines heard while voice speaks, and lines unlike the rest, are left out of the
+voiceprint. Nothing you say during the recording reaches the agent. Then turn on
+Speaker Gate. It filters the computer's microphone (`/voice`) and voice
+conversations in the browser and phone. Each line of a second or more is compared
+with your voiceprint; a line below Speaker Threshold (default 0.45) is marked
+another speaker and never reaches the agent. In `/voice` it stays in the
+transcript as context; in a voice conversation a notice says a line was left out.
+Lines under a second are not checked and pass.
+`/voice status` shows both filters.
 
 The speaker model (3D-Speaker ERes2Net, Apache-2.0, 26.5 MB) downloads once,
 pinned and checked like the other models, the first time the gate or enrollment
@@ -216,8 +235,8 @@ needs it. On recorded speech it rejected 1.6% of a speaker's own lines and let
 through 0.5% of other people's and 0.01% of a TV film's
 ([measurements](../../packages/kollabor-voice/bench/README.md#speaker-gate)).
 Raising the threshold keeps out more of the TV and more of you.
-`/voice enroll forget` deletes the voiceprint; a new speaker model needs a new
-enrollment.
+**Delete**, or `/voice enroll forget`, deletes the voiceprint; a new speaker model
+needs a new recording.
 
 ## Recovery
 

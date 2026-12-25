@@ -21,7 +21,8 @@ from kollabor.user_input_source import UserInputSource
 
 from ..server import get_session_registry
 from ..session import EngineSession
-from .sessions import _live_model, apply_profile_mirror
+from ..workspace_folder import FolderError, checked_folder
+from .sessions import _live_model, apply_profile_mirror, remember_pick
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["panels"])
@@ -330,6 +331,11 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
 @router.get("/{session_id}/panels/{name}")
 async def describe_panel(session_id: str, name: str, request: Request):
     session = await _live_session(session_id)
+    if getattr(session, "device", "") and name in {"config", "voice", "connect"}:
+        from .device_settings import request_device_settings
+
+        panel = await request_device_settings(session, "read_panel", {"panel": name})
+        return JSONResponse(panel, headers=_NO_STORE)
     try:
         params = _query_params(request)
         target = session
@@ -353,6 +359,15 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
     session = await _live_session(session_id)
     try:
         payload = await _json_body(request)
+        if getattr(session, "device", ""):
+            if (name, action) not in {("config", "save"), ("voice", "save"), ("connect", "rename")}:
+                raise HTTPException(403, "Open this setting on the target device to continue")
+            from .device_settings import request_device_settings
+
+            outcome = await request_device_settings(
+                session, "save_panel", {"panel": name, "action": action, "body": payload}
+            )
+            return JSONResponse(outcome, headers=_NO_STORE)
         if name == "connect-join":
             payload["_kollab_input_source"] = UserInputSource.WEBUI.value
         if name == "connect" and action.startswith(USE_COMPUTER_NETWORK + ":"):
@@ -365,12 +380,23 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
             owner = await _network_owner(session)
             if owner is not None:
                 target = owner[0]
+        remember = payload.pop("_remember", True) is not False  # False: a default or a retry, not a choice (#2312)
         outcome = await target.state.panel_action(name, action, payload)
         if name == "connect" and isinstance(outcome.get("panel"), dict):
             outcome = {**outcome, "panel": await _with_computer_networks(session, outcome["panel"])}
+    except HTTPException:
+        raise
     except Exception as exc:
         return _failure(session_id, exc)
     await _refresh_profile_mirror(session)
+    if name == "model" and action == "pick" and outcome.get("ok") and remember:
+        try:
+            snap = await session.state.get_active_profile()
+            warning = remember_pick(session, snap.name, _live_model(snap) or "", getattr(snap, "effort", None) or "")
+        except Exception as exc:
+            warning = f"The model pick could not be saved, so a restart will not keep it: {exc}"
+        if warning:
+            outcome = {**outcome, "pick_save_warning": warning}
     # per-field errors are a rejected request; ok False without errors is an
     # outcome (a failed connection test) and stays 200
     status = 400 if not outcome.get("ok") and outcome.get("errors") else 200
@@ -393,10 +419,14 @@ def _halt_target(name: str, request: Request) -> Tuple[Any, Any]:
 
     if name not in HALT_PANELS:
         raise PanelError(f"unknown panel '{name}'", status=404)
-    folder = request.query_params.get("folder", "")
-    if not folder or len(folder) > 4096 or not os.path.isabs(folder) or not os.path.isdir(folder):
+    raw = request.query_params.get("folder", "")
+    if not raw:
         raise PanelError("folder must be an existing absolute path")
-    return require_panel(name), HaltContext(os.path.realpath(folder))
+    try:
+        folder = checked_folder(raw)
+    except FolderError as exc:
+        raise PanelError(str(exc)) from None
+    return require_panel(name), HaltContext(folder)
 
 
 @network_router.get("/{name}")

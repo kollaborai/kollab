@@ -10,6 +10,17 @@ export type PanelFieldType =
   | "textarea"
   | "label";
 
+export type PanelAction = {
+  id: string;
+  label?: string | null;
+  /** Save-style actions get one button per target (`local`, `global`). */
+  targets?: string[] | null;
+  /** Ask once more before sending (true, or the question to show). */
+  confirm?: boolean | string | null;
+  /** Row actions: payload key that carries the row id, besides `id`. */
+  payload_key?: string | null;
+};
+
 /** One setting, as built by the daemon's `make_field`. */
 export type PanelField = {
   /** Config path (forms) or payload key (wizards, picker controls). */
@@ -35,6 +46,12 @@ export type PanelField = {
   is_set?: boolean;
   /** Picker controls only: action to send on change (default: `path`). */
   action?: string | null;
+  /** Label rows only: buttons that run at once and send no unsaved edits. */
+  actions?: PanelAction[] | null;
+  /** Label rows only: how far the running work is, 0 to 1. */
+  progress?: number | null;
+  /** Label rows only: a text to read, larger than the help text. */
+  body?: string | null;
 };
 /** Where a menu row, a notice button or `k.navigate` goes. */
 export type OpenTarget = { page: string } | { modal: string } | { view: string } | { url: string };
@@ -61,11 +78,17 @@ export type PluginService = {
   error?: string | null;
 };
 
+export type PluginSurface = "both" | "terminal" | "web";
+
 /** One row of `GET /plugins` (`kollabor_plugins.registry.plugin_entries()`). */
 export type PluginEntry = {
   id: string;
   name: string;
   version?: string | null;
+  /** One plain sentence on what the plugin does. */
+  description?: string | null;
+  /** Where the plugin works; null when it does not say. */
+  surface?: PluginSurface | null;
   kind: "built-in" | "installed" | "dev";
   source?: string | null;
   commit?: string | null;

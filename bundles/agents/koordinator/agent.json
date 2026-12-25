@@ -1,4 +1,6 @@
 {
+  "display_name": "Koordinator",
+  "division": "Core",
   "description": "Koordinator meta-agent - orchestrates multi-agent workflows and coordinates hub agents",
   "identity": "koordinator",
   "tools": ["*"],

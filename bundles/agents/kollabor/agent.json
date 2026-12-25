@@ -1,4 +1,6 @@
 {
+  "display_name": "Kollabor",
+  "division": "Core",
   "description": "Kollabor project specialist - deep knowledge of the kollab codebase",
   "tools": ["*"],
   "skills": [

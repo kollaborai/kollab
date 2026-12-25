@@ -282,6 +282,7 @@ def test_config_modal_offers_the_rosters_a_folder_can_pick(home, proj, monkeypat
         "sales-crew",
         "security-crew",
         "social-crew",
+        "small-business-crew",
         "store-crew",
         "support-crew",
         "crew",

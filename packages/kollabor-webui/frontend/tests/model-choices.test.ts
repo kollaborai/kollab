@@ -342,3 +342,22 @@ test("a folder's answer never lands in the engine folder's list, nor the other w
   assert.deepEqual(getModelChoices(api).choices, [row("p", "engine")]);
   assert.deepEqual(getModelChoices(api, "/work/a").choices, [row("p", "folder-a")]); // the later answer left it be
 });
+
+test("a workspace path cannot collide with a remote session's model choices", async () => {
+  const calls: Array<[string | undefined, boolean | undefined, string | undefined]> = [];
+  const near = row("near", "near-model");
+  const far = row("far", "far-model");
+  const api = {
+    listModelChoices: vi.fn(async (workspace?: string, retry?: boolean, session?: string) => {
+      calls.push([workspace, retry, session]);
+      return { choices: [session === "remote-2296" ? far : near] };
+    }),
+  } as unknown as EngineApi;
+
+  await loadModelChoices(api, { workspace: "session:remote-2296" });
+  await loadModelChoices(api, { session: "remote-2296" });
+
+  assert.deepEqual(calls[1], ["", false, "remote-2296"]);
+  assert.deepEqual(getModelChoices(api, "", "remote-2296").choices, [far]);
+  assert.deepEqual(getModelChoices(api, "session:remote-2296").choices, [near]);
+});

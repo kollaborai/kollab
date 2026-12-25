@@ -30,6 +30,22 @@ Provider command line tools that honor `HOME` get separate sessions under
 `HOME`; those credentials are outside Kollab's isolation boundary and must be
 configured separately.
 
+## Credentials in error messages
+
+Common provider failure paths are masked before they are shown or logged. An
+exception that is re-raised unchanged, such as one that exceeds the retry delay
+limit, is not rewritten. `ProviderError`
+messages, the safe message shown to the user, and the error text recorded in
+the raw API log pass through `LoggingRedactor` (`kollabor_ai.providers.security`). It is pattern based: it
+masks OpenAI, Anthropic and Google (`AIza...`) API keys, bearer tokens,
+`Authorization` headers and password or secret fields in the shapes it knows.
+A credential that matches no known shape or field name is not masked. A `ProviderError` is
+masked where it is built (`providers/errors.py`). Most other exceptions raised
+by a provider call are masked in `APICommunicationService`; when the masked
+message differs from the original text, or the traceback text holds a
+credential, the exception is replaced by a `ProviderError` with the masked
+text, so the key does not reach logs through the traceback chain (#835).
+
 For adding provider connections and choosing model Profiles for app jobs, see
 [Providers and Profiles](features/providers.md). This page describes the
 provider-specific endpoints and configuration fields.
@@ -223,7 +239,7 @@ export AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `azure_endpoint` | Yes | Your Azure OpenAI resource URL |
+| `azure_endpoint` | Yes, or `base_url` | Your Azure OpenAI resource URL. It counts before `base_url` |
 | `api_version` | No | API version (default: 2024-02-15-preview) |
 | `deployment_id` | No | Deployment name (overrides model) |
 
@@ -284,15 +300,23 @@ Optional headers for OpenRouter rankings:
 
 ## Custom / OpenAI-Compatible
 
+Servers may omit token usage or return it as null. Responses still succeed;
+unreported prompt and completion token counts are treated as unknown.
+
 Any OpenAI-compatible endpoint: Ollama, LM Studio, vLLM, or custom APIs.
 
 ### Environment Variables
 
 ```bash
-# Profile-based
-KOLLAB_OLLAMA_PROVIDER=custom
-KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
-KOLLAB_OLLAMA_MODEL=llama3.3
+# Ollama, then run: kollab --llm ollama
+export KOLLAB_OLLAMA_PROVIDER=custom
+export KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
+export KOLLAB_OLLAMA_MODEL=llama3.3
+
+# LM Studio: start its local server, then run: kollab --llm lmstudio
+export KOLLAB_LMSTUDIO_PROVIDER=custom
+export KOLLAB_LMSTUDIO_BASE_URL=http://localhost:1234/v1
+export KOLLAB_LMSTUDIO_MODEL="<your-model-id>"
 ```
 
 ### Configuration
@@ -323,6 +347,10 @@ KOLLAB_OLLAMA_MODEL=llama3.3
 - OpenAI-compatible request/response format
 - Tool calling support (if endpoint supports it)
 - API key optional for local endpoints
+
+If an Ollama endpoint returns an empty stream, Kollab reports the issue and
+suggests increasing `OLLAMA_CONTEXT_LENGTH` or the model's `num_ctx` setting so
+the prompt fits the configured context.
 
 ## Provider Comparison
 

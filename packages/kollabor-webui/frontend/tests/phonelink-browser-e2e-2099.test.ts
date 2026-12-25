@@ -37,7 +37,7 @@ test("PhoneLink browser proof starts its harness with the PYTHON override", () =
           PYTHON: overridePython,
           PROBE_MARKER: marker,
         },
-        timeout: 10_000,
+        timeout: 30_000,
       },
     );
 
@@ -46,4 +46,14 @@ test("PhoneLink browser proof starts its harness with the PYTHON override", () =
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}, 30_000);
+
+test("PhoneLink browser proof loads Playwright after harness readiness", () => {
+  const proof = readFileSync(path.join(testDirectory, "phonelink-browser-e2e.mjs"), "utf8");
+  const harnessReady = proof.indexOf('console.error("harness ready")');
+  const playwrightImport = proof.indexOf('await import("playwright-core")');
+
+  expect(proof).not.toMatch(/^[ \t]*import\b[^\n]*from\s+["']playwright-core["']/m);
+  expect(harnessReady).toBeGreaterThanOrEqual(0);
+  expect(playwrightImport).toBeGreaterThan(harnessReady);
 });

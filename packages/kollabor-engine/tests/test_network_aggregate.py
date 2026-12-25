@@ -177,6 +177,7 @@ def test_oversized_state_reads_as_missing(tmp_path):
 
 def test_live_rows_fold_into_the_answering_network(tmp_path):
     _memberships(tmp_path, links=[])
+    (tmp_path / "machine-id").write_text(f"{'a' * 32}\n")
     live = {
         "device": "zircon-box",
         "remote": [
@@ -198,6 +199,7 @@ def test_live_rows_fold_into_the_answering_network(tmp_path):
                 "device": "zircon-box",
                 "handle": "me@zircon-box",
                 "state": "idle",
+                "machine_id": "a" * 32,
             },
         ],
     }

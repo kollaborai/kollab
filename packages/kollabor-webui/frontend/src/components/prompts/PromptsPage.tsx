@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResizeHandle } from "@/components/ui/ResizeHandle";
-import { bundleName } from "@/components/panels/panel-model";
+import { roleDisplayName } from "@/components/panels/panel-model";
 import { cn, onOffIcon } from "@/lib/utils";
 import { formatTokens } from "@/components/trajectory/trajectory-format";
 import type {
@@ -94,9 +94,10 @@ const tok = (n: number) => `${formatTokens(n)} tok`;
  * and keeps its own. The server owns every fact (tokens, used-by counts,
  * paths); this page orchestrates the calls in `PromptsApi`.
  */
-export function PromptsPage({ api }: { api: PromptsApi }) {
+export function PromptsPage({ api, readOnly = false }: { api: PromptsApi; readOnly?: boolean }) {
   const [libraries, setLibraries] = useState<PromptLibrary[] | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
+  const [roleNames, setRoleNames] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const [target, setTarget] = useState<PromptTarget>({ kind: "role", name: "default" });
   const [roleSections, setRoleSections] = useState<PromptSection[]>([]);
@@ -123,6 +124,17 @@ export function PromptsPage({ api }: { api: PromptsApi }) {
   useEffect(() => {
     refreshLibraries().catch((reason) => setLoadError(errorText(reason)));
   }, [refreshLibraries]);
+
+  useEffect(() => {
+    let live = true;
+    api.listPrompts().then(
+      ({ prompts }) => {
+        if (live) setRoleNames(Object.fromEntries(prompts.map((role) => [role.bundle, role.display_name || ""])));
+      },
+      () => { if (live) setRoleNames({}); },
+    );
+    return () => { live = false; };
+  }, [api]);
 
   const retryLibraries = async () => {
     if (retryingLibrariesRef.current) return;
@@ -303,8 +315,10 @@ export function PromptsPage({ api }: { api: PromptsApi }) {
     <PromptsView
       libraries={libraries}
       roles={roles}
+      roleNames={roleNames}
       loadError={loadError}
       retryingLibraries={retryingLibraries}
+      readOnly={readOnly}
       target={target}
       groups={groups}
       composition={composition}
@@ -448,8 +462,10 @@ function UnderlineTab({
 export function PromptsView(props: {
   libraries: PromptLibrary[] | null;
   roles: string[];
+  roleNames?: Record<string, string>;
   loadError: string | null;
   retryingLibraries?: boolean;
+  readOnly?: boolean;
   target: PromptTarget;
   groups: SectionGroup[];
   composition: Composition | null;
@@ -458,7 +474,7 @@ export function PromptsView(props: {
   stored: { content: string; changed: boolean } | null;
   draft: string;
   tab: EditorTab;
-  preview: { rendered: string; tokens: number } | null;
+  preview: { rendered: string; tokens: number; storedOnly?: boolean } | null;
   busy: boolean;
   message: Message | null;
   editorOpen: boolean;
@@ -478,6 +494,7 @@ export function PromptsView(props: {
   onCloseEditor: () => void;
 }) {
   const { libraries, roles, target, groups, selected, busy } = props;
+  const roleName = (id: string) => roleDisplayName(id, props.roleNames?.[id]);
   const retryingLibraries = props.retryingLibraries ?? false;
   const [filter, setFilter] = useState("");
   const [targetSearch, setTargetSearch] = useState("");
@@ -546,7 +563,7 @@ export function PromptsView(props: {
   } as CSSProperties;
   const targets = [
     ...(libraries ?? []).map((item) => ({ value: `library:${item.name}`, label: libraryLabel(item.name) })),
-    ...roles.map((role) => ({ value: `role:${role}`, label: bundleName(role) })),
+    ...roles.map((role) => ({ value: `role:${role}`, label: roleName(role) })),
   ];
   const openTargetValue = (value: string) => {
     const [kind, ...name] = value.split(":");
@@ -612,7 +629,7 @@ export function PromptsView(props: {
           <>
             <div className="flex items-center justify-between px-3 pt-1 pb-1">
               <span className="text-muted-foreground text-xs font-medium">Libraries</span>
-              <InlineCreate label="New library" placeholder="local-lite" busy={busy} onCreate={props.onAddLibrary} />
+              <InlineCreate label="New library" placeholder="local-lite" busy={busy || !!props.readOnly} onCreate={props.onAddLibrary} />
             </div>
             {libraries.map((l) => {
               const current = !isRole && target.name === l.name;
@@ -651,11 +668,11 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "role", name: r })}
                   className={cn(
-                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    "text-muted-foreground hover:text-foreground flex min-h-8 w-full items-center rounded-lg px-2.5 py-1 text-left text-[13px] leading-snug outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
                     current && "text-foreground bg-foreground/[0.1] font-medium hover:bg-foreground/[0.1]",
                   )}
                 >
-                  {bundleName(r)}
+                  {roleName(r)}
                 </button>
               );
             })}
@@ -687,7 +704,7 @@ export function PromptsView(props: {
           )}
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-lg font-semibold" data-testid="target-title">
-              {isRole ? bundleName(target.name) : libraryLabel(target.name)}
+              {isRole ? roleName(target.name) : libraryLabel(target.name)}
             </h3>
             {!props.loadError && (
               <span className="text-muted-foreground text-xs whitespace-nowrap" data-testid="target-total">
@@ -716,13 +733,13 @@ export function PromptsView(props: {
                   {variantLabel(name)}
                 </UnderlineTab>
               ))}
-              <InlineCreate label="New variant" placeholder="local" busy={busy} withProviders onCreate={props.onAddVariant} />
+              <InlineCreate label="New variant" placeholder="local" busy={busy || !!props.readOnly} withProviders onCreate={props.onAddVariant} />
             </div>
           )}
           {!isRole && target.name !== DEFAULTS_LIBRARY && (
-            <InlineCreate label="New section" placeholder="tool-workflow" busy={busy} onCreate={(key) => props.onAddSection(key)} />
+            <InlineCreate label="New section" placeholder="tool-workflow" busy={busy || !!props.readOnly} onCreate={(key) => props.onAddSection(key)} />
           )}
-          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5">
+          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]">
             <SearchNormal1Filled className="size-4" />
             <input
               type="search"
@@ -783,7 +800,7 @@ export function PromptsView(props: {
                                 type="checkbox"
                                 data-testid="section-include"
                                 checked={row.included}
-                                disabled={!row.checkable || busy}
+                                disabled={!row.checkable || busy || props.readOnly}
                                 onChange={(event) => props.onToggleRow(row, event.target.checked)}
                                 aria-label={`Include ${row.title}`}
                                 className="peer sr-only"
@@ -861,6 +878,7 @@ function SectionEditor(
   },
 ) {
   const { target, selected, stored, draft, tab, busy, message } = props;
+  const roleName = roleDisplayName(target.name, props.roleNames?.[target.name]);
   const [confirmReset, setConfirmReset] = useState(false);
   const isRole = target.kind === "role";
   const perTurn = selected?.origin === "per-turn";
@@ -873,12 +891,12 @@ function SectionEditor(
   if (selected && !message) {
     if (perTurn) status = "Read-only: rendered each turn and sent ahead of your newest message.";
     else if (isRole && selected.origin === "role") {
-      status = dirty ? `Saves to ${bundleName(target.name)} only.` : `This role only.`;
+      status = dirty ? `Saves to ${roleName} only.` : `This role only.`;
     } else if (isRole && shared === DEFAULTS_LIBRARY) {
-      saveLabel = `Save for ${bundleName(target.name)}`;
+      saveLabel = `Save for ${roleName}`;
       status = stored?.changed
-        ? `${bundleName(target.name)} uses its own copy. Reset to go back to the library text.`
-        : `From Defaults. Saving makes a copy for ${bundleName(target.name)} only.`;
+        ? `${roleName} uses its own copy. Reset to go back to the library text.`
+        : `From Defaults. Saving makes a copy for ${roleName} only.`;
     } else if (shared === DEFAULTS_LIBRARY) {
       saveLabel = "Save to Library";
       status = `Shared. Reaches the ${selected.usedBy ?? 0} roles that send it.`;
@@ -908,7 +926,7 @@ function SectionEditor(
         props.editorExpanded
           ? "lg:static lg:flex lg:w-auto lg:flex-1"
           : props.editorOpen
-            ? "absolute inset-0 z-10 md:left-auto md:w-[36rem]"
+            ? "absolute inset-0 z-10 bg-background md:left-auto md:w-[36rem]"
             : "hidden lg:flex",
       )}
     >
@@ -923,7 +941,7 @@ function SectionEditor(
           </h3>
           {selected && (
             <p className={cn("text-xs font-medium", shared ? "text-highlight" : "text-muted-foreground")}>
-              {shared ? `${libraryLabel(shared)} · Used by ${selected.usedBy ?? 0} Roles` : perTurn ? "Per-Turn Context" : `${bundleName(target.name)} Only`}
+              {shared ? `${libraryLabel(shared)} · Used by ${selected.usedBy ?? 0} Roles` : perTurn ? "Per-Turn Context" : `${roleName} Only`}
               {" · "}
               {tok(selected.tokens)}
             </p>
@@ -978,7 +996,7 @@ function SectionEditor(
       ) : tab === "full" ? (
         <pre data-testid="preview-rendered" className="bg-background min-h-0 flex-1 overflow-auto rounded-lg p-4 font-mono text-xs leading-5 whitespace-pre-wrap">
           {props.preview
-            ? `${props.preview.rendered}\n\n— ${formatTokens(props.preview.tokens)} tokens · ${variantLabel(props.variant)} —`
+            ? `${props.preview.storedOnly ? "Stored prompt. Live includes and commands are evaluated only on the target device.\n\n" : ""}${props.preview.rendered}\n\n— ${formatTokens(props.preview.tokens)} tokens · ${variantLabel(props.variant)} —`
             : "Loading the full prompt…"}
         </pre>
       ) : (
@@ -986,14 +1004,14 @@ function SectionEditor(
           aria-labelledby="prompt-editor-title"
           data-testid="section-content"
           value={draft}
-          readOnly={!selected || perTurn || !stored || busy}
+          readOnly={!selected || perTurn || !stored || busy || props.readOnly}
           placeholder={selected ? "" : "Pick a section to read or edit it."}
           onChange={(event) => props.onDraftChange(event.target.value)}
           spellCheck={false}
           className={cn(
             "bg-background placeholder:text-muted-foreground min-h-0 flex-1 resize-none rounded-lg p-4 font-mono text-base leading-6 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xs md:leading-5",
             perTurn && "text-muted-foreground",
-            !selected && "bg-transparent px-0 font-sans text-sm md:text-sm",
+            !selected && "bg-transparent px-0 font-sans text-sm focus-visible:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)] md:text-sm",
           )}
         />
       )}
@@ -1009,7 +1027,7 @@ function SectionEditor(
         {selected && !perTurn && (
           <div className="flex shrink-0 flex-wrap gap-2">
             {resetLabel && (
-              <Button type="button" variant="secondary" size="sm" data-testid="reset-section" disabled={busy} onClick={() => setConfirmReset(true)}>
+              <Button type="button" variant="secondary" size="sm" data-testid="reset-section" disabled={busy || props.readOnly} onClick={() => setConfirmReset(true)}>
                 <RotateLeftFilled />
                 {resetLabel}
               </Button>
@@ -1023,7 +1041,7 @@ function SectionEditor(
               type="button"
               size="sm"
               data-testid="save-section"
-              disabled={!dirty || !stored || busy}
+              disabled={!dirty || !stored || busy || props.readOnly}
               onClick={props.onSave}
               className="bg-highlight text-highlight-foreground hover:bg-highlight/90"
             >

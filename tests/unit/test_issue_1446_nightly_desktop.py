@@ -51,3 +51,14 @@ def nightly_version_tree(root: Path) -> None:
     tauri = root / "desktop/src-tauri/tauri.conf.json"
     tauri.parent.mkdir(parents=True)
     tauri.write_text('{"version": "0.23.2"}\n', encoding="utf-8")
+    apple = root / "desktop/src-tauri/gen/apple"
+    (apple / "kollab-desktop_iOS").mkdir(parents=True)
+    (apple / "project.yml").write_text(
+        "    CFBundleShortVersionString: 0.23.2\n    CFBundleVersion: \"0.23.2\"\n",
+        encoding="utf-8",
+    )
+    (apple / "kollab-desktop_iOS/Info.plist").write_text(
+        "<key>CFBundleShortVersionString</key>\n<string>0.23.2</string>\n"
+        "<key>CFBundleVersion</key>\n<string>0.23.2</string>\n",
+        encoding="utf-8",
+    )

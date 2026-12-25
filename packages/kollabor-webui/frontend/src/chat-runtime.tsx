@@ -17,14 +17,18 @@ import type { ReadonlyJSONObject } from "assistant-stream/utils";
 import {
   CHAT_STREAM_PERMISSION_PROMPT_PREVIEW_KIND,
   isChatStreamToolOutputPreviewMarker,
+  isRoomInput,
+  isRoomInvitation,
   newInputId,
   type ChatPart,
   type ChatRow,
   type ChatStore,
+  type InputInfo,
   type TurnInfo,
 } from "./chat-stream";
 import { imageAttachmentAdapter } from "./image-attachment";
 import type { ChatSnapshot, LiveStore } from "./chat-store";
+import { isWaitingRow } from "./queue-state";
 
 /** The client prefix for the input ids the web UI picks: newInputId(WEB_INPUT_PREFIX). */
 export const WEB_INPUT_PREFIX = "web";
@@ -131,6 +135,7 @@ export function toThreadMessageLike(row: ChatRow, turns: Readonly<Record<string,
       chatRowLocal: row.seq < 0,
       chatTurnId: row.turn_id,
       chatRowRole: row.role,
+      ...(row.media ? { media: row.media } : {}),
       ...(row.chat_stream_parts_preview ? { chatStreamPartsPreview: row.chat_stream_parts_preview } : {}),
     } },
     // Failed replies carry their explanation in the row text. Marking these
@@ -159,12 +164,31 @@ function continuesToolRun(prev: ChatRow, next: ChatRow): boolean {
  * The repository for the rows, in row order. The daemon stores each tool call as its own row; a turn's
  * consecutive tool rows become one message (under the first row's id) so the thread groups them as one
  * set of steps. Every other row is its own message.
+ *
+ * A queued input shows in the queue box, not the thread (#2254). When a turn takes it the daemon moves
+ * its row to the end, and the thread shows it there. A page send made during a running turn waits for
+ * its stream row the same way, so it does not flash in the thread before the queue box lists it.
  */
-export function toRepository(rows: readonly ChatRow[], turns: Readonly<Record<string, TurnInfo>> = {}): ExportedMessageRepository {
+export function toRepository(
+  rows: readonly ChatRow[],
+  turns: Readonly<Record<string, TurnInfo>> = {},
+  inputs: Readonly<Record<string, InputInfo>> = {},
+  running = false,
+): ExportedMessageRepository {
   const merged: ChatRow[] = [];
   for (const row of rows) {
+    if (row.kind === "input" && isRoomInvitation(row.id)) continue;
+    const sources = row.turn_id ? turns[row.turn_id]?.input_ids : undefined;
+    if (sources?.length === 1 && isRoomInput(sources[0])) {
+      // The public post has its own row. Keep private answers and unrelated tools.
+      if (row.kind === "tool" && row.parts.every((p) => p.type === "tool-call" &&
+        /^(?:mcp\.kollab-hub\.|mcp__kollab-hub__)?room_reply$/.test(p.tool_name))) continue;
+      if (row.kind === "reply" && row.parts.every(isTextPart) &&
+        row.parts.map((part) => part.text).join("").trim() === ".") continue;
+    }
     // Removed from the queue before any turn took it: the daemon keeps the record, the chat drops it.
     if (row.kind === "input" && row.status === "cancelled" && row.turn_id === null) continue;
+    if (isWaitingRow(row, inputs) || (running && row.kind === "input" && row.status === "pending")) continue;
     const prev = merged.at(-1);
     if (prev && continuesToolRun(prev, row)) {
       merged[merged.length - 1] = {
@@ -219,7 +243,10 @@ export function buildAdapter(
 export function useChatRuntime(store: LiveStore): AssistantRuntime {
   const snap: ChatSnapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   // Turn transitions can change message status without changing the rows.
-  const repository = useMemo(() => toRepository(snap.rows, snap.turns), [snap.rows, snap.turns]);
+  const repository = useMemo(
+    () => toRepository(snap.rows, snap.turns, snap.inputs, snap.running),
+    [snap.rows, snap.turns, snap.inputs, snap.running],
+  );
   return useExternalStoreRuntime(
     buildAdapter(store, { running: snap.running, hasEarlier: snap.hasEarlier }, repository),
   );

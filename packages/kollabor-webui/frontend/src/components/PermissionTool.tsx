@@ -30,6 +30,13 @@ import {
   markPermissionPromptPreviewVisible,
   registerRecoveredPermissionPrompt,
 } from "@/permission-preview-state";
+import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
+import { humanizeToolName } from "@/utils/tool-summary";
+
+const SCOPE_LABELS: Record<string, string> = {
+  always_edits: "always edits",
+  trust_tool: "trusted tool",
+};
 
 export type PermissionArgs = {
   request_id?: string;
@@ -126,6 +133,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
   const [submitting, setSubmitting] = useState(false);
   const [stale, setStale] = useState(false);
   const [submissionError, setSubmissionError] = useState(false);
+  const [biometricMessage, setBiometricMessage] = useState("");
   const respond = useContext(PermissionResponseContext);
   const riskLevel = (payload.risk_level || "unknown").toLowerCase();
   const options = payload.acp_options ?? payload.details?.acp_options ?? [];
@@ -133,6 +141,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
   const submit = async (selected: PermissionResult) => {
     if (isResolved || submitting || stale || submissionError) return;
     setSubmitting(true);
+    setBiometricMessage("");
     // The full decision body: the prompt's owner ids plus the chosen answer.
     const body: PermissionResult = {
       ...selected,
@@ -150,10 +159,14 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
         // rather than leave the card locked.
         throw new Error(`Unexpected permission outcome: ${String(outcome)}`);
       }
-    } catch {
+    } catch (reason) {
       // A failed response may have reached the engine. Lock this card until a
       // refresh establishes whether the prompt is still pending.
       setSubmitting(false);
+      if (isBiometricApprovalRequiredError(reason)) {
+        setBiometricMessage(reason.message);
+        return;
+      }
       setSubmissionError(true);
     }
   };
@@ -162,25 +175,31 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
     void submit({ decision, scope });
   };
 
+  const toolTypeLabel = payload.tool_type
+    ? /[_-]/.test(payload.tool_type)
+      ? humanizeToolName(payload.tool_type)
+      : payload.tool_type
+    : undefined;
+
   return (
-    <Card className="min-w-0 w-full max-w-md">
-      <CardHeader>
-        <CardTitle className="flex items-center justify-between gap-2 text-base">
+    <Card className="min-w-0 w-full max-w-lg gap-3 border-0 bg-muted dark:bg-card py-4 text-left shadow-none">
+      <CardHeader className="gap-1 px-4">
+        <CardTitle className="flex items-center justify-between gap-2 text-sm">
           <span className="min-w-0 wrap-anywhere">Permission required: {payload.tool_name || "tool"}</span>
           <Badge className="shrink-0" variant={RISK_BADGE_VARIANT[riskLevel] ?? "outline"}>
             {riskLevel} risk
           </Badge>
         </CardTitle>
-        {payload.tool_type ? (
-          <CardDescription>{payload.tool_type}</CardDescription>
+        {toolTypeLabel ? (
+          <CardDescription className="text-xs">{toolTypeLabel}</CardDescription>
         ) : null}
       </CardHeader>
-      <CardContent className="flex flex-col gap-2 text-sm">
+      <CardContent className="flex flex-col gap-2 px-4 text-xs">
         {payload.risk_reason ? (
-          <p className="text-muted-foreground">{payload.risk_reason}</p>
+          <p className="text-muted-foreground leading-relaxed">{payload.risk_reason}</p>
         ) : null}
         {payload.input ? (
-          <pre className="overflow-x-auto rounded-md bg-muted/50 p-2.5 text-xs whitespace-pre-wrap">
+          <pre className="overflow-x-auto rounded-md bg-background dark:bg-background/60 p-2.5 text-left text-xs whitespace-pre-wrap wrap-anywhere">
             {JSON.stringify(payload.input, null, 2)}
           </pre>
         ) : null}
@@ -188,10 +207,10 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
           <div className="flex flex-col gap-1">
             <p className="font-medium text-muted-foreground">
               {decided.outcome === "cancelled" ? "Cancelled" : decided.decision === "approve" ? "Allowed" : "Denied"}
-              {decided.scope ? ` (${decided.scope})` : ""}
+              {decided.scope ? ` (${SCOPE_LABELS[decided.scope] ?? decided.scope})` : ""}
             </p>
             {decided.vendor_saved || decided.warning ? (
-              <p className="text-amber-700 dark:text-amber-300">
+              <p className="text-destructive">
                 {decided.warning || "Saved by the ACP provider; Kollab cannot undo it."}
               </p>
             ) : null}
@@ -202,10 +221,11 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
         ) : null}
         {resultPreview ? <ToolFallbackResult resultPreview={resultPreview} /> : null}
         {stale ? <p role="status" className="text-destructive text-xs">This permission request is no longer pending.</p> : null}
+        {biometricMessage ? <p role="status" className="text-muted-foreground text-xs">{biometricMessage}</p> : null}
         {submissionError ? <p role="status" className="text-destructive text-xs">Couldn't send the decision. Refresh to check whether it was applied.</p> : null}
         {submitting && !isResolved ? <p role="status" className="text-muted-foreground text-xs">Sending decision…</p> : null}
       </CardContent>
-      {isResolved ? null : <CardFooter className="flex flex-wrap gap-2">
+      {isResolved ? null : <CardFooter className="flex flex-wrap gap-2 px-4">
         {options.length > 0 ? options.map((option) => (
           <Button key={option.optionId} type="button" size="sm" disabled={disabled}
             className="h-auto min-h-8 max-w-full py-2 text-left whitespace-normal wrap-anywhere pointer-coarse:min-h-11"
@@ -231,7 +251,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
           type="button"
           size="sm"
           variant="outline"
-          className="pointer-coarse:min-h-11"
+          className="bg-background text-foreground hover:bg-background/80 dark:bg-secondary dark:hover:bg-secondary/80 pointer-coarse:min-h-11"
           disabled={disabled}
           onClick={() => choose("approve", "session")}
         >
@@ -249,9 +269,9 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
         </Button>
         </>}
         {(payload.operation?.kind ?? payload.details?.operation?.kind) && options.filter((option) => option.kind === "allow_once").length === 1 && <>
-          <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "session")}>Allow Session</Button>
-          <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "project")}>Allow Project</Button>
-          {(payload.operation?.kind ?? payload.details?.operation?.kind) === "edit" && <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "always_edits")}>Always Allow Edits</Button>}
+          <Button type="button" size="sm" variant="outline" className="bg-background text-foreground hover:bg-background/80 dark:bg-secondary dark:hover:bg-secondary/80 pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "session")}>Allow Session</Button>
+          <Button type="button" size="sm" variant="outline" className="bg-background text-foreground hover:bg-background/80 dark:bg-secondary dark:hover:bg-secondary/80 pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "project")}>Allow Project</Button>
+          {(payload.operation?.kind ?? payload.details?.operation?.kind) === "edit" && <Button type="button" size="sm" variant="outline" className="bg-background text-foreground hover:bg-background/80 dark:bg-secondary dark:hover:bg-secondary/80 pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "always_edits")}>Always Allow Edits</Button>}
         </>}
       </CardFooter>}
     </Card>

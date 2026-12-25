@@ -33,7 +33,7 @@ def test_management_stops_running_service(tmp_path, monkeypatch, action):
     )
     registry_path.write_text(json.dumps(registry))
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*map(str, paths), *(p for p in sys.path if p)]))
     monkeypatch.setattr("builtins.input", lambda prompt: "yes")
     wrapper = subprocess.Popen(
         [

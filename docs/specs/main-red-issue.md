@@ -18,11 +18,12 @@ The issue title is `main CI red at <short SHA> after #<PR number>` when a merged
 
 ## Contract
 
-- `.github/workflows/main-red.yml` listens for completed runs of `CI` and proceeds only when the run failed, its head branch is `main`, and its event was `push` or `workflow_dispatch`.
+- `.github/workflows/main-red.yml` listens for completed runs of `CI` and processes failed and successful runs whose head branch is `main` and whose event was `push` or `workflow_dispatch`.
 - The job checks out the repository default branch, with checkout credentials disabled. Its permissions are `contents: read`, `issues: write`, `pull-requests: read`, and `actions: read`.
 - `scripts/main_red_issue.py` reads the run, failed jobs, and associated PR; it creates an issue marked with `<!-- main-red:<full SHA> -->` and applies `bug`, `priority/p0`, and `area/ci` labels.
 - The marker deduplicates across open and closed issues. For overlapping calls, the lowest numbered matching issue remains open; duplicate issues are closed. Before returning, processing ensures the surviving issue is linked from the PR comment when the comment API is available.
 - If no merged PR is found, the issue is still created without a PR link or comment.
+- A successful run closes each open marked issue for its commit or an ancestor after commenting with the green run URL. Unrelated commits and unmarked issues remain open. The close job uses `contents: read`, `issues: write`, and `actions: read`.
 
 ## Scenarios
 
@@ -32,7 +33,8 @@ The issue title is `main CI red at <short SHA> after #<PR number>` when a merged
 - If the same commit is processed again, including after its issue is closed, then the existing marked issue is reused and no new issue is created.
 - If overlapping calls create duplicate issues, then the lowest numbered issue stays open and duplicate issues close; the surviving issue's PR comment is ensured.
 - If posting the PR comment fails, then processing fails visibly; a later run retries the comment without creating another issue.
-- If the run succeeds, is for another branch, or came from another event, then the job does not open an issue.
+- If the run succeeds, then marked issues for that commit and its ancestors close with a link to the green run. Other issues stay open.
+- If the run is for another branch or came from another event, neither job runs.
 
 ## Failure modes
 
@@ -42,6 +44,7 @@ The issue title is `main CI red at <short SHA> after #<PR number>` when a merged
 - The associated PR lookup returns no PR: issue creation continues without PR-specific text or comment.
 - Issue creation fails: the command exits with the API error; a later workflow attempt can retry.
 - Comment lookup or creation fails: the command exits with the API error; the issue marker lets a later attempt retry the missing comment.
+- A comparison or comment fails: processing exits with the API error, leaving the affected issue open for a retry.
 - Concurrent processing creates more than one issue: follow-up lookup closes duplicates and uses the lowest-numbered matching issue.
 
 ## Decisions

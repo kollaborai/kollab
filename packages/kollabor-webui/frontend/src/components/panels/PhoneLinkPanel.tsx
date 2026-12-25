@@ -1,19 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { TickCircleFilled, CopyFilled, ScanFilled, MobileFilled } from "@aliimam/icons";
 import type { EngineApi, PhoneLinkOffer, PhoneLinkState } from "@/api";
 import { ApiError, errorText } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HoverHelp } from "@/components/ui/hover-help";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { copyText } from "@/phonelink/copy-link";
+import {
+  PHONE_LINK_STATE_EVENT,
+  phoneAppLinkBridge,
+} from "@/phonelink/loader/app-shell";
+import { erasePhoneData, OFFLINE_UNPAIR_MESSAGE } from "@/phonelink/erase";
 import { responsiveQrSvg } from "@/utils/qr-svg";
+import { inPhoneApp } from "@/utils/page-route";
 
 type PhoneLinkPanelProps = {
   api: EngineApi;
   onOpenNetwork: () => void;
 };
 
-/** Phones are linked and removed on the computer itself; every other device gets this instead of the setup steps. */
+/** A browser the web UI refuses PhoneLink to (#1901) gets this instead of the setup steps. */
 function ManagedOnComputer() {
   return (
     <section className="grid w-full gap-3 px-6 py-6">
@@ -27,10 +43,116 @@ function ManagedOnComputer() {
   );
 }
 
+/** PhoneLink management, the same on the computer and on a paired phone (#3081). The store
+ * phone app adds its own Paired Computer section above it. */
 export function PhoneLinkPanel(props: PhoneLinkPanelProps) {
-  if (window.location.pathname.startsWith("/relay/v1/phone/"))
-    return <ManagedOnComputer />;
-  return <DesktopPhoneLinkPanel {...props} />;
+  const paired =
+    inPhoneApp(window.location.pathname) && phoneAppLinkBridge() ? <PairedComputerSection /> : null;
+  return <PhoneLinkManager {...props} before={paired} />;
+}
+
+function lastSeenLabel(lastSeen: number | null, online: boolean): string {
+  if (online) return "Last seen just now";
+  if (!lastSeen || !Number.isSafeInteger(lastSeen)) return "Last seen unavailable";
+  const minutes = Math.max(0, Math.round((Date.now() - lastSeen) / 60_000));
+  if (minutes < 1) return "Last seen just now";
+  if (minutes < 60) return `Last seen ${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `Last seen ${hours} h ago`;
+  return `Last seen ${Math.round(hours / 24)} days ago`;
+}
+
+function PairedComputerSection() {
+  const bridge = phoneAppLinkBridge();
+  const [state, setState] = useState(() => bridge?.getState() ?? {
+    online: false,
+    computer: { name: null, lastSeen: null },
+  });
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!bridge) return;
+    const refresh = () => setState(bridge.getState());
+    window.addEventListener(PHONE_LINK_STATE_EVENT, refresh);
+    return () => window.removeEventListener(PHONE_LINK_STATE_EVENT, refresh);
+  }, [bridge]);
+
+  const computerName = state.computer.name?.trim() || "your computer";
+  const confirmation = state.online
+    ? `Unpair from ${computerName}? This phone loses access and its saved data is erased.`
+    : OFFLINE_UNPAIR_MESSAGE;
+
+  const confirmUnpair = async (online: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      await erasePhoneData(online);
+    } catch (reason) {
+      setError(errorText(reason));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <section aria-label="Computers" className="grid w-full min-w-0 gap-5 border-b pb-5 mb-5">
+        <div className="min-w-0">
+          <h3 className="text-lg font-semibold">Paired Computer</h3>
+          <p className="text-muted-foreground mt-1 text-sm">
+            This phone is linked to one computer.
+          </p>
+        </div>
+        <div className="grid min-w-0 gap-1">
+          <p className="text-sm font-medium break-words">{computerName}</p>
+          <p className="text-muted-foreground text-xs">
+            {state.online ? "Online" : "Offline"} · {lastSeenLabel(state.computer.lastSeen, state.online)}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          className="text-destructive hover:text-destructive min-h-11 w-full justify-start px-0"
+          disabled={busy || !bridge}
+          onClick={() => {
+            setError("");
+            setState(bridge?.getState() ?? state);
+            setConfirmOpen(true);
+          }}
+        >
+          Unpair This Phone
+        </Button>
+        {error ? <p role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
+      </section>
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Unpair This Phone?</AlertDialogTitle>
+            <AlertDialogDescription>{confirmation}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy || !bridge}
+              onClick={(event) => {
+                const current = bridge?.getState() ?? state;
+                if (current.online !== state.online) {
+                  event.preventDefault();
+                  setState(current);
+                  return;
+                }
+                void confirmUnpair(state.online);
+              }}
+            >
+              {state.online ? "Erase Data and Unpair" : "Erase Saved Data"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
 }
 
 function lastSeen(seconds: number, now: number) {
@@ -42,7 +164,7 @@ function lastSeen(seconds: number, now: number) {
 }
 
 /** Device-wide pairing. Unmounting drops the invitation QR and its secret. */
-function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
+function PhoneLinkManager({ api, onOpenNetwork, before }: PhoneLinkPanelProps & { before?: ReactNode }) {
   const [state, setState] = useState<PhoneLinkState | null>(null);
   const [offer, setOffer] = useState<PhoneLinkOffer | null>(null);
   const [name, setName] = useState("");
@@ -96,8 +218,11 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
     )
       setOffer(null);
   }, [state, offer]);
-  const run = async (action: () => Promise<void>) => {
+  // Every action disables the panel; only Link a Phone says Creating Code (#3081).
+  const [creating, setCreating] = useState(false);
+  const run = async (action: () => Promise<void>, linking = false) => {
     setBusy(true);
+    setCreating(linking);
     setError("");
     try {
       await action();
@@ -105,14 +230,24 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
       setError(errorText(reason));
     } finally {
       setBusy(false);
+      setCreating(false);
     }
   };
   useEffect(() => setCopied(""), [offer?.id]);
   const expired = Boolean(offer && now / 1000 >= offer.expires_at);
   const phones = state?.phones ?? [];
-  if (elsewhere) return <ManagedOnComputer />;
+  if (elsewhere)
+    return before ? (
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
+        {before}
+        <ManagedOnComputer />
+      </div>
+    ) : (
+      <ManagedOnComputer />
+    );
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
+      {before}
       <section
         aria-label="PhoneLink"
         className="grid w-full min-w-0 gap-5 pb-3"
@@ -152,11 +287,11 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                         setOffer(await api.linkPhone(name));
                         setName("");
                         await load();
-                      })
+                      }, true)
                     }
                   >
                     <ScanFilled aria-hidden="true" />
-                    {busy ? "Creating Code…" : "Link a Phone"}
+                    {creating ? "Creating Code…" : "Link a Phone"}
                   </Button>
                 </div>
               ) : (

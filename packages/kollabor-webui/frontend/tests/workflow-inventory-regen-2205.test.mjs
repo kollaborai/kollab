@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { inventoryControls } from "../scripts/inventory-webui-controls.mjs";
+import { controlCandidateKeys, inventoryControls } from "../scripts/inventory-webui-controls.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const inventoryFile = path.join(root, "tests/webui-workflow-inventory.json");
@@ -33,9 +33,7 @@ test("inventory:workflow rewrites stale candidates and keeps the rest of the aud
     assert.equal(command.status, 0, `${command.stdout}\n${command.stderr}`);
 
     const written = JSON.parse(await readFile(file, "utf8"));
-    const discovered = (await inventoryControls(dir)).candidates.map(
-      ({ file: source, line, column, tag }) => `${source}:${line}:${column}:${tag}`,
-    );
+    const discovered = controlCandidateKeys((await inventoryControls(dir)).candidates).sort();
     assert.deepEqual(written.staticControlCandidates.candidates, discovered);
     assert.deepEqual(
       { ...written, staticControlCandidates: { ...written.staticControlCandidates, candidates: [] } },

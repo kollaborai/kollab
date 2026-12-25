@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from kollabor_config.config_utils import resolve_global_path
+from kollabor_config.config_utils import get_bundled_agents_dir, resolve_global_path
 from kollabor_config.file_lock import locked_file
 
 _IDENTIFIER = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -21,6 +21,8 @@ _MAX_TEXT_BYTES = 64 * 1024
 _RETAINED_VERSIONS = 20
 # A new type allows every tool until its tools list is narrowed (#2050).
 DEFAULT_TOOLS = ("*",)
+# Bundled agent folders that are not agent roles (same skip list as AgentManager).
+_BUNDLED_SKIP_DIRS = {"__pycache__", ".git", ".svn", "node_modules", "_shared", "_base", "system"}
 
 
 def _below(root: Path, name: str) -> Path:
@@ -47,8 +49,11 @@ class AgentTypeValidationError(ValueError):
 class AgentTypeStore:
     """Read and publish immutable agent type snapshots under ``~/.kollab``."""
 
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(self, root: Path | None = None, bundled_root: Path | None = None) -> None:
         self.root = Path(root) if root is not None else resolve_global_path("agent-types")
+        self.bundled_root: Path | None = (
+            Path(bundled_root) if bundled_root is not None else get_bundled_agents_dir()
+        )
 
     @staticmethod
     def valid_identifier(value: Any) -> bool:
@@ -77,6 +82,122 @@ class AgentTypeStore:
         if must_exist and not path.is_dir():
             raise FileNotFoundError(f"agent type not found: {slug}")
         return path
+
+    def _builtin_type(self, slug: str) -> dict[str, Any] | None:
+        """Read a bundled agent role as a built-in type (#2972).
+
+        Bundled roles stay the source of truth: the store overlays ``~/.kollab/agent-types``
+        on top of them, so a later bundled prompt update is picked up until a user saves an
+        override for that slug.
+        """
+        root = self.bundled_root
+        if root is None or not self.valid_identifier(slug) or slug in _BUNDLED_SKIP_DIRS:
+            return None
+        folder = root / slug
+        if folder.is_symlink() or not folder.is_dir():
+            return None
+        prompt = folder / "system_prompt.md"
+        if prompt.is_symlink() or not prompt.is_file():
+            return None
+        metadata: dict[str, Any] = {}
+        meta_path = folder / "agent.json"
+        if meta_path.is_file() and not meta_path.is_symlink():
+            try:
+                parsed = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                parsed = {}
+            if isinstance(parsed, dict):
+                metadata = parsed
+        name = metadata.get("display_name")
+        if not isinstance(name, str) or not name.strip():
+            name = slug
+        description = metadata.get("description")
+        if not isinstance(description, str):
+            description = ""
+        tools = metadata.get("tools")
+        if not isinstance(tools, list) or not all(isinstance(item, str) for item in tools):
+            tools = list(DEFAULT_TOOLS)
+        skills = metadata.get("skills")
+        if not isinstance(skills, list) or not all(isinstance(item, str) for item in skills):
+            skills = []
+        try:
+            updated_at = datetime.fromtimestamp(prompt.stat().st_mtime, timezone.utc).isoformat()
+        except OSError:
+            updated_at = ""
+        return {
+            "slug": slug,
+            "name": name.strip(),
+            "description": description,
+            "version": 1,
+            "updated_at": updated_at,
+            "section_order": [],
+            "enabled_sections": [],
+            "tools": tools,
+            "skills": skills,
+            "sections": [],
+        }
+
+    def _builtin_slugs(self) -> list[str]:
+        root = self.bundled_root
+        if root is None or root.is_symlink() or not root.is_dir():
+            return []
+        slugs = []
+        for path in root.iterdir():
+            if path.name in _BUNDLED_SKIP_DIRS or path.name.startswith("."):
+                continue
+            if not self.valid_identifier(path.name):
+                continue
+            if path.is_symlink() or not path.is_dir():
+                continue
+            if (path / "system_prompt.md").is_file():
+                slugs.append(path.name)
+        return sorted(slugs)
+
+    def lock_path(self, slug: str) -> Path | None:
+        """The lock file for a user type, or None when only a bundled role has the slug.
+
+        Raises FileNotFoundError when neither a user type nor a bundled role exists.
+        """
+        folder = self._type_dir(slug, must_exist=False)
+        if folder.is_dir():
+            return folder / ".lock"
+        if self._builtin_type(slug) is None:
+            raise FileNotFoundError(f"agent type not found: {slug}")
+        return None
+
+    def _materialize(self, slug: str) -> None:
+        """Copy a bundled role into the user store as version 1 so an edit can overlay it."""
+        builtin = self._builtin_type(slug)
+        if builtin is None:
+            raise FileNotFoundError(f"agent type not found: {slug}")
+        self.root.mkdir(parents=True, exist_ok=True)
+        with locked_file(self.root / ".lock", "a+", private=True):
+            folder = self._type_dir(slug, must_exist=False)
+            if folder.is_dir():
+                return
+            folder.mkdir()
+            try:
+                with locked_file(folder / ".lock", "a+", private=True):
+                    self._write_snapshot(
+                        folder,
+                        1,
+                        {
+                            key: builtin[key]
+                            for key in (
+                                "name",
+                                "description",
+                                "section_order",
+                                "enabled_sections",
+                                "tools",
+                                "skills",
+                                "sections",
+                            )
+                        },
+                    )
+                    self._publish(folder, 1)
+            except BaseException:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
 
     @staticmethod
     def _fsync_dir(path: Path) -> None:
@@ -216,7 +337,7 @@ class AgentTypeStore:
             base = self.slugify(name)
             slug = base
             suffix = 2
-            while _below(self.root, slug).exists():
+            while _below(self.root, slug).exists() or self._builtin_type(slug) is not None:
                 slug = f"{base[: max(1, 64 - len(str(suffix)) - 1)]}-{suffix}"
                 suffix += 1
             folder = self._type_dir(slug, must_exist=False)
@@ -331,11 +452,17 @@ class AgentTypeStore:
         return parsed["title"], body
 
     def get(self, slug: str) -> dict[str, Any]:
+        folder = self._type_dir(slug, must_exist=False)
+        if not folder.is_dir():
+            builtin = self._builtin_type(slug)
+            if builtin is None:
+                raise FileNotFoundError(f"agent type not found: {slug}")
+            return builtin
         version = self.resolve_current(slug)
         return self.read_version(slug, version)
 
     def save(self, slug: str, payload: dict[str, Any]) -> dict[str, Any]:
-        folder = self._type_dir(slug)
+        folder = self._type_dir(slug, must_exist=False)
         if not isinstance(payload, dict):
             raise AgentTypeValidationError("payload must be an object")
         required = ("name", "description", "section_order", "enabled_sections", "tools", "skills", "sections")
@@ -344,10 +471,19 @@ class AgentTypeStore:
             raise AgentTypeValidationError(f"missing required fields: {', '.join(missing)}")
         base_version = payload.get("base_version")
         editable = {key: payload[key] for key in required}
+        if not isinstance(base_version, int) or isinstance(base_version, bool) or base_version < 1:
+            raise AgentTypeValidationError("base_version must be a positive integer")
+        if not folder.is_dir():
+            # Editing a built-in type copies the bundled role as version 1 first (#2972).
+            builtin = self._builtin_type(slug)
+            if builtin is None:
+                raise FileNotFoundError(f"agent type not found: {slug}")
+            if base_version != builtin["version"]:
+                raise AgentTypeConflictError("base_version does not match current version")
+            self._materialize(slug)
+            folder = self._type_dir(slug)
         with locked_file(folder / ".lock", "a+", private=True):
             current = self.resolve_current(slug)
-            if not isinstance(base_version, int) or isinstance(base_version, bool) or base_version < 1:
-                raise AgentTypeValidationError("base_version must be a positive integer")
             if base_version != current:
                 raise AgentTypeConflictError("base_version does not match current version")
             self._remove_unpublished_versions(folder, current)
@@ -377,7 +513,12 @@ class AgentTypeStore:
         self._fsync_dir(versions)
 
     def versions(self, slug: str) -> list[dict[str, Any]]:
-        folder = self._type_dir(slug)
+        folder = self._type_dir(slug, must_exist=False)
+        if not folder.is_dir():
+            builtin = self._builtin_type(slug)
+            if builtin is None:
+                raise FileNotFoundError(f"agent type not found: {slug}")
+            return [{"version": builtin["version"], "updated_at": builtin["updated_at"]}]
         current = self.resolve_current(slug)
         versions_dir = folder / "versions"
         if versions_dir.is_symlink() or not versions_dir.is_dir():
@@ -393,7 +534,15 @@ class AgentTypeStore:
         return result
 
     def restore(self, slug: str, version: int, base_version: int) -> dict[str, Any]:
-        folder = self._type_dir(slug)
+        folder = self._type_dir(slug, must_exist=False)
+        if not folder.is_dir():
+            builtin = self._builtin_type(slug)
+            if builtin is None:
+                raise FileNotFoundError(f"agent type not found: {slug}")
+            if base_version != builtin["version"]:
+                raise AgentTypeConflictError("base_version does not match current version")
+            self._materialize(slug)
+            folder = self._type_dir(slug)
         with locked_file(folder / ".lock", "a+", private=True):
             current = self.resolve_current(slug)
             if base_version != current:
@@ -427,16 +576,20 @@ class AgentTypeStore:
         return self.get(slug)
 
     def list(self) -> list[dict[str, Any]]:
-        if not self.root.exists():
-            return []
-        if self.root.is_symlink() or not self.root.is_dir():
-            raise ValueError("invalid agent type root")
-        result = []
-        for path in sorted(self.root.iterdir(), key=lambda item: item.name):
-            if path.name.startswith("."):
-                continue
-            if path.is_symlink():
-                raise ValueError("agent type folder cannot be a symlink")
-            if path.is_dir():
-                result.append(self.get(path.name))
-        return result
+        result: dict[str, dict[str, Any]] = {}
+        if self.root.exists():
+            if self.root.is_symlink() or not self.root.is_dir():
+                raise ValueError("invalid agent type root")
+            for path in sorted(self.root.iterdir(), key=lambda item: item.name):
+                if path.name.startswith("."):
+                    continue
+                if path.is_symlink():
+                    raise ValueError("agent type folder cannot be a symlink")
+                if path.is_dir():
+                    result[path.name] = self.get(path.name)
+        for slug in self._builtin_slugs():
+            if slug not in result:
+                builtin = self._builtin_type(slug)
+                if builtin is not None:
+                    result[slug] = builtin
+        return [result[slug] for slug in sorted(result)]

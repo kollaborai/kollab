@@ -711,6 +711,7 @@ class LLMProfile:
     timeout: int = 0
     description: str = ""
     extra_headers: Dict[str, str] = field(default_factory=dict)
+    hidden_models: tuple[str, ...] = ()  # switched off in Providers: pickers leave them out (#2343)
     api_key: str = field(default="", repr=False)
     api_key_env: str = ""
     base_url: str = ""  # For custom providers
@@ -1190,6 +1191,8 @@ class LLMProfile:
 
         if self.extra_headers:
             result["extra_headers"] = self.extra_headers
+        if self.hidden_models:
+            result["hidden_models"] = list(self.hidden_models)
 
         if self.api_key_invalidated:
             result["api_key_invalidated"] = True
@@ -1282,6 +1285,11 @@ class LLMProfile:
             timeout=data.get("timeout", 0),
             description=data.get("description", ""),
             extra_headers=data.get("extra_headers", {}),
+            hidden_models=(
+                tuple(m for m in data["hidden_models"] if isinstance(m, str) and m)
+                if isinstance(data.get("hidden_models"), (list, tuple))
+                else ()
+            ),
             base_url=data.get("base_url", ""),
             top_p=data.get("top_p"),
             effort=data.get("effort", ""),
@@ -1502,6 +1510,18 @@ class ProfileManager:
         self._detect_env_provider()
         self._load_profile_runtime_state()
         logger.info("Profiles reloaded from config")
+
+    def saved_profile_names(self) -> set[str]:
+        """Names of the profiles in the shared config file right now.
+
+        Read from the file, so a profile another window saved since this
+        manager loaded is among them. The manager's own state stays as it is.
+        """
+        data = self._read_profile_runtime_config(
+            self._profile_runtime_config_paths()[0]
+        )
+        profiles = self._profile_runtime_llm_config(data or {}).get("profiles")
+        return set(profiles) if isinstance(profiles, dict) else set()
 
     def _profile_runtime_config_paths(self) -> tuple[Path, Optional[Path]]:
         """Return the shared and selected workspace config paths."""
@@ -2272,6 +2292,7 @@ class ProfileManager:
             "timeout": profile.timeout,
             "description": profile.description,
             "extra_headers": dict(profile.extra_headers),
+            "hidden_models": list(profile.hidden_models),
             "base_url": profile.base_url or None,
             "top_p": profile.top_p,
             "effort": profile.effort or None,
@@ -2412,6 +2433,9 @@ class ProfileManager:
             KOLLAB_{NAME}_SUPPORTS_TOOLS - Enable tool calling (true/false)
             KOLLAB_{NAME}_DESCRIPTION    - Human-readable description
             KOLLAB_{NAME}_EXTRA_HEADERS  - JSON object of extra headers
+            KOLLAB_{NAME}_AZURE_ENDPOINT - Azure OpenAI resource URL
+            KOLLAB_{NAME}_API_VERSION    - Azure OpenAI or Anthropic API version
+            KOLLAB_{NAME}_DEPLOYMENT_ID  - Azure OpenAI deployment name
 
         Args:
             name: Profile name to create
@@ -2448,6 +2472,10 @@ class ProfileManager:
         description = os.environ.get(f"{prefix}DESCRIPTION", "").strip()
         if description:
             set_fields["description"] = description
+        for field_name in ("azure_endpoint", "api_version", "deployment_id"):
+            value = os.environ.get(f"{prefix}{field_name.upper()}", "").strip()
+            if value:
+                set_fields[field_name] = value
 
         # Parse numeric fields
         max_tokens = None
@@ -2546,6 +2574,9 @@ class ProfileManager:
             supports_tools=supports_tools,
             description=description or "Created from env vars",
             extra_headers=extra_headers,
+            azure_endpoint=set_fields.get("azure_endpoint"),
+            api_version=set_fields.get("api_version"),
+            deployment_id=set_fields.get("deployment_id"),
         )
 
         self._profiles[name] = profile
@@ -2603,6 +2634,8 @@ class ProfileManager:
     def save_profile_values_to_config(
         self,
         profile: "LLMProfile",
+        *,
+        new: bool = False,
     ) -> bool:
         """
         Save a profile's values to config.json.
@@ -2612,6 +2645,9 @@ class ProfileManager:
 
         Args:
             profile: Profile to save
+            new: Refuse a name that is already in the global config. Another
+                window may have saved a profile under it since this one read
+                the file.
 
         Returns:
             True if saved successfully
@@ -2716,6 +2752,8 @@ class ProfileManager:
                     profile_dict["supports_tools"] = profile.supports_tools
                 if profile.extra_headers:
                     profile_dict["extra_headers"] = profile.extra_headers
+                if profile.hidden_models:
+                    profile_dict["hidden_models"] = list(profile.hidden_models)
                 for field_name in (
                     "context_window",
                     "organization",
@@ -2768,9 +2806,10 @@ class ProfileManager:
                     if "profiles" not in config_data["kollabor"]["llm"]:
                         config_data["kollabor"]["llm"]["profiles"] = {}
 
-                    config_data["kollabor"]["llm"]["profiles"][
-                        profile.name
-                    ] = _build_profile_dict(secret_name)
+                    saved_profiles = config_data["kollabor"]["llm"]["profiles"]
+                    if new and location == "global" and profile.name in saved_profiles:
+                        raise ValueError(f"'{profile.name}' was saved in the meantime")
+                    saved_profiles[profile.name] = _build_profile_dict(secret_name)
 
                     write_text_atomic(
                         config_path,
@@ -2845,7 +2884,9 @@ class ProfileManager:
 
         previous_error = self._invalid_profile_errors.pop(profile.name, None)
         self._profiles[profile.name] = profile
-        if save_to_config and not self.save_profile_values_to_config(profile):
+        if save_to_config and not self.save_profile_values_to_config(
+            profile, new=previous_error is None
+        ):
             self._profiles.pop(profile.name, None)
             if previous_error:
                 self._invalid_profile_errors[profile.name] = previous_error
@@ -3022,7 +3063,12 @@ class ProfileManager:
         logger.info(f"Created profile: {name}")
 
         if save_to_config:
-            self.save_profile_values_to_config(profile)
+            if not self.save_profile_values_to_config(
+                profile, new=name not in self._invalid_profile_errors
+            ):
+                self._profiles.pop(name, None)
+                logger.error("Failed to persist profile: %s", name)
+                return None
 
         return profile
 
@@ -3330,6 +3376,7 @@ class ProfileManager:
         streaming: Optional[bool] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         api_key_env: Optional[str] = None,
+        hidden_models: Optional[List[str]] = None,
     ) -> bool:
         """
         Update an existing profile.
@@ -3353,6 +3400,7 @@ class ProfileManager:
             top_p: Nucleus sampling
             streaming: Enable streaming responses
             extra_headers: Additional HTTP headers
+            hidden_models: Models switched off; pickers leave them out ([] shows every model)
 
         Returns:
             True if updated successfully, False otherwise
@@ -3362,6 +3410,9 @@ class ProfileManager:
             return False
         if original_name not in self._profiles:
             logger.error(f"Profile not found: {original_name}")
+            return False
+        if new_name and new_name != original_name and new_name in self._profiles:
+            logger.error("Cannot rename: profile '%s' already exists", new_name)
             return False
 
         profile = self._profiles[original_name]
@@ -3382,7 +3433,12 @@ class ProfileManager:
         ):
             logger.error("Provisioned profile identity and authentication are fixed")
             return False
-        original_profile = copy.deepcopy(profile) if profile.is_provisioned else None
+        original_profile = copy.deepcopy(profile)
+        original_active_profile_name = (
+            self._active_profile_name
+            if new_name and new_name != original_name
+            else None
+        )
 
         # A level the resulting provider never sends is refused before anything
         # changes, so a launch flag or API write cannot store it.
@@ -3464,6 +3520,8 @@ class ProfileManager:
             profile.streaming = streaming
         if extra_headers is not None:
             profile.extra_headers = extra_headers
+        if hidden_models is not None:
+            profile.hidden_models = tuple(hidden_models)
         if command is not None:
             profile.command = tuple(command)
         if env is not None:
@@ -3472,9 +3530,6 @@ class ProfileManager:
 
         # Handle rename
         if new_name and new_name != original_name:
-            if new_name in self._profiles:
-                logger.error(f"Cannot rename: profile '{new_name}' already exists")
-                return False
             profile.name = new_name
             self._profiles[new_name] = profile
             del self._profiles[original_name]
@@ -3495,11 +3550,18 @@ class ProfileManager:
                     ),
                 )
                 if not saved:
-                    assert original_profile is not None
                     self._profiles[original_name] = original_profile
                     return False
             else:
-                self.save_profile_values_to_config(profile)
+                if not self.save_profile_values_to_config(profile):
+                    if new_name and new_name != original_name:
+                        self._profiles.pop(new_name, None)
+                    profile.__dict__.clear()
+                    profile.__dict__.update(copy.deepcopy(original_profile.__dict__))
+                    self._profiles[original_name] = profile
+                    if original_active_profile_name is not None:
+                        self._active_profile_name = original_active_profile_name
+                    return False
 
         logger.info(f"Updated profile: {profile.name}")
         return True

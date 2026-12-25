@@ -39,9 +39,14 @@ test("a default loadout on a profile that is gone is not used", () => {
   });
 });
 
-test("a harness default loadout keeps today's start", () => {
-  // An ACP harness owns its model and level, and the form applies those through the harness's own
-  // options after the session exists; that path is not part of this change.
+test("a harness default loadout starts on that harness", () => {
+  // The form applies a harness's model and level through the harness's own options after the
+  // session exists (applyModelChoice), so a harness default is where New Session starts (#2743).
   const harness = { ...lunaMax, profile: "default", provider: "acp" };
-  assert.deepEqual(startingChoice(profiles, "default", harness), { profile: "default", ...own });
+  assert.deepEqual(startingChoice(profiles, "default", harness), {
+    profile: "default",
+    provider: "acp",
+    model: "gpt-6-luna",
+    effort: "max",
+  });
 });

@@ -4,16 +4,17 @@ import hashlib
 import json
 import logging
 import os
-import re
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as get_version
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from kollabor_ai.base_url import https_or_local_base_url
 from kollabor_ai.prompt_renderer import render_system_prompt
 from kollabor_events.dict_utils import deep_merge
 from kollabor_events.error_utils import log_and_continue, safe_execute
 
+from . import config_utils
 from .atomic_write import write_text_atomic
 from .config_utils import (
     get_existing_global_config_path,
@@ -37,6 +38,11 @@ CONFIG_VERSION = 2  # Current version
 VERSION_KEY = "_config_version"
 ConfigFileSnapshot = tuple[int, int, int, int, int, int, Optional[str]]
 _UNTRACKED = object()
+
+
+def _project_config_dirs(project_path: Optional[Path] = None) -> list[Path]:
+    """Where a project's config can be. Reading it creates nothing; only a start on Windows claims its own state."""
+    return get_project_data_dir_candidates(project_path, create_new=config_utils.IS_WINDOWS and project_path is None)
 
 
 class ConfigurationValidationError(Exception):
@@ -144,22 +150,10 @@ def validate_openai_config(config: Dict[str, Any]) -> None:
         if not isinstance(base_url, str):
             raise ConfigurationValidationError("base_url must be a string")
 
-        # Validate URL format
-        url_pattern = re.compile(
-            r"^(https?://)?"  # http:// or https:// (optional)
-            r"([a-zA-Z0-9-]+\.)+"  # domain
-            r"[a-zA-Z]{2,}"  # TLD
-            r"(:\d+)?"  # optional port
-            r"(/.*)?$"  # optional path
-        )
-        if (
-            not url_pattern.match(base_url)
-            and "localhost" not in base_url
-            and "127.0.0.1" not in base_url
-        ):
-            raise ConfigurationValidationError(
-                f"base_url must be a valid URL, got: {base_url}"
-            )
+        try:
+            https_or_local_base_url(base_url, "base_url", "")
+        except ValueError as exc:
+            raise ConfigurationValidationError(f"base_url must be a valid URL: {exc}") from exc
 
     # Validate organization if present
     if "organization" in config and config["organization"]:
@@ -381,9 +375,8 @@ def load_layered_user_config(
     # Layer 1: Global config (base)
     merge_layer("global", get_existing_global_config_path())
 
-    # Layer 2: Project config (defaults for this project). The working directory's state is claimed as it
-    # always was; another folder is only read, so asking about it leaves nothing behind.
-    project_dirs = get_project_data_dir_candidates(project_path, create_new=project_path is None)
+    # Layer 2: Reading config must not create project state.
+    project_dirs = _project_config_dirs(project_path)
     project_config_path = next(
         (
             path / "config.json"
@@ -958,7 +951,7 @@ class ConfigLoader:
             return None
         standard_paths = [
             *get_global_config_path_candidates(),
-            *(path / "config.json" for path in get_project_data_dir_candidates()),
+            *(path / "config.json" for path in _project_config_dirs()),
             *get_local_config_path_candidates(),
         ]
         return None if given in standard_paths else given
@@ -1234,7 +1227,7 @@ class ConfigLoader:
         project_path = next(
             (
                 path / "config.json"
-                for path in get_project_data_dir_candidates()
+                for path in _project_config_dirs()
                 if _config_path_is_present(path / "config.json")
             ),
             None,

@@ -32,6 +32,7 @@ class AgentSession:
     proc: Optional[subprocess.Popen] = None
     ring_buffer: Optional["RingBuffer"] = None
     pid: int = 0
+    workspace: str = ""
     # Shared by every managed Popen poll, wait, and signal for this session.
     process_lock: Any = field(
         default_factory=threading.RLock, repr=False, compare=False

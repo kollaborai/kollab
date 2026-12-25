@@ -241,9 +241,8 @@ def publish_github(directory: Path, tag: str, source: str, tag_object: str) -> N
                 "name": tag,
                 "draft": True,
                 "generate_release_notes": True,
-                "body": "macOS and Windows desktop installers are unsigned. "
-                "On macOS, use Finder's Control-click > Open. "
-                "On Windows, choose More info, then Run anyway.\n\n"
+                "body": "The Windows desktop installer is unsigned: "
+                "choose More info, then Run anyway.\n\n"
                 f"[Changelog](https://github.com/{REPOSITORY}/blob/{tag}/CHANGELOG.md)",
             },
         )

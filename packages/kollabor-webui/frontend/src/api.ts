@@ -15,6 +15,10 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
 });
 
 export type Session = {
+  /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
+  /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
+  pick_save_warning?: string;
+  pick_restore?: { profile: string; model: string; effort: string; error?: string };
   /** Set while a plugin's agent run owns this session; the sidebar groups on it. */
   plugin?: string;
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
@@ -116,6 +120,12 @@ export type UpdateCheckResponse = {
   retry_after_seconds: number | null;
   retry_at: number | null;
   retry_reason: "retry" | "rate_limit" | null;
+  /** The release whose update notice the user closed on this computer, or null. */
+  dismissed_version: string | null;
+  /** The release the user put off for a day, while that time has not passed; otherwise null. */
+  snoozed_version: string | null;
+  /** The epoch second when the put-off release should show again, or null. */
+  snoozed_until: number | null;
   notes: Array<{ version: string; date: string; sections: Array<{ title: string; items: string[] }> }>;
 };
 export type UpdateApplyResponse = { success: boolean; changed: boolean; message: string; method: string };
@@ -307,6 +317,8 @@ export type Profile = {
   acp_adapter?: string;
   /** Names of configured ACP environment variables; values remain engine-side. */
   env_keys?: string[];
+  /** Current sign-in state when proven by a harness check or local OAuth state. */
+  sign_in_status?: "signed_in" | "not_signed_in";
   extra_header_names?: string[];
   temperature?: number;
   effort?: string | null;
@@ -321,6 +333,8 @@ export type Profile = {
     completed_at: string;
   } | null;
   unavailable_models?: string[];
+  /** Models switched off in Providers; the model pickers leave them out (#2343). */
+  hidden_models?: string[];
 };
 
 /** One provider profile x model x effort a session can run on (`GET /profiles/choices`). */
@@ -368,6 +382,8 @@ export type ProfileWrite = {
   streaming?: boolean;
   supports_tools?: boolean;
   extra_headers?: Record<string, string>;
+  /** Models switched off; the model pickers leave them out (#2343). */
+  hidden_models?: string[];
 };
 
 export type ProfileUpdate = Partial<Omit<ProfileWrite, "name" | "copy_from">> & {
@@ -538,8 +554,11 @@ export type AgentPoolResponse = {
 };
 
 export type AgentBundleEntry = {
+  type?: string;
   name: string;
   description?: string;
+  display_name?: string;
+  division?: string;
   profile?: string | null;
   skills?: string[];
 };
@@ -602,6 +621,10 @@ export type NetworkAgent = {
   is_coordinator?: boolean;
   /** The agent bundle it runs, as its device reports it; absent from a device that does not say. */
   agent_type?: string;
+  /** The role title declared by the remote agent's bundle, when available. */
+  display_name?: string;
+  /** The role division declared by the remote agent's bundle, when available. */
+  division?: string;
   harness?: string;
   acp_waiting?: boolean;
   /** The tool it runs now (bare name and type, no arguments), from its device's directory; null between tools. */
@@ -615,9 +638,9 @@ export type NetworkAgent = {
 };
 
 /** An accepted knock contact (#158): a peer device this one linked across rooms.
- * Nothing is permitted with one until `/connect allow` — the section is
- * display-only in the web UI. */
-export type ContactPeer = { key: string; label: string; device?: string; trust?: string };
+ * Nothing is permitted with one until an agent is allowed on the Knocks card,
+ * which its sidebar row opens in `folder` (#3075). */
+export type ContactPeer = { key: string; label: string; device?: string; trust?: string; folder?: string };
 
 /** One workspace's agents on one device, one network (#158). */
 export type NetworkWorkspaceGroup = { label: string; agents: NetworkAgent[] };
@@ -637,7 +660,12 @@ export type NetworkGroup = {
   /** A non-solo local agent exists in this network's hub, or null if unknown. */
   local_agent_running?: boolean | null;
   devices: NetworkDeviceGroup[];
+  /** Knocks on this device (#3037): who is ringing, how many were missed, recent call outcomes. Live only. */
+  knocks?: KnockSummary;
 };
+
+/** What an agent here says about knocks on this device; names and this device's own lines, never a stranger's text. */
+export type KnockSummary = { ringing: string[]; missed: number; notices: { at: number; text: string }[] };
 
 /** This computer's relay name and the agents on other computers; `remote` is empty off a network.
  * `live: false`: no local agent answered the network probe, so `remote` is the last roster seen.
@@ -663,6 +691,7 @@ export type OfflineAgent = Pick<AgentPoolEntry, "display_name" | "avatar" | "col
   identity: string;
   workspace: string;
   last_ran: number;
+  conversation_id?: string;
 };
 
 /** A sidebar row the user hid, for every client of this engine (engine: hidden_agents.py). `key` is hidden-agents.ts's; a running agent's entry names its `instance` and lasts as long as that process. */
@@ -912,6 +941,17 @@ export type PanelFieldType =
   | "textarea"
   | "label";
 
+export type PanelAction = {
+  id: string;
+  label?: string | null;
+  /** Save-style actions get one button per target (`local`, `global`). */
+  targets?: string[] | null;
+  /** Ask once more before sending (true, or the question to show). */
+  confirm?: boolean | string | null;
+  /** Row actions: payload key that carries the row id, besides `id`. */
+  payload_key?: string | null;
+};
+
 /** One setting, as built by the daemon's `make_field`. */
 export type PanelField = {
   /** Config path (forms) or payload key (wizards, picker controls). */
@@ -937,21 +977,16 @@ export type PanelField = {
   is_set?: boolean;
   /** Picker controls only: action to send on change (default: `path`). */
   action?: string | null;
+  /** Label rows only: buttons that run at once and send no unsaved edits. */
+  actions?: PanelAction[] | null;
+  /** Label rows only: how far the running work is, 0 to 1. */
+  progress?: number | null;
+  /** Label rows only: a text to read, larger than the help text. */
+  body?: string | null;
 };
 
 /** `open`: starts expanded even in a long form. */
 export type PanelSection = { id: string; title: string; open?: boolean; fields: PanelField[] };
-
-export type PanelAction = {
-  id: string;
-  label?: string | null;
-  /** Save-style actions get one button per target (`local`, `global`). */
-  targets?: string[] | null;
-  /** Ask once more before sending (true, or the question to show). */
-  confirm?: boolean | string | null;
-  /** Row actions: payload key that carries the row id, besides `id`. */
-  payload_key?: string | null;
-};
 
 export type PanelRow = {
   id: string;
@@ -977,6 +1012,8 @@ type PanelBase = {
   notice?: string | null;
   /** Opaque state the daemon wants back unchanged in every form action. */
   context?: Record<string, unknown> | null;
+  /** Work is running: send this action, as an answer's own `poll` asks for. */
+  poll?: PanelPoll | null;
 };
 
 export type PanelForm = PanelBase & {
@@ -1167,6 +1204,12 @@ export const SESSIONLESS_PANELS = new Set(["connect-halt", "connect-halt-new"]);
 /** The panels the engine serves with no session at all: first-run setup (#1114/#1115). */
 export const SETUP_PANELS = new Set(["setup", "connect"]);
 
+export type AgentSettingsApi = Pick<EngineApi,
+  | "getAgentDefinition" | "updateAgentPrompt" | "updateAgentDefinition"
+  | "listSkills" | "listTools" | "listProfiles" | "listAgentTypes" | "createAgentType"
+  | "getAgentType" | "updateAgentType" | "listAgentTypeVersions" | "restoreAgentTypeVersion"
+>;
+
 export class EngineApi {
   /** The folder the session-less halt panels ask about (the open chat's, else the sidebar's). */
   haltFolder = "";
@@ -1325,6 +1368,68 @@ export class EngineApi {
     return this.config;
   }
 
+  remoteAgentSettingsAccess(sessionId: string) {
+    return this.remoteAgentSettingsCall<{ remote_edits: boolean }>(sessionId, "access");
+  }
+
+  localRemoteEdits(allowed?: boolean) {
+    return this.json<{ remote_edits: boolean }>("/device-settings/remote-edits", allowed === undefined ? {} : {
+      method: "PUT",
+      body: JSON.stringify({ remote_edits: allowed }),
+    });
+  }
+
+  private remoteAgentSettingsCall<T>(sessionId: string, operation: string, data: object = {}) {
+    return this.json<T>(`/sessions/${encodeURIComponent(sessionId)}/agent-settings/${operation}`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  remoteDeviceSettings(sessionId: string): EngineApi {
+    const engine = this;
+    const prefix = `/sessions/${encodeURIComponent(sessionId)}/agent-settings`;
+    const panelsPrefix = `/sessions/${encodeURIComponent(sessionId)}/panels/`;
+    return new class extends EngineApi {
+      override request(path: string, init: RequestInit = {}) {
+        const method = (init.method ?? "GET").toUpperCase();
+        const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+        if (path.startsWith(panelsPrefix)) {
+          const [panel, , action] = path.slice(panelsPrefix.length).split("?", 1)[0].split("/");
+          const operation = method === "GET" ? "read_panel" : "save_panel";
+          return engine.request(`${prefix}/${operation}`, {
+            method: "POST", body: JSON.stringify({ panel, action, body }), signal: init.signal,
+          });
+        }
+        return engine.request(`${prefix}/resource`, {
+          method: "POST",
+          body: JSON.stringify({ method, resource: path, body }),
+          signal: init.signal,
+        });
+      }
+    }();
+  }
+
+  remoteAgentSettings(sessionId: string): AgentSettingsApi {
+    const call = <K extends keyof AgentSettingsApi>(_method: K, operation: string, data?: object) =>
+      this.remoteAgentSettingsCall<Awaited<ReturnType<AgentSettingsApi[K]>>>(sessionId, operation, data);
+    return {
+      getAgentDefinition: () => call("getAgentDefinition", "definition"),
+      updateAgentPrompt: (_name, body) => call("updateAgentPrompt", "save_prompt", { body }),
+      updateAgentDefinition: (_name, body) => call("updateAgentDefinition", "save_definition", { body }),
+      listSkills: () => call("listSkills", "skills"),
+      listTools: () => call("listTools", "tools"),
+      listProfiles: () => call("listProfiles", "profiles"),
+      listAgentTypes: () => call("listAgentTypes", "types"),
+      createAgentType: (body) => call("createAgentType", "create_type", { body }),
+      getAgentType: (slug) => call("getAgentType", "type", { slug }),
+      listAgentTypeVersions: (slug) => call("listAgentTypeVersions", "type_versions", { slug }),
+      updateAgentType: (slug, body) => call("updateAgentType", "save_type", { slug, body }),
+      restoreAgentTypeVersion: (slug, version, body) =>
+        call("restoreAgentTypeVersion", "restore_type", { slug, version, body }),
+    };
+  }
+
   listSessions(signal?: AbortSignal) {
     return this.json<{
       sessions: Session[];
@@ -1334,6 +1439,7 @@ export class EngineApi {
       order?: string[];
       order_revision?: number;
       order_warning?: string | null;
+      dock_revision?: number | null;
     }>("/sessions", signal ? { signal } : undefined);
   }
 
@@ -1408,17 +1514,27 @@ export class EngineApi {
   }
 
 
-  async checkForUpdate(refresh = false) {
-    const query = refresh ? "?refresh=true" : "";
-    const response = await fetch(`/api/update/check${query}`, { cache: "no-store" });
-    if (!response.ok) throw new ApiError(`Update check failed: ${response.status}`, response.status, undefined);
-    return (await response.json()) as UpdateCheckResponse;
+  // Update routes are engine routes, so a paired phone reaches them through the relay (#3048).
+  checkForUpdate(refresh = false) {
+    return this.json<UpdateCheckResponse>(`/update/check${refresh ? "?refresh=true" : ""}`, { cache: "no-store" });
   }
 
-  async applyUpdate() {
-    const response = await fetch("/api/update/apply", { method: "POST" });
-    if (!response.ok) throw new ApiError(`Update failed: ${response.status}`, response.status, undefined);
-    return (await response.json()) as UpdateApplyResponse;
+  dismissUpdate(version: string) {
+    return this.json<{ dismissed_version: string }>("/update/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    });
+  }
+
+  remindUpdateLater(version: string) {
+    return this.json<{ snoozed_version: string }>("/update/remind-later", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    });
+  }
+
+  applyUpdate() {
+    return this.json<UpdateApplyResponse>("/update/apply", { method: "POST" });
   }
 
   getSession(sessionId: string) {
@@ -1538,12 +1654,13 @@ export class EngineApi {
     name: string,
     model?: string,
     effort?: string,
+    remember = true, // false: a default or a retry, not a choice the agent should keep (#2312)
   ) {
     return this.json<Session>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       {
         method: "POST",
-        body: JSON.stringify({ name, model, effort }),
+        body: JSON.stringify({ name, model, effort, ...(remember ? {} : { remember: false }) }),
       },
     );
   }
@@ -1937,10 +2054,15 @@ export class EngineApi {
 
   /**
    * Choices for `workspace`'s own profiles and loadouts (empty: the engine's folder). `refresh` is the picker's
-   * Retry: the engine probes the harnesses whose list is incomplete again.
+   * Retry: the engine probes the harnesses whose list is incomplete again. `session` is an agent on another
+   * computer: its own daemon lists the choices (#2296).
    */
-  listModelChoices(workspace = "", refresh = false) {
-    const query = [workspace ? `workspace=${encodeURIComponent(workspace)}` : "", refresh ? "refresh=true" : ""]
+  listModelChoices(workspace = "", refresh = false, session = "") {
+    const query = [
+      workspace ? `workspace=${encodeURIComponent(workspace)}` : "",
+      refresh ? "refresh=true" : "",
+      session ? `session=${encodeURIComponent(session)}` : "",
+    ]
       .filter(Boolean)
       .join("&");
     return this.json<{
@@ -1949,8 +2071,12 @@ export class EngineApi {
     }>(query ? `/profiles/choices?${query}` : "/profiles/choices");
   }
 
-  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). */
-  listProfiles(workspace = "") {
+  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). `session` names an
+   * agent on another computer: its daemon lists its own profiles (#2304). */
+  listProfiles(workspace = "", session = "") {
+    const query = session
+      ? `?session=${encodeURIComponent(session)}`
+      : workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     return this.json<{
       profiles: Profile[];
       active?: string;
@@ -1960,7 +2086,7 @@ export class EngineApi {
       invalid_profiles?: Record<string, string>;
       /** What New Session starts on; null when no default loadout is set. */
       default_loadout?: DefaultLoadout | null;
-    }>(workspace ? `/profiles?workspace=${encodeURIComponent(workspace)}` : "/profiles");
+    }>(`/profiles${query}`);
   }
 
   listLoadouts() {
@@ -2071,6 +2197,7 @@ export class EngineApi {
     selection?: {
       members?: string[];
       memberProfiles?: Record<string, string>;
+      memberFolders?: Record<string, string>;
       exclude?: string[];
       lead?: string;
       mission?: string;
@@ -2083,6 +2210,7 @@ export class EngineApi {
         ...(profile ? { profile } : {}),
         ...(selection?.members !== undefined ? { members: selection.members } : {}),
         ...(selection?.memberProfiles !== undefined ? { member_profiles: selection.memberProfiles } : {}),
+        ...(selection?.memberFolders !== undefined ? { member_folders: selection.memberFolders } : {}),
         ...(selection?.exclude !== undefined ? { exclude: selection.exclude } : {}),
         ...(selection?.lead ? { lead: selection.lead } : {}),
         ...(selection?.mission !== undefined ? { mission: selection.mission } : {}),
@@ -2290,10 +2418,14 @@ export class EngineApi {
     });
   }
 
-  listHubCronJobs(refresh = false) {
-    return this.json<HubCronJobsView>(
+  async listHubCronJobs(refresh = false) {
+    const view = await this.json<HubCronJobsView>(
       `/hub/cron-jobs${refresh ? "?refresh=true" : ""}`,
     );
+    if (!Array.isArray(view?.jobs) || !Array.isArray(view.agents_responded) || !Array.isArray(view.agents_unavailable)) {
+      throw new Error("Could not load scheduled jobs. Try refreshing the list.");
+    }
+    return view;
   }
 
   listSchedules() {

@@ -7,11 +7,13 @@ receive on their next prompt build. Bundled files are never modified.
 """
 
 import asyncio
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException  # type: ignore[import-not-found]
 
+from kollabor_agent.agent_manager import default_display_name
 from kollabor_ai.prompt_composition import (
     ALL_VARIANT,
     DEFAULTS_LIBRARY,
@@ -87,15 +89,21 @@ def _resolve_bundle(bundle: str, walker: PromptSectionWalker) -> Any:
 async def list_prompts() -> Dict[str, Any]:
     """All prompt bundles: every agent bundle plus the default file prompt."""
     bundles: list = []
+    default_agent = None
     try:
         for agent in get_walker().agent_manager.list_agents():
             name = str(getattr(agent, "name", "") or "")
-            if not name or name == DEFAULT_BUNDLE:  # the default row below is it
+            if name == DEFAULT_BUNDLE:
+                default_agent = agent  # the default row below is it
+                continue
+            if not name:
                 continue
             bundles.append(
                 {
                     "bundle": name,
                     "description": str(getattr(agent, "description", "") or ""),
+                    "display_name": str(getattr(agent, "display_name", "") or default_display_name(name)),
+                    "division": str(getattr(agent, "division", "") or ""),
                     "source": str(getattr(agent, "source", "") or "bundled"),
                     "default": False,
                 }
@@ -108,6 +116,8 @@ async def list_prompts() -> Dict[str, Any]:
         {
             "bundle": DEFAULT_BUNDLE,
             "description": "Default file-based system prompt (agents/default)",
+            "display_name": str(getattr(default_agent, "display_name", "") or default_display_name(DEFAULT_BUNDLE)),
+            "division": str(getattr(default_agent, "division", "") or ""),
             "source": "bundled",
             "default": True,
         }
@@ -119,7 +129,10 @@ async def list_prompts() -> Dict[str, Any]:
 @router.get("/{bundle}/sections")
 async def list_sections(bundle: str) -> Dict[str, Any]:
     """Sections of a bundle's prompt in true assembly order."""
-    walker = get_walker()
+    return describe_sections(bundle, get_walker())
+
+
+def describe_sections(bundle: str, walker: PromptSectionWalker) -> Dict[str, Any]:
     _resolve_bundle(bundle, walker)
     try:
         sections = walker.walk(bundle)
@@ -135,7 +148,10 @@ async def list_sections(bundle: str) -> Dict[str, Any]:
 @router.get("/{bundle}/sections/{key}")
 async def get_section(bundle: str, key: str) -> Dict[str, Any]:
     """Raw content of one section (override if present, else bundled)."""
-    walker = get_walker()
+    return read_section(bundle, key, get_walker())
+
+
+def read_section(bundle: str, key: str, walker: PromptSectionWalker) -> Dict[str, Any]:
     _resolve_bundle(bundle, walker)
     try:
         data = walker.section_content(bundle, key)
@@ -227,7 +243,8 @@ async def preview_prompt(bundle: str, variant: Optional[str] = None) -> Dict[str
 
             text = get_system_prompt_content()
             base_dir = get_system_prompt_path().parent
-        rendered = render_system_prompt(
+        rendered = await asyncio.to_thread(
+            render_system_prompt,
             text,
             base_path=base_dir,
             agent_manager=walker.agent_manager,
@@ -267,31 +284,29 @@ def _defaults_sections(walker: PromptSectionWalker) -> list:
         sections = walker.walk(DEFAULT_BUNDLE)
     except SectionInfoError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    # base_prompt.md only lists includes: its sections are the rows, not it.
-    return [
-        s
-        for s in sections
-        if s.source_path and is_base_section(s.source_path) and s.key != "base_prompt"
-    ]
+    return [s for s in sections if is_base_section(s.source_path)]
 
 
-def _uses(role: str, ref: str, library: str) -> bool:
-    """Does the role's All Models variant send this section?"""
+def _sent_sections(walker: PromptSectionWalker, role: str) -> set:
+    """What the role's All Models variant sends: _base keys its prompt includes, and "library/key" picks."""
     variant = load_composition(role)["variants"][ALL_VARIANT]
-    if library == DEFAULTS_LIBRARY:
-        return ref not in variant["exclude"]
-    return f"{library}/{ref}" in variant["add"]
+    try:
+        included = {s.key for s in walker.walk(role) if is_base_section(s.source_path)}
+    except SectionInfoError:
+        included = set()  # its prompt cannot be read, so it sends no shared section
+    return (included - set(variant["exclude"])) | set(variant["add"])
 
 
 @router.get("/libraries")
-async def list_libraries() -> Dict[str, Any]:
-    """Every library with its sections, and how many roles send each one."""
+def list_libraries() -> Dict[str, Any]:
+    """Every library with its sections, and how many roles send each one.
+
+    Not async: it reads every role's prompt files, so FastAPI runs it in a worker thread.
+    """
     walker = get_walker()
     roles = _role_names(walker)
     libs = library_store()
-
-    def used_by(library: str, key: str) -> int:
-        return sum(1 for role in roles if _uses(role, key, library))
+    uses = Counter(ref for role in roles for ref in _sent_sections(walker, role))
 
     defaults = []
     for s in _defaults_sections(walker):
@@ -301,7 +316,7 @@ async def list_libraries() -> Dict[str, Any]:
                 **s.as_dict(),
                 "edited": edited is not None,
                 "tokens": count_tokens(edited) if edited is not None else s.tokens,
-                "used_by": used_by(DEFAULTS_LIBRARY, s.key),
+                "used_by": uses[s.key],
             }
         )
     libraries = [{"name": DEFAULTS_LIBRARY, "builtin": True, "sections": defaults}]
@@ -317,7 +332,7 @@ async def list_libraries() -> Dict[str, Any]:
                     "source_path": item["path"],
                     "tokens": count_tokens(content),
                     "edited": False,
-                    "used_by": used_by(name, item["section_key"]),
+                    "used_by": uses[f"{name}/{item['section_key']}"],
                 }
             )
         libraries.append({"name": name, "builtin": False, "sections": rows})

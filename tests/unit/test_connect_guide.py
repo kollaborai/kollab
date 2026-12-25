@@ -350,7 +350,7 @@ def test_other_computer_box_on_the_new_network_screen(width):
 def test_post_join_line_names_the_primary_and_the_login():
     line = post_join_line("laptop-kollab")
     assert "Settings arrive sealed from laptop-kollab" in line
-    assert "Run /login on this computer: a ChatGPT login does not travel." in line
+    assert "sign in here (/login, or Settings > Providers)" in line
     assert "the device that issued the code" in post_join_line("")
 
 
@@ -366,7 +366,7 @@ def test_join_outcome_shows_the_note_under_the_joined_line():
     text = re.sub(r"\x1b\[[0-9;]*m", "", " ".join(row for _, row in sorted(pane.rows)))
     assert "joined mac-net as box. trust: open" in text
     assert "Settings arrive sealed from laptop-kollab" in text
-    assert "Run /login on this computer:" in text
+    assert "sign in here (/login, or Settings >" in text
     assert "enter/esc close" in text
     with pytest.raises(ValueError):
         ConnectOutcome.rejected().__class__(

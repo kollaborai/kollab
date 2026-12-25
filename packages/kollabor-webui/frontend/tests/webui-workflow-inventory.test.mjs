@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { browserSuites } from "../scripts/browser-acceptance-runner.mjs";
-import { extractControlCandidates, inventoryControls } from "../scripts/inventory-webui-controls.mjs";
+import { controlCandidateKeys, extractControlCandidates, inventoryControls } from "../scripts/inventory-webui-controls.mjs";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -52,18 +52,17 @@ test("every static control candidate has an explicit inventory disposition", asy
   const audit = inventory.staticControlCandidates;
   assert.equal(audit?.status, "manual", "unverified static candidates must remain an explicit manual gap");
   assert.ok(audit.limitation, "the candidate audit must explain the runtime reachability limitation");
-  const discovered = (await inventoryControls(frontendRoot)).candidates.map(
-    ({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`,
-  );
+  const discovered = controlCandidateKeys((await inventoryControls(frontendRoot)).candidates).sort();
   assert.deepEqual(audit.candidates, discovered, "every source candidate must have a checked inventory disposition; run npm run inventory:workflow in packages/kollabor-webui/frontend and review the diff");
 });
 
 test("plugin install CSS warning candidates have explicit inventory dispositions", async () => {
   const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
   const files = new Set(["src/plugins/install.tsx", "src/plugins/install-css-warning.test.tsx"]);
-  const discovered = (await inventoryControls(frontendRoot)).candidates
-    .filter(({ file }) => files.has(file))
-    .map(({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`);
+  const allCandidates = (await inventoryControls(frontendRoot)).candidates;
+  const discovered = controlCandidateKeys(allCandidates)
+    .filter((_, index) => files.has(allCandidates[index].file))
+    .sort();
   const inventoried = inventory.staticControlCandidates.candidates
     .filter((candidate) => [...files].some((file) => candidate.startsWith(`${file}:`)));
 
@@ -73,12 +72,14 @@ test("plugin install CSS warning candidates have explicit inventory dispositions
 test("the issue 1680 regression fixture has explicit inventory dispositions", async () => {
   const filename = "src/components/shell/issue_1680_remove_who_is_online.test.tsx";
   const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
-  const candidates = extractControlCandidates(await readFile(path.join(frontendRoot, filename), "utf8"), filename)
-    .map(({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`);
+  const candidates = (await inventoryControls(frontendRoot)).candidates;
+  const sourceCandidates = extractControlCandidates(await readFile(path.join(frontendRoot, filename), "utf8"), filename);
+  const candidateKeys = controlCandidateKeys(candidates);
+  const discovered = candidateKeys.filter((_, index) => candidates[index].file === filename).sort();
   const inventoried = inventory.staticControlCandidates.candidates.filter((candidate) => candidate.startsWith(`${filename}:`));
 
-  assert.ok(candidates.length > 0, "the issue regression fixture must expose static control candidates");
-  assert.deepEqual(inventoried, candidates, "the fixture's static control candidates must have checked dispositions");
+  assert.ok(sourceCandidates.length > 0, "the issue regression fixture must expose static control candidates");
+  assert.deepEqual(inventoried, discovered, "the fixture's static control candidates must have checked dispositions");
 });
 
 test("the responsive Session Controls panel has an inventory entry", async () => {

@@ -664,12 +664,9 @@ class SystemPromptBuilder:
     def _get_registry_tool_reference(self) -> Optional[str]:
         """Generate tool reference markdown from the unified tool registry.
 
-        Returns None if registry is disabled or unavailable.
-        When enabled, generates docs from ToolDefinitions instead of
-        relying on static markdown files in tool-reference/.
-
-        Enabled by default. Set kollabor.tool_registry.use_registry
-        to False to fall back to static markdown files.
+        Generates docs from ToolDefinitions for XML tool calling.
+        Returns None if the registry is disabled or unavailable, or the
+        active provider supports native tool calling.
         """
         try:
             use_registry = self.config.get(

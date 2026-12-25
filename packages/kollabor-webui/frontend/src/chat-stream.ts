@@ -62,6 +62,10 @@ export type ChatStreamPermissionPromptPreviewEnvelope = {
   marker: ChatStreamPartPreviewMarker;
 };
 
+// Session streams include real user messages as well as private peer invitations.
+export const isRoomInput = (id: string) => /^web-room-[a-f0-9]{24}-[a-f0-9]{24}(-reply-[1-9][0-9]*)?$/.test(id);
+export const isRoomInvitation = (id: string) => isRoomInput(id) && id.includes("-reply-");
+
 export type ChatPart =
   | {
       type: "text";
@@ -105,6 +109,7 @@ export type ChatRow = {
   turn_id: string | null;
   status: string;
   parts: ChatPart[];
+  media?: Array<{ ref: string; mime: string; failed?: boolean }>;
   created_at: string;
   chat_stream_parts_preview?: ChatStreamPartsPreviewMarker;
 };
@@ -139,6 +144,10 @@ export function chatStreamCursorAfter(event: ChatStreamEvent): ChatStreamCursor 
 export type InputRequest = {
   id: string;
   text: string;
+  /** The other attached session. Its daemon supplies completed room replies. */
+  room_peer?: string;
+  /** Held only by the tab initiating an exchange, never written to chat history. */
+  room_exchange?: string;
   attachments?: readonly { name: string; content_type: string; data_url: string }[];
   /** Client-private capability for polling and cancelling this goal command. Never part of a stream row. */
   goal_reply_id?: string;
@@ -243,6 +252,9 @@ const isPart = (value: unknown): boolean => {
   }
 };
 
+const isMediaSlot = (value: unknown): boolean =>
+  isRecord(value) && isStr(value.ref) && isStr(value.mime) && optional(value, "failed", isBool);
+
 // Validate the engine-materialized ChatRow shape: Python `_row_problems` rules
 // plus the engine-added `session_id` on each preview marker.
 const isRow = (value: unknown): boolean =>
@@ -250,6 +262,7 @@ const isRow = (value: unknown): boolean =>
   ROLES.has(value.role as string) && (value.turn_id === null || isId(value.turn_id)) &&
   typeof value.status === "string" && Array.isArray(value.parts) && value.parts.every(isPart) &&
   typeof value.created_at === "string" &&
+  optional(value, "media", (slots) => Array.isArray(slots) && slots.every(isMediaSlot)) &&
   optional(value, "chat_stream_parts_preview", (preview) =>
     isChatStreamPartsPreviewMarker(preview) && preview.row_id === value.id) &&
   value.parts.every((part) => isRecord(part) &&

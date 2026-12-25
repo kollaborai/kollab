@@ -1,4 +1,6 @@
 {
+  "display_name": "Creative Writer",
+  "division": "Writing",
   "description": "Creative writing agent - short stories, novels, and prose",
   "tools": ["*"],
   "skills": [

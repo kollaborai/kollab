@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { TickCircleFilled, RefreshFilled } from "@aliimam/icons";
-import type { EngineApi, Profile, Session, SessionState } from "@/api";
+import type { EngineApi, ModelChoice, Profile, Session, SessionState } from "@/api";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { PathText } from "@/components/ui/path-text";
-import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
-import { cn } from "@/lib/utils";
 import { agentName, sessionHeading } from "@/utils/session-display";
-import { bundleName, titleCase } from "./panel-model";
+import { roleNameFromBundles, titleCase } from "./panel-model";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { VersionsSection } from "./VersionsSection";
+import { ModelPicker } from "@/components/shell/ModelPicker";
+import { applyModelChoice, PickError } from "@/components/shell/model-choice";
 
 /**
  * The Session tab: profile / model / effort overrides for this daemon only.
@@ -22,8 +22,10 @@ export function SessionSettings({
   profiles,
   onSessionUpdated,
   hub,
+  readOnly = false,
 }: {
   api: EngineApi;
+  readOnly?: boolean;
   session: Session;
   /** The agent's persona name ("Maya Lindqvist"), when it has one. */
   displayName?: string;
@@ -31,14 +33,9 @@ export function SessionSettings({
   onSessionUpdated: (session: Session) => void;
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
+  const bundles = useRoleBundles(api, session.workspace || "", !session.device);
   const [settings, setSettings] = useState<SessionState | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
-  const [editProfile, setEditProfile] = useState(
-    session.profile || profiles[0]?.name || "default",
-  );
-  const [editModel, setEditModel] = useState(session.model || "");
-  const [editEffort, setEditEffort] = useState(session.effort || "");
-  const [profileSearch, setProfileSearch] = useState("");
   const [applyBusy, setApplyBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
     null,
@@ -64,9 +61,6 @@ export function SessionSettings({
   const workspace = String(
     settings?.system?.cwd || session.workspace || "current project",
   );
-  const selectedACP = profiles.find((profile) => profile.name === editProfile)?.provider === "acp"
-    || (editProfile === session.profile && session.provider === "acp");
-
   const loadSettings = useCallback(async () => {
     setSettingsBusy(true);
     try {
@@ -85,45 +79,20 @@ export function SessionSettings({
     void loadSettings();
   }, [loadSettings]);
 
-  // The Model and Loadouts tabs change the session underneath this form. Follow
-  // it, or Apply would put the stale model back as an override.
-  useEffect(() => {
-    setEditProfile(session.profile || profiles[0]?.name || "default");
-    setEditModel(session.model || "");
-    setEditEffort(session.effort || "");
-  }, [session.profile, session.model, session.effort]); // profiles only seeds the fallback name
-
-  const apply = async () => {
+  const apply = async (choice: ModelChoice) => {
     setApplyBusy(true);
+    setMessage(null);
     try {
-      const updated = await api.setSessionProfile(
-        session.session_id,
-        editProfile,
-        selectedACP ? undefined : editModel.trim() || undefined,
-        editEffort.trim() || undefined,
-      );
+      const updated = await applyModelChoice(api, session, choice);
       onSessionUpdated(updated);
-      setEditModel(updated.model || "");
-      setEditEffort(updated.effort || "");
-      setMessage({
-        ok: true,
-        text: `Session settings applied: ${updated.model || editProfile}`,
-      });
+      setMessage({ ok: true, text: `Session settings applied: ${updated.model || choice.profile}` });
       await loadSettings();
     } catch (error) {
-      setMessage({
-        ok: false,
-        text: error instanceof Error ? error.message : String(error),
-      });
+      if (error instanceof PickError && error.session) onSessionUpdated(error.session);
+      setMessage({ ok: false, text: error instanceof Error ? error.message : String(error) });
     } finally {
       setApplyBusy(false);
     }
-  };
-
-  const reset = () => {
-    setEditProfile(session.profile || profiles[0]?.name || "default");
-    setEditModel(session.model || "");
-    setEditEffort(session.effort || "");
   };
 
   return (
@@ -141,7 +110,7 @@ export function SessionSettings({
             {session.identity ? agentName(session.identity, displayName) : "Unassigned"}
           </span>
           <span className="text-muted-foreground">Type</span>
-          <span className="break-words">{bundleName(session.agent)}</span>
+          <span className="break-words">{roleNameFromBundles(session.agent, bundles)}</span>
           <span className="text-muted-foreground">Workspace</span>
           <PathText path={workspace} />
         </div>
@@ -166,56 +135,15 @@ export function SessionSettings({
           </div>
         ) : null}
         <div className="grid gap-2">
-          <label
-            className="text-muted-foreground text-xs font-medium"
-            htmlFor="settings-profile"
-          >
-            Profile
-          </label>
-          {profiles.length <= 12 ? (
-            <div className={segmentedTrack} role="group" aria-label="Session profile">
-              {(profiles.length ? profiles : [{ name: editProfile, model: "" } as Profile]).map((profile) => <Button key={profile.name} type="button" size="sm" variant="ghost" disabled={applyBusy} aria-pressed={editProfile === profile.name} onClick={() => setEditProfile(profile.name)} className={segmentedItem(editProfile === profile.name, "max-w-full whitespace-normal")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
-            </div>
-          ) : (
-            <div className="grid gap-2">
-              <Input aria-label="Search profiles" value={profileSearch} onChange={(event) => setProfileSearch(event.target.value)} placeholder="Search profiles…" disabled={applyBusy} />
-              <div role="listbox" aria-label="Session profile" className="grid max-h-48 gap-px overflow-y-auto rounded-xl bg-foreground/[0.035] p-1">
-                {profiles.filter((profile) => `${profile.name} ${profile.model || ""}`.toLowerCase().includes(profileSearch.toLowerCase())).map((profile) => <Button key={profile.name} type="button" role="option" aria-selected={editProfile === profile.name} variant="ghost" size="sm" disabled={applyBusy} onClick={() => setEditProfile(profile.name)} className={cn("justify-start whitespace-normal text-left", editProfile === profile.name && "bg-background shadow-sm")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
-              </div>
-            </div>
-          )}
-          {selectedACP ? (
-            <p className="text-muted-foreground text-xs">
-              Model and effort are managed in this harness. Choose another profile to use Kollab model overrides.
-            </p>
-          ) : null}
-          <label
-            className="text-muted-foreground text-xs font-medium"
-            htmlFor="settings-model"
-          >
-            Model Override (Optional)
-          </label>
-          <Input
-            id="settings-model"
-            value={editModel}
-            onChange={(event) => setEditModel(event.target.value)}
-            placeholder={session.model || "Profile Default"}
-            disabled={applyBusy || selectedACP}
-            className="font-mono text-xs"
-          />
-          <label
-            className="text-muted-foreground text-xs font-medium"
-            htmlFor="settings-effort"
-          >
-            Effort Override (Optional)
-          </label>
-          <Input
-            id="settings-effort"
-            value={editEffort}
-            onChange={(event) => setEditEffort(event.target.value)}
-            placeholder={session.effort || "Profile Default"}
-            disabled={applyBusy}
-            className="text-[13px]"
+          <span className="text-muted-foreground text-xs font-medium">Model</span>
+          <ModelPicker
+            api={api}
+            profiles={session.device ? [] : profiles}
+            value={{ profile: session.profile || profiles[0]?.name || "default", model: session.model || "", effort: session.effort || "" }}
+            onPick={(choice) => void apply(choice)}
+            disabled={readOnly || applyBusy || (!session.device && !profiles.length)}
+            folder={session.workspace || ""}
+            session={session.device ? session.session_id : ""}
           />
         </div>
         <div className="rounded-xl bg-foreground/[0.035] px-3.5 py-3 text-xs">
@@ -226,7 +154,7 @@ export function SessionSettings({
           ) : settings ? (
             <div className="grid gap-1.5">
               <div className="flex items-center gap-2 font-medium">
-                <TickCircleFilled className="size-3.5 text-emerald-500" />
+                <TickCircleFilled className="size-3.5 text-highlight" />
                 Connected
               </div>
               <span className="text-muted-foreground break-words">
@@ -264,7 +192,7 @@ export function SessionSettings({
             role="status"
             className={
               message.ok
-                ? "text-xs text-emerald-700 break-words dark:text-emerald-300"
+                ? "text-xs text-highlight break-words"
                 : "text-destructive text-xs break-words"
             }
           >
@@ -282,21 +210,6 @@ export function SessionSettings({
             onClick={() => void loadSettings()}
           >
             <RefreshFilled className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={reset}
-            disabled={applyBusy}
-          >
-            Reset
-          </Button>
-          <Button
-            type="button"
-            onClick={() => void apply()}
-            disabled={applyBusy}
-          >
-            {applyBusy ? "Applying…" : "Apply"}
           </Button>
         </div>
       </footer>

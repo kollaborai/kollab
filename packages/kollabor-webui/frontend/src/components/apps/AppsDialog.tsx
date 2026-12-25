@@ -1,5 +1,5 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InfoCircleFilled, ArrowCircleLeftFilled, TickCircleFilled, ArrowRight2Filled, RefreshFilled, SearchNormal1Filled, CloseCircleFilled } from "@aliimam/icons";
 import type {
   AppRow,
@@ -26,6 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { AppIcon } from "./AppIcon";
 import { AppRowItem } from "./AppRow";
+import { AppsPlugins, useAppsPlugins } from "./AppsPlugins";
 
 type Notice = { ok: boolean; text: string };
 type RegistryHits = { rows: AppRow[]; note: string };
@@ -78,6 +79,7 @@ export function AppsDialog({
   open,
   onOpenChange,
   onChanged,
+  onManagePlugins,
 }: {
   api: EngineApi;
   sessionId: string;
@@ -85,6 +87,8 @@ export function AppsDialog({
   onOpenChange: (open: boolean) => void;
   /** An action changed something other views show (MCP servers, skills). */
   onChanged?: () => void;
+  /** Opens Settings > Plugins, where the built-in plugins are. */
+  onManagePlugins?: () => void;
 }) {
   const mascots = useMascotCatalog();
   const [picker, setPicker] = useState<AppsPicker | null>(null);
@@ -184,6 +188,10 @@ export function AppsDialog({
     }));
   }, [picker, rows, byId, added, installedOnly, q]);
   const visible = sections.filter((section) => section.rows.length > 0);
+  const plugins = useAppsPlugins(q, installedOnly);
+  // The Plugins section goes after the catalog kinds (MCP Servers, CLI Tools) and before the skill sections.
+  const pluginsAt = visible.findIndex((section) => ["skill", "your-skills", "built-in", "mascot"].includes(section.id));
+  const pluginsIndex = pluginsAt === -1 ? visible.length : pluginsAt;
   const showRegistry = !installedOnly && q.length >= REGISTRY_MIN_CHARS;
 
   useEffect(() => {
@@ -433,14 +441,17 @@ export function AppsDialog({
               </div>
             ) : (
               <div className="flex flex-col gap-6">
-                {visible.map((section) => {
+                {visible.map((section, index) => {
                   const limit = foldAfter(section.id);
                   const folded =
                     !installedOnly && section.rows.length > limit && !expanded[section.id];
                   const shown = folded ? section.rows.slice(0, limit) : section.rows;
                   return (
+                    <Fragment key={section.id}>
+                    {index === pluginsIndex && plugins.show ? (
+                      <AppsPlugins api={api} plugins={plugins} onManagePlugins={onManagePlugins} />
+                    ) : null}
                     <section
-                      key={section.id}
                       aria-labelledby={`apps-${section.id}`}
                       className="flex flex-col gap-2"
                     >
@@ -476,9 +487,13 @@ export function AppsDialog({
                         ))}
                       </ul>
                     </section>
+                    </Fragment>
                   );
                 })}
-                {visible.length === 0 ? (
+                {pluginsIndex === visible.length && plugins.show ? (
+                  <AppsPlugins api={api} plugins={plugins} onManagePlugins={onManagePlugins} />
+                ) : null}
+                {visible.length === 0 && !plugins.show ? (
                   <p className="text-muted-foreground rounded-lg bg-muted/30 px-3 py-6 text-center text-sm">
                     {showRegistry
                       ? `No apps in the directory match "${query.trim()}"`

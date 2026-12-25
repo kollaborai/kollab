@@ -14,6 +14,9 @@ turns.
 Pending replies share the task ledger and expire after 24 hours. The ledger
 keeps only known reply fields and prunes malformed timestamps so one corrupt
 entry cannot block the remaining replies.
+Each agent's Hub reminder shows only the replies it requested. A task
+completion report clears matching replies for that task and assignee even if
+the requester is busy; an acknowledgement alone does not clear them.
 
 Unreadable cards are skipped while readable cards remain available. Active-task
 context and `/hub tasks list` or `/hub tasks mine` show a warning when a read
@@ -32,8 +35,12 @@ Tools (registered in plugins/hub/plugin.py):
 - task_checkpoint — report progress on a task
 - task_snooze — quiet reminders without changing task status
 - task_complete — mark a task done
-- task_approve — approve a task (reviewing agents)
-- task_reject — reject a task (reviewing agents)
+- task_reject — send a finished task back to its worker (reviewing agents)
+- task_approve — optional: a finished task counts as approved when its result
+  reaches the reviewer; this adds a note and makes it final
+
+Every role can use task_snooze, task_reject and task_approve, also when its
+`tools` list leaves them out: the hub asks for them itself.
 
 ## System 2: Work Queue (lightweight dispatch)
 
@@ -129,3 +136,9 @@ task's cron time-to-live clock.
 Use a checkpoint to report progress, `task_snooze` to defer reminders, and
 `task_complete` to request completion/QA. Snoozing is not a substitute for
 finishing or closing the task.
+
+Task completion reports and review decisions use Hub message routing, including
+remote agent handles. A task tool reports when its notification could not be
+sent. Task ledgers are local to a computer, so a remote reviewer should message
+the worker to request rework instead of using `task_reject` on a card it cannot
+access.

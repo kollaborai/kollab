@@ -37,6 +37,7 @@ from .device_names import (
 )
 from .device_record import computer_keys
 from .local_directory import LocalAgentDirectory
+from .login_sync_service import LoginSync, share_line
 from .membership_runtime import MembershipContext, Memberships
 from .models import HubMessage, MessageScope
 from .network_attach import ATTACH_METHODS, AttachRefused, NetworkAttach
@@ -86,7 +87,7 @@ ARRIVAL_POLL_SECONDS = 3.0
 LINK_REFRESH_SECONDS = 6 * 60 * 60
 KNOCK_ACTIONS = frozenset(
     {
-        "list", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
+        "list", "summary", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
         "stop", "mode", "block_route", "unblock", "expect", "unexpect",
     }
 )
@@ -204,6 +205,7 @@ class _MembershipEnrollmentBridge:
         self.plugin = parent.plugin
         self.identity = parent.identity
         self.config_sync = None
+        self.login_sync = None  # the ChatGPT login is shared on the primary network only
         self._closed = False
         self._state_store = None
         self._enrollment_issuer = None
@@ -253,7 +255,11 @@ class _MembershipEnrollmentBridge:
         )
         if source_agent != self.identity.agent_id:
             raise RelayError("only the active local issuer agent can decide requests")
-        return await self._enrollment_issuer.decide(enrollment_id, decision=decision)
+        if decision == "share":
+            raise RelayError(share_line("no_network", "it")[1])
+        result = await self._enrollment_issuer.decide(enrollment_id, decision=decision)
+        result.pop("device_key", None)
+        return result
 
 
 
@@ -305,6 +311,7 @@ class RelayAgentBridge:
         self.config_sync: ConfigSyncService | None = None
         self.membership_sync: MembershipSync | None = None
         self.halt_sync: HaltSync | None = None
+        self.login_sync: LoginSync | None = None
         self.network_attach: NetworkAttach | None = None
         self.peer_mesh = None
         self._next_peer_refresh = 0.0
@@ -389,6 +396,32 @@ class RelayAgentBridge:
             client.revoke(recipient_key)  # also drops the trust and the link
             self.store.revoke(client.state.room, recipient_key)
             raise
+
+    def _knock_allow(self) -> list[dict]:
+        """Accepted knocks (`agents` trust) and which local agents each may message.
+
+        Open-trust members reach every agent already, and manual trust asks each
+        time, so only `agents` peers are listed. A granted agent that is offline
+        stays listed so its grant can still be removed (#3041).
+        """
+        self._state()  # opens the conversation store on first use
+        client = self.commands.client
+        online = {agent.name for agent in self.directory.agents(self.workspace)}
+        granted: dict[str, set[str]] = {}
+        for row in self.store.grants(client.state.room):
+            granted.setdefault(row["peer"], set()).add(row["agent"])
+        return [
+            {
+                "key": key,
+                "device": self._peer_name(key),
+                "agents": [
+                    {"name": name, "allowed": name in granted.get(key, set()), "online": name in online}
+                    for name in sorted(online | granted.get(key, set()))
+                ],
+            }
+            for key in client.state.approvals
+            if self.effective_trust(key) == "agents"
+        ]
 
     def is_stranger(self, address: str) -> bool:
         """Whether an agent lives on an accepted stranger's device, not on this network."""
@@ -691,11 +724,19 @@ class RelayAgentBridge:
                         "acp_waiting": bool(row.get("acp_waiting")),
                         # The agent bundle it runs ("" from a peer that does not say).
                         "agent_type": row.get("agent_type") or "",
+                        "display_name": row.get("display_name") or "",
+                        "division": row.get("division") or "",
                         # {name, type} while it runs a tool, else None (the gem acts it out).
                         "current_tool": row.get("current_tool") or None,
                         # The kollab it runs ("" from a peer that does not say, #968).
                         "version": row.get("version") or "",
                         "build": row.get("build") or "",
+                        **(
+                            {"machine_id": row["machine_id"]}
+                            if isinstance(row.get("machine_id"), str)
+                            and ID.fullmatch(row["machine_id"])
+                            else {}
+                        ),
                         # The computer it joined through, by this device's name (#1844).
                         **{key: row[key] for key in ("computer", "workspace") if row.get(key)},
                     }
@@ -783,12 +824,14 @@ class RelayAgentBridge:
 
         ``quiet`` is a capture: the other device posts no open/close line.
         """
+        return (await self.attach_details(handle, quiet=quiet))["socket_path"]
+
+    async def attach_details(self, handle: str, *, quiet: bool = False) -> dict:
         # The open waits on the other computer: one secure request, up to 30 s.
-        params = {"handle": handle, "quiet": True} if quiet else {"handle": handle}
-        reply = await self._owner_call("relay.attach", params, timeout=55)
+        reply = await self._owner_call("relay.attach", {"handle": handle, "quiet": quiet}, timeout=55)
         if reply.get("refused"):
             raise AttachRefused(reply["refused"])
-        return reply["socket_path"]
+        return reply
 
     async def _rpc_attach(self, params):
         handle = params.get("handle") if isinstance(params, dict) else None
@@ -814,7 +857,96 @@ class RelayAgentBridge:
             # open its agents, the command that allows it). A window that does not
             # own the network asks through the owner RPC, which hides handler errors.
             return {"refused": str(refusal)}
-        return {"socket_path": path}
+        return {"socket_path": path, "peer": address.key, "agent_id": address.agent_id}
+
+    async def _rpc_agent_settings(self, params):
+        # A network attach forwards Hub RPC frames. Require a local engine
+        # credential here so an attached caller cannot relay as this device.
+        from kollabor_engine.agent_settings_operations import METHOD, OPERATIONS
+        from kollabor_engine.auth import validate_token
+
+        token = params.get("engine_token")
+        if not isinstance(token, str) or not validate_token(token):
+            raise RelayError("settings requests require the local engine")
+        handle = params.get("handle")
+        target = parse_handle(handle) if isinstance(handle, str) else None
+        operation = params.get("operation")
+        data = params.get("data")
+        if (
+            target is None or not isinstance(operation, str) or operation not in OPERATIONS
+            or not isinstance(data, dict)
+        ):
+            raise RelayError("invalid agent settings request")
+        try:
+            if self.commands is None:
+                return await self._owner_call("relay.agent_settings", params, timeout=30)
+            peer, agent_id = params.get("peer"), params.get("agent_id")
+            client = self.commands.client
+            if (
+                not isinstance(peer, str) or peer not in client.state.approvals or peer in self._state().state.links
+                or not isinstance(agent_id, str)
+            ):
+                return {"error": "Only network members can open device settings", "status": 403}
+            if self.commands.client.control.halt_book().active():
+                return {"error": "This device's network is halted", "status": 403}
+            if self.secure_transport is None:
+                raise RelayError("network unavailable")
+            return await self.secure_transport.request(
+                peer, METHOD,
+                {"agent_id": agent_id, "name": target[0], "operation": operation, "data": data},
+                timeout=20,
+            )
+        except (RelayError, TimeoutError):
+            return {"error": "The selected device is unavailable for settings", "status": 503}
+
+    async def _receive_agent_settings(self, peer, payload):
+        from fastapi import HTTPException
+        from kollabor_engine.agent_settings_operations import OPERATIONS, run_operation
+
+        if not isinstance(payload, dict):
+            return {"error": "Invalid agent settings request", "status": 400}
+        name, agent_id = payload.get("name"), payload.get("agent_id")
+        operation, data = payload.get("operation"), payload.get("data")
+        if (
+            not isinstance(name, str) or not isinstance(agent_id, str)
+            or not isinstance(operation, str) or operation not in OPERATIONS
+            or not isinstance(data, dict)
+        ):
+            return {"error": "Invalid agent settings request", "status": 400}
+        try:
+            await self.attach_target(peer, agent_id, name)
+            agent = self._local_agent(agent_id)
+        except AttachRefused:
+            return {"error": "This device does not allow access to this agent", "status": 403}
+        try:
+            if operation == "session_profile" and agent_id != self.identity.agent_id:
+                from kollabor_engine.device_edit_policy import remote_edits_allowed
+                from kollabor_engine.routes.sessions import SetProfileRequest
+
+                if self.effective_trust(peer) != "open" or not remote_edits_allowed():
+                    return {"error": "Remote settings editing is disabled on this device", "status": 403}
+                try:
+                    request = SetProfileRequest.model_validate(data)
+                except ValueError:
+                    return {"error": "Invalid session profile", "status": 400}
+                receipt = await local_relay_rpc(
+                    agent.socket_path, "state.set_active_profile",
+                    request.model_dump(), timeout=18, auth=self._auth(),
+                )
+                if "error" in receipt:
+                    return {"error": receipt["error"], "status": 400}
+                return {"result": receipt}
+            bus = self.plugin.event_bus
+            result = await run_operation(
+                operation, data, workspace=agent.workspace,
+                agent=agent.agent_type or agent.name,
+                open_trust=self.effective_trust(peer) == "open",
+                state=bus.get_service("state_service") if bus else None,
+            )
+        except HTTPException as exc:
+            return {"error": exc.detail if exc.status_code < 500 else "Settings operation failed",
+                    "status": exc.status_code}
+        return {"result": result}
 
     async def attach_target(self, peer: str, agent_id: str, name: str) -> str:
         """The socket of a local agent ``peer`` may open, or AttachRefused saying why.
@@ -875,6 +1007,7 @@ class RelayAgentBridge:
             "relay.enrollment_offer": self._rpc_enrollment_offer,
             "relay.knocks": self._rpc_knocks,
             "relay.attach": self._rpc_attach,
+            "relay.agent_settings": self._rpc_agent_settings,
         }.items():
             rpc.register(name, handler)
         await self._ensure_owner()
@@ -1094,6 +1227,7 @@ class RelayAgentBridge:
             # before any sealed config (spec "Reaching Offline Devices").
             self.make_halt_sync().start()
             self.make_config_sync().start()
+            self.make_login_sync().start()
             self.make_membership_sync().start()
             self.network_attach = NetworkAttach(
                 request=self.secure_transport.request,
@@ -1285,6 +1419,7 @@ class RelayAgentBridge:
         for attr, name in (
             ("peer_mesh", "peer mesh"),
             ("config_sync", "configuration sync"),
+            ("login_sync", "login sync"),
             ("membership_sync", "membership sync"),
             ("halt_sync", "halt sync"),
             ("network_attach", "network attach"),
@@ -1476,8 +1611,9 @@ class RelayAgentBridge:
     ) -> dict:
         """One knock action from a human, in the process that owns the relay.
 
-        `list` answers {"snapshot": ...} (plugins/hub/knocks.py), every other
-        action {"text": the line to show}. Keys never cross this call.
+        `list` answers {"snapshot": ...} (plugins/hub/knocks.py), `summary`
+        {"summary": ...} (the web UI's notice, #3037), every other action
+        {"text": the line to show}. Keys never cross this call.
         """
         self._require_human_network_context("remote model turns cannot use knocks")
         await self._ensure_owner()
@@ -1492,9 +1628,10 @@ class RelayAgentBridge:
         )
         # The daemon may run a newer kollab than this window: only what this
         # version reads is kept.
-        if not isinstance(result, dict) or not ("text" in result or "snapshot" in result):
-            raise RelayError("knocks are unavailable")
-        return {"snapshot": result["snapshot"]} if "snapshot" in result else {"text": result["text"]}
+        for name in ("snapshot", "summary", "text"):
+            if isinstance(result, dict) and name in result:
+                return {name: result[name]}
+        raise RelayError("knocks are unavailable")
 
     async def _rpc_knocks(self, params):
         self._require_human_network_context("remote model turns cannot use knocks")
@@ -1510,7 +1647,9 @@ class RelayAgentBridge:
         agent = self._local_agent(params["agent_id"])
         service = self.commands.knocks
         if params["action"] == "list":
-            return {"snapshot": service.snapshot()}
+            return {"snapshot": {**service.snapshot(), "allow": self._knock_allow()}}
+        if params["action"] == "summary":
+            return {"summary": service.summary()}
         try:
             text = await service.act(params["action"], params["args"], agent=agent.name)
         except (ValueError, KeyError, TypeError):
@@ -1554,8 +1693,21 @@ class RelayAgentBridge:
         self._local_agent(source_agent)
         if decision != "reject":
             self._admit_refusal()
+        # `share` accepts and puts the device on the ChatGPT login's list. Said
+        # before the accept when there is nothing to share, so nobody is
+        # accepted by a request that half failed.
+        share = decision == "share"
+        if share:
+            from .halt_runtime import tool_shell_refusal
+
+            if tool_shell_refusal():  # an agent's shell never hands out a login
+                raise RelayError(tool_shell_refusal())
+            refusal = await self.login_sync.share_refusal() if self.login_sync is not None else "no_network"
+            if refusal:
+                raise RelayError(share_line(refusal, "that device")[1])
+            decision = "accept"
         try:
-            return await self._ensure_enrollment_issuer().decide(
+            result = await self._ensure_enrollment_issuer().decide(
                 enrollment_id, decision=decision
             )
         except RelayError:
@@ -1574,6 +1726,15 @@ class RelayAgentBridge:
             if isinstance(code, str) and code.isidentifier():
                 raise RelayError(f"enrollment decision unavailable ({code})") from None
             raise RelayError("enrollment decision unavailable") from None
+        device = result.pop("device_key", "")
+        if device and decision == "accept" and self.login_sync is not None:
+            if share:
+                status = await self.login_sync.share(device, joining=True)
+                if not share_line(status, "")[0]:
+                    logger.warning("the accepted device was not given the ChatGPT login: %s", status)
+            else:
+                self.login_sync.forget(device)  # accepted without the login
+        return result
 
     async def _rpc_enroll_device(self, params, on_submitted=None):
         self._require_human_network_context("remote model turns cannot enroll devices")
@@ -2217,6 +2378,10 @@ class RelayAgentBridge:
             raise RelayError(
                 "conversation operations require an authenticated secure session"
             )
+        if method == "agent_settings":
+            if stranger or (_commands is not None and _commands is not self.commands):
+                return {"error": "Device settings are unavailable on this network route", "status": 403}
+            return await self._receive_agent_settings(peer, payload)
         if method in ATTACH_METHODS:
             if self.network_attach is None:
                 raise RelayError("opening agents from the network is unavailable")
@@ -2233,7 +2398,11 @@ class RelayAgentBridge:
             )
             if not payload.get("agent_type", False):
                 agents = [
-                    {key: value for key, value in row.items() if key != "agent_type"}
+                    {
+                        key: value
+                        for key, value in row.items()
+                        if key not in {"agent_type", "display_name", "division"}
+                    }
                     for row in agents
                 ]
             if stranger:
@@ -2254,6 +2423,10 @@ class RelayAgentBridge:
             if self.peer_mesh is None:
                 raise RelayError("peer exchange is unavailable")
             return await self.peer_mesh.handle_exchange(peer, payload)
+        if method == "login_sync":
+            if stranger or self.login_sync is None:
+                return {"status": "off"}
+            return await self.login_sync.receive(peer, payload)
         if method == "config_sync":
             if self.config_sync is None:
                 raise RelayError("config sync is unavailable")
@@ -2401,8 +2574,8 @@ class RelayAgentBridge:
 
     async def _receive_secure_application(self, peer, method, payload):
         if method not in {
-            "message", "status", "cancel", "directory", "peer.exchange", "config_sync", MEMBERS_METHOD,
-            HALT_METHOD,
+            "message", "status", "cancel", "directory", "peer.exchange", "config_sync", "login_sync", MEMBERS_METHOD,
+            HALT_METHOD, "agent_settings",
         } and method not in ATTACH_METHODS:
             raise RelayError("unsupported secure conversation operation")
         try:
@@ -3056,7 +3229,6 @@ class RelayAgentBridge:
                     safe = []
                     for row in agents:
                         fields = {
-                            "machine_id",
                             "workspace_id",
                             "agent_id",
                             "name",
@@ -3067,8 +3239,8 @@ class RelayAgentBridge:
                         # older peer has none, and its agents fall back to a
                         # stable per-peer stand-in below.
                         optional_fields = {
-                            "device", "harness", "acp_waiting", "current_tool", "agent_type",
-                            "version", "build",
+                            "machine_id", "device", "harness", "acp_waiting", "current_tool", "agent_type",
+                            "version", "build", "display_name", "division",
                         }
                         if not isinstance(row, dict):
                             self._log_directory_warning(peer_key, "invalid remote agent descriptor: row")
@@ -3081,11 +3253,6 @@ class RelayAgentBridge:
                             )
                             continue
                         if (
-                            not isinstance(row["machine_id"], str)
-                            or not ID.fullmatch(row["machine_id"])
-                        ):
-                            field = "machine_id"
-                        elif (
                             not isinstance(row["name"], str)
                             or not 1 <= len(row["name"]) <= 128
                             or not row["name"].isprintable()
@@ -3142,6 +3309,30 @@ class RelayAgentBridge:
                         ):
                             self._log_directory_warning(
                                 peer_key, "invalid remote agent descriptor: agent_type"
+                            )
+                            continue
+                        invalid_role_metadata = any(
+                            key in row
+                            and (
+                                not isinstance(row[key], str)
+                                or len(row[key]) > 128
+                                or not row[key].isprintable()
+                            )
+                            for key in ("display_name", "division")
+                        )
+                        if invalid_role_metadata:
+                            field = next(
+                                key
+                                for key in ("display_name", "division")
+                                if key in row
+                                and (
+                                    not isinstance(row[key], str)
+                                    or len(row[key]) > 128
+                                    or not row[key].isprintable()
+                                )
+                            )
+                            self._log_directory_warning(
+                                peer_key, f"invalid remote agent descriptor: {field}"
                             )
                             continue
                         invalid_version = any(
@@ -3202,6 +3393,13 @@ class RelayAgentBridge:
                                     key: value
                                     for key, value in row.items()
                                     if key in fields | optional_fields
+                                    and (
+                                        key != "machine_id"
+                                        or (
+                                            isinstance(value, str)
+                                            and ID.fullmatch(value)
+                                        )
+                                    )
                                 },
                                 **self._honored_computer(
                                     row, peer_key, client.state, client.public_key
@@ -3270,6 +3468,27 @@ class RelayAgentBridge:
             online=self._members_online,
         )
         return self.membership_sync
+
+    def make_login_sync(self) -> LoginSync:
+        """Shares the machine's ChatGPT login with the devices a person picked."""
+        from kollabor_ai.oauth import OAuthTokenStorage
+
+        client = self.commands.client
+        config = getattr(self.plugin, "config", None)
+        self.login_sync = LoginSync(
+            client=client,
+            transport=self.secure_transport,
+            online=self._members_online,
+            storage=OAuthTokenStorage(),
+            enabled=lambda: config is None or bool(config.get("plugins.hub.login_sync_enabled", True)),
+            device_name=lambda key: self.device_name() if key == client.public_key else self._peer_name(key),
+            notice=self._config_notice,
+            network_name=lambda: client.state.network_name,
+            # The ChatGPT profile registers, and a synced loadout that waited
+            # for a login is activated.
+            after_apply=lambda: self._config_applied(Applied(profiles_changed=True)),
+        )
+        return self.login_sync
 
     def make_halt_sync(self) -> HaltSync:
         """Trades halt books with every member online (``network_halt``)."""
@@ -3424,8 +3643,9 @@ class RelayAgentBridge:
             try:
                 await state_service.set_active_profile(active or "default", reload_profile=True)
             except ValueError:
-                # The primary's loadout needs a login this device lacks (OAuth
-                # never travels); the settings still show as managed.
+                # The primary's loadout needs a login this device lacks. The
+                # settings still show as managed; a ChatGPT login that is shared
+                # later runs this again (make_login_sync).
                 logger.info("config sync: the synced loadout cannot be activated here")
         if applied.mcp_changed:
             await state_service.reload_mcp_servers()

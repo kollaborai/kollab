@@ -1,4 +1,6 @@
 {
+  "display_name": "Technical Writer",
+  "division": "Writing",
   "description": "Technical documentation agent - READMEs, API docs, guides",
   "tools": ["*"],
   "skills": [

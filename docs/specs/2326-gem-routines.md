@@ -88,11 +88,14 @@ The error mode includes routines such as Pound It, Facepalm, Pillow Scream and
 Duck Blame. Busy includes Super Mode, which uses two laptops and completes its
 full routine span. Routines may move the body, change eyes, mouth or gaze, hide
 or show existing props, and draw effects or held props.
+Temple Tap draws its thinking label beside the gem, clear of its hat.
 
 All 25 hats use shaded drawings. The seasonal set includes New Year,
 Valentine's Day, St. Patrick's Day, Easter, Fourth of July and Thanksgiving in
 addition to Halloween and Christmas. Each added holiday has two hats and an
 ambient effect. Gem Lab can show each routine mode, hats and seasons.
+The stuck mode's Hand Raised routine shows a larger palm with a thumb, including
+at sidebar size.
 
 ## Contract
 
@@ -138,6 +141,8 @@ network request, secret access, telemetry or information shared with a relay.
 
 - If an agent enters a mapped activity and motion is enabled, then its gem picks
   a routine for that mode and may rotate to another without an immediate repeat.
+- An initially idle gem starts with Classic so a short visit can save a plain
+  portrait before its resting routines begin rotating.
 - If an agent remains in one mapped mode, then routines change within that
   mode's configured interval, with longer minimum spans honored.
 - If a turn completes, then `done` plays one routine for that celebration.

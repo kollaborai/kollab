@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LampChargeFilled } from "@aliimam/icons";
-import type { AgentSkill, EngineApi } from "@/api";
+import type { AgentSkill, AgentSettingsApi } from "@/api";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { ChoiceList, type ChoiceRow } from "./ChoiceList";
 import { messageOf, useAgentDefinitionSaveQueue } from "./useAgentDefinitionSaveQueue";
 
-export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: string; workspace: string }) {
+export function AgentSkills({ api, agent, workspace, readOnly = false }: { api: AgentSettingsApi; agent: string; workspace: string; readOnly?: boolean }) {
   const [skills, setSkills] = useState<AgentSkill[]>([]);
   const [assigned, setAssigned] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -78,7 +78,7 @@ export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: 
     title: skill.name,
     detail: skill.description,
     icon: LampChargeFilled,
-    disabled: skill.layer === "global" || skill.layer === "project",
+    disabled: readOnly || skill.layer === "global" || skill.layer === "project",
   }));
   const selected = new Set(assigned.length === 1 && assigned[0] === "*"
     ? skills.filter((skill) => skill.layer === "bundled").map((skill) => skill.name)

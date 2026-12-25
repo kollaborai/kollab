@@ -406,7 +406,8 @@ Examples:
   kollab --agent lint-editor               # Use specific agent
   kollab -a lint-editor                    # Short form for agent
   kollab --llm my-profile                  # Use a configured LLM profile
-  kollab --llm openai --model gpt-6-luna --effort max
+  # After signing in with kollab --login openai:
+  kollab --llm openai-oauth --model gpt-6-luna --effort max
   kollab -a myagent -s coding -s review    # Agent with multiple skills
   kollab --agent myagent --skill coding    # Agent with skill (long form)
   kollab --agent coder --as lapis          # Run coder bundle under hub identity 'lapis'
@@ -550,7 +551,7 @@ Telegram bridge setup (run inside interactive mode):
         type=str,
         default=None,
         metavar="LLM",
-        help="Use a configured LLM profile or loadout name (see /setup, /llm)",
+        help="Use a configured Provider or Profile name (see /setup, /llm)",
     )
 
     parser.add_argument(
@@ -950,6 +951,9 @@ Telegram bridge setup (run inside interactive mode):
     # Parse known args, capture unknown as potential CLI commands
     args, unknown = parser.parse_known_args(argv)
 
+    if args.retention_days is not None and args.retention_days < 0:
+        parser.error("--retention-days must be non-negative")
+
     if args.hub_stop_everywhere:
         # --hub is nargs='*', so the flag arrives here, not in args.hub (#1408).
         if not args.hub or args.hub[0].lower() not in ("stop", "kill") or args.hub[1:2] != ["all"]:
@@ -996,7 +1000,7 @@ Telegram bridge setup (run inside interactive mode):
         arg == "--profile" or arg.startswith("--profile=") for arg in (unknown or [])
     ):
         parser.error(
-            "--profile was replaced by --llm. Use: --llm <profile-or-loadout> "
+            "--profile was replaced by --llm. Use: --llm <profile> "
             "[--model <id>] [--effort <level>]"
         )
 
@@ -1453,6 +1457,8 @@ async def async_main() -> None:
     if args.attach:
         from kollabor.attach_remote import RemoteAttachError, open_attach_target
 
+        # Set by a plain `kollab` for its own window only; the next line takes it out.
+        default_launch = bool(os.environ.get("KOLLAB_ATTACH_SOCKET"))
         try:
             attach_identity, attach_socket = open_attach_target(args.attach)
         except RemoteAttachError as e:
@@ -1577,6 +1583,7 @@ async def async_main() -> None:
             plugin_registry=plugin_registry,
             attach_to=_attach_to,
             attach_socket=_attach_socket,
+            default_launch=locals().get("default_launch", False),
             context_name=getattr(args, "context", None),
         )
         logger.info("Starting application...")
@@ -3953,12 +3960,17 @@ def _run_async_main_with_sigterm_cleanup(detached_runtime: bool) -> None:
         async def _run_detached_async_main() -> None:
             nonlocal event_loop, main_task
             event_loop = asyncio.get_running_loop()
+            if os.name == "posix":
+                # Wake the selector even if SIGTERM arrives just before it
+                # blocks, before Python can run the startup handler. asyncio.run
+                # closes the loop and unregisters its wakeup fd on exit.
+                event_loop.add_signal_handler(signal_module.SIGTERM, _on_detached_sigterm)
             main_task = asyncio.current_task()
             if sigterm_received and main_task is not None:
-                event_loop.call_soon(main_task.cancel)
+                event_loop.call_soon_threadsafe(main_task.cancel)
             await async_main()
 
-        def _on_detached_sigterm(signum, frame) -> None:
+        def _on_detached_sigterm(signum=None, frame=None) -> None:
             nonlocal sigterm_received
             if sigterm_received:
                 return
@@ -3969,7 +3981,7 @@ def _run_async_main_with_sigterm_cleanup(detached_runtime: bool) -> None:
                 return
             # Defer cancellation to the top-level task. Raising KeyboardInterrupt
             # here can inject it into an unrelated child task's cleanup.
-            event_loop.call_soon(main_task.cancel)
+            event_loop.call_soon_threadsafe(main_task.cancel)
 
         previous_sigterm = signal_module.signal(
             signal_module.SIGTERM, _on_detached_sigterm

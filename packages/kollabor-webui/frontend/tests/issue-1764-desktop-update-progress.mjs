@@ -18,7 +18,7 @@ async function main() {
     const respond = fixtures.respond;
     fixtures.respond = async (route) => {
       const request = route.request();
-      if (new URL(request.url()).pathname === "/api/update/apply") {
+      if (new URL(request.url()).pathname === "/update/apply") {
         fixtures.requests.push({ method: "POST", endpoint: "/update/apply", body: null });
         return route.fulfill({
           status: 200,
@@ -31,7 +31,7 @@ async function main() {
 
     const opened = await openPage(browser, baseUrl, fixtures);
     await opened.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await opened.page.getByRole("button", { name: "Learn", exact: true }).waitFor({ state: "visible", timeout: 60_000 });
+    await opened.page.getByRole("button", { name: "Help", exact: true }).waitFor({ state: "visible", timeout: 60_000 });
     const updateNotice = opened.page.getByRole("status").filter({
       has: opened.page.getByRole("button", { name: "Update Now", exact: true }),
     });

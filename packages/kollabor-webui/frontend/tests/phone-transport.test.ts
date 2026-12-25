@@ -261,7 +261,7 @@ it("keeps approval while fencing stale and failed encrypted sessions", async () 
   };
   const requests = vi.spyOn(internal, "request").mockImplementation(async (method) =>
     method === "phone_session"
-      ? { protocol: "kollab-phonelink/1", public_key: sodium.to_hex(sodium.crypto_box_keypair().publicKey) }
+      ? { protocol: "kollab-phonelink/1", public_key: sodium.to_hex(sodium.crypto_box_keypair().publicKey), api_version: 1 }
       : { accepted: true },
   );
   let releaseHash = () => {};

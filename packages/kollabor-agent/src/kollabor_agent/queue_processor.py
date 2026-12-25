@@ -35,7 +35,7 @@ from kollabor_ai.providers.errors import (
 from kollabor_ai.providers.errors import (
     is_context_overflow as is_context_overflow_info,
 )
-from kollabor_events.chat_stream import outcome_for_stop_reason
+from kollabor_events.chat_stream import ROOM_INPUT, outcome_for_stop_reason
 from kollabor_events.data_models import ConversationMessage
 from kollabor_events.models import EventType
 from kollabor_tui.display_tap import publish_semantic
@@ -162,6 +162,8 @@ class QueueHandoffInput(TaggedInput):
 
     queue_request_id: str = ""
     attempt_id: str = ""
+    room_prompt: str | None = field(default=None, repr=False)
+    membership_context: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -186,6 +188,8 @@ class QueuedInput:
     content: MessageContent
     voice: dict
     origin_context: dict[str, Any] | None = None
+    # Authenticated model-only context for this input, such as the phone locale.
+    prompt_context: str | None = None
     # Marks a system-initiated corrective nudge (first-turn stall revival,
     # #453): never resets the nudge budget, so it cannot loop.
     is_system_nudge: bool = False
@@ -1365,19 +1369,51 @@ class QueueProcessor:
         tools: List[Dict[str, Any]],
         has_native_tools: bool = False,
         reserved_tool_ids: List[str] | None = None,
+        native_tool_calls: List[Any] | None = None,
     ) -> List[Dict[str, Any]]:
         """Send each call written as text (<tool_call>, <functions.NAME>) to
         the tool it names, with the names the native path uses.
 
         Beside native calls such a block echoes one of them (gpt-5.6-luna
         repeated its hub_msg arguments as <tool_call>): it never runs, so no
-        call runs twice. Other tags (<terminal>, plugin tags) still run.
+        call runs twice. Other tags run unless they match a native call.
         """
         if has_native_tools:
             echoes = [tool for tool in tools if is_text_written_call(tool)]
             if echoes:
                 logger.info("Not running %d text-written call(s) beside native calls", len(echoes))
                 tools = [tool for tool in tools if not is_text_written_call(tool)]
+        if native_tool_calls:
+            native_inputs = []
+            for call in native_tool_calls:
+                name = getattr(call, "name", "")
+                arguments = getattr(call, "input", None)
+                if isinstance(arguments, dict):
+                    arguments = {key: value for key, value in arguments.items() if value is not None}
+                    if name == "terminal" and arguments.get("background") is False:
+                        arguments.pop("background")
+                    if name == "hub_msg":
+                        arguments = {key: value for key, value in arguments.items() if value != ""}
+                    native_inputs.append((name, arguments))
+            kept = []
+            for tool in tools:
+                name = tool.get("type")
+                arguments = {
+                    key: value for key, value in tool.items()
+                    if key not in {"type", "id", "raw", "_position"} and value is not None
+                }
+                if name == "terminal" and arguments.get("background") is False:
+                    arguments.pop("background")
+                if name == "hub_msg":
+                    arguments = {
+                        {"target": "to", "content": "message", "wait_attr": "wait",
+                         "force_attr": "force"}.get(key, key): value
+                        for key, value in arguments.items() if value != ""
+                    }
+                if not any(name == native_name and arguments == native_args
+                           for native_name, native_args in native_inputs):
+                    kept.append(tool)
+            tools = kept
         if any(tool.get("type") == "mcp_tool" for tool in tools):
             mcp = getattr(self._native_tools_handler, "mcp_integration", None)
             mcp_names = set(getattr(mcp, "tool_registry", None) or {})
@@ -2125,6 +2161,13 @@ class QueueProcessor:
 
                         if not messages:
                             while not self.processing_queue.empty():
+                                # A room answer must have exactly one source. Never join
+                                # it to a private input, a Hub wake or another send.
+                                if messages and (
+                                    getattr(messages[0], "room_prompt", None)
+                                    or getattr(self.processing_queue._queue[0], "room_prompt", None)
+                                ):
+                                    break
                                 message = await self.processing_queue.get()
                                 messages.append(message)
                                 self._drained_batch_messages = tuple(messages)
@@ -2508,6 +2551,21 @@ class QueueProcessor:
             approvals = getattr(self.tool_executor, "yes_approvals", None)
             if isinstance(approvals, YesApprovals) and (note := approvals.take_note()):
                 metadata["injected_context"] = note  # what the user's yes approved, model-only
+
+            prompt_contexts = [
+                context
+                for item in messages
+                if (context := (
+                    item.prompt_context if isinstance(item, QueuedInput)
+                    else (item.room_prompt or item.membership_context) if isinstance(item, QueueHandoffInput) else None
+                )) and isinstance(context, str)
+            ]
+            if prompt_contexts:
+                prior = metadata.get("injected_context")
+                prompt_context = "\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
+                metadata["injected_context"] = (
+                    f"{prior}\n\n---\n\n{prompt_context}" if prior else prompt_context
+                )
 
             # Operator provenance was authenticated at the coordinator's input
             # boundary. Copy it through the batch without interpreting content.
@@ -2998,6 +3056,17 @@ class QueueProcessor:
                 type(exc).__name__,
             )
 
+    def _native_tools_for_turn(self) -> list[dict[str, Any]] | None:
+        """Overlay the room schema on this invitation, never on the cached role."""
+        tools = self._native_tools_handler.tools
+        ids = self.active_request_ids
+        if tools is None or len(ids) != 1 or not ROOM_INPUT.fullmatch(ids[0]):
+            return tools or None
+        if any(tool["name"] == "room_reply" for tool in tools):
+            return tools
+        schema = self._native_tools_handler.mcp_integration.room_reply_schema()
+        return [*tools, schema] if schema else tools or None
+
     async def _execute_llm_turn_inner(
         self,
         user_message_provided: bool,
@@ -3159,8 +3228,34 @@ class QueueProcessor:
                 "authoritative_completion": 0,
                 "authoritative_cache_creation": 0,
                 "authoritative_cache_read": 0,
+                "cost_by_model": {},
                 "estimated": False,
             }
+
+            def accumulate_authoritative_cost_usage(usage: dict) -> None:
+                if getattr(self.api_service, "last_token_usage_is_estimated", False):
+                    return
+                identity = getattr(self.api_service, "last_call_identity", None)
+                if not isinstance(identity, tuple) or len(identity) != 2:
+                    # Lightweight service doubles and older call adapters do
+                    # not expose a request snapshot; retain their prior path.
+                    provider = getattr(
+                        self.api_service,
+                        "effective_provider_type",
+                        getattr(self.api_service, "provider_type", ""),
+                    )
+                    model = getattr(
+                        self.api_service,
+                        "effective_model",
+                        getattr(self.api_service, "model", "unknown"),
+                    )
+                else:
+                    provider, model = identity
+                key = (str(provider or ""), str(model or "unknown"))
+                bucket = accumulated_tokens["cost_by_model"].setdefault(key, [0, 0, 0])
+                bucket[0] += usage.get("prompt_tokens", 0)
+                bucket[1] += usage.get("completion_tokens", 0)
+                bucket[2] += usage.get("cache_read_tokens", 0)
 
             usage_fields_known = {"prompt_tokens": True, "completion_tokens": True}
 
@@ -3169,15 +3264,15 @@ class QueueProcessor:
             # response is stitchable. The initial call gets a fresh id;
             # each continuation references it as parent.
             root_turn_id = str(uuid.uuid4())
+            # Discovery may replace the list while a request is waiting.
+            tool_provider = None if tools_withheld else self._native_tools_for_turn
 
             response = await self._call_llm_retry_once_on_timeout(
                 conversation_history=self.conversation_history,
-                native_tools=None if tools_withheld else self._native_tools_handler.tools,
+                native_tools=tool_provider() if tool_provider else None,
                 mcp_discovery_complete=self._native_tools_handler.discovery_complete,
                 is_cancelled_fn=lambda: self.cancel_processing,
-                native_tools_provider=(
-                    None if tools_withheld else lambda: self._native_tools_handler.tools
-                ),
+                native_tools_provider=tool_provider,
                 turn_id=root_turn_id,
             )
             # Auto-continue if response was truncated (stop_reason=length)
@@ -3229,6 +3324,7 @@ class QueueProcessor:
                         accumulated_tokens[
                             "authoritative_cache_read"
                         ] += trunc_usage.get("cache_read_tokens", 0)
+                        accumulate_authoritative_cost_usage(trunc_usage)
 
                 logger.warning(
                     f"Response truncated (stop_reason=length), "
@@ -3267,12 +3363,10 @@ class QueueProcessor:
                 )
                 response = await self._call_llm_retry_once_on_timeout(
                     conversation_history=self.conversation_history,
-                    native_tools=None if tools_withheld else self._native_tools_handler.tools,
+                    native_tools=tool_provider() if tool_provider else None,
                     mcp_discovery_complete=self._native_tools_handler.discovery_complete,
                     is_cancelled_fn=lambda: self.cancel_processing,
-                    native_tools_provider=(
-                        None if tools_withheld else lambda: self._native_tools_handler.tools
-                    ),
+                    native_tools_provider=tool_provider,
                     parent_turn_id=root_turn_id,
                 )
             # If we continued, merge response and clean up history fragments
@@ -3335,6 +3429,7 @@ class QueueProcessor:
                     accumulated_tokens["authoritative_cache_read"] += token_usage.get(
                         "cache_read_tokens", 0
                     )
+                    accumulate_authoritative_cost_usage(token_usage)
 
                 # Finalize token I/O with actual counts
                 token_io = get_token_io_state()
@@ -3389,21 +3484,25 @@ class QueueProcessor:
                     )
 
                     # Estimated portions are excluded from billing totals.
-                    provider_type = getattr(self.api_service, "provider_type", "")
-                    model = getattr(self.api_service, "model", "unknown")
-                    turn_cost = calculate_cost(
-                        provider_type,
-                        model,
-                        authoritative_prompt,
-                        authoritative_completion,
-                        authoritative_cache_read,
+                    turn_cost = sum(
+                        calculate_cost(provider, model, prompt, completion, cached)
+                        for (provider, model), (prompt, completion, cached)
+                        in accumulated_tokens["cost_by_model"].items()
                     )
                     self.session_stats["cost_usd"] = turn_cost
+                    priced_models = sorted(
+                        f"{provider}/{model}"
+                        for provider, model in accumulated_tokens["cost_by_model"]
+                    )
+                    self.session_stats["last_cost_model"] = (
+                        priced_models[0] if len(priced_models) == 1 else "mixed"
+                    )
                     self.session_stats["total_cost_usd"] = (
                         self.session_stats.get("total_cost_usd", 0.0) + turn_cost
                     )
                 else:
                     self.session_stats["cost_usd"] = 0.0
+                    self.session_stats["last_cost_model"] = ""
 
                 logger.debug(
                     f"Token usage{' (estimated)' if usage_is_estimated else ''}: "
@@ -3496,6 +3595,7 @@ class QueueProcessor:
                 parsed_tools,
                 has_native_tools,
                 reserved_tool_ids=reserved_tool_ids,
+                native_tool_calls=raw_tool_calls,
             )
             if self.pipe_turn_limit_reached:
                 all_tools = []
@@ -4450,6 +4550,8 @@ class QueueProcessor:
                 ingest_kwargs = {}
                 if file_content_hash:
                     ingest_kwargs["content_hash"] = file_content_hash
+                if kind == "file_read" and result.metadata.get("file_read_complete") is False:
+                    ingest_kwargs["file_read_complete"] = False
                 entry = context_svc.ingest_heavy_item(
                     kind=kind,
                     tool=tool_type,

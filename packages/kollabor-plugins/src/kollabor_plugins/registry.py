@@ -164,6 +164,8 @@ class _RegistryDiscovery(PluginDiscovery):
         if module is None:
             return False
         for name, cls in inspect.getmembers(module, inspect.isclass):
+            if cls is BasePlugin:  # every plugin module imports it
+                continue
             if name.endswith("Plugin") and callable(getattr(cls, "get_config_widgets", None)):
                 self.loaded_classes[name] = cls
                 self.plugin_configs[name] = {}
@@ -1097,10 +1099,14 @@ def _normalize_plugin_entry(value: object) -> dict | None:
     )
     raw_order = value.get("enable_order")
     enable_order = raw_order if type(raw_order) is int and 0 < raw_order <= _MAX_ENABLE_ORDER else None
+    raw_surface = value.get("surface")
+    surface = raw_surface if type(raw_surface) is str and raw_surface in {"both", "terminal", "web"} else None
     return {
         "id": plugin_id,
         "name": _bounded_inventory_text(value.get("name"), 256) or plugin_id,
         "version": version,
+        "description": _bounded_inventory_text(value.get("description"), 4096),
+        "surface": surface,
         "kind": kind,
         "source": source,
         "commit": commit,
@@ -1158,7 +1164,7 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
     managed, global_settings = read_managed_state()
     entries: list[dict] = []
     for cls in classes:
-        if cls.__module__.startswith("_kollab_package_"):
+        if cls.__module__.startswith("_kollab_package_") or cls.__name__ == "BasePlugin":
             continue
         defaults = registry.discovery.plugin_configs.get(cls.__name__, {})
         plugin_defaults = defaults.get("plugins", {}) if isinstance(defaults, dict) else {}
@@ -1187,6 +1193,8 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
                 "name": getattr(cls, "display_name", None)
                 or " ".join("MCP" if word.lower() == "mcp" else word.capitalize() for word in plugin_id.split("_")),
                 "version": None,
+                "description": getattr(cls, "plugin_description", None),
+                "surface": getattr(cls, "plugin_surface", None),
                 "kind": "built-in",
                 "source": inspect.getfile(cls),
                 "commit": None,
@@ -1257,6 +1265,8 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
                 "id": plugin_id,
                 "name": manifest.get("name", plugin_id),
                 "version": manifest.get("version"),
+                "description": manifest.get("description"),
+                "surface": manifest.get("surface"),
                 "kind": "installed",
                 "source": record.get("source"),
                 "commit": record.get("commit"),
@@ -1318,6 +1328,8 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
                 "enable_order": order_for(f"{plugin_id}@dev"),
                 "name": f"{manifest.get('name', plugin_id)}@dev",
                 "version": manifest.get("version"),
+                "description": manifest.get("description"),
+                "surface": manifest.get("surface"),
                 "kind": "dev",
                 "source": folder,
                 "commit": None,

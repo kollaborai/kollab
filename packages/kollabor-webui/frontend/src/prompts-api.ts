@@ -30,6 +30,8 @@ export type PromptEntry = {
   bundle: string;
   name: string;
   source: PromptSource;
+  display_name?: string;
+  division?: string;
 };
 
 export type PromptSection = {
@@ -53,6 +55,7 @@ export type PromptSectionContent = {
 export type PromptPreview = {
   rendered: string;
   tokens: number;
+  storedOnly?: boolean;
 };
 
 export type PromptsIndex = { prompts: PromptEntry[] };
@@ -114,12 +117,14 @@ export class PromptsApi {
 
   async listPrompts(): Promise<PromptsIndex> {
     const { bundles } = await this.json<{
-      bundles: { bundle: string; source: string }[];
+      bundles: { bundle: string; source: string; display_name?: string; division?: string }[];
     }>("/prompts");
     return {
       prompts: bundles.map((row) => ({
         bundle: row.bundle,
         name: row.bundle,
+        ...(row.display_name !== undefined ? { display_name: row.display_name } : {}),
+        ...(row.division !== undefined ? { division: row.division } : {}),
         source:
           row.source === "local" || row.source === "global"
             ? row.source
@@ -128,8 +133,10 @@ export class PromptsApi {
     };
   }
 
-  listSections(bundle: string): Promise<PromptSections> {
-    return this.json(`/prompts/${encodeURIComponent(bundle)}/sections`);
+  async listSections(bundle: string): Promise<PromptSections> {
+    const data = await this.json<PromptSections>(`/prompts/${encodeURIComponent(bundle)}/sections`);
+    if (!Array.isArray(data?.sections)) throw new Error("Could not load prompt sections. Try again.");
+    return data;
   }
 
   getSection(bundle: string, key: string): Promise<PromptSectionContent> {
@@ -164,14 +171,19 @@ export class PromptsApi {
 
   async preview(bundle: string, variant?: string): Promise<PromptPreview> {
     const query = variant ? `?variant=${encodeURIComponent(variant)}` : "";
-    const { prompt, tokens } = await this.json<{ prompt: string; tokens: number }>(
+    const { prompt, tokens, stored_only } = await this.json<{ prompt: string; tokens: number; stored_only?: boolean }>(
       `/prompts/${encodeURIComponent(bundle)}/preview${query}`,
     );
-    return { rendered: prompt, tokens };
+    return { rendered: prompt, tokens, storedOnly: stored_only };
   }
 
-  listLibraries(): Promise<PromptLibraries> {
-    return this.json("/prompts/libraries");
+  async listLibraries(): Promise<PromptLibraries> {
+    const data = await this.json<PromptLibraries>("/prompts/libraries");
+    if (!Array.isArray(data?.libraries) || !data.libraries.every((item) => Array.isArray(item?.sections))
+      || !Array.isArray(data.roles) || !data.roles.every((role) => typeof role === "string")) {
+      throw new Error("Could not load prompt libraries and roles. Try again.");
+    }
+    return data;
   }
 
   async createLibrary(name: string): Promise<void> {
@@ -208,10 +220,13 @@ export class PromptsApi {
   }
 
   async getComposition(bundle: string): Promise<Composition> {
-    const { variants } = await this.json<Composition>(
+    const data = await this.json<Composition>(
       `/prompts/${encodeURIComponent(bundle)}/composition`,
     );
-    return { variants };
+    if (!data?.variants || typeof data.variants !== "object" || Array.isArray(data.variants)) {
+      throw new Error("Could not load the prompt composition. Try again.");
+    }
+    return data;
   }
 
   async saveComposition(bundle: string, composition: Composition): Promise<Composition> {

@@ -5,6 +5,10 @@ Replies "pong: <the last line of the last user message>". A message containing
 prompt; the follow-up carries the tool's result, which is answered plainly.
 "fncall" gets the same kind of call written the way some models leak a native
 call into the reply: <functions.terminal>{"command": ...}</functions.terminal>.
+"tagcall" gets calls tagged with their function and argument names, as DeepSeek
+wrote them: <file_create>...</file_create> and <terminal><command>...</command>.
+"quotecall" gets a <terminal> call whose text quotes another one: only the outer
+call may run, so quoted-call-ran must never show.
 "echocall" gets a native terminal call whose reply also copies calls as
 <tool_call> text, one without a name, as gpt-5.6-luna did; only the native one
 may run. The answer to a native tool result is "pong: the tool answered".
@@ -15,8 +19,9 @@ a tool mid-call (the gem's tool animation).
 park-two-ran) shows only if they ran. A message that carries the note a yes or
 an Allow on a parked card adds gets the approved call again.
 
-usage: fake_llm.py <port file>
-Binds a free port on 127.0.0.1 and writes it to <port file> once listening.
+usage: fake_llm.py <port file> [port]
+Binds the port (a free one when none is given) on 127.0.0.1 and writes it to
+<port file> once listening.
 """
 
 import json
@@ -114,6 +119,18 @@ def _reply(body):
     # The whole message, since a hub message ends in its </agent_hud> line.
     if "slowtool" in _last_user_text(body):
         return f"Running it.\n<terminal>sleep {SLOW_SECONDS}; echo slow-tool-ran</terminal>"
+    if "quotecall" in last:
+        return (
+            "Running it.\n<terminal>printf 'outer-%s-ran\\n' call; cat > note.txt <<'E'\n"
+            "Never write <terminal>printf 'quoted-%s-ran' call</terminal> in a note.\nE</terminal>"
+        )
+    if "tagcall" in last:
+        # The output (tag-file-ran) needs both calls: one writes "file", one prints it.
+        return (
+            "Running it.\n"
+            "<file_create>\n<file>tag.txt</file>\n<content>file</content>\n</file_create>\n\n"
+            "<terminal>\n<command>printf 'tag-%s-ran' \"$(cat tag.txt)\"</command>\n</terminal>"
+        )
     if "fncall" in last:
         # The output (fn-text-ran) appears only if the command really ran.
         command = json.dumps({"command": "printf 'fn-%s-ran' text"})
@@ -186,6 +203,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2]) if len(sys.argv) > 2 else 0), Handler)
     Path(sys.argv[1]).write_text(str(server.server_address[1]))
     server.serve_forever()

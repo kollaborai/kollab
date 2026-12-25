@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import json
 import logging
 import math
 import os
@@ -58,7 +59,7 @@ class UnknownLLMError(ValueError):
             if suggestions
             else " Run /llm to list them."
         )
-        super().__init__(f"--llm {name!r} is not a profile or loadout.{hint}")
+        super().__init__(f"--llm {name!r} is not a Provider or Profile.{hint}")
 
 
 class ApplicationCleanupIncompleteError(RuntimeError):
@@ -127,6 +128,7 @@ class TerminalLLMChat:
         plugin_registry=None,
         attach_to: str | None = None,
         attach_socket: str | None = None,
+        default_launch: bool = False,
         context_name: str | None = None,
     ) -> None:
         """Initialize the chat application.
@@ -145,6 +147,8 @@ class TerminalLLMChat:
             make_default_profile: If True with --llm, set it as startup default
             skill_names: Optional list of skill names to load for the agent
             plugin_registry: Pre-initialized plugin registry (for startup optimization)
+            default_launch: True in the window a plain ``kollab`` attaches to its
+                own daemon, False for ``--attach`` to an agent
         """
         # Store CLI args for plugins to access
         self.args = args
@@ -197,6 +201,7 @@ class TerminalLLMChat:
 
         # Attach mode: proxy to a remote agent instead of local LLM
         self._attach_to = attach_to
+        self._default_launch = default_launch
         self._attach_socket: str | None = None
         self._attach_permission_bridge = AttachPermissionBridge()
         if attach_to:
@@ -494,20 +499,26 @@ class TerminalLLMChat:
         # an explicit flag beats the loadout field it would otherwise inherit
         # (spec R1/R2). save_to_config=False keeps a launch flag from rewriting
         # the user's saved profile (R3).
-        if model_override or effort_override:
+        # The engine sets KOLLAB_LAUNCH_CLEAR_EFFORT for an agent whose saved pick has no level: the model's own
+        # default, which must beat a level the profile configures (#2312). No CLI flag can say "none".
+        clear_effort = os.environ.pop("KOLLAB_LAUNCH_CLEAR_EFFORT", "") == "1" and not effort_override
+        if model_override or effort_override or clear_effort:
             target = self.profile_manager.active_profile_name
             active_profile = self.profile_manager.get_profile(target)
             if getattr(active_profile, "provider", "") == "acp":
-                raise ValueError(
-                    f"--model/--effort are not supported for ACP profile '{target}'; "
-                    "the ACP harness owns these settings"
-                )
+                if model_override or effort_override:
+                    raise ValueError(
+                        f"--model/--effort are not supported for ACP profile '{target}'; "
+                        "the ACP harness owns these settings"
+                    )
             else:
                 overrides: dict[str, Any] = {"save_to_config": False}
                 if model_override:
                     overrides["model"] = model_override
                 if effort_override:
                     overrides["effort"] = effort_override
+                elif clear_effort:
+                    overrides["effort"] = ""
                 if self.profile_manager.update_profile(target, **overrides):
                     logger.info(
                         "Applied launch overrides to profile '%s': %s",
@@ -823,13 +834,13 @@ class TerminalLLMChat:
                 if not request_id:
                     return
                 self._attach_permission_bridge.cancel_pending(request_id)
-                self.renderer.layout_manager.cancel_permission_prompt()
+                self.renderer.layout_manager.cancel_permission_prompt(request_id=request_id)
 
             def park_confirmation(tool_id: str, permission_id: str) -> None:
                 # Its turn went on: the terminal's prompt would answer the next
                 # message's keys, so it closes; the card stays open.
                 self._attach_permission_bridge.park(tool_id, permission_id)
-                self.renderer.layout_manager.cancel_permission_prompt()
+                self.renderer.layout_manager.cancel_permission_prompt(tool_id=tool_id, permission_id=permission_id)
 
             self.permission_manager.set_confirmation_callback(
                 confirmation_callback_wrapper,
@@ -1547,7 +1558,14 @@ class TerminalLLMChat:
             return
         try:
             loadout = getattr(self, "_startup_acp_loadout", None)
-            if loadout and loadout[0] == profile.name:
+            # A pick the engine handed over (a saved or chosen model) outranks the startup loadout's: the loadout
+            # would clear it and start the harness on what nobody picked for this agent (#2312).
+            picked = self._seed_acp_launch_pick(
+                orchestrator,
+                profile.name,
+                (loadout[1], loadout[2]) if loadout and loadout[0] == profile.name else None,
+            )
+            if loadout and loadout[0] == profile.name and not picked:
                 await orchestrator.start(profile, loadout=(loadout[1], loadout[2]))
             else:
                 await orchestrator.start(profile)
@@ -1580,6 +1598,35 @@ class TerminalLLMChat:
             raise
         self.acp_orchestrator = orchestrator
         logger.info("ACP runner started for identity=%s profile=%s", identity, profile.name)
+
+    @staticmethod
+    def _seed_acp_launch_pick(
+        orchestrator: Any, profile_name: str, loadout: tuple[str, str] | None = None
+    ) -> bool:
+        """A harness refuses --model/--effort, so the engine hands a saved pick over in KOLLAB_ACP_LAUNCH_PICK (#2312).
+        It becomes this session's options for the profile, which the harness takes while it starts, before it is
+        ready for a turn: a mesh message cannot reach it on its default first. A refusal is announced as a restore
+        notice. The variable is spent so a restart of this process does not replay a stale pick. True when seeded."""
+        raw = os.environ.pop("KOLLAB_ACP_LAUNCH_PICK", "")
+        if not raw:
+            return False
+        try:
+            pick = json.loads(raw)
+        except ValueError:
+            logger.warning("KOLLAB_ACP_LAUNCH_PICK is not valid JSON; ignored")
+            return False
+        if not isinstance(pick, dict) or pick.get("profile") != profile_name:
+            return False  # picked for another profile: it is not this harness's
+        options = {key: pick[key] for key in ("model", "effort") if isinstance(pick.get(key), str) and pick[key]}
+        if options and loadout:
+            # A pick that names only one of the two keeps the startup loadout's other one, as a launch flag would
+            # over a loadout (the explicit field wins, the rest is inherited): never silently the harness default.
+            for key, value in zip(("model", "effort"), loadout):
+                if value and key not in options:
+                    options[key] = value
+        if options:
+            orchestrator._session_options[profile_name] = options
+        return bool(options)
 
     async def _submit_cli_initial_message(self, message: str) -> Dict[str, Any]:
         """Submit a CLI-provided initial prompt through user-input hooks."""
@@ -3756,38 +3803,52 @@ class TerminalLLMChat:
         but has no provider configured. Env-var API keys (ANTHROPIC_API_KEY,
         OPENAI_API_KEY, ...) auto-activate a profile, so is_provider_available()
         is True for those users and they are never nagged.
-        """
-        try:
-            # Attach mode connects to a remote agent; skip LLM init, so never
-            # show the local setup wizard here.
-            if getattr(self, "_attach_to", None):
-                logger.info("Attach mode, skipping setup wizard")
-                return
 
+        A default launch is two processes: a daemon, which has no terminal to
+        show the wizard on, and this window attached to it. That window asks
+        its daemon and shows the wizard (#3351). A window attached to another
+        agent (``--attach``) never does.
+        """
+        attached = bool(getattr(self, "_attach_to", None))
+
+        async def provider_available() -> bool:
+            if not attached:
+                return self.llm_service.api_service.is_provider_available()
+            from kollabor_rpc.errors import RpcTimeoutError
+
+            # This window has no provider of its own: the daemon runs the turns.
+            # A daemon that is still starting can be too busy to answer in time.
+            # Each question waits out its own timeout, and a closed connection
+            # ends this.
+            state_service = self.event_bus.get_service("state_service")
+            while True:
+                try:
+                    return await state_service.is_provider_available()
+                except RpcTimeoutError:
+                    logger.info("No answer about the provider yet, asking again")
+
+        async def setup_needed() -> bool:
             # Respect a prior run/skip so we don't re-nag on every launch.
-            setup_completed = self.config.get("application.setup_completed", False)
-            if setup_completed:
+            if self.config.get("application.setup_completed", False):
                 logger.info("Setup already completed, skipping wizard")
-                return
+                return False
 
             # The real trigger: is any provider usable? This subsumes both
             # "first install" and "config reset with no provider", and stays
             # quiet for env-var users (their key auto-activates a profile).
             try:
-                provider_available = (
-                    self.llm_service.api_service.is_provider_available()
-                )
+                available = await provider_available()
             except Exception as probe_err:
                 # If we can't tell, don't hijack the screen with a modal;
                 # the runtime provider error already points to /setup.
                 logger.warning(f"Provider probe failed, skipping wizard: {probe_err}")
-                return
-            if provider_available:
+                return False
+            if available:
                 logger.info(
                     "Provider available (first_install=%s), skipping wizard",
                     self._is_first_install,
                 )
-                return
+                return False
 
             # A key kept in the OS keyring cannot be read with the keyring off
             # (KOLLAB_NO_KEYRING, the tmux harness): a provider is set up, we
@@ -3806,6 +3867,14 @@ class TerminalLLMChat:
                 logger.info(
                     "Provider key is in the keyring, which is off; skipping wizard"
                 )
+                return False
+            return True
+
+        try:
+            if attached and not getattr(self, "_default_launch", False):
+                logger.info("Attached to another agent, skipping setup wizard")
+                return
+            if not await setup_needed():
                 return
 
             # The wizard is the /setup command's AltView; run its handler so a
@@ -3815,6 +3884,30 @@ class TerminalLLMChat:
                 logger.warning("Setup command not registered, skipping wizard")
                 return
 
+            # The Connect notice opens on the same first launch. Setup waits for
+            # its whole flow, also while no screen of it is up, and for any other
+            # screen the person has open.
+            event_bus = getattr(self, "event_bus", None)
+            guide = event_bus.get_service("connect_guide_task") if event_bus else None
+            waited = guide is not None and not guide.done()
+            if waited:
+                await asyncio.wait({guide})
+                if guide.cancelled():
+                    return  # Kollab is closing
+            stack = event_bus.get_service("altview_stack_manager") if event_bus else None
+            while True:
+                while stack is not None and stack.is_in_altview:
+                    waited = True
+                    await asyncio.sleep(0.1)
+                if not waited:
+                    break
+                # Another window may have finished setup in the meantime. A screen
+                # can open while the daemon is asked, so look again after that.
+                waited = False
+                self.config.reload()
+                if not await setup_needed():
+                    return
+
             logger.info("First run detected - launching setup wizard")
             from kollabor_events.models import SlashCommand
 
@@ -3822,8 +3915,23 @@ class TerminalLLMChat:
                 SlashCommand(name="setup", raw_input="/setup")
             )
             logger.info("Setup wizard finished: %s", result.message or result.success)
+            if event_bus and result.message:
+                # Shown the way the result of a typed /setup is.
+                await event_bus.emit_with_hooks(
+                    EventType.COMMAND_OUTPUT_DISPLAY,
+                    {
+                        "message": result.message,
+                        "display_type": result.display_type or "info",
+                        "success": result.success,
+                        "data": result.data,
+                    },
+                    "command_output",
+                )
 
-            # Mark setup as completed to avoid showing wizard on next startup
+            # Mark setup as completed to avoid showing wizard on next startup.
+            # Setup and the daemon wrote the config file too: read it again, or
+            # this save is refused as a write over a newer file.
+            self.config.reload()
             self.config.save_key("application.setup_completed", True)
 
         except AltViewUnavailable:

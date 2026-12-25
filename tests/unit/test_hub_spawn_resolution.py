@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from plugins.hub.plugin import HubPlugin
 
@@ -66,6 +66,13 @@ class _FakeEventBus:
 
 
 class TestHubSpawnResolution(IsolatedAsyncioTestCase):
+    def setUp(self):
+        wait_patch = patch.object(
+            HubPlugin, "_wait_for_spawn_presence", new=AsyncMock(return_value=True)
+        )
+        wait_patch.start()
+        self.addCleanup(wait_patch.stop)
+
     def test_spawn_tool_exposes_explicit_identity_for_native_and_xml_calls(self):
         from kollabor_agent.tool_definitions.hub import hub_spawn
 

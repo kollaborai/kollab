@@ -19,6 +19,7 @@ import signal
 import time
 import uuid
 from dataclasses import dataclass, field
+from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
@@ -29,6 +30,7 @@ from kollabor.user_input_source import UserInputSource
 from kollabor_agent.runtime import AgentLifecycle, AgentRuntime, process_start_token
 from kollabor_ai.message_content import content_to_text
 from kollabor_events import EventType, Hook, HookPriority
+from kollabor_events.chat_stream import ROOM_INPUT
 from kollabor_events.models import (
     CommandCategory,
     CommandDefinition,
@@ -115,14 +117,16 @@ from .supervisor import (
     SupervisorState,
     ack_handoff,
     begin_handoff,
+    nothing_to_decide,
     runs_on_acp,
+    send_back_call,
     task_report_calls,
     unacked_handoffs,
 )
 from .supervisor import (
     evaluate as evaluate_supervisor,
 )
-from .task_ledger import TaskLedger
+from .task_ledger import APPROVED_ON_RECEIPT, TaskLedger
 from .vault import AgentVault, sanitize_rebirth_text
 from .wake_hooks import WakeAction, WakeEvent, WakeHookEngine, default_hook_config
 from .xml_tags import embedded_attrs, tag_attrs, tag_pattern
@@ -307,6 +311,7 @@ CONNECT_SUBCOMMANDS = [
     ),
     SubcommandInfo("deny", "<device> [agent]", "Revoke a device's access"),
     SubcommandInfo("revoke", "<device>", "Remove a device or peer"),
+    SubcommandInfo("share", "<device>", "Share this computer's ChatGPT login"),
     SubcommandInfo("halt", '[--reason "text"] [--revoke <device>]', "Halt the network"),
     SubcommandInfo("resume", "[--confirm <hash> | --local]", "Propose or confirm a resume"),
     SubcommandInfo("leave", "[domain]", "Disconnect and stop reconnecting"),
@@ -378,6 +383,8 @@ CONNECT_OWNED_ELSEWHERE = (
 )
 # What an attached window says when its daemon predates knocks as calls.
 CONNECT_NO_KNOCK_DAEMON = "connect: the kollab on this computer needs an update for knocks"
+# The engine asks network_status with a 3 s budget; the knock summary gets part of it.
+KNOCK_SUMMARY_TIMEOUT = 1.5
 _KNOCK_USAGE = 'connect: use /connect knock <route> "text"'
 # The @ menus' broadcast targets (TUI and web) and their reach: this project,
 # every project folder on this computer, and every computer on the network.
@@ -614,6 +621,31 @@ def _task_reminder_text(task: Any, acp: bool) -> str:
     )
 
 
+_ROOM_DENIAL = "Hub tools are unavailable during a room turn. Reply directly in the room."
+
+
+def _outside_room(handler):
+    """Guard native Hub tools per turn, leaving concurrent direct chats alone."""
+    from kollabor_tui.turn_context import current_turn
+
+    @wraps(handler)
+    async def guarded(self, tool_data):
+        turn = current_turn.get()
+        ids = turn.get("request_ids") or (turn.get("request_id"),)
+        if any(ROOM_INPUT.fullmatch(str(value)) for value in ids):
+            from kollabor_agent.tool_executor import ToolExecutionResult
+
+            return ToolExecutionResult(
+                tool_id=tool_data.get("id", "unknown"),
+                tool_type=handler.__name__.removeprefix("_handle_").removesuffix("_tool"),
+                success=False,
+                error=_ROOM_DENIAL,
+            )
+        return await handler(self, tool_data)
+
+    return guarded
+
+
 class HubPlugin(BasePlugin):
     """Zero-config agent mesh with elected coordinator.
 
@@ -629,8 +661,13 @@ class HubPlugin(BasePlugin):
     sharing findings.
     """
 
+    plugin_description = "Connects agents so they can exchange messages, coordinate work and share tasks."
+    plugin_surface = "both"
+
     # The `--as roster/name` the agent was launched with, if any.
     _persona_ref = ""
+    SPAWN_PRESENCE_TIMEOUT_SECONDS = 5.0
+    SPAWN_PRESENCE_POLL_SECONDS = 0.25
 
     def __init__(
         self,
@@ -714,6 +751,7 @@ class HubPlugin(BasePlugin):
 
         # State
         self._roster: List[Dict] = []
+        self._roster_changed_event = asyncio.Event()
         self._acp_hub_token = secrets.token_urlsafe(32)
         self._acp_hub_generation = 1
         self._startup_task: Optional[asyncio.Task] = None
@@ -834,6 +872,7 @@ class HubPlugin(BasePlugin):
             "plugins": {
                 "hub": {
                     "enabled": True,
+                    "login_sync_enabled": True,
                     "heartbeat_interval": 5,
                     "identity": "",
                     "roster": DEFAULT_ROSTER,
@@ -944,6 +983,15 @@ class HubPlugin(BasePlugin):
                     "label": "Enabled",
                     "config_path": "plugins.hub.enabled",
                     "help": "Enable agent hub for multi-agent collaboration",
+                },
+                {
+                    "type": "checkbox",
+                    "label": "ChatGPT Login Sharing",
+                    "config_path": "plugins.hub.login_sync_enabled",
+                    "help": (
+                        "Send and take a ChatGPT login that a person shared with "
+                        "this device. Off: this computer keeps its own login."
+                    ),
                 },
                 {
                     "type": "checkbox",
@@ -1375,12 +1423,15 @@ class HubPlugin(BasePlugin):
         model = self._active_model_details()[2]
 
         # Create identity (AgentRuntime is the unified superset)
+        active_agent_name = (
+            getattr(agent_mgr, "active_agent_name", None) if agent_mgr else None
+        ) or "default"
+        get_active_agent = getattr(agent_mgr, "get_agent", None) if agent_mgr else None
+        active_agent = get_active_agent(active_agent_name) if callable(get_active_agent) else None
         self._identity = AgentRuntime(
-            name=(
-                (getattr(agent_mgr, "active_agent_name", None) or "default")
-                if agent_mgr
-                else "default"
-            ),
+            name=active_agent_name,
+            display_name=getattr(active_agent, "display_name", ""),
+            division=getattr(active_agent, "division", ""),
             profile=(
                 getattr(profile_mgr, "active_profile_name", "") if profile_mgr else ""
             )
@@ -1805,7 +1856,7 @@ class HubPlugin(BasePlugin):
             "task_snooze", tsnz_pat, "task_snooze", _extract_task_snooze
         )
         tool_executor.register_plugin_handler(
-            "task_snooze", self._handle_task_snooze_tool
+            "task_snooze", self._handle_task_snooze_tool, bypass_scope=True
         )
 
         # --- task_complete ---
@@ -1839,7 +1890,7 @@ class HubPlugin(BasePlugin):
             "task_approve", ta_pat, "task_approve", _extract_task_approve
         )
         tool_executor.register_plugin_handler(
-            "task_approve", self._handle_task_approve_tool
+            "task_approve", self._handle_task_approve_tool, bypass_scope=True
         )
 
         # --- task_reject ---
@@ -1856,7 +1907,7 @@ class HubPlugin(BasePlugin):
             "task_reject", tr_pat, "task_reject", _extract_task_reject
         )
         tool_executor.register_plugin_handler(
-            "task_reject", self._handle_task_reject_tool
+            "task_reject", self._handle_task_reject_tool, bypass_scope=True
         )
 
         # --- Change feed tags ---
@@ -1873,7 +1924,7 @@ class HubPlugin(BasePlugin):
             "lane_claim", lc_pat, "lane_claim", _extract_lane_claim
         )
         tool_executor.register_plugin_handler(
-            "lane_claim", self._handle_lane_claim_tool
+            "lane_claim", self._handle_lane_claim_tool, bypass_scope=True
         )
 
         # lane_release
@@ -1888,7 +1939,7 @@ class HubPlugin(BasePlugin):
             "lane_release", lr_pat, "lane_release", _extract_lane_release
         )
         tool_executor.register_plugin_handler(
-            "lane_release", self._handle_lane_release_tool
+            "lane_release", self._handle_lane_release_tool, bypass_scope=True
         )
 
         # file_changed
@@ -1918,7 +1969,7 @@ class HubPlugin(BasePlugin):
             "file_watch", fw_pat, "file_watch", _extract_file_watch
         )
         tool_executor.register_plugin_handler(
-            "file_watch", self._handle_file_watch_tool
+            "file_watch", self._handle_file_watch_tool, bypass_scope=True
         )
 
         # file_unwatch
@@ -1933,7 +1984,7 @@ class HubPlugin(BasePlugin):
             "file_unwatch", fuw_pat, "file_unwatch", _extract_file_unwatch
         )
         tool_executor.register_plugin_handler(
-            "file_unwatch", self._handle_file_unwatch_tool
+            "file_unwatch", self._handle_file_unwatch_tool, bypass_scope=True
         )
 
         # feed_recent (self-closing with limit attribute)
@@ -2004,15 +2055,21 @@ class HubPlugin(BasePlugin):
         #     → explicit identity under an ACP harness
         def _extract_hub_spawn(m):
             attrs = tag_attrs(m.group(1))
+            body = (m.group(2) or "").strip()
             return {
                 "name": attrs.get("name", "").strip(),
                 "identity": attrs.get("identity", "").strip(),
                 "agent_type_override": attrs.get("type", "").strip(),
                 "llm": attrs.get("llm", "").strip(),
-                "task": m.group(2).strip(),
+                "task": body or attrs.get("task", "").strip(),
             }
 
-        spawn_pat = tag_pattern("hub_spawn", required={"name": "some"})
+        # Accept the body form (``<hub_spawn name="coder">task</hub_spawn>``)
+        # and the self-closing attribute form (``<hub_spawn name="coder"
+        # task="..."/>``) that OpenRouter models write. A pattern that only
+        # matched the body form left the self-closing tag on screen as raw
+        # text and never ran the spawn (#2931).
+        spawn_pat = tag_pattern("hub_spawn", required={"name": "some"}, end="body/>")
         response_parser.register_plugin_tag(
             "hub_spawn", spawn_pat, "hub_spawn", _extract_hub_spawn
         )
@@ -2521,6 +2578,7 @@ class HubPlugin(BasePlugin):
             error=f"{ctx_id} not found",
         )
 
+    @_outside_room
     async def _handle_hub_ask_ctx_tool(self, tool_data: dict[str, Any]):
         """Handle <hub_ask_ctx/> tag — query a peer's context summary."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -2791,6 +2849,7 @@ class HubPlugin(BasePlugin):
             return None
         return self.event_bus.get_service("context_service")
 
+    @_outside_room
     async def _handle_vault_write_tool(self, tool_data: dict[str, Any]):
         """Execute a vault_write tool -- save insight to crystal store."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -2848,6 +2907,7 @@ class HubPlugin(BasePlugin):
                 error=f"vault_write error: {e}",
             )
 
+    @_outside_room
     async def _handle_global_vault_write_tool(self, tool_data: dict[str, Any]):
         """Execute a global_vault_write tool -- save shared insight."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -2904,6 +2964,7 @@ class HubPlugin(BasePlugin):
                 error=f"global_vault_write error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_search_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_search tool -- keyword search crystal entries."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -2971,6 +3032,7 @@ class HubPlugin(BasePlugin):
                 output=f"crystal_search error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_read_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_read tool -- read full entry by ID."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3073,6 +3135,7 @@ class HubPlugin(BasePlugin):
                 output=f"crystal_read error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_list_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_list tool -- list all crystal entries."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3155,6 +3218,7 @@ class HubPlugin(BasePlugin):
                 output=f"crystal_list error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_edit_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_edit tool -- update an existing entry."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3227,6 +3291,7 @@ class HubPlugin(BasePlugin):
                 error=f"crystal_edit error: {e}",
             )
 
+    @_outside_room
     async def _handle_crystal_delete_tool(self, tool_data: dict[str, Any]):
         """Execute a crystal_delete tool -- remove a crystal entry."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3631,6 +3696,7 @@ class HubPlugin(BasePlugin):
         return str(target or "").strip().casefold() in aliases
 
 
+    @_outside_room
     async def _handle_hub_dispatch_verify_tool(self, tool_data: dict):
         """Mark an assignment verified only from its original assigner."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3709,6 +3775,7 @@ class HubPlugin(BasePlugin):
             return default
         return min(max(number, 1), maximum)
 
+    @_outside_room
     async def _handle_hub_dispatch_list_tool(self, tool_data: dict):
         """List one page of this coordinator's unresolved dispatches (read-only)."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3762,6 +3829,7 @@ class HubPlugin(BasePlugin):
             tool_id=tool_id, tool_type="hub_dispatch_list", success=True, output=output,
         )
 
+    @_outside_room
     async def _handle_hub_dispatch_read_tool(self, tool_data: dict):
         """Return one full dispatch record this coordinator assigned (read-only)."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3805,6 +3873,7 @@ class HubPlugin(BasePlugin):
             output="\n".join(lines),
         )
 
+    @_outside_room
     async def _handle_hub_msg_tool(self, tool_data: dict):
         """Execute a hub_msg tool extracted by the pipeline."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -3847,9 +3916,9 @@ class HubPlugin(BasePlugin):
             target = attrs["to"].strip()
             wait_attr = str(wait_attr or attrs.get("wait", "")).lower()
             force_attr = str(force_attr or attrs.get("force", "")).lower()
-            for field in ("task_id", "worktree", "commit"):
-                if field in attrs and not tool_data.get(field):
-                    tool_data[field] = attrs[field]
+            for key in ("task_id", "worktree", "commit"):
+                if key in attrs and not tool_data.get(key):
+                    tool_data[key] = attrs[key]
             if not content and embedded_content:
                 content = embedded_content.strip()
 
@@ -4471,6 +4540,7 @@ class HubPlugin(BasePlugin):
         # Ids stay out: a tool result reaches attached clients and the model.
         return {"state": state, "recipients": acked}
 
+    @_outside_room
     async def _handle_hub_broadcast_tool(self, tool_data: dict):
         """Execute a hub_broadcast tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4511,6 +4581,7 @@ class HubPlugin(BasePlugin):
             error=result_text if rejected else None,
         )
 
+    @_outside_room
     async def _handle_hub_stop_tool(self, tool_data: dict):
         """Execute a hub_stop tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4534,6 +4605,7 @@ class HubPlugin(BasePlugin):
             output=result_text,
         )
 
+    @_outside_room
     async def _handle_hub_restart_tool(self, tool_data: dict):
         """Execute a hub_restart tool: self-restart with same identity.
 
@@ -4779,6 +4851,7 @@ class HubPlugin(BasePlugin):
             logger.error(f"Self-restart execvp failed: {e}")
             os._exit(1)
 
+    @_outside_room
     async def _handle_hub_status_tool(self, tool_data: dict):
         """Execute a hub_status tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4800,6 +4873,7 @@ class HubPlugin(BasePlugin):
             output=status,
         )
 
+    @_outside_room
     async def _handle_hub_agents_tool(self, tool_data: dict):
         """Execute a hub_agents tool — list online agents."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4822,6 +4896,7 @@ class HubPlugin(BasePlugin):
             output=status,
         )
 
+    @_outside_room
     async def _handle_scratchpad_tool(self, tool_data: dict):
         """Execute a scratchpad (overwrite) tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4851,6 +4926,7 @@ class HubPlugin(BasePlugin):
             output="scratchpad written",
         )
 
+    @_outside_room
     async def _handle_scratchpad_append_tool(self, tool_data: dict):
         """Execute a scratchpad_append tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4880,6 +4956,7 @@ class HubPlugin(BasePlugin):
             output=f"scratchpad appended: {content[:60]}",
         )
 
+    @_outside_room
     async def _handle_scratchpad_clear_tool(self, tool_data: dict):
         """Execute a scratchpad_clear tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4908,6 +4985,7 @@ class HubPlugin(BasePlugin):
             output="scratchpad cleared",
         )
 
+    @_outside_room
     async def _handle_scratchpad_get_tool(self, tool_data: dict):
         """Execute a scratchpad_get tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4940,6 +5018,7 @@ class HubPlugin(BasePlugin):
             output=preview,
         )
 
+    @_outside_room
     async def _handle_state_update_tool(self, tool_data: dict):
         """Execute a state_update tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -4981,6 +5060,7 @@ class HubPlugin(BasePlugin):
                 error="invalid json input",
             )
 
+    @_outside_room
     async def _handle_task_checkpoint_tool(self, tool_data: dict):
         """Execute a task_checkpoint tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5016,6 +5096,7 @@ class HubPlugin(BasePlugin):
             output=f"task {task_id} checkpoint saved",
         )
 
+    @_outside_room
     async def _handle_task_snooze_tool(self, tool_data: dict):
         """Execute a task_snooze tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5052,6 +5133,7 @@ class HubPlugin(BasePlugin):
             ),
         )
 
+    @_outside_room
     async def _handle_task_complete_tool(self, tool_data: dict):
         """Execute a task_complete tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5067,39 +5149,46 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         result = tool_data.get("summary", tool_data.get("result", ""))
         card = self._task_ledger.request_qa(task_id, result)
-        if card and self._presence:
+        if card:
+            remote = bool(parse_handle(card.report_to) or card.report_to.startswith("relay:"))
+            try:
+                agents = await self._presence.discover_agents_async() if self._presence and not remote else []
+            except Exception:
+                agents = []
+            reviewers = [a for a in agents if a.identity == card.report_to]
+            device = self._relay_device_name() if remote else ""
+            worker = format_handle(self._identity.identity, device) if device else self._identity.identity
+            send_back = send_back_call(card.id, worker, remote or any(map(runs_on_acp, reviewers)))
             qa_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
                 from_identity=self._identity.identity,
                 to=card.report_to,
+                # The reviewer's hub approves it on receipt (_on_message_received), so ask only for a rejection.
                 content=(
                     f"[task {card.id} complete - QA needed]\n"
                     f"directive: {card.directive}\n"
                     f"result: {result}\n\n"
-                    "review and approve with:"
-                    f' <task_approve id="{card.id}">'
-                    "notes</task_approve>\n"
-                    "or reject:"
-                    f' <task_reject id="{card.id}">'
-                    "reason</task_reject>"
+                    + ("a good result needs no answer.\n" if remote else
+                       "this counts as approved, so a good result needs no answer.\n")
+                    + f"to send it back for rework: {send_back}"
                 ),
                 scope=MessageScope.DIRECT.value,
                 metadata={
                     "task_complete": True,
                     "task_report": True,
                     "task_id": card.id,
+                    "task_outcome": True,
                 },
             )
-            agents = await self._presence.discover_agents_async()
-            for a in agents:
-                if a.identity == card.report_to:
-                    await self._deliver_to_agent(a, qa_msg)
-            output = (
-                f"task {task_id} marked complete, routed to {card.report_to} for QA"
-            )
-        elif card:
-            output = f"task {task_id} marked complete (presence unavailable, reviewer not notified)"
+            try:
+                rejections = await self._route_message(qa_msg)
+            except Exception as exc:
+                rejections = [(card.report_to, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} marked complete (reviewer not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} marked complete, routed to {card.report_to} for QA"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -5119,6 +5208,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_task_approve_tool(self, tool_data: dict):
         """Execute a task_approve tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5134,7 +5224,7 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         notes = tool_data.get("notes", "")
         card = self._task_ledger.qa_approve(task_id, self._identity.identity, notes)
-        if card and self._presence:
+        if card:
             approve_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
@@ -5146,22 +5236,22 @@ class HubPlugin(BasePlugin):
                     f"notes: {notes}"
                 ),
                 scope=MessageScope.DIRECT.value,
+                metadata={"task_outcome": True},
             )
-            agents = await self._presence.discover_agents_async()
-            for a in agents:
-                if a.identity == card.assignee:
-                    await self._deliver_to_agent(a, approve_msg)
-            output = f"task {task_id} approved, notified {card.assignee}"
-        elif card:
-            output = (
-                f"task {task_id} approved (presence unavailable, assignee not notified)"
-            )
+            try:
+                rejections = await self._route_message(approve_msg)
+            except Exception as exc:
+                rejections = [(card.assignee, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} approved (assignee not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} approved, notified {card.assignee}"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
                 tool_type="task_approve",
                 success=False,
-                error=f"task {task_id} not found or not in QA state",
+                error=nothing_to_decide(task_id),
             )
 
         return ToolExecutionResult(
@@ -5171,6 +5261,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_task_reject_tool(self, tool_data: dict):
         """Execute a task_reject tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5186,7 +5277,7 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         reason = tool_data.get("reason", "")
         card = self._task_ledger.qa_reject(task_id, self._identity.identity, reason)
-        if card and self._presence:
+        if card:
             reject_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
@@ -5198,22 +5289,22 @@ class HubPlugin(BasePlugin):
                     f"reason: {reason}"
                 ),
                 scope=MessageScope.DIRECT.value,
+                metadata={"task_outcome": True},
             )
-            agents = await self._presence.discover_agents_async()
-            for a in agents:
-                if a.identity == card.assignee:
-                    await self._deliver_to_agent(a, reject_msg)
-            output = f"task {task_id} rejected, returned to {card.assignee} for rework"
-        elif card:
-            output = (
-                f"task {task_id} rejected (presence unavailable, assignee not notified)"
-            )
+            try:
+                rejections = await self._route_message(reject_msg)
+            except Exception as exc:
+                rejections = [(card.assignee, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} rejected (assignee not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} rejected, returned to {card.assignee} for rework"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
                 tool_type="task_reject",
                 success=False,
-                error=f"task {task_id} not found or not in QA state",
+                error=nothing_to_decide(task_id),
             )
 
         return ToolExecutionResult(
@@ -5223,6 +5314,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_lane_claim_tool(self, tool_data: dict):
         """Execute a lane_claim tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5255,6 +5347,7 @@ class HubPlugin(BasePlugin):
             output=f"claimed: {path}",
         )
 
+    @_outside_room
     async def _handle_lane_release_tool(self, tool_data: dict):
         """Execute a lane_release tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5277,6 +5370,7 @@ class HubPlugin(BasePlugin):
             output=f"released: {path}",
         )
 
+    @_outside_room
     async def _handle_file_changed_tool(self, tool_data: dict):
         """Execute a file_changed tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5322,6 +5416,7 @@ class HubPlugin(BasePlugin):
             output=f"recorded: {path}",
         )
 
+    @_outside_room
     async def _handle_file_watch_tool(self, tool_data: dict):
         """Execute a file_watch tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5344,6 +5439,7 @@ class HubPlugin(BasePlugin):
             output=f"watching: {pattern}",
         )
 
+    @_outside_room
     async def _handle_file_unwatch_tool(self, tool_data: dict):
         """Execute a file_unwatch tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5366,6 +5462,7 @@ class HubPlugin(BasePlugin):
             output=f"stopped: {pattern}",
         )
 
+    @_outside_room
     async def _handle_feed_recent_tool(self, tool_data: dict):
         """Execute a feed_recent tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5399,6 +5496,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_feed_file_tool(self, tool_data: dict):
         """Execute a feed_file tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5432,6 +5530,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_claims_tool(self, tool_data: dict):
         """Execute a claims tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5467,6 +5566,7 @@ class HubPlugin(BasePlugin):
             output=output,
         )
 
+    @_outside_room
     async def _handle_hub_spawn_tool(self, tool_data: dict):
         """Execute a hub_spawn tool.
 
@@ -5536,13 +5636,16 @@ class HubPlugin(BasePlugin):
             spawn_args["llm"] = requested_llm
 
         result = await self._handle_spawn_command(spawn_args)
+        succeeded = result.startswith("Created agent '")
         return ToolExecutionResult(
             tool_id=tool_data.get("id", "unknown"),
             tool_type="hub_spawn",
-            success=True,
-            output=result,
+            success=succeeded,
+            output=result if succeeded else "",
+            error="" if succeeded else result,
         )
 
+    @_outside_room
     async def _handle_hub_queue_tool(self, tool_data: dict):
         """Execute a hub_queue tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5579,6 +5682,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_claim_tool(self, tool_data: dict):
         """Execute a hub_claim tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5592,6 +5696,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_work_tool(self, tool_data: dict):
         """Execute a hub_work tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5607,6 +5712,7 @@ class HubPlugin(BasePlugin):
             ),
         )
 
+    @_outside_room
     async def _handle_hub_vault_tool(self, tool_data: dict):
         """Execute a hub_vault tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5626,6 +5732,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_vaults_tool(self, tool_data: dict):
         """Execute a hub_vaults tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5638,6 +5745,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_cron_add_tool(self, tool_data: dict):
         """Execute a hub_cron_add tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5690,6 +5798,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_cron_list_tool(self, tool_data: dict):
         """Execute a hub_cron_list tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5702,6 +5811,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_cron_delete_tool(self, tool_data: dict):
         """Execute a hub_cron_delete tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5715,6 +5825,7 @@ class HubPlugin(BasePlugin):
             output=result,
         )
 
+    @_outside_room
     async def _handle_hub_capture_tool(self, tool_data: dict):
         """Execute a hub_capture tool with typed target, line, and format args."""
         from kollabor_agent.tool_executor import ToolExecutionResult
@@ -5832,6 +5943,22 @@ class HubPlugin(BasePlugin):
         )
         await self.event_bus.register_hook(session_state_hook)
 
+        # This help nudge is independent of the mesh and Crystal stores. Solo
+        # agents should get the same pointer when their active profile has the
+        # operations skill available.
+        skill_nudge_hook = Hook(
+            name="hub_contextual_skill_nudge",
+            plugin_name=self.name,
+            event_type=EventType.USER_INPUT_POST,
+            callback=self._kollabor_skill_nudge_on_input,
+            priority=HookPriority.DISPLAY.value,
+        )
+        await self.event_bus.register_hook(skill_nudge_hook)
+
+        # Who the agent is (persona prompt, team brief) is not mesh state: an
+        # agent that leaves the hub is still that agent (#3063).
+        await self._register_identity_hook()
+
         # A solo agent serves its host (socket, presence, working/idle state)
         # and nothing else: no relay, roster, <hub_msg>, broadcast or nudges.
         if not self._solo:
@@ -5875,6 +6002,22 @@ class HubPlugin(BasePlugin):
             registered = self.event_bus.get_service("hub_plugin")
             if registered is not self:
                 raise RuntimeError("Hub startup completed before service publication")
+
+    async def _register_identity_hook(self) -> None:
+        """Keep the agent's persona prompt and launch brief in its system message.
+
+        Not a mesh hook: ``set_solo`` leaves it registered, so identity does not
+        depend on the hub. Registered once, from startup.
+        """
+        await self.event_bus.register_hook(
+            Hook(
+                name="hub_identity_inject",
+                plugin_name=self.name,
+                event_type=EventType.LLM_REQUEST_PRE,
+                callback=self._inject_identity_context,
+                priority=HookPriority.PREPROCESSING.value,
+            )
+        )
 
     async def _register_mesh_hooks(self) -> None:
         """Register the hooks that make this agent a peer on the mesh."""
@@ -5979,22 +6122,13 @@ class HubPlugin(BasePlugin):
             )
             if state_service is not None and hasattr(state_service, "set_agent"):
                 await state_service.set_agent(bundle)
-                # Keep the hub identity's cached bundle name in sync so the
-                # presence record / dashboards report the real bundle, not the
-                # one loaded at startup.
-                if self._identity:
-                    self._identity.name = bundle
-                logger.info(
-                    f"Reconciled agent bundle to '{bundle}' for hub role "
-                    f"(identity={identity})"
+            else:
+                # Fallback: no state service (e.g. attach mode). Apply directly.
+                agent_mgr = (
+                    self.event_bus.get_service("agent_manager") if self.event_bus else None
                 )
-                return
-
-            # Fallback: no state service (e.g. attach mode). Apply directly.
-            agent_mgr = (
-                self.event_bus.get_service("agent_manager") if self.event_bus else None
-            )
-            if agent_mgr and agent_mgr.set_active_agent(bundle):
+                if not agent_mgr or not agent_mgr.set_active_agent(bundle):
+                    return
                 llm = (
                     self.event_bus.get_service("llm_service")
                     if self.event_bus
@@ -6006,12 +6140,20 @@ class HubPlugin(BasePlugin):
                     result = llm.rebuild_system_prompt()
                     if _inspect.iscoroutine(result):
                         await result
-                if self._identity:
-                    self._identity.name = bundle
-                logger.info(
-                    f"Reconciled agent bundle to '{bundle}' via fallback "
-                    f"(identity={identity})"
-                )
+            agent_mgr = (
+                self.event_bus.get_service("agent_manager") if self.event_bus else None
+            )
+            active_agent = agent_mgr.get_agent(bundle) if agent_mgr else None
+            if self._identity:
+                self._identity.name = bundle
+                self._identity.display_name = getattr(active_agent, "display_name", "")
+                self._identity.division = getattr(active_agent, "division", "")
+                if self._presence:
+                    self._presence.publish()
+            logger.info(
+                f"Reconciled agent bundle to '{bundle}' for hub role "
+                f"(identity={identity})"
+            )
         except Exception as e:
             logger.warning(
                 f"Failed to reconcile agent bundle to '{bundle}' "
@@ -6207,6 +6349,63 @@ class HubPlugin(BasePlugin):
                         )
                         _os._exit(1)
 
+            if is_coordinator and not explicit_as and not explicit_agent:
+                # The previous coordinator may have released the election lock
+                # before its process and presence record finish shutting down.
+                # Wait for that owner to disappear, without displacing a live
+                # holder or silently giving the elected coordinator a gem name.
+                for _ in range(20):
+                    if preferred not in taken:
+                        break
+                    await asyncio.sleep(0.25)
+                    existing = self._presence.discover_agents(
+                        include_solo=True, include_busy=True
+                    )
+                    remaining = []
+                    for agent in existing:
+                        if agent.identity == preferred:
+                            from .presence import _owner_gone
+
+                            if _owner_gone(agent) and self._presence.cleanup_agent(agent):
+                                continue
+                        remaining.append(agent)
+                    existing = remaining
+                    taken = [a.identity for a in remaining]
+                if preferred in taken:
+                    holder = next(
+                        (agent for agent in existing if agent.identity == preferred),
+                        None,
+                    )
+                    holder_responds = bool(
+                        holder
+                        and await AgentMessenger.ping_agent(
+                            holder.socket_path, timeout=2.0
+                        )
+                    )
+                    from .presence import _owner_gone
+
+                    if not holder_responds and holder and _owner_gone(holder):
+                        # A previous coordinator can release the election lock
+                        # before its process and presence record finish shutting down.
+                        # Only claim its identity after the process is proven gone;
+                        # a silent socket alone can belong to a busy live agent.
+                        logger.warning(
+                            "Claiming coordinator identity '%s' after its "
+                            "previous holder exited",
+                            preferred,
+                        )
+                        taken = [
+                            identity for identity in taken if identity != preferred
+                        ]
+                    else:
+                        self._election.release()
+                        self._identity.is_coordinator = False
+                        from kollabor.daemon import report_detached_startup
+
+                        reason = f"{preferred} is still held by another agent"
+                        report_detached_startup(ready=False, reason=reason)
+                        raise RuntimeError(reason)
+
             self._identity.identity = self._designator.assign(taken, preferred)
             self._identity.state = AgentState.IDLE.value
 
@@ -6243,7 +6442,6 @@ class HubPlugin(BasePlugin):
                 )
                 if desired_bundle and desired_bundle != current_bundle:
                     await self._reconcile_agent_bundle(desired_bundle)
-                    self._presence.publish()
 
             # --- Attach the persona's skills ---
             # Whatever bundle ended up running (reconciled or pinned with
@@ -6660,6 +6858,7 @@ class HubPlugin(BasePlugin):
             self._roster = [
                 a for a in roster_all if a.get("agent_id") != self._identity.agent_id
             ]
+            self._roster_changed_event.set()
 
             # Start background tasks
             hb_interval = 5
@@ -6977,6 +7176,7 @@ class HubPlugin(BasePlugin):
                     # manager's internal cache for sync callers.
                     await self._presence.discover_agents_async()
                     self._roster = self._presence.get_roster_summary()
+                    self._roster_changed_event.set()
 
                     self._claim_vacant_coordinator()
 
@@ -10214,6 +10414,7 @@ class HubPlugin(BasePlugin):
                     isinstance(a, dict) for a in parsed
                 ):
                     self._roster = parsed
+                    self._roster_changed_event.set()
                 else:
                     logger.warning(
                         f"Ignoring malformed roster_update from "
@@ -10363,12 +10564,37 @@ class HubPlugin(BasePlugin):
                         assigned_task_id = str(card.id)
 
 
+        # Completion reports answer the matching request even while this agent
+        # is busy and the report is buffered rather than waking a new turn.
+        if (
+            self._task_ledger and self._identity and message.metadata
+            and message.metadata.get("task_complete")
+            and message.to == self._identity.identity
+        ):
+            completed_task = str(message.metadata.get("task_id") or "").strip()
+            if completed_task:
+                try:
+                    for reply in self._task_ledger.pending_replies():
+                        if (
+                            reply.get("task_id") == completed_task
+                            and reply.get("assignee") == message.from_identity
+                            and reply.get("requested_by") == self._identity.identity
+                        ):
+                            self._task_ledger.resolve_pending_reply(
+                                reply.get("message_id", ""),
+                                reason="task completion reported",
+                                terminal_status="qa_review",
+                                resolved_by_message_id=message.id,
+                            )
+                except Exception:
+                    logger.exception("failed to resolve completed task reply")
+
         # Auto-approve task_complete reports addressed to this agent.
         # When a worker calls task_complete, the report is sent to the
         # coordinator/reviewer with metadata task_complete=True. Instead
         # of letting it sit in qa_review forever, auto-approve it so the
-        # task transitions to closed. The reviewer can still reject later
-        # if needed (qa_reject re-activates the task).
+        # task transitions to closed. The reviewer can still reject it
+        # (qa_reject re-activates the task) or approve it with a note.
         if (
             self._task_ledger
             and self._identity
@@ -10383,7 +10609,8 @@ class HubPlugin(BasePlugin):
                     self._task_ledger.qa_approve(
                         task_id,
                         self._identity.identity,
-                        notes="auto-approved on receipt",
+                        notes=APPROVED_ON_RECEIPT,
+                        receipt_review_pending=True,
                     )
                     logger.info(
                         f"Auto-approved task {task_id} from " f"{message.from_identity}"
@@ -10759,7 +10986,10 @@ class HubPlugin(BasePlugin):
                         pending_replies = []
                         if self._task_ledger:
                             try:
-                                pending_replies = self._task_ledger.pending_replies()
+                                pending_replies = [
+                                    reply for reply in self._task_ledger.pending_replies()
+                                    if reply.get("requested_by") == my_name
+                                ]
                             except Exception as e:
                                 logger.debug(
                                     "failed to load pending hub replies: %s", e
@@ -10790,8 +11020,7 @@ class HubPlugin(BasePlugin):
                             _lines.insert(
                                 0,
                                 f"{_total} pending ({_total - len(_sorted)} more hidden). "
-                                f"Entries >24h old are stale — if not actionable, "
-                                f"clean up with: resolve_reply or clear from ledger.",
+                                "Entries expire after 24 hours.",
                             )
                             llm_service.queue_agent_hud(
                                 section="hub",
@@ -11081,6 +11310,60 @@ class HubPlugin(BasePlugin):
         my_name = self._identity.identity if self._identity else "?"
         self._render_hub_box(my_name, self._outgoing_label(to_name), content)
 
+    _IDENTITY_OPEN = "--- your identity ---"
+    _IDENTITY_CLOSE = "--- end identity ---"
+
+    def _identity_lines(self) -> List[str]:
+        """The persona's prompt and the launch brief: who this agent is."""
+        if not self._identity:
+            return []
+        lines: List[str] = []
+        persona = find_persona(self._persona_ref or self._identity.identity)
+        if persona:
+            lines.extend(persona_context(persona))
+        brief = os.environ.get("KOLLAB_LAUNCH_BRIEF", "").strip()
+        if brief:
+            lines.append(brief)
+        return lines
+
+    async def _inject_identity_context(self, context, event=None):
+        """Write the identity block into the first system message before each LLM call.
+
+        The block has its own markers and is rewritten in place on every call, so a
+        compaction that drops the system message, or an agent that left the hub,
+        never leaves the model without it (#3063). It sits ahead of the hub
+        context, which the roster hook rewrites from its marker to the end.
+        """
+        lines = self._identity_lines()
+        block = "\n".join([self._IDENTITY_OPEN, *lines, self._IDENTITY_CLOSE]) if lines else ""
+        llm_service = self.event_bus.get_service("llm_service") if self.event_bus else None
+        history = getattr(llm_service, "conversation_history", None)
+        if not isinstance(history, list):
+            return context
+        try:
+            first = history[0] if history else None
+            if first is not None and getattr(first, "role", None) == "system":
+                content = getattr(first, "content", "") or ""
+                start = content.find(self._IDENTITY_OPEN)
+                end = content.find(self._IDENTITY_CLOSE)
+                if start != -1 and end > start:
+                    tail = content[end + len(self._IDENTITY_CLOSE) :].lstrip()
+                    content = (content[:start].rstrip() + "\n\n" + tail).strip()
+                if block:
+                    marker = content.find("--- hub context ---")
+                    if marker == -1:
+                        content = (content + "\n\n" + block).strip()
+                    else:
+                        content = content[:marker].rstrip() + "\n\n" + block + "\n\n" + content[marker:]
+                first.content = content
+            elif block:
+                from kollabor_events.data_models import ConversationMessage
+
+                history.insert(0, ConversationMessage(role="system", content=block))
+        except Exception as e:
+            logger.debug(f"Identity injection error: {e}")
+        return context
+
     async def _inject_roster_context(self, context, event=None):
         """Put hub context in front of the model before each LLM call.
 
@@ -11106,12 +11389,6 @@ class HubPlugin(BasePlugin):
         lines = []
         lines.append("--- hub context ---")
         lines.append(f'you are "{self._identity.identity}" on the kollabor hub.')
-        persona = find_persona(self._persona_ref or self._identity.identity)
-        if persona:
-            lines.extend(persona_context(persona))
-        brief = os.environ.get("KOLLAB_LAUNCH_BRIEF", "").strip()
-        if brief:
-            lines.append(brief)
         if self._identity.is_coordinator:
             lines.append("you are the coordinator.")
 
@@ -11423,11 +11700,6 @@ class HubPlugin(BasePlugin):
                     checkpoint, complete = task_report_calls("TASK_ID", False)
                     task_lines.append(f"when done, use {complete}")
                     task_lines.append(f"to checkpoint progress, use {checkpoint}")
-                task_lines.append(
-                    "to request QA:"
-                    ' <task_qa id="TASK_ID">'
-                    "result for review</task_qa>"
-                )
                 task_lines.append(
                     "to quiet reminders without closing:"
                     ' <task_snooze id="TASK_ID" minutes="30"/>'
@@ -12431,6 +12703,10 @@ class HubPlugin(BasePlugin):
 
     async def _broadcast_user_input(self, data, event=None):
         """Broadcast user input to all peers so they see what the human said."""
+        # The room already routes this input to exactly two agents. Do not
+        # rediscover peers or mirror its human text to an entire workspace.
+        if ROOM_INPUT.fullmatch(str(data.get("request_id") or "")):
+            return data
         if not self._started or not self._identity or not self._presence:
             return data
 
@@ -12499,6 +12775,197 @@ class HubPlugin(BasePlugin):
                 await self._deliver_to_agent(peer, msg)
             except Exception as e:
                 logger.debug(f"deliver to {peer.identity}: {e}")
+
+        return data
+
+    @staticmethod
+    def _is_kollabor_harness_help_request(user_content: str) -> bool:
+        """Match Kollab operations and plugin-creation requests."""
+        text = re.sub(r"\s+", " ", user_content.casefold()).strip()
+        if not text:
+            return False
+
+        is_mascot_request = HubPlugin._is_kollabor_mascot_creation_request(text)
+        is_plugin_request = bool(
+            re.search(
+                r"\b(?:build|create|make|add|write|develop|extend|implement|help|"
+                r"how)\b.{0,48}\bplugin\b|"
+                r"\bplugin\b.{0,48}\b(?:build|create|make|add|write|develop|"
+                r"extend|implement|help)\b",
+                text,
+            )
+            and re.search(
+                r"\b(?:kollab(?:or)?|this app|the app|harness)\b|"
+                r"\b(?:custom|new)\b.{0,24}\bplugin\b|"
+                r"\bplugin\b.{0,24}\b(?:custom|new)\b",
+                text,
+            )
+        )
+        if is_plugin_request:
+            has_kollab_context = bool(
+                re.search(r"\b(?:kollab(?:or)?|this app|the app|harness)\b", text)
+            )
+            has_other_product_target = bool(
+                re.search(
+                    r"\b(?:for|in|on)\s+(?:my|the)\s+"
+                    r"(?:[\w.-]+\s+)?(?:server|site|website|game|editor|bot|platform|app)\b",
+                    text,
+                )
+                or re.search(
+                    r"\b(?:for|in|on)\s+(?:(?:my|the|our|your|a|an)\s+)?"
+                    r"(?!kollab(?:or)?\b|agent\b|project\b|workflow\b|"
+                    r"plugin\b|me\b|us\b|you\b|them\b)[a-z][\w.-]*\b",
+                    text,
+                )
+            )
+            if has_kollab_context or not has_other_product_target:
+                return True
+
+        # A mascot task has its own, more specific skill. Keep it out of the
+        # general harness route unless the request also asks about operations.
+        if is_mascot_request and not re.search(
+            r"\b(?:cron|crontab|schedule|network|relay|global|config|service|"
+            r"connect|project state)\b|\.kollab|/connect",
+            text,
+        ):
+            return False
+
+        # Repository implementation and debugging questions have their own
+        # development skill. The plugin-creation case above is intentional.
+        if re.search(
+            r"\b(?:source code|codebase|implementation|implement(?:ed|ing)?|"
+            r"unit tests?|pytest)\b|"
+            r"\bdebug(?:ging)?\b.{0,32}\b(?:source|code|codebase|implementation)\b",
+            text,
+        ):
+            return False
+
+        asks_for_help = re.search(
+            r"\b(?:how|what|where|why|help|explain|configure|configuration|"
+            r"set up|setup|install|connect|join|schedule|cron|find|locate|run|"
+            r"start|keep|show|tell|add|change|edit|enable|disable|which|"
+            r"compare|difference|is|are|do|does|can|could|use|using)\b",
+            text,
+        )
+        asks_about_kollab = re.search(
+            r"\b(?:kollab(?:or)?|this app|the app|harness)\b|"
+            r"\b(?:hub[_ -]cron(?:[_ -](?:add|list|delete))?|crontab|"
+            r"cron jobs?|agent (?:cron|schedule|schedules|job|jobs)|"
+            r"global (?:agent|agents|skill|skills|config|state|data|folder|path)|"
+            r"project (?:folder|state)|"
+            r"(?:self-hosted|private|own) relay|"
+            r"(?:set up|setup) (?:a )?(?:private )?relay|relay (?:setup|server|domain)|"
+            r"(?:my|our) own (?:private )?network|"
+            r"(?:own|self[- ]hosted|independent) network|"
+            r"(?:my|our|own|private|self[- ]hosted) directory|"
+            r"connect (?:the )?agents?|"
+            r"agents?\b.{0,24}\b(?:always[- ]on|online)|"
+            r"always[- ]on\b.{0,20}\bagents?|"
+            r"agents?\b.{0,24}\bnetwork)\b|"
+            r"\bnetwork\b.{0,24}\bagents?\b|"
+            r"\.kollab|/connect",
+            text,
+        )
+        return bool(asks_for_help and asks_about_kollab)
+
+    @staticmethod
+    def _is_kollabor_mascot_creation_request(user_content: str) -> bool:
+        """Match requests to create or change an agent mascot."""
+        text = re.sub(r"\s+", " ", user_content.casefold()).strip()
+        asks_for_mascot_work = re.search(
+            r"\b(?:how|help|make|create|build|design|draw|change|customi[sz]e|"
+            r"edit|install|generate|want|need|show|add|give|new)\b",
+            text,
+        )
+        names_external_mascot_target = re.search(
+            r"\bmascot\b.{0,48}\bfor\s+(?:(?:my|our|the|a|an)\s+)?"
+            r"[a-z][\w.-]*\b",
+            text,
+        )
+        has_kollab_mascot_context = re.search(
+            r"\b(?:kollab(?:or)?|this app|the app|agent|gem)\b", text
+        )
+        if names_external_mascot_target and not has_kollab_mascot_context:
+            return False
+
+        mascot_topic = re.search(
+            r"\bmascot\b|"
+            r"\b(?:agent|gem)\b.{0,24}\b(?:character|avatar|new look)\b|"
+            r"\b(?:character|avatar|new look)\b.{0,24}\b(?:agent|gem)\b|"
+            r"\b(?:agent|gem)\b.{0,24}\b(?:hat|headwear)\b|"
+            r"\b(?:hat|headwear)\b.{0,24}\b(?:agent|gem)\b",
+            text,
+        )
+        return bool(asks_for_mascot_work and mascot_topic)
+
+    async def _kollabor_skill_nudge_on_input(self, data, event=None):
+        """Point matching requests to relevant skills in the active catalog."""
+        user_content = content_to_text(data.get("message") or "").strip()
+        if (
+            not user_content
+            or user_content.startswith("/")
+            or user_content.startswith("<sys_msg>")
+        ):
+            return data
+
+        relevant_skill_names = []
+        if self._is_kollabor_harness_help_request(user_content):
+            relevant_skill_names.append("kollabor-harness")
+        if self._is_kollabor_mascot_creation_request(user_content):
+            relevant_skill_names.append("mascot-creation")
+        if not relevant_skill_names:
+            return data
+
+        event_bus = self.event_bus
+        try:
+            state_service = (
+                event_bus.get_service("state_service") if event_bus else None
+            )
+        except Exception:
+            logger.debug("Kollab skill nudge state service unavailable")
+            return data
+        if state_service is None or not hasattr(state_service, "list_skills"):
+            return data
+
+        try:
+            skill_snapshot = await state_service.list_skills()
+        except Exception:
+            logger.debug("Kollab harness help nudge: skill catalog unavailable")
+            return data
+
+        skills = getattr(skill_snapshot, "skills", ()) or ()
+        available_skill_names = {getattr(skill, "name", "") for skill in skills}
+        relevant_skill_names = [
+            name for name in relevant_skill_names if name in available_skill_names
+        ]
+        if not relevant_skill_names:
+            return data
+
+        try:
+            llm_service = event_bus.get_service("llm_service") if event_bus else None
+        except Exception:
+            logger.debug("Kollab skill nudge LLM service unavailable")
+            return data
+        if llm_service is None or not hasattr(llm_service, "inject_system_message"):
+            return data
+
+        skill_names = ", ".join(f"`{name}`" for name in relevant_skill_names)
+        nudge_text = (
+            f"[Kollab help] The active agent has these relevant skills in its "
+            f"available-skills catalog: {skill_names}. Read each skill's listed "
+            "SKILL.md path before answering. Use current runtime checks for live "
+            "state; do not activate skills for unrelated requests."
+        )
+        try:
+            async with self._history_lock:
+                await llm_service.inject_system_message(
+                    nudge_text,
+                    subtype="kollabor_skill_nudge",
+                )
+        except Exception:
+            # Do not log exception details here: upstream errors can carry
+            # conversation context even though this hook only injects a static nudge.
+            logger.debug("Kollab skill nudge injection failed")
 
         return data
 
@@ -12690,8 +13157,15 @@ class HubPlugin(BasePlugin):
             # message that rides along with the agent's NEXT natural turn.
             # They never spawn turns themselves (that caused wake-from-park
             # loops -- agent says "..", the nudge wakes it again, loop).
-            peers_online = len(self._roster) if self._roster else 0
-            nudge = self._nudge_engine.evaluate(identity, peers_online)
+            peers_working = len(
+                {
+                    peer.get("identity")
+                    for peer in (self._roster or [])
+                    if peer.get("state") == "working"
+                    and peer.get("identity") != identity
+                }
+            )
+            nudge = self._nudge_engine.evaluate(identity, peers_working)
             if nudge:
                 if "loop detected" in nudge.lower():
                     self._loop_metrics["loop_nudges_fired"] += 1
@@ -13261,9 +13735,15 @@ class HubPlugin(BasePlugin):
             )
         elif (
             message.scope == MessageScope.DIRECT.value
-            and (message.metadata or {}).get("task_cron_ack")
-            and message.to not in discovered_identities
-            and not (self._identity and message.to == self._identity.identity)
+            and ((message.metadata or {}).get("task_cron_ack") or (message.metadata or {}).get("task_outcome"))
+            and (
+                message.to not in discovered_identities
+                or ((message.metadata or {}).get("task_outcome")
+                    and self._identity and message.to == self._identity.identity
+                    and message.to not in delivered_identities)
+            )
+            and (not self._identity or message.to != self._identity.identity
+                 or (message.metadata or {}).get("task_outcome"))
         ):
             reason = "target is not a routable hub identity"
             rejections.append((message.to, reason))
@@ -14067,6 +14547,10 @@ class HubPlugin(BasePlugin):
             self._connect_guide_task = asyncio.get_running_loop().create_task(
                 self._run_connect_guide()
             )
+            event_bus = getattr(self, "event_bus", None)
+            if event_bus is not None:
+                # First-launch setup opens after it (_check_first_run_wizard).
+                event_bus.register_service("connect_guide_task", self._connect_guide_task)
         return {"success": True}
 
     async def _run_connect_guide(self) -> None:
@@ -14082,10 +14566,10 @@ class HubPlugin(BasePlugin):
             stack = self._altview_stack()
             if stack is None or stack.is_in_altview:
                 return  # another screen is open: the notice waits for the next launch
-            view = ConnectGuideAltView(
-                has_network=await self._connect_has_network(),
-                on_answer=mark_guide_seen,
-            )
+            has_network = await self._connect_has_network()
+            if stack.is_in_altview:
+                return  # one opened while that was looked up
+            view = ConnectGuideAltView(has_network=has_network, on_answer=mark_guide_seen)
             await stack.push(view, "connect-guide", reuse=False)
             if view.answer == "screen":
                 text = await self._connect_home(guide=True)
@@ -14553,7 +15037,10 @@ class HubPlugin(BasePlugin):
         return await commands.connect_snapshot()
 
     async def _decide_join_request(self, enrollment_id: str, decision: str) -> str:
-        """Accept or reject one join request; "" when decided, else the reason."""
+        """Accept, share (accept and share the login) or reject one join request.
+
+        Returns "" when decided, else the reason.
+        """
         from .relay_state import RelayError
 
         ok, reason = await self._connect_via_owner(
@@ -15458,6 +15945,35 @@ class HubPlugin(BasePlugin):
             return None
         return f"not allowed on a remote device; ask {target} to do it"
 
+    def _spawn_identity_is_online(self, identity: str) -> bool:
+        """Check the live presence source for a newly spawned identity."""
+        return bool(
+            self._presence
+            and any(
+                peer.identity == identity
+                for peer in self._presence.scan_all_presence()
+            )
+        )
+
+    async def _wait_for_spawn_presence(self, identity: str) -> bool:
+        """Wait for a child to publish presence, waking on roster refreshes."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.SPAWN_PRESENCE_TIMEOUT_SECONDS
+        while True:
+            self._roster_changed_event.clear()
+            if self._spawn_identity_is_online(identity):
+                return True
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            try:
+                await asyncio.wait_for(
+                    self._roster_changed_event.wait(),
+                    timeout=min(self.SPAWN_PRESENCE_POLL_SECONDS, remaining),
+                )
+            except asyncio.TimeoutError:
+                continue
+
     async def _handle_spawn_command(self, rest: Any) -> str:
         """Handle /hub spawn <name> <task>.
 
@@ -15851,7 +16367,51 @@ class HubPlugin(BasePlugin):
             **({"harness": True} if harness else {}),
         )
         if not result:
+            if resolved_identity and self._change_feed:
+                self._change_feed.release(
+                    resolved_identity, f"hub_identity:{resolved_identity}"
+                )
+            agents = getattr(orch.orchestrator, "agents", {})
+            session = agents.get(resolved_identity)
+            if session is not None and session.is_alive:
+                workspace = getattr(session, "workspace", "") or "unknown folder"
+                return (
+                    f"Agent '{resolved_identity}' is already running "
+                    f"(started in: {workspace}). Use hub_msg to send work instead."
+                )
             return f"Failed to create agent (identity: {resolved_identity}, type: {effective_agent_type})"
+
+        if not await self._wait_for_spawn_presence(resolved_identity):
+            startup_output = ""
+            capture_output = getattr(orch.orchestrator, "capture_output", None)
+            if callable(capture_output):
+                try:
+                    startup_output = str(capture_output(resolved_identity, 20) or "")
+                except Exception:
+                    logger.exception(
+                        "Could not capture startup output for agent %s", resolved_identity
+                    )
+            startup_detail = "\n".join(startup_output.splitlines()[-8:]).strip()[-2000:]
+            if not startup_detail:
+                startup_detail = "no child startup output was captured"
+            logger.error(
+                "Spawned agent %s (type: %s) did not join the Hub roster. "
+                "Child startup output: %s",
+                resolved_identity,
+                effective_agent_type,
+                startup_detail,
+            )
+            if resolved_identity and self._change_feed:
+                self._change_feed.release(
+                    resolved_identity, f"hub_identity:{resolved_identity}"
+                )
+            return (
+                f"error: agent '{resolved_identity}' (agent type: "
+                f"{effective_agent_type}) did not join the Hub roster within "
+                f"{self.SPAWN_PRESENCE_TIMEOUT_SECONDS:g}s. "
+                "The agent may still be starting; check its status before retrying. "
+                f"Startup output: {startup_detail}"
+            )
 
         # --- Build response (identity is known upfront, no discovery needed) ---
         description = f"harness: {resolved_profile}" if harness else f"agent type: {effective_agent_type}"
@@ -17752,7 +18312,7 @@ class HubPlugin(BasePlugin):
             lines.append("  pending replies: unavailable")
         try:
             trace_path = self._delivery_trace().path
-            lines.append(f"  delivery trace: {trace_path}")
+            lines.append(f"  delivery trace: {trace_path.name} (hub directory)")
         except Exception:
             lines.append("  delivery trace: unavailable")
         # Offline inbox counts — coordinator awareness of pending messages
@@ -18976,6 +19536,19 @@ class HubPlugin(BasePlugin):
         relay = getattr(self, "_relay_agent", None)
         acp = self.event_bus.get_service("acp_orchestrator") if self.event_bus else None
         active = getattr(getattr(acp, "runner", None), "_active_context", None)
+        # ACP tool calls arrive over a separate socket without current_turn.
+        if name == "room_reply":
+            # Only the local authenticated harness adapter is shared with
+            # Hub. Deliver to the session stream, never to the mesh.
+            stream = self.event_bus.get_service("chat_stream") if self.event_bus else None
+            if not stream or not isinstance(arguments, dict):
+                return {"error": "No active room invitation."}
+            return stream.post_to_room(
+                str(getattr(active, "request_id", "")),
+                arguments.get("invitation"), arguments.get("message"),
+            )
+        if ROOM_INPUT.fullmatch(str(getattr(active, "request_id", ""))):
+            return {"error": _ROOM_DENIAL}
         origin = getattr(active, "origin", None) or {}
         relay_token = None
         if relay is not None and origin.get("relay_turn_id"):
@@ -19136,9 +19709,36 @@ class HubPlugin(BasePlugin):
         except Exception as e:
             logger.debug("network_status: device/trust unavailable: %s", e)
 
-        return {"network": network, "device": device, "trust": trust, "agents": agents}
+        answer = {"network": network, "device": device, "trust": trust, "agents": agents}
+        knocks = await self._knock_summary()
+        if knocks:
+            answer["knocks"] = knocks
+        return answer
 
-    async def _handle_network_attach_request(self, to: str, *, quiet: bool = False) -> str:
+    async def _knock_summary(self) -> Dict[str, Any]:
+        """Who is knocking on this device, for the web UI's notice (#3037).
+
+        Knock lines reach only the relay owner's terminal, so the engine reads
+        this with the network status it asks for every few seconds. Empty when
+        nothing waits or knocks are unavailable; it never holds up the status.
+        """
+        try:
+            # Shielded: this call can be the one that makes this process the
+            # relay owner, and a timeout must stop the wait, never that work.
+            result = await asyncio.wait_for(
+                asyncio.shield(self._knocks("summary", {})), KNOCK_SUMMARY_TIMEOUT
+            )
+        except Exception as e:
+            logger.debug("network_status: knock summary unavailable: %s", e)
+            return {}
+        summary = result.get("summary") if isinstance(result, dict) else None
+        if not isinstance(summary, dict) or not any(
+            summary.get(name) for name in ("ringing", "missed", "notices")
+        ):
+            return {}
+        return summary
+
+    async def _handle_network_attach_request(self, to: str, *, quiet: bool = False) -> dict:
         """Answer a local `network_attach`: a one-shot socket to agent@device.
 
         The web UI opens an agent on another computer through this
@@ -19151,10 +19751,9 @@ class HubPlugin(BasePlugin):
         if relay is None:
             await self._start_relay_agent()
             relay = getattr(self, "_relay_agent", None)
-        if relay is None or not hasattr(relay, "attach"):
+        if relay is None:
             raise ValueError("opening agents from the network is not available on this build")
-        handle_text = format_handle(*handle)
-        return await (relay.attach(handle_text, quiet=True) if quiet else relay.attach(handle_text))
+        return await relay.attach_details(format_handle(*handle), quiet=quiet)
 
     async def _handle_network_send_request(
         self, to: str, content: str, wait_seconds: int
