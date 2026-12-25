@@ -883,6 +883,9 @@ async def test_close_checks_only_recent_same_user_process_markers(tmp_path, monk
     outsider = None
     try:
         await runner.start()
+        # A v1 adapter is started twice (#3429): the v2 offer is reaped with
+        # the same marker scan before v1 starts. Only close is under test.
+        reads.clear()
         # A same-user process born after the adapter, in its own session.
         outsider = await asyncio.create_subprocess_exec(
             sys.executable, "-c", "import time; time.sleep(60)", cwd=str(tmp_path),
@@ -926,6 +929,8 @@ async def test_group_cleanup_without_owner_marker_never_reads_process_environmen
     outsider = None
     try:
         await runner.start()
+        # The v2 offer of a v1 adapter is reaped by marker during start (#3429).
+        reads.clear()
         runner._process_owner_token = None
         outsider = await asyncio.create_subprocess_exec(
             sys.executable, "-c", "import time; time.sleep(60)", cwd=str(tmp_path),
