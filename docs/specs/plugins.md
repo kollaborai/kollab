@@ -927,15 +927,15 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
    writes to GitHub. An OS sandbox for unattended shells is the missing wall (#1037).
 6. **A malicious or compromised plugin.** Install is the trust decision. The sheet names the pinned
    commit, every kind of part, what kollab refuses and what the plugin does on its own. Every update asks
-   again and confirms the exact commit; management needs a person on this computer. `kollab plugin
+   again and confirms the exact commit; management needs the user on this computer or a paired phone. `kollab plugin
    disable`, `--no-plugins` and `?plugins=off` turn plugins off.
 7. **Hostile install source.** Only git sources with a checked ref are accepted, nothing typed reaches
    git as an option, the ref resolves to a commit before the sheet, and confirm checks the commit and
    the manifest hash against the staged copy.
 8. **Served files.** Only `web/dist/` files of allowed types are served, never HTML or dotfiles, with
    `nosniff`. Manifest paths resolve inside the plugin folder.
-9. **Remote callers.** Plugin routes sit behind the engine's token middleware; management routes also
-   refuse callers that are not on this computer.
+9. **Remote callers.** Plugin routes sit behind the engine's token middleware; management routes refuse
+   remote web callers, while paired phones can manage plugins through PhoneLink.
 10. **Engine down.** Background processes and their restarts keep going, usage lines wait in
     `usage.jsonl`, and plugin views show the app's engine-down state.
 11. **Orphaned runs and half-finished steps.** The engine refuses to turn off or remove a plugin while its
