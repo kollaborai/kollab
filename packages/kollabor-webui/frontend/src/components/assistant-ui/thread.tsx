@@ -2256,20 +2256,21 @@ const AssistantMessage: FC = () => {
                   );
                 }
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "text");
-                const renderText = (text: string) => (
+                const plainText = (text: string) => (
                   <TextMessagePartProvider text={text}>
                     <PluginTaggedText text={text} />
                   </TextMessagePartProvider>
                 );
-                const beforeNotice = rowStatus === "failed" ? beforeProviderUnavailable(part.text) : null;
-                if (beforeNotice !== null) {
-                  return (
+                const withNotice = (text: string) => {
+                  const before = rowStatus === "failed" ? beforeProviderUnavailable(text) : null;
+                  return before === null ? null : (
                     <>
-                      {beforeNotice ? renderText(beforeNotice) : null}
+                      {before ? plainText(before) : null}
                       <ProviderUnavailableNotice />
                     </>
                   );
-                }
+                };
+                const renderText = (text: string) => withNotice(text) ?? plainText(text);
                 return preview && rowStatus === "streaming" ? (
                   <ChatStreamStreamingContent
                     marker={preview}
@@ -2281,7 +2282,7 @@ const AssistantMessage: FC = () => {
                   <ChatStreamContentPreview key={chatStreamContentIdentity(preview)} marker={preview}>
                     {renderText}
                   </ChatStreamContentPreview>
-                ) : <PluginTaggedText text={part.text} />;
+                ) : withNotice(part.text) ?? <PluginTaggedText text={part.text} />;
               }
               case "reasoning": {
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "reasoning");
