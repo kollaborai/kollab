@@ -145,6 +145,30 @@ async def test_duplicate_attempt_id_does_not_cancel_existing_owner(setup):
 
 
 @pytest.mark.asyncio
+async def test_attempt_id_cannot_be_reused_while_cleanup_is_in_flight(setup):
+    broker, owner, state, _registry, _session, _now, attempt = setup
+    cleaning, release = asyncio.Event(), asyncio.Event()
+
+    async def abandon(_server, _attempt):
+        cleaning.set()
+        await release.wait()
+
+    state.abandon_mcp_authorization_start = AsyncMock(side_effect=abandon)
+    try:
+        await broker.start("agent", "fixture", owner)
+        task = asyncio.create_task(broker.cancel("agent", "fixture", attempt, owner))
+        await asyncio.wait_for(cleaning.wait(), 30)
+        with pytest.raises(ValueError):
+            await broker.start("agent", "fixture", owner)
+        release.set()
+        await asyncio.wait_for(task, 30)
+        state.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", attempt)
+    finally:
+        release.set()
+        await broker.close()
+
+
+@pytest.mark.asyncio
 async def test_concurrent_callback_cannot_replay_during_exchange(setup):
     broker, owner, state, _registry, _session, _now, attempt = setup
     started, release = asyncio.Event(), asyncio.Event()
@@ -275,6 +299,41 @@ async def test_cancelled_start_cleans_up_a_late_challenge(setup):
         release.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        await broker.close()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_waits_for_inflight_start_cleanup(setup):
+    broker, owner, state, _registry, _session, _now, attempt = setup
+    starting, release, closed, tick = (asyncio.Event() for _ in range(4))
+    result = state.begin_remote_mcp_authorization.return_value
+
+    async def beginning(_server):
+        starting.set()
+        await release.wait()
+        return result
+
+    async def shutdown():
+        await broker.close()
+        closed.set()
+
+    state.begin_remote_mcp_authorization = beginning
+    start = asyncio.create_task(broker.start("agent", "fixture", owner))
+    closing = None
+    try:
+        await asyncio.wait_for(starting.wait(), 30)
+        closing = asyncio.create_task(shutdown())
+        asyncio.get_running_loop().call_soon(tick.set)
+        await asyncio.wait_for(tick.wait(), 30)
+        assert not closed.is_set()
+        release.set()
+        with pytest.raises(ValueError):
+            await start
+        await asyncio.wait_for(closing, 30)
+        state.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", attempt)
+    finally:
+        release.set()
+        await asyncio.gather(start, *(tuple([closing]) if closing else ()), return_exceptions=True)
         await broker.close()
 
 
