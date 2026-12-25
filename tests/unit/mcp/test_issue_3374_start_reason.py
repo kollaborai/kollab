@@ -1,0 +1,87 @@
+"""An MCP server that does not start says why, in words for a person (#3374)."""
+
+import asyncio
+import subprocess
+import sys
+
+import pytest
+
+from kollabor_agent.mcp_integration import MCPIntegration, MCPServerConnection
+
+SECRET = "sk-only-for-the-server"
+
+
+def _python(tmp_path, source: str) -> str:
+    server = tmp_path / "server.py"
+    server.write_text(source, encoding="utf-8")
+    return subprocess.list2cmdline([sys.executable, "-u", str(server)])
+
+
+@pytest.fixture
+def start(tmp_path, monkeypatch):
+    """Connect one server as the web UI does, and return the reason that comes back."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("KOLLAB_NO_MCP", raising=False)
+
+    async def run(command: str) -> str:
+        integration = MCPIntegration(workspace=tmp_path)
+        integration.session_servers["memory"] = {
+            "type": "stdio", "command": command, "enabled": True, "env": {"TOKEN": SECRET},
+        }
+        try:
+            summary = await integration.reload_mcp_servers()
+        finally:
+            await integration.shutdown()
+        assert summary["failed_servers"] == (["memory"] if summary["failed_reasons"] else [])
+        return summary["failed_reasons"].get("memory", "")
+
+    return lambda command: asyncio.run(run(command))
+
+
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        ("npx-missing-here/npx -y server-memory", "Node.js is not installed on this computer."),
+        ("docker-missing-here/docker run server", "Docker is not installed on this computer."),
+        ("nowhere/my-server --stdio", "The program my-server is not installed on this computer."),
+    ],
+)
+def test_a_missing_program_is_named(start, command, reason):
+    assert start(command) == reason
+
+
+def test_a_script_whose_program_is_missing_says_so(start, tmp_path):
+    # `npx` can be there while the Node.js it runs on is gone: the shell's answer is 127.
+    assert start(_python(tmp_path, "raise SystemExit(127)\n")) == "A program it needs is not installed on this computer."
+
+
+def test_a_server_that_stops_names_the_exit_code_and_no_output(start, tmp_path):
+    reason = start(_python(tmp_path, "import os, sys\nsys.exit('Traceback: bad token ' + os.environ['TOKEN'])\n"))
+    assert reason == "It stopped while it was starting (exit code 1)."
+
+
+def test_a_server_that_refuses_keeps_its_message_out(start, tmp_path):
+    reason = start(_python(tmp_path, (
+        "import json, os, sys\n"
+        "request = json.loads(sys.stdin.readline())\n"
+        "error = {'code': 1, 'message': 'bad token ' + os.environ['TOKEN']}\n"
+        "print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'error': error}), flush=True)\n"
+        "sys.stdin.read()\n"
+    )))
+    assert reason == "It answered the start with an error."
+
+
+def test_a_silent_server_names_the_wait(start, tmp_path, monkeypatch):
+    monkeypatch.setattr(MCPServerConnection.__init__, "__defaults__", (None, None, 300.0, 0.2))
+    assert start(_python(tmp_path, "import sys\nsys.stdin.read()\n")) == "It did not answer within 0.2 seconds."
+
+
+def test_a_server_that_starts_has_no_reason(start, tmp_path):
+    assert start(_python(tmp_path, (
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    request = json.loads(line)\n"
+        "    if 'id' in request:\n"
+        "        tools = [{'name': 'remember', 'inputSchema': {'type': 'object'}}]\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': {'tools': tools}}), flush=True)\n"
+    ))) == ""
