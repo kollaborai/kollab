@@ -2324,6 +2324,33 @@ async def connect_server(session_id: str, server_name: str):
         }
 
 
+_mcp_authorization_cleanup_tasks: set[asyncio.Task] = set()
+
+
+def _track_mcp_authorization_cleanup(task: asyncio.Task) -> None:
+    _mcp_authorization_cleanup_tasks.add(task)
+    task.add_done_callback(_mcp_authorization_cleanup_tasks.discard)
+
+
+async def _cancel_started_mcp_authorization(session: EngineSession, server_name: str, result: Any) -> None:
+    attempt_id = result.get("attempt_id") if isinstance(result, dict) else None
+    if isinstance(attempt_id, str) and attempt_id:
+        try:
+            await session.state.cancel_mcp_authorization(server_name, attempt_id)
+        except Exception:
+            logger.warning("Could not cancel a stale MCP authorization attempt")
+
+
+async def _cleanup_cancelled_mcp_start(
+    start: asyncio.Task, session: EngineSession, server_name: str,
+) -> None:
+    try:
+        result = await start
+        await _cancel_started_mcp_authorization(session, server_name, result)
+    except Exception:
+        logger.warning("Could not finish cleanup of an MCP authorization attempt")
+
+
 @router.post("/{session_id}/mcp/{server_name}/authorization")
 async def begin_mcp_authorization(session_id: str, server_name: str, request: Request):
     """Start a loopback browser sign-in for a session on this computer."""
@@ -2334,9 +2361,20 @@ async def begin_mcp_authorization(session_id: str, server_name: str, request: Re
         raise HTTPException(status_code=403, detail="Start this sign-in on the computer running the agent")
     try:
         async with session._mcp_lock:
-            result = await session.state.begin_mcp_authorization(server_name)
+            start = asyncio.create_task(session.state.begin_mcp_authorization(server_name))
+            try:
+                result = await asyncio.shield(start)
+            except asyncio.CancelledError:
+                cleanup = asyncio.create_task(_cleanup_cancelled_mcp_start(start, session, server_name))
+                _track_mcp_authorization_cleanup(cleanup)
+                raise
     except Exception:
         raise HTTPException(status_code=502, detail="MCP authorization could not start") from None
+    if get_session_registry().get(session_id) is not session:
+        cleanup = asyncio.create_task(_cancel_started_mcp_authorization(session, server_name, result))
+        _track_mcp_authorization_cleanup(cleanup)
+        await asyncio.shield(cleanup)
+        raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -2421,6 +2459,8 @@ async def mcp_authorization_status(session_id: str, server_name: str, attempt_id
     if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
         raise HTTPException(status_code=400, detail="Invalid authorization attempt")
     status = await session.state.mcp_authorization_status(server_name, attempt_id)
+    if get_session_registry().get(session_id) is not session:
+        raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
     return JSONResponse({"status": status}, headers={"Cache-Control": "no-store"})
 
 

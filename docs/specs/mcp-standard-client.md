@@ -387,6 +387,14 @@ Complete the remote path before presenting it as supported.
    logs and network behavior for credential leakage. Separately rerun the
    same-device loopback flow and an authenticated DSK read on the final head.
 
+The draft rejects a start or status response if its engine session was replaced.
+It requests cancellation of a newly issued challenge from the old session and
+keeps cleanup running if the HTTP caller cancels during startup or cleanup.
+Cancellation failures are logged without callback details. These checks do not
+yet bind an attempt to a remote device. A start that connects immediately without
+issuing a challenge also needs connection-specific cleanup if its initiating
+request is cancelled or its session is replaced.
+
 The deployed DSK authorization-server metadata observed on 2026-12-25
 advertised only the `query` response mode and the authorization-code and refresh
 grants. A fragment-only callback or a device-code flow therefore cannot be
