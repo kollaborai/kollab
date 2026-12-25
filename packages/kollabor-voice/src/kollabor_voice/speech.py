@@ -19,29 +19,31 @@ from .spoken_form import spoken_form
 
 class VibeVoiceWorker:
     def __init__(self, root, preferences, progress):
-        from .assets import download, verified
-        from .bootstrap import ensure_runtime
+        from .assets import ensure_models
+        from .bootstrap import start_with
+        from .parts import vibevoice_files
 
         spec = manifest()["tts"]["vibevoice"]
-        python = ensure_runtime(
-            root,
-            spec["runtime"],
-            "from vibevoice.modular.modeling_vibevoice_streaming_inference "
-            "import VibeVoiceStreamingForConditionalGenerationInference; "
-            "from vibevoice.processor.vibevoice_streaming_processor import VibeVoiceStreamingProcessor",
-            lambda state, detail: progress(state=state, detail=detail),
-            detail="Installing isolated VibeVoice support",
-        )
+        paths = ensure_models(root, progress, vibevoice_files(preferences))
+        model = paths.get("vibevoice") or Path(preferences["vibevoice_model"]).expanduser()
         prompt = preferences["vibevoice_prompt"]
         if not prompt:
-            item = spec["voices"][preferences["vibevoice_voice"]]
-            path = root / "models/vibevoice-prompts" / spec["revision"] / item["name"]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if not verified(path, item):
-                download(
-                    spec["preset_base_url"] + item["name"], path, item, lambda *_: None
-                )
-            prompt = str(path)
+            prompt = paths["vibevoice-prompts"] / spec["voices"][preferences["vibevoice_voice"]]["name"]
+        config = {
+            **preferences,
+            "prompt_path": str(Path(prompt).expanduser()),
+            "model_path": str(model),
+            "tokenizer_path": str(paths["qwen2.5-tokenizer"]),
+            "code_path": str(paths["vibevoice-code"]),
+        }
+
+        def start(python):
+            progress(state="warming", detail="Warming VibeVoice Realtime 0.5B")
+            self._start(root, python, config)
+
+        start_with(root, spec, start, progress, "Installing isolated VibeVoice support")
+
+    def _start(self, root, python, config):
         env = {
             key: value
             for key, value in os.environ.items()
@@ -58,10 +60,9 @@ class VibeVoiceWorker:
                 "NO_PROXY",
                 "SSL_CERT_FILE",
                 "SSL_CERT_DIR",
-                "HF_HOME",
-                "HF_HUB_CACHE",
             }
         }
+        env["HF_HUB_OFFLINE"] = "1"  # every file was verified above; a start needs no network
         env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
         logs = root / "logs"
         logs.mkdir(exist_ok=True)
@@ -74,19 +75,7 @@ class VibeVoiceWorker:
                 env=env,
             )
         try:
-            progress(state="warming", detail="Warming VibeVoice Realtime 0.5B")
-            self.ready = self.exchange(
-                {
-                    "op": "prepare",
-                    "config": {
-                        **preferences,
-                        "prompt_path": str(Path(prompt).expanduser()),
-                        "model_revision": spec["model_revision"],
-                        "default_model": spec["model"],
-                    },
-                },
-                timeout=300,
-            )
+            self.ready = self.exchange({"op": "prepare", "config": config}, timeout=300)
         except BaseException:
             self.close()
             raise
@@ -154,8 +143,9 @@ class VibeVoiceWorker:
 
 
 class SpeechEngine:
-    def __init__(self, root, kokoro):
+    def __init__(self, root, kokoro, prepare=None):
         self.root, self.kokoro = root, kokoro
+        self.prepare = prepare  # downloads and loads Kokoro, once somebody picks it
         self.lock = threading.RLock()
         self.worker = None
         self.key = None
@@ -180,11 +170,11 @@ class SpeechEngine:
                 return
             self.key = key
             engine = preferences["tts_engine"]
-            self.state = {
-                "state": "loading",
-                "engine": engine,
-                "detail": "Preparing speech engine",
-            }
+
+            def progress(**state):
+                self.state = {"engine": engine, **state}
+
+            progress(state="loading", detail="Preparing speech engine")
             try:
                 errors = speech_errors(preferences, check_files=True)
                 if errors:
@@ -193,9 +183,9 @@ class SpeechEngine:
                     self.worker.close()
                     self.worker = None
                 if engine == "vibevoice":
-                    self.worker = VibeVoiceWorker(
-                        self.root, preferences, lambda **state: self.state.update(state)
-                    )
+                    self.worker = VibeVoiceWorker(self.root, preferences, progress)
+                elif self.prepare:
+                    self.prepare(progress)
                 self.state = {
                     "state": "ready",
                     "engine": engine,
@@ -211,7 +201,7 @@ class SpeechEngine:
                 }
                 self.preferences = preferences
             except Exception as exc:
-                self.state.update(state="error", detail=str(exc))
+                progress(state="error", detail=str(exc))
                 raise
 
     def stream(self, text):

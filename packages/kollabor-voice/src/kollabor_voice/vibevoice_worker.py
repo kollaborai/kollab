@@ -7,11 +7,14 @@ import contextlib
 import copy
 import json
 import sys
+import tempfile
 import threading
+from pathlib import Path
 
 
 class Engine:
     def __init__(self, config):
+        sys.path.insert(0, config["code_path"])
         import torch
         from vibevoice.modular.modeling_vibevoice_streaming_inference import (
             VibeVoiceStreamingForConditionalGenerationInference,
@@ -33,22 +36,18 @@ class Engine:
         if device == "cuda" and not torch.cuda.is_available():
             raise ValueError("CUDA is unavailable; choose auto or cpu in /voice config")
         self.device, self.cfg = device, config["vibevoice_cfg"]
-        model = config["vibevoice_model"]
-        if model == config["default_model"]:
-            # Pin Microsoft's files by fetching that revision and loading the local
-            # copy: a revision kwarg would also reach the processor's Qwen tokenizer,
-            # a repo where that sha does not exist.
-            from huggingface_hub import snapshot_download
-
-            model = snapshot_download(
-                model,
-                revision=config["model_revision"],
-                allow_patterns=["*.json", "*.safetensors"],
-            )
-        self.processor = VibeVoiceStreamingProcessor.from_pretrained(model)
+        model = config["model_path"]
+        # The processor loads the tokenizer that its settings name, from the internet. Name the copy that is here.
+        settings = Path(model) / "preprocessor_config.json"
+        settings = json.loads(settings.read_text()) if settings.is_file() else {}
+        settings["language_model_pretrained_name"] = config["tokenizer_path"]
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "preprocessor_config.json").write_text(json.dumps(settings))
+            self.processor = VibeVoiceStreamingProcessor.from_pretrained(folder)
         self.model = VibeVoiceStreamingForConditionalGenerationInference.from_pretrained(
             model,
-            torch_dtype=torch.bfloat16 if device == "cuda" else torch.float32,
+            # As the file has it. In full precision it takes 6.6 GB instead of 3.1 GB, and speaks no better or faster.
+            torch_dtype=torch.float32 if device == "cpu" else torch.bfloat16,
             attn_implementation="sdpa",
             device_map=None,
         ).to(

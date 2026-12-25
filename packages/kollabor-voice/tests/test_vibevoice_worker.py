@@ -1,6 +1,8 @@
-"""The VibeVoice worker pins Microsoft's model files without pinning its Qwen tokenizer."""
+"""The VibeVoice worker reads its model and its tokenizer from this computer."""
 
+import json
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 from kollabor_voice.vibevoice_worker import Engine
@@ -10,14 +12,15 @@ CONFIG = {
     "vibevoice_cfg": 1.5,
     "vibevoice_steps": 5,
     "prompt_path": "/voices/carter.pt",
-    "default_model": "microsoft/VibeVoice-Realtime-0.5B",
-    "model_revision": "6bce5f0",
+    "tokenizer_path": "/models/qwen-tokenizer",
+    "code_path": "/models/vibevoice-code",
 }
 
 
 def stub_runtime(monkeypatch):
-    """torch, vibevoice and huggingface_hub fakes that record every load."""
+    """torch and vibevoice fakes that record what the model and the processor load."""
     calls = {}
+    monkeypatch.setattr(sys, "path", list(sys.path))
 
     class Loaded:
         def to(self, device):
@@ -36,21 +39,19 @@ def stub_runtime(monkeypatch):
 
         return SimpleNamespace(from_pretrained=from_pretrained)
 
-    def snapshot_download(repo, *, revision, allow_patterns):
-        calls["snapshot"] = (repo, revision)
-        return f"/hub/{repo}@{revision}"
+    def read_settings(folder):
+        calls["processor"] = json.loads(Path(folder, "preprocessor_config.json").read_text())
+        return Loaded()
 
     torch = ModuleType("torch")
-    torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))
+    torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True))
     torch.cuda = SimpleNamespace(is_available=lambda: False)
-    torch.float32 = torch.bfloat16 = object()
+    torch.float32, torch.bfloat16 = "full", "half"
     torch.load = lambda *args, **kwargs: None
     modeling = ModuleType("vibevoice.modular.modeling_vibevoice_streaming_inference")
     modeling.VibeVoiceStreamingForConditionalGenerationInference = loader("model")
     processing = ModuleType("vibevoice.processor.vibevoice_streaming_processor")
-    processing.VibeVoiceStreamingProcessor = loader("processor")
-    hub = ModuleType("huggingface_hub")
-    hub.snapshot_download = snapshot_download
+    processing.VibeVoiceStreamingProcessor = SimpleNamespace(from_pretrained=read_settings)
     for name, module in {
         "torch": torch,
         "vibevoice": ModuleType("vibevoice"),
@@ -58,28 +59,37 @@ def stub_runtime(monkeypatch):
         "vibevoice.processor": ModuleType("vibevoice.processor"),
         modeling.__name__: modeling,
         processing.__name__: processing,
-        "huggingface_hub": hub,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
     return calls
 
 
-def test_default_model_loads_the_pinned_snapshot_with_no_revision_kwarg(monkeypatch):
+def test_every_file_is_read_from_this_computer(monkeypatch, tmp_path):
+    calls = stub_runtime(monkeypatch)
+    (tmp_path / "preprocessor_config.json").write_text(
+        json.dumps({"db_normalize": True, "language_model_pretrained_name": "Qwen/Qwen2.5-0.5B"})
+    )
+
+    Engine({**CONFIG, "model_path": str(tmp_path)})
+
+    assert sys.path[0] == "/models/vibevoice-code"
+    assert calls["model"][0] == str(tmp_path) and "revision" not in calls["model"][1]
+    # The processor would fetch the tokenizer that its settings name.
+    assert calls["processor"] == {"db_normalize": True, "language_model_pretrained_name": "/models/qwen-tokenizer"}
+
+
+def test_a_persons_own_model_may_have_no_processor_settings(monkeypatch, tmp_path):
     calls = stub_runtime(monkeypatch)
 
-    Engine({**CONFIG, "vibevoice_model": CONFIG["default_model"]})
+    Engine({**CONFIG, "model_path": str(tmp_path)})
 
-    assert calls["snapshot"] == ("microsoft/VibeVoice-Realtime-0.5B", "6bce5f0")
-    pinned = "/hub/microsoft/VibeVoice-Realtime-0.5B@6bce5f0"
-    # a revision kwarg would reach the processor's Qwen tokenizer, where it does not exist
-    assert calls["processor"] == (pinned, {})
-    assert calls["model"][0] == pinned and "revision" not in calls["model"][1]
+    assert calls["processor"] == {"language_model_pretrained_name": "/models/qwen-tokenizer"}
 
 
-def test_local_model_directory_loads_as_given(monkeypatch):
+def test_it_takes_half_the_memory_on_a_graphics_chip(monkeypatch, tmp_path):
     calls = stub_runtime(monkeypatch)
-
-    Engine({**CONFIG, "vibevoice_model": "/models/VibeVoice-Streaming-0.5B"})
-
-    assert "snapshot" not in calls
-    assert calls["processor"] == ("/models/VibeVoice-Streaming-0.5B", {})
+    precision = {}
+    for device in ("mps", "cpu"):
+        Engine({**CONFIG, "model_path": str(tmp_path), "vibevoice_device": device})
+        precision[device] = calls["model"][1]["torch_dtype"]
+    assert precision == {"mps": "half", "cpu": "full"}
