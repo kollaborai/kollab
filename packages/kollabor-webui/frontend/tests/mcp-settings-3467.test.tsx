@@ -27,6 +27,29 @@ describe("MCP settings (#3467)", () => {
     expect(element.textContent).toContain("Add Server");
   });
 
+  it("preserves the masked URL query when editing other settings", async () => {
+    const api = {
+      listMcpServers: vi.fn().mockResolvedValue({ servers: { docs: { type: "http", url: "https://example.com/mcp?••••••••", enabled: true } } }),
+      updateMcpServer: vi.fn().mockResolvedValue({ ok: true }),
+    } as unknown as EngineApi;
+    await act(async () => root.render(<McpSettings api={api} />));
+    await act(async () => [...element.querySelectorAll("button")].find((button) => button.textContent === "Edit")?.click());
+    expect(element.textContent).toContain("URL query parameters are hidden after saving");
+    await act(async () => element.querySelector("form")?.requestSubmit());
+    expect(api.updateMcpServer).toHaveBeenCalledWith("docs", expect.objectContaining({ url: "https://example.com/mcp?••••••••" }));
+  });
+
+  it("requires an explicit URL edit for an old URL with embedded credentials", async () => {
+    const api = {
+      listMcpServers: vi.fn().mockResolvedValue({ servers: { docs: { type: "http", url: "https://example.com/mcp?••••••••", enabled: true, url_requires_reentry: true } } }),
+    } as unknown as EngineApi;
+    await act(async () => root.render(<McpSettings api={api} />));
+    const disable = [...element.querySelectorAll("button")].find((button) => button.textContent === "Disable");
+    expect(disable?.disabled).toBe(true);
+    await act(async () => [...element.querySelectorAll("button")].find((button) => button.textContent === "Edit")?.click());
+    expect(element.textContent).toContain("Re-enter the full URL without embedded credentials");
+  });
+
   it("connects a saved definition for the selected agent and reports actual state", async () => {
     const api = {
       listMcpServers: vi.fn().mockResolvedValue({ servers: { docs: { type: "http" } } }),

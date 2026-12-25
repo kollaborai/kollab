@@ -1020,6 +1020,8 @@ export function SessionPanel({
                   setMcpDraft({ ...mcpDraft, command: e.target.value })
                 }
               />
+              {mcpDraft.original && visibleMcpDefinitions[mcpDraft.original]?.url_requires_reentry ? <p className="text-destructive text-xs">Re-enter the full URL without embedded credentials before saving.</p> : null}
+              {mcpDraft.type === "http" ? <p className="text-muted-foreground text-xs">URL query parameters are hidden after saving and stored in this computer's MCP settings. Use sign-in for credentials when available.</p> : null}
               <Input
                 aria-label="Server description"
                 placeholder="description"

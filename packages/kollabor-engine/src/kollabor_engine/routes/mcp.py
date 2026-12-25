@@ -15,7 +15,7 @@ import os
 import re
 import tempfile
 from typing import Any, Dict
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, HTTPException, status  # type: ignore
 from pydantic import BaseModel
@@ -108,6 +108,21 @@ def _redact_server(server: dict[str, Any]) -> dict[str, Any]:
     env = result.get("env")
     if isinstance(env, dict):
         result["env"] = {key: _MASKED_SECRET for key in env}
+    url = result.get("url")
+    if isinstance(url, str):
+        try:
+            parsed = urlsplit(url)
+            # Old manually written configurations may contain userinfo even
+            # though the settings API no longer accepts it.
+            has_userinfo = "@" in parsed.netloc
+            host = parsed.netloc.rsplit("@", 1)[-1]
+            result["url"] = urlunsplit(
+                (parsed.scheme, host, parsed.path, _MASKED_SECRET if parsed.query or has_userinfo else "", "")
+            )
+            if has_userinfo:
+                result["url_requires_reentry"] = True
+        except ValueError:
+            result["url"] = ""
     return result
 
 
@@ -141,9 +156,21 @@ def _definition(server: AddServerRequest | UpdateServerRequest, old: dict[str, A
         "description": server.description,
         "env": env,
     }
-    result["url" if server.type == "http" else "command"] = (
-        server.url if server.type == "http" else server.command
-    )
+    target = server.url if server.type == "http" else server.command
+    if server.type == "http" and urlsplit(target).query == _MASKED_SECRET:
+        previous_url = (old or {}).get("url")
+        if not isinstance(previous_url, str):
+            raise HTTPException(status_code=400, detail="Enter the server URL query")
+        try:
+            current, previous = urlsplit(target), urlsplit(previous_url)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Enter a valid server URL") from None
+        if "@" in previous.netloc:
+            raise HTTPException(status_code=400, detail="Re-enter the URL without embedded credentials")
+        if not previous.query or current._replace(query="") != previous._replace(query=""):
+            raise HTTPException(status_code=400, detail="Re-enter the query when changing the server URL")
+        target = previous_url
+    result["url" if server.type == "http" else "command"] = target
     if server.type == "stdio":
         args = server.args if server.args is not None else (old or {}).get("args")
         if args is not None:

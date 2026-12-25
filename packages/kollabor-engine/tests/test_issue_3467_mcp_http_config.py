@@ -57,6 +57,47 @@ async def test_http_definition_rejects_embedded_credentials(isolated_config):
 
 
 @pytest.mark.asyncio
+async def test_url_query_is_hidden_and_preserved_only_for_same_endpoint(isolated_config):
+    original = "https://example.com/mcp?key=fixture-private-query&mode=read"
+    await mcp.add_server(mcp.AddServerRequest(name="remote", type="http", url=original))
+    listed = await mcp.list_servers()
+    masked = listed["servers"]["remote"]["url"]
+    assert "fixture-private-query" not in json.dumps(listed)
+    assert masked == "https://example.com/mcp?••••••••"
+    await mcp.update_server("remote", mcp.UpdateServerRequest(type="http", url=masked, description="edited"))
+    assert json.loads(isolated_config.read_text())["servers"]["remote"]["url"] == original
+    with pytest.raises(HTTPException) as exc:
+        await mcp.update_server("remote", mcp.UpdateServerRequest(type="http", url="https://other.example/mcp?••••••••"))
+    assert exc.value.status_code == 400
+    assert json.loads(isolated_config.read_text())["servers"]["remote"]["url"] == original
+
+
+@pytest.mark.asyncio
+async def test_legacy_userinfo_and_query_do_not_reach_config_response(isolated_config):
+    isolated_config.write_text(json.dumps({"servers": {"old": {"type": "http", "url": "https://user:fixture-password@example.com/mcp?token=fixture-token"}}}))
+    listed = await mcp.list_servers()
+    assert "fixture-password" not in json.dumps(listed)
+    assert "fixture-token" not in json.dumps(listed)
+    assert listed["servers"]["old"]["url"] == "https://example.com/mcp?••••••••"
+    assert listed["servers"]["old"]["url_requires_reentry"] is True
+    with pytest.raises(HTTPException):
+        await mcp.update_server("old", mcp.UpdateServerRequest(type="http", url=listed["servers"]["old"]["url"]))
+    assert json.loads(isolated_config.read_text())["servers"]["old"]["url"].startswith("https://user:")
+
+
+@pytest.mark.asyncio
+async def test_legacy_userinfo_without_query_cannot_be_silently_removed(isolated_config):
+    original = "https://user:fixture-password@example.com/mcp"
+    isolated_config.write_text(json.dumps({"servers": {"old": {"type": "http", "url": original}}}))
+    server = (await mcp.list_servers())["servers"]["old"]
+    assert "fixture-password" not in json.dumps(server)
+    assert server["url_requires_reentry"] is True
+    with pytest.raises(HTTPException):
+        await mcp.update_server("old", mcp.UpdateServerRequest(type="http", url=server["url"]))
+    assert json.loads(isolated_config.read_text())["servers"]["old"]["url"] == original
+
+
+@pytest.mark.asyncio
 async def test_session_can_connect_server_added_after_agent_started(monkeypatch):
     import asyncio
     from types import SimpleNamespace

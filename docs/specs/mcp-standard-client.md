@@ -282,9 +282,10 @@ supports must be established by executable interoperability tests. The OAuth
 callback route for remote/phone devices and any existing device-access policy
 must be verified before choosing its implementation. HTTP URLs can contain
 query parameters. Client transport diagnostics are redacted while an MCP
-request is running, but the saved URL is still returned by the configuration
-API; define secure handling for secret-bearing query values without breaking
-legitimate server URLs. Discovery can also name a different authorization host: define
+request is running, and the configuration API masks saved query values. Those
+values are still stored in the local settings file; protect secret-bearing query
+values at rest without breaking legitimate server URLs. Discovery can also name
+a different authorization host: define
 and test the network-address policy, including DNS changes and private-address
 targets, before exposing OAuth broadly. Avoid guessing or silently narrowing
 the requested capability set.

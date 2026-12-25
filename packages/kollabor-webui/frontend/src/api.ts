@@ -817,6 +817,7 @@ export type McpServerConfig = {
   type?: string;
   command?: string;
   url?: string;
+  url_requires_reentry?: boolean;
   args?: string[];
   enabled?: boolean;
   description?: string;
