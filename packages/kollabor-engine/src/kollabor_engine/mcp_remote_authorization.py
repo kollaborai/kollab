@@ -134,23 +134,28 @@ class RemoteMCPAuthorizationBroker:
             raise ValueError("Invalid remote MCP authorization") from None
         return attempt_id, url, states[0]
 
-    async def _abandon_result(self, session: Any, server: str, result: Any) -> None:
+    async def _abandon_result(
+        self, session_id: str, session: Any, server: str, owner: SessionReadContext, result: Any,
+    ) -> None:
         attempt_id = result.get("attempt_id") if isinstance(result, dict) else None
         if (
             isinstance(attempt_id, str)
-            and attempt_id
+            and 0 < len(attempt_id) <= 128
             and attempt_id not in self._attempts
             and attempt_id not in self._discarding
         ):
+            pending = _Attempt(
+                attempt_id, session_id, session, server, owner, "", self._clock() + self._ttl,
+                mailbox_cleaned=True,
+            )
             self._discarding.add(attempt_id)
-            try:
-                async with asyncio.timeout(65):
-                    await session.state.abandon_mcp_authorization_start(server, attempt_id)
-            finally:
-                self._discarding.discard(attempt_id)
+            self._mailbox_cleanup[attempt_id] = pending
+            await self._abandon(pending)
 
-    async def _abandon_result_safely(self, session: Any, server: str, result: Any) -> None:
-        task = asyncio.create_task(self._abandon_result(session, server, result))
+    async def _abandon_result_safely(
+        self, session_id: str, session: Any, server: str, owner: SessionReadContext, result: Any,
+    ) -> None:
+        task = asyncio.create_task(self._abandon_result(session_id, session, server, owner, result))
         self._track(task)
         await asyncio.shield(task)
 
@@ -160,11 +165,14 @@ class RemoteMCPAuthorizationBroker:
             self._starting -= 1
             done.set()
 
-    async def _cleanup_start(self, task: asyncio.Task, session: Any, server: str, done: asyncio.Event) -> None:
+    async def _cleanup_start(
+        self, task: asyncio.Task, session_id: str, session: Any, server: str,
+        owner: SessionReadContext, done: asyncio.Event,
+    ) -> None:
         try:
             async with asyncio.timeout(110):
                 result = await task
-                await self._abandon_result(session, server, result)
+                await self._abandon_result(session_id, session, server, owner, result)
         except Exception:
             logger.warning("Remote MCP authorization startup cleanup failed")
         finally:
@@ -215,7 +223,9 @@ class RemoteMCPAuthorizationBroker:
                         try:
                             result = await asyncio.shield(task)
                         except asyncio.CancelledError:
-                            cleanup = asyncio.create_task(self._cleanup_start(task, session, server, start_done))
+                            cleanup = asyncio.create_task(
+                                self._cleanup_start(task, session_id, session, server, owner, start_done)
+                            )
                             self._track(cleanup)
                             cleanup_owns_reservation = True
                             raise
@@ -227,11 +237,11 @@ class RemoteMCPAuthorizationBroker:
             if isinstance(candidate, str) and (candidate in self._attempts or candidate in self._discarding):
                 raise ValueError("Invalid remote MCP authorization")
             if self._closed or not self._owner_valid(owner) or self._get_session(session_id) is not session:
-                await self._abandon_result_safely(session, server, result)
+                await self._abandon_result_safely(session_id, session, server, owner, result)
                 raise ValueError("Remote MCP authorization is unavailable")
             if (isinstance(result, dict) and result.get("status") in ("connected", "authorization_required")
                     and result.get("callback_uri") != self.callback_uri):
-                await self._abandon_result_safely(session, server, result)
+                await self._abandon_result_safely(session_id, session, server, owner, result)
                 raise RemoteMCPCallbackMismatch("Invalid remote MCP authorization")
             if isinstance(result, dict) and result.get("status") == "connected":
                 return {"status": "connected"}
@@ -240,7 +250,7 @@ class RemoteMCPAuthorizationBroker:
                 if result.get("status") != "authorization_required" or attempt_id in self._attempts:
                     raise ValueError
             except Exception:
-                await self._abandon_result_safely(session, server, result)
+                await self._abandon_result_safely(session_id, session, server, owner, result)
                 raise ValueError("Invalid remote MCP authorization") from None
             attempt = _Attempt(attempt_id, session_id, session, server, owner, state, self._clock() + self._ttl)
             self._attempts[attempt_id] = attempt

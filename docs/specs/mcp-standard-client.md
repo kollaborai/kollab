@@ -562,10 +562,14 @@ The broker retains failed daemon cleanup without a mailbox, removes the state
 from that pending record, and retries before allowing another start for the same
 session and server. A simultaneous retry returns a temporary error rather than
 waiting behind an in-flight cleanup. Offline fixtures cover cancellation,
-concurrent starts, replacement sessions and shutdown; engine restart recovery
-is not covered. Cleanup of a start that fails before registration still does
-not retain a failed daemon operation for retry and must be fixed before this
-path can be treated as production-ready.
+concurrent starts, replacement sessions and shutdown. A rejected or cancelled
+start with a known agent attempt marker uses the same pending-cleanup record;
+that record holds neither the rejected URL nor callback state and does not arm
+a mailbox. An in-flight cleanup can temporarily retain its original response.
+Offline fixtures cover failed cleanup, revocation, concurrent retries
+and unaffected servers. These records are memory-only: a lost or invalid
+attempt marker, a start that never returns, and engine restart still need the
+durable recovery contract below. The experimental path is not production-ready.
 
 #### Required restart recovery contract
 
