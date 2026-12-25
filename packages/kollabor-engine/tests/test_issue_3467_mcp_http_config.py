@@ -167,19 +167,19 @@ async def test_authorization_start_is_restricted_to_local_agent_and_phone_is_den
         await sessions.begin_mcp_authorization(
             "session",
             "server",
-            SimpleNamespace(headers={"x-kollab-plugin-remote": "1"}),
+            SimpleNamespace(headers={"x-kollab-plugin-remote": "1"}, scope={"state": {}}),
         )
     assert exc.value.status_code == 403
     session.device = "remote-device"
     with pytest.raises(HTTPException) as exc:
         await sessions.begin_mcp_authorization(
-            "session", "server", SimpleNamespace(headers={})
+            "session", "server", SimpleNamespace(headers={}, scope={"state": {}})
         )
     assert exc.value.status_code == 403
     begin.assert_not_awaited()
     session.device = None
     response = await sessions.begin_mcp_authorization(
-        "session", "server", SimpleNamespace(headers={})
+        "session", "server", SimpleNamespace(headers={}, scope={"state": {}})
     )
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"

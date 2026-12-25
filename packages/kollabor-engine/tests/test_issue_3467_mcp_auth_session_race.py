@@ -29,7 +29,7 @@ async def test_session_replacement_cancels_newly_started_authorization(monkeypat
     monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
 
     with pytest.raises(HTTPException) as error:
-        await sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}))
+        await sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}, scope={"state": {}}))
 
     assert error.value.status_code == 409
     cancel.assert_awaited_once_with("server", attempt_id)
@@ -65,7 +65,7 @@ async def test_failed_stale_cancellation_does_not_disclose_details(monkeypatch, 
     )
     monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
     with pytest.raises(HTTPException) as error:
-        await sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}))
+        await sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}, scope={"state": {}}))
     assert error.value.status_code == 409
     assert "private-callback-data" not in caplog.text
 
@@ -92,7 +92,9 @@ async def test_cancelled_request_cleans_up_the_delayed_authorization(monkeypatch
         state=SimpleNamespace(begin_mcp_authorization=begin, abandon_mcp_authorization_start=cancel),
     )
     monkeypatch.setattr(sessions, "get_session_registry", lambda: {"agent": session})
-    request = asyncio.create_task(sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={})))
+    request = asyncio.create_task(
+        sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}, scope={"state": {}}))
+    )
     clean_wait = asyncio.create_task(cleaned.wait())
     stop_wait = asyncio.create_task(stopped.wait())
     try:
@@ -133,7 +135,9 @@ async def test_cancellation_cannot_interrupt_stale_session_cleanup(monkeypatch):
         state=SimpleNamespace(begin_mcp_authorization=begin, abandon_mcp_authorization_start=cancel),
     )
     monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
-    request = asyncio.create_task(sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={})))
+    request = asyncio.create_task(
+        sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}, scope={"state": {}}))
+    )
     clean_wait = asyncio.create_task(cleaned.wait())
     stop_wait = asyncio.create_task(stopped.wait())
     try:
@@ -166,7 +170,7 @@ async def test_replaced_session_abandons_immediate_connection(monkeypatch):
     )
     monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
     with pytest.raises(HTTPException) as error:
-        await sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}))
+        await sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}, scope={"state": {}}))
     assert error.value.status_code == 409
     abandon.assert_awaited_once_with("server", "a" * 32)
 
@@ -180,5 +184,7 @@ async def test_successful_immediate_connection_hides_internal_attempt_id(monkeyp
         )),
     )
     monkeypatch.setattr(sessions, "get_session_registry", lambda: {"agent": session})
-    response = await sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}))
+    response = await sessions.begin_mcp_authorization(
+        "agent", "server", SimpleNamespace(headers={}, scope={"state": {}})
+    )
     assert response.body == b'{"status":"connected"}'
