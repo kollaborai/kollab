@@ -154,3 +154,40 @@ async def test_a_provider_that_was_not_saved_stays_an_error(busy_agent, tmp_path
     assert result["ok"] is False
     assert result["message"] == "no space left on the disk"
     assert _saved(tmp_path) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken", ["agent", "own window", "default for new sessions"])
+async def test_a_key_in_an_error_is_neither_shown_nor_logged(busy_agent, monkeypatch, caplog, broken):
+    key = "an-opaque-key-of-no-known-shape"
+
+    def fails(*_args, **_kwargs):
+        raise OSError(f"cannot write {key}")
+
+    async def agent(*_args, **_kwargs):
+        if broken == "agent":
+            fails()
+
+    busy_agent.set_active_profile = agent
+    monkeypatch.setattr(busy_agent._profile_manager, "set_active_profile", fails)
+    if broken == "default for new sessions":
+        monkeypatch.setattr(setup, "_use_as_first_default", fails)
+
+    values = {**VALUES, "api_key": key}
+    result = await setup.SetupPanel().act(busy_agent, "finish", {"values": values, "step": "model"})
+
+    assert result["ok"] is True
+    assert ("cannot write [REDACTED]" in result["message"]) is (broken != "own window")
+    assert "cannot write" in caplog.text
+    assert key not in json.dumps(result) + caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_token_in_an_error_is_not_shown(busy_agent):
+    async def fails(*_args, **_kwargs):
+        raise OSError("cannot write access-secret or refresh-secret")
+
+    busy_agent.set_active_profile = fails
+    _, result = await _finish_chatgpt(busy_agent, "gpt-picked")
+
+    assert "cannot write [REDACTED] or [REDACTED]" in result["message"]
