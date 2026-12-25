@@ -60,13 +60,18 @@ def _form_schema(raw: Any) -> dict[str, Any]:
             raise ValueError("Unsupported MCP form schema")
         allowed = common.copy()
         if kind == "string":
-            allowed |= {"minLength", "maxLength", "format", "enum", "oneOf"}
+            allowed |= {"minLength", "maxLength", "format", "enum", "enumNames", "oneOf"}
             if "format" in field and (not isinstance(field["format"], str)
                                       or field["format"] not in {"email", "uri", "date", "date-time"}):
                 raise ValueError("Unsupported MCP form format")
             for key in ("enum", "oneOf"):
                 if key in field:
                     _choices(field[key], key)
+            if "enumNames" in field:
+                names, choices = field["enumNames"], field.get("enum")
+                if (not isinstance(names, list) or not isinstance(choices, list) or len(names) != len(choices)
+                        or any(not isinstance(name, str) for name in names)):
+                    raise ValueError("Unsupported MCP form choices")
         elif kind in {"number", "integer"}:
             allowed |= {"minimum", "maximum"}
         elif kind == "boolean":
