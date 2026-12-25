@@ -1926,7 +1926,9 @@ class LocalStateService(StateService):
                             else getattr(profile, "provider", ""))
                 return str(provider).lower() == "acp"
 
-            if is_acp(current) or is_acp(target) or (target is None and reload_profile):
+            # Without a usable provider the target is taken as it is saved now, and that can be a harness.
+            as_saved = reload_profile if target is None else self._waits_for_a_provider()
+            if is_acp(current) or is_acp(target) or as_saved:
                 with transition():
                     return await self._set_active_profile_owned(
                         name, persist=persist, persist_local=persist_local,
