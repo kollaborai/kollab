@@ -1,0 +1,7 @@
+src-tauri/target/
+src-tauri/gen/schemas/
+node_modules/
+dist/
+src-tauri/binaries/
+src-tauri/tauri.release.json
+.kotlin/
