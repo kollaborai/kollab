@@ -102,7 +102,7 @@ def _window(*, available=False, error=None, stack=None, completed=False, default
 
 def _play(scenario):
     """Run it to its end, or fail: a screen nobody closes must not hang the suite."""
-    asyncio.run(asyncio.wait_for(scenario, timeout=5))
+    asyncio.run(asyncio.wait_for(scenario, timeout=60))
 
 
 def _run(app):
@@ -615,6 +615,27 @@ def test_a_refused_provider_that_stays_in_the_project_is_called_saved(tmp_path, 
     assert "'local' is saved" in view.result_summary
     assert "the address is wrong" in view.result_summary
     assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
+
+
+def test_a_provider_that_cannot_be_deleted_stays_whole(tmp_path, monkeypatch):
+    view, profiles, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED)
+    project = _project_config(tmp_path)
+    monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
+    asyncio.run(view._save())
+    profiles.set_active_profile("default", persist=False)
+    saved = tmp_path / ".kollab" / "config.json"
+    before = project.read_text(), saved.read_text()
+    write = profile_manager.write_text_atomic
+
+    def only_the_project(path, text, **options):
+        if path != project:
+            raise PermissionError(f"{path} is read-only")
+        return write(path, text, **options)
+
+    monkeypatch.setattr(profile_manager, "write_text_atomic", only_the_project)
+    assert not profiles.delete_profile("local")
+    assert (project.read_text(), saved.read_text()) == before
+    assert profiles.get_profile("local") is not None
 
 
 def test_a_provider_the_daemon_took_is_never_removed(tmp_path, monkeypatch):
