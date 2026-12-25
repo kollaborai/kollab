@@ -23,6 +23,17 @@ async def test_opens_computer_addresses(monkeypatch, url):
 
 
 @pytest.mark.asyncio
+async def test_opens_browser_loopback_ipv4_shorthand(monkeypatch):
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    url = "http://127.1:3000/"
+    with patch("webbrowser.open", return_value=True) as opened:
+        async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test") as client:
+            response = await client.post("/open-on-computer", json={"url": url})
+    assert response.status_code == 200
+    opened.assert_called_once_with(url)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("url", [
     "https://example.com", "http://192.168.1.2/", "file:///tmp/a",
     "http://localhost.example.com/", "http://localhost@evil.test/",
