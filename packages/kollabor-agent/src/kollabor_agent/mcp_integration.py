@@ -34,7 +34,7 @@ from kollabor_config.config_utils import (
 from kollabor_events.models import EventType
 
 from .mcp_command import split_command
-from .mcp_connection_lease import MCPConnectionLease, MCPConnectionRegistry
+from .mcp_connection_lease import MCPConnectionBusy, MCPConnectionLease, MCPConnectionRegistry
 from .mcp_elicitation import MCPElicitationBroker
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
@@ -1357,7 +1357,16 @@ class MCPIntegration:
         config = self.mcp_servers.get(server_name, {})
         lease = None
         if isinstance(config, dict) and config.get("type") == "http" and connection_override is None:
-            lease = await MCPConnectionRegistry(get_config_directory() / "oauth", server_name, command).acquire()
+            try:
+                lease = await MCPConnectionRegistry(get_config_directory() / "oauth", server_name, command).acquire()
+            except (MCPConnectionBusy, OSError, RuntimeError) as exc:
+                busy = isinstance(exc, MCPConnectionBusy)
+                self.server_errors[server_name] = "connection_guard_busy" if busy else "connection_guard_unavailable"
+                self.start_errors[server_name] = (
+                    "Another MCP setup is in progress. Try again." if busy
+                    else "Kollab could not access local connection storage. Check permissions and try again."
+                )
+                return []
         try:
             return await self._connect_and_list_tools_with_lease(server_name, command, connection_override, lease)
         finally:

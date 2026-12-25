@@ -135,6 +135,8 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                     {server?.error_code === "identity_check_unavailable" ? <p role="alert" className="text-destructive">Kollab could not check tool identities. Restart the agent and retry.</p> : null}
                     {server?.error_code === "secure_url_query_unavailable" ? <p role="alert" className="text-destructive">The saved server URL is locked. Unlock credential storage or re-enter the URL in Manage Servers.</p> : null}
                     {server?.error_code === "registration_unavailable" ? <p role="alert" className="text-destructive">The saved client registration is unavailable. Unlock credential storage or configure it again in Manage Servers.</p> : null}
+                    {server?.error_code === "connection_guard_busy" ? <p role="alert" className="text-destructive">Another MCP setup is in progress. Try again.</p> : null}
+                    {server?.error_code === "connection_guard_unavailable" ? <p role="alert" className="text-destructive">Kollab could not access local connection storage. Check permissions and try again.</p> : null}
                     {server?.error_code === "server_stop_failed" ? <p role="alert" className="text-destructive">The server did not stop. Check its process before retrying.</p> : null}
                     {server?.error_code === "change_notifications_unavailable" ? <p role="alert" className="text-destructive">Kollab could not monitor tool changes. Reconnect or contact the server owner.</p> : null}
                     {server?.error_code === "tool_refresh_failed" ? <p role="alert" className="text-destructive">Could not refresh the server&apos;s tools. Reconnect and try again.</p> : null}

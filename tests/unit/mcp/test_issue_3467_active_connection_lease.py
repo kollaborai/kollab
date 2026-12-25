@@ -1,6 +1,7 @@
 """Live MCP connections and pending authorization hold a removal lease."""
 
 import asyncio
+import sys
 
 import httpx2
 import pytest
@@ -121,3 +122,53 @@ async def test_failed_disconnect_keeps_lease_until_cleanup_succeeds(monkeypatch,
     finally:
         allowed = True
         await integration.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_separate_agent_process_holds_lease_for_live_connection(tmp_path):
+    script = """
+import asyncio, sys
+from pathlib import Path
+import httpx2
+from mcp.server import Server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+import kollabor_agent.mcp_integration as module
+from kollabor_agent.mcp_http import MCPHttpConnection
+async def main():
+    root = Path(sys.argv[1])
+    endpoint = 'http://localhost/mcp'
+    module.get_config_directory = lambda: root
+    module.MCPIntegration._load_mcp_config = lambda self: None
+    manager = StreamableHTTPSessionManager(app=Server('fixture', version='1'), stateless=True, json_response=True)
+    module.MCPHttpConnection = lambda name, url: MCPHttpConnection(
+        name, url, http_transport=httpx2.ASGITransport(app=manager.handle_request))
+    integration = module.MCPIntegration(workspace=root)
+    integration.mcp_servers['fixture'] = {'type': 'http', 'url': endpoint, 'enabled': True}
+    async with manager.run():
+        try:
+            await integration._connect_and_list_tools('fixture', endpoint)
+            assert integration.server_connections['fixture'].initialized
+            print('ready', flush=True)
+            await asyncio.to_thread(sys.stdin.readline)
+        finally:
+            await integration.shutdown()
+asyncio.run(main())
+"""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", script, str(tmp_path),
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+    )
+    assert process.stdin is not None and process.stdout is not None
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", "http://localhost/mcp")
+    try:
+        assert (await asyncio.wait_for(process.stdout.readline(), timeout=30)).strip() == b"ready"
+        with pytest.raises(MCPConnectionBusy):
+            async with registry.forget_guard():
+                pass
+    finally:
+        process.stdin.write(b"\n")
+        await process.stdin.drain()
+        process.stdin.close()
+        assert await asyncio.wait_for(process.wait(), timeout=30) == 0
+    async with registry.forget_guard():
+        pass

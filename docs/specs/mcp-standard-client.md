@@ -689,8 +689,11 @@ credentials and holds it until that connection closes. Pending sign-in and
 registration writes also take slots. An experimental local-only removal route
 holds the per-identity guard through credential deletion and config persistence;
 it is disabled unless `KOLLAB_MCP_FORGET_EXPERIMENTAL=1` and is not exposed in
-the UI. Offline tests cover multiple live fixture connections, a separate process,
-failed close, concurrent registration, partial deletion, and retry. Those tests
+the UI. Offline tests cover multiple live fixture connections, an agent integration
+running in a separate process, failed close, concurrent registration, partial
+deletion, and retry. An engine route fixture also refuses deletion while a
+separate agent integration is connected, then succeeds after it disconnects.
+Those tests
 do not prove coordination with actual daemons, older processes that do not use
 the guard, remote devices, or the OS keyring. Lock files remain in the private
 OAuth directory so an active lock is never invalidated by automatic cleanup;

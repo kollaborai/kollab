@@ -76,6 +76,7 @@ try {
       await pane.getByText("Connected · 3 Tools", { exact: true }).waitFor({ state: "visible" });
       await pane.getByText("local-index", { exact: true }).waitFor({ state: "visible" });
       await pane.getByText("Not Connected", { exact: true }).waitFor({ state: "visible" });
+      await pane.getByText("Kollab could not access local connection storage. Check permissions and try again.", { exact: true }).waitFor({ state: "visible" });
       await pane.getByRole("button", { name: "Manage Servers" }).waitFor({ state: "visible" });
       assert.equal(await pane.getByRole("button", { name: "Connect", exact: true }).count(), 1);
       assert.equal(await pane.getByRole("button", { name: "Disconnect", exact: true }).count(), 1);

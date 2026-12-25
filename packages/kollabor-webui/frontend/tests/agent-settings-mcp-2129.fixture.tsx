@@ -28,6 +28,7 @@ const fixtureApi = {
         "local-index": {
           status: "disconnected",
           error: "fixture process details stay private",
+          error_code: "connection_guard_unavailable",
         },
       },
     };
