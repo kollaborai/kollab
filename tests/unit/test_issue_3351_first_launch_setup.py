@@ -598,6 +598,26 @@ def test_a_refused_provider_leaves_the_config_of_the_project_too(tmp_path, monke
     assert _names(project) == ["local", "team"]
 
 
+def test_a_refused_provider_takes_only_its_own_copy_out_of_the_project(tmp_path, monkeypatch):
+    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
+    project = _project_config(tmp_path)
+    monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
+    answer = _Daemon.call
+
+    async def edited_meanwhile(self, method, params, timeout=None):
+        if method != "state.get_active_profile":
+            data = json.loads(project.read_text())
+            data["kollabor"]["llm"]["profiles"]["local"]["model"] = "mine"
+            project.write_text(json.dumps(data))
+        return await answer(self, method, params, timeout)
+
+    monkeypatch.setattr(_Daemon, "call", edited_meanwhile)
+    asyncio.run(view._save())
+    assert not view.result_saved
+    assert _saved_addresses(tmp_path) == {}
+    assert _names(project) == ["local", "team"]
+
+
 def test_a_refused_provider_that_stays_in_the_project_is_called_saved(tmp_path, monkeypatch):
     view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
     project = _project_config(tmp_path)
