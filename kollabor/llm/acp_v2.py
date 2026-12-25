@@ -159,8 +159,9 @@ class V2Connection:
 
     def _opened(self, response: Any) -> SimpleNamespace:
         rows = config_rows(response.config_options)
-        if response.available_commands is not None:
-            self.runner.available_commands = [_dump(command) for command in response.available_commands]
+        available_commands = getattr(response, "available_commands", None)
+        if available_commands is not None:
+            self.runner.available_commands = [_dump(command) for command in available_commands]
         return SimpleNamespace(
             sessionId=getattr(response, "session_id", None), config_options=rows, modes=_modes(rows)
         )
