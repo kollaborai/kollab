@@ -2,7 +2,7 @@
 // Store builds replace that path at compile time with the app bundled in Tauri.
 import { AppRefused, verifyFile, verifyManifest, type AppManifest } from "../app-verify";
 import { copyText } from "../copy-link";
-import { hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transport";
+import { CODE_EXPIRED_MESSAGE, hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transport";
 import {
   HOST_UPDATE_COMMAND,
   appTooOldMessage,
@@ -162,6 +162,8 @@ function banner(message: string, relink: (() => void) | null = null) {
 
 /** What has no connection: the phone, the relay or the computer (#2173). */
 function connectionText(transport: PhoneTransport | null) {
+  if (transport?.trouble === "pairing") return "This phone's pairing no longer works. Unpair it, then pair it again.";
+  if (transport && !transport.canReconnect()) return CODE_EXPIRED_MESSAGE;
   if (!navigator.onLine) return "No internet on this phone.";
   if (transport?.trouble === "relay") return `Can't reach ${transport.relayHost}. Trying again…`;
   if (transport?.trouble === "computer") return "Your computer is offline or asleep.";

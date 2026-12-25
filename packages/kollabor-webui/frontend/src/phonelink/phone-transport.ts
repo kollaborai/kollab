@@ -328,6 +328,8 @@ const unbase64 = (value: string) =>
   sodium.from_base64(value, sodium.base64_variants.ORIGINAL);
 const sha256 = async (bytes: Uint8Array) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)));
+export const CODE_EXPIRED_MESSAGE = "This QR code expired before approval. Create a new one on your computer.";
+
 const lost = () =>
   new Error(
     "Connection to your computer was lost. An action already sent may still finish there.",
@@ -1067,8 +1069,8 @@ export class PhoneTransport {
   private versionGate: VersionGateResult | null = null;
   private hostFeatures: string[] = [];
 
-  /** Who did not answer when the last try failed (#2173). Null while the link works, and while nobody can tell. */
-  trouble: "relay" | "computer" | null = null;
+  /** What the last try failed on (#2173). Null while the link works, and while nobody can tell. */
+  trouble: "relay" | "computer" | "pairing" | null = null;
 
   readonly identity: PhoneIdentity;
 
@@ -1261,9 +1263,11 @@ export class PhoneTransport {
     if (this.opening) return this.opening;
     if (this.incoming && this.outgoing && this.socket?.readyState === WebSocket.OPEN)
       return Promise.resolve();
+    const before = this.socket;
     this.opening = this.open()
       .catch((error) => {
         this.reportDiagnostic("relay_error");
+        if (this.socket === before) this.trouble = "pairing"; // it never got to a relay, and no other try follows
         this.closeSocket();
         throw error;
       })
@@ -1475,7 +1479,7 @@ export class PhoneTransport {
   }
 
   /** A paired phone, or one whose pairing link can still be approved. */
-  private canReconnect() {
+  canReconnect() {
     return this.identity.approved || this.identity.expires > Date.now() / 1000;
   }
 
@@ -1682,9 +1686,7 @@ export class PhoneTransport {
     try {
       for (;;) {
         if (!this.identity.approved && this.identity.expires < Date.now() / 1000)
-          throw new Error(
-            "This QR code expired before approval. Create a new one on your computer.",
-          );
+          throw new Error(CODE_EXPIRED_MESSAGE);
         this.onState(
           this.identity.approved ? "connecting" : "approval",
           this.pairingCode,
