@@ -110,15 +110,36 @@ def test_a_failed_install_adds_no_mcp_server(env):  # noqa: F811
     assert svc.mcp_manager.load_config() is None
 
 
-def test_two_servers_that_need_the_same_program_install_it_once(env):  # noqa: F811
+class WatchedLock(asyncio.Lock):
+    """A lock that says when somebody waits for it."""
+
+    def __init__(self):
+        super().__init__()
+        self.wanted = asyncio.Event()
+
+    async def acquire(self):
+        if self.locked():
+            self.wanted.set()
+        return await super().acquire()
+
+
+@pytest.fixture
+def node_lock(monkeypatch):
+    lock = WatchedLock()
+    monkeypatch.setattr(service_module, "_installs", {"node": lock})
+    return lock
+
+
+def test_two_servers_that_need_the_same_program_install_it_once(env, node_lock):  # noqa: F811
     """Homebrew refuses a second install of the program while the first one runs."""
     available = {"brew"}
     calls = []
 
     async def install(argv):
         calls.append(argv)
-        for _ in range(5):  # the other Add gets its turns meanwhile
-            await asyncio.sleep(0)
+        if len(calls) > 1:  # the other Add did not wait for this one
+            node_lock.wanted.set()
+        await node_lock.wanted.wait()
         available.update({"node", "npx"})
         return 0, ""
 
@@ -198,6 +219,29 @@ def test_the_confirm_step_covers_the_install_before_it(tmp_path):
 
     assert result["ok"] is False and svc.run.calls == []
     assert result["message"] == "What Add runs for this server has changed. Check the command again, then Add."
+
+
+def test_a_wait_for_another_install_keeps_the_confirmed_command(tmp_path, node_lock):
+    clear_cache()
+    available = {"brew"}
+    svc = registry_case._service(tmp_path, registry_case.FakeRegistry([registry_case.NOTES]), on_path=available)
+    svc.catalog = _with_node()
+    svc.catalog["apps"][0]["cli"]["install"].append({"manager": "pipx", "package": "node"})
+    svc.run = FakeRun(after=lambda: available.update({"node", "npx"}))
+
+    async def add_while_another_install_runs():
+        app, row = await svc.registry_app(registry_case.NOTES["name"])
+        await node_lock.acquire()
+        add = asyncio.create_task(svc.add(row["id"], {"NOTES_TOKEN": "t"}, fingerprint(app)))
+        await node_lock.wanted.wait()
+        available.clear()
+        available.add("pipx")  # Homebrew is gone meanwhile
+        node_lock.release()
+        return await add
+
+    asyncio.run(add_while_another_install_runs())
+
+    assert svc.run.calls == [["brew", "install", "node"]]
 
 
 def test_a_registry_server_installs_its_program_first(tmp_path, monkeypatch):
