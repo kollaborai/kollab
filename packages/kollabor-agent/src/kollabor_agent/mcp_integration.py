@@ -1295,20 +1295,34 @@ class MCPIntegration:
                     name: record for name, record in self.tool_registry.items()
                     if record.get("server") != server_name
                 }
-                for name in old_tools:
-                    if self.event_bus:
-                        await self.event_bus.emit_with_hooks(
-                            EventType.MCP_TOOL_UNREGISTER,
-                            {"server_name": server_name, "tool_name": name},
-                            source="mcp_integration",
-                        )
-                try:
-                    tools = await connection.list_tools()
-                except Exception:
-                    self.server_errors[server_name] = "discovery_failed"
-                    self.server_connections.pop(server_name, None)
+
+                async def fail_refresh() -> None:
+                    if self.server_connections.get(server_name) is connection:
+                        self.server_connections.pop(server_name, None)
+                    self.server_errors[server_name] = "tool_refresh_failed"
                     await self._close_mcp_connection(server_name, connection)
                     await self._refresh_native_tools_after_reload()
+                    if self.event_bus:
+                        try:
+                            await self.event_bus.emit_with_hooks(
+                                EventType.MCP_SERVER_ERROR,
+                                {"server_name": server_name, "error": "MCP tool refresh failed"},
+                                source="mcp_integration",
+                            )
+                        except Exception:
+                            logger.warning("Could not publish an MCP connection error")
+
+                try:
+                    for name in old_tools:
+                        if self.event_bus:
+                            await self.event_bus.emit_with_hooks(
+                                EventType.MCP_TOOL_UNREGISTER,
+                                {"server_name": server_name, "tool_name": name},
+                                source="mcp_integration",
+                            )
+                    tools = await connection.list_tools()
+                except Exception:
+                    await fail_refresh()
                     return
                 if (
                     generation != getattr(self, "_connection_generation", 0)
@@ -1316,9 +1330,13 @@ class MCPIntegration:
                 ):
                     return
                 remote = self.mcp_servers.get(server_name, {}).get("type") == "http"
-                refreshed = await self._publish_mcp_tools(
-                    server_name, command, connection, tools, generation, remote, refresh=True
-                )
+                try:
+                    refreshed = await self._publish_mcp_tools(
+                        server_name, command, connection, tools, generation, remote, refresh=True
+                    )
+                except Exception:
+                    await fail_refresh()
+                    return
                 if self.server_errors.get(server_name) in {
                     "identity_check_unavailable", "tool_identity_collision", "server_stop_failed",
                     "change_notifications_unavailable",
