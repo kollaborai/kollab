@@ -3229,12 +3229,11 @@ class QueueProcessor:
                 "authoritative_cache_creation": 0,
                 "authoritative_cache_read": 0,
                 "cost_by_model": {},
+                "estimated_cost_by_model": {},
                 "estimated": False,
             }
 
-            def accumulate_authoritative_cost_usage(usage: dict) -> None:
-                if getattr(self.api_service, "last_token_usage_is_estimated", False):
-                    return
+            def accumulate_cost_usage(usage: dict, *, estimated: bool) -> None:
                 identity = getattr(self.api_service, "last_call_identity", None)
                 if not isinstance(identity, tuple) or len(identity) != 2:
                     # Lightweight service doubles and older call adapters do
@@ -3252,7 +3251,8 @@ class QueueProcessor:
                 else:
                     provider, model = identity
                 key = (str(provider or ""), str(model or "unknown"))
-                bucket = accumulated_tokens["cost_by_model"].setdefault(key, [0, 0, 0])
+                cost_key = "estimated_cost_by_model" if estimated else "cost_by_model"
+                bucket = accumulated_tokens[cost_key].setdefault(key, [0, 0, 0])
                 bucket[0] += usage.get("prompt_tokens", 0)
                 bucket[1] += usage.get("completion_tokens", 0)
                 bucket[2] += usage.get("cache_read_tokens", 0)
@@ -3301,6 +3301,7 @@ class QueueProcessor:
                     )
                     if trunc_estimated:
                         accumulated_tokens["estimated"] = True
+                        accumulate_cost_usage(trunc_usage, estimated=True)
                     accumulated_tokens["prompt"] += trunc_usage.get("prompt_tokens", 0)
                     accumulated_tokens["completion"] += trunc_usage.get(
                         "completion_tokens", 0
@@ -3324,7 +3325,7 @@ class QueueProcessor:
                         accumulated_tokens[
                             "authoritative_cache_read"
                         ] += trunc_usage.get("cache_read_tokens", 0)
-                        accumulate_authoritative_cost_usage(trunc_usage)
+                        accumulate_cost_usage(trunc_usage, estimated=False)
 
                 logger.warning(
                     f"Response truncated (stop_reason=length), "
@@ -3416,7 +3417,9 @@ class QueueProcessor:
                 completion_tokens += token_usage.get("completion_tokens", 0)
                 cache_creation_tokens += token_usage.get("cache_creation_tokens", 0)
                 cache_read_tokens += token_usage.get("cache_read_tokens", 0)
-                if not final_usage_estimated:
+                if final_usage_estimated:
+                    accumulate_cost_usage(token_usage, estimated=True)
+                else:
                     accumulated_tokens["authoritative_prompt"] += token_usage.get(
                         "prompt_tokens", 0
                     )
@@ -3429,7 +3432,7 @@ class QueueProcessor:
                     accumulated_tokens["authoritative_cache_read"] += token_usage.get(
                         "cache_read_tokens", 0
                     )
-                    accumulate_authoritative_cost_usage(token_usage)
+                    accumulate_cost_usage(token_usage, estimated=False)
 
                 # Finalize token I/O with actual counts
                 token_io = get_token_io_state()
@@ -3503,6 +3506,16 @@ class QueueProcessor:
                 else:
                     self.session_stats["cost_usd"] = 0.0
                     self.session_stats["last_cost_model"] = ""
+
+                estimated_cost = sum(
+                    calculate_cost(provider, model, prompt, completion, cached)
+                    for (provider, model), (prompt, completion, cached)
+                    in accumulated_tokens["estimated_cost_by_model"].items()
+                )
+                self.session_stats["total_estimated_cost_usd"] = (
+                    self.session_stats.get("total_estimated_cost_usd", 0.0)
+                    + estimated_cost
+                )
 
                 logger.debug(
                     f"Token usage{' (estimated)' if usage_is_estimated else ''}: "
