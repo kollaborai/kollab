@@ -175,9 +175,10 @@ def test_prune_follows_a_link_that_a_unit_or_a_process_names(relay, tmp_path, fi
     assert relay.left() == [OLD[0], *NEWEST]
 
 
-def test_a_process_that_has_ended_meanwhile_names_nothing(relay):
-    # The one of the fixture has no file at all, as a process of the kernel has no program.
+def test_a_process_that_has_ended_names_nothing(relay):
     (relay.state / "proc/43").symlink_to(relay.state / "nowhere")
+    # Linux says "Invalid argument" about the mounts of one that its parent has not collected yet, and about this.
+    (relay.state / "proc/42/cwd").write_text("no link", encoding="utf-8")
     assert relay.run("--prune").returncode == 0
     assert relay.left() == NEWEST
 
