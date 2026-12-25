@@ -203,6 +203,15 @@ def test_prune_reads_a_command_as_systemd_does(relay, tmp_path, written):
     assert relay.left() == [OLD[0], *NEWEST]
 
 
+@pytest.mark.parametrize("written", ['"foo\\"bar"', "'foo\"bar'", '"foo"\\"bar', 'fo"o\\x22b"ar', "f'oo'\\042\"bar\""])
+def test_prune_reads_quotes_inside_a_word_as_systemd_does(relay, tmp_path, written):
+    (tmp_path / 'foo"bar').symlink_to(relay.releases / OLD[0])
+    text = f"[Service]\nExecStart=/bin/env {tmp_path}/{written}/.venv/bin/kollab relay run\n"
+    (relay.state / "system/x.service").write_text(text, encoding="utf-8")
+    assert relay.run("--prune").returncode == 0
+    assert relay.left() == [OLD[0], *NEWEST]
+
+
 def test_prune_reads_a_folder_as_it_is_written(relay, tmp_path):
     # systemd reads a backslash as something else in commands only.
     (tmp_path / r"my\x2drelay").symlink_to(relay.releases / OLD[0])
