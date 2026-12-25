@@ -284,8 +284,8 @@ function laptops(f: FaceFrame, hands: boolean) {
     laptop(f, first, true, 0, hands);
     return;
   }
-  // Super mode: a laptop each side, the one it faces gets the hands. The second one fades in and out.
-  const second = Math.min(1, dual * 1.5);
+  // Super mode: a laptop each side, the one it faces gets the hands. The second one fades in and out; the hands do not.
+  const second = hands ? 1 : Math.min(1, dual * 1.5);
   laptop(f, 1, side >= 0, dual, hands, first === 1 ? 1 : second);
   laptop(f, -1, side < 0, dual, hands, first === 1 ? second : 1);
 }
