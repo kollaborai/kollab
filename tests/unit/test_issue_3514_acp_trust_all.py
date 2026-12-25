@@ -261,3 +261,34 @@ async def test_card_with_only_always_options_still_goes_to_the_person():
         ApprovalMode.TRUST_ALL, (("always", "allow_always"), ("never", "reject_always"))
     )
     assert (result, asked) == (None, 1)
+
+
+# Found in review of the first fix.
+
+
+@pytest.mark.asyncio
+async def test_trust_all_on_an_adapter_without_a_bypass_mode_still_gets_agent(make_manager):
+    """Before #3514 such an adapter was moved to `agent`; Trust All must not ask for less."""
+    _, runner, connection = await session(
+        make_manager(ApprovalMode.TRUST_ALL), ["ask", "agent"], profile="other-harness", current="ask"
+    )
+    assert connection.calls == ["agent"]
+    assert runner.session_mode == "agent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approval", [ApprovalMode.DEFAULT, ApprovalMode.CONFIRM_ALL])
+async def test_session_that_starts_in_auto_is_set_to_ask(make_manager, approval):
+    """A newer Claude adapter starts sessions in `auto`; without Trust All the cards keep coming."""
+    _, runner, connection = await session(make_manager(approval), [*CLAUDE, "auto"], current="auto")
+    assert connection.calls == ["default"]
+    assert runner.session_mode == "default"
+
+
+@pytest.mark.asyncio
+async def test_trust_all_never_narrows_a_session_that_starts_in_auto(make_manager):
+    _, runner, connection = await session(
+        make_manager(ApprovalMode.TRUST_ALL), ["default", "plan", "auto"], current="auto"
+    )
+    assert connection.calls == []
+    assert runner.session_mode == "auto"
