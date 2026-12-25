@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
 from kollabor_engine.mcp_remote_authorization import RemoteMCPAuthorizationBroker
 from kollabor_engine.session_context import SessionReadContext
 
@@ -49,6 +50,10 @@ async def test_callback_belongs_to_initiating_phone_and_is_single_use(setup):
             with pytest.raises(ValueError):
                 await broker.complete("agent", "fixture", attempt, caller, callback_state, None, "code", None)
         state.complete_remote_mcp_authorization.assert_not_awaited()
+        with pytest.raises(ValueError):
+            await broker.complete("other-agent", "fixture", attempt, owner, "fixture-state", None, "code", None)
+        with pytest.raises(ValueError):
+            await broker.complete("agent", "other-server", attempt, owner, "fixture-state", None, "code", None)
         assert (await broker.complete("agent", "fixture", attempt, owner, "fixture-state", None, "code", None)) == {
             "status": "connected",
         }
@@ -92,7 +97,7 @@ async def test_invalid_callback_values_do_not_reach_daemon(setup, code, error, i
 @pytest.mark.asyncio
 async def test_rejected_issuer_keeps_a_pending_attempt_available(setup):
     broker, owner, state, _registry, _session, _now, attempt = setup
-    state.complete_remote_mcp_authorization.side_effect = [ValueError("invalid"), {"status": "connected"}]
+    state.complete_remote_mcp_authorization.side_effect = [InvalidRemoteMCPCallback("invalid"), {"status": "connected"}]
     try:
         await broker.start("agent", "fixture", owner)
         with pytest.raises(ValueError):
@@ -104,6 +109,21 @@ async def test_rejected_issuer_keeps_a_pending_attempt_available(setup):
             "agent", "fixture", attempt, owner, "fixture-state", "https://issuer.example", "code", None
         )
         assert result == {"status": "connected"}
+    finally:
+        await broker.close()
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_exchange_failure_abandons_even_if_daemon_reports_pending(setup):
+    broker, owner, state, _registry, _session, _now, attempt = setup
+    state.complete_remote_mcp_authorization.side_effect = RuntimeError("response unavailable")
+    try:
+        await broker.start("agent", "fixture", owner)
+        with pytest.raises(ValueError):
+            await broker.complete("agent", "fixture", attempt, owner, "fixture-state", None, "code", None)
+        state.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", attempt)
+        with pytest.raises(ValueError):
+            await broker.complete("agent", "fixture", attempt, owner, "fixture-state", None, "code", None)
     finally:
         await broker.close()
 
@@ -219,6 +239,40 @@ async def test_request_cancellation_does_not_interrupt_stale_start_cleanup(setup
     finally:
         release_start.set()
         release_cleanup.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await broker.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_start_cleans_up_a_late_challenge(setup):
+    broker, owner, state, _registry, _session, _now, attempt = setup
+    starting, release, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    result = state.begin_remote_mcp_authorization.return_value
+
+    async def beginning(_server):
+        starting.set()
+        await release.wait()
+        return result
+
+    async def abandoning(name, attempt_id):
+        assert (name, attempt_id) == ("fixture", attempt)
+        cleaned.set()
+
+    state.begin_remote_mcp_authorization = beginning
+    state.abandon_mcp_authorization_start = abandoning
+    task = asyncio.create_task(broker.start("agent", "fixture", owner))
+    try:
+        await asyncio.wait_for(starting.wait(), 30)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        await asyncio.wait_for(cleaned.wait(), 30)
+        await broker.close()
+        assert broker._starting == 0
+    finally:
+        release.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await broker.close()

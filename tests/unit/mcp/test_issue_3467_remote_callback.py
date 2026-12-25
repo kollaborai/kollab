@@ -304,3 +304,30 @@ async def test_remote_callback_rpc_rejects_untrusted_caller_context(method):
     assert response["result"]["error"]
     begin.assert_not_awaited()
     complete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rpc_distinguishes_invalid_callback_from_exchange_failure():
+    from kollabor.state.handlers import register_state_handlers
+    from kollabor.state.remote import RemoteStateService
+    from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
+    from kollabor_rpc import RpcCallerContext, RpcServer
+
+    server = RpcServer()
+    complete = AsyncMock(side_effect=InvalidRemoteMCPCallback("private detail"))
+    register_state_handlers(server, SimpleNamespace(complete_remote_mcp_authorization=complete))
+
+    class Bridge:
+        async def call(self, name, params, timeout=None):
+            response = await server.handle_wire(
+                {"action": "rpc_request", "request_id": "fixture", "method": name, "params": params},
+                caller_context=RpcCallerContext.from_unix_peer(501),
+            )
+            assert response["error"] is None
+            return response["result"]
+
+    with pytest.raises(InvalidRemoteMCPCallback) as error:
+        await RemoteStateService(Bridge()).complete_remote_mcp_authorization(
+            "fixture", "attempt", "state", None, "code", None,
+        )
+    assert "private detail" not in str(error.value)
