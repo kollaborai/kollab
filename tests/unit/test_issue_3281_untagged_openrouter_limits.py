@@ -102,6 +102,36 @@ def test_a_tagged_id_with_the_same_limits_needs_no_entry():
     assert list(additions) == ["acme/model"]
 
 
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_tag_that_starts_like_another_one_does_not_get_its_limits(monkeypatch, gone):
+    # The lookup takes the longest entry that an id starts with, also one whose row is gone from the catalog.
+    free = {"provider": "openrouter", "context_window": 100, "max_output": 100}
+    rows = [_row("acme/model", 1000, 900), _row("acme/model:free-extra", 1000, 900)]
+    rows += [] if gone else [_row("acme/model:free", 100, 100)]
+
+    for ordered in (rows, list(reversed(rows))):
+        data = {"models": {"acme/model:free": dict(free)} if gone else {}}
+        upd.apply_merge(data, {}, {"data": ordered}, "2026-12-25")
+        monkeypatch.setattr(model_registry, "get_model_registry", lambda: data)
+        monkeypatch.setattr(compaction, "_MODEL_REGISTRY", data)
+        plugin = _make_auto_plugin()
+
+        for model, window in (("acme/model", 1000), ("acme/model:free", 100), ("acme/model:free-extra", 1000)):
+            _wire_profile(plugin, model, "openrouter")
+            assert model_registry.resolve_context_window(model, "openrouter") == window, model
+            assert plugin._resolve_context_window() == window, model
+
+
+def test_an_unknown_cap_is_not_taken_from_an_entry_with_a_shorter_name():
+    known = {"provider": "openrouter", "context_window": 1000}
+    data = {"models": {"acme/model": {**known, "max_output": 50}, "acme/model-2": dict(known)}}
+    rows = [_row("acme/model-2", 1000, None), _row("acme/model-2:tee", 1000, None)]
+
+    upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+
+    assert "max_output" not in data["models"]["acme/model-2:tee"]
+
+
 def test_what_a_tagged_row_stated_outlives_a_lower_untagged_limit():
     data = {"models": {}}
     for output, tee in ((1000, 900), (50, 900), (1000, None)):
