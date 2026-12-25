@@ -1,12 +1,68 @@
 """Relay encryption reuses key agreement without reusing message nonces."""
 
 import base64
+import json
+import secrets
+import time
 from unittest.mock import patch
 
 import pytest
+from nacl.public import Box as NaClBox
+from nacl.signing import VerifyKey
 
 from plugins.hub import relay_client
 from plugins.hub.relay_client import RelayClient
+
+
+@pytest.mark.asyncio
+async def test_receive_reuses_box_for_repeated_peer_frames(tmp_path):
+    receiver = RelayClient(tmp_path / "receiver", state_dir=tmp_path / "receiver-state")
+    sender = RelayClient(tmp_path / "sender", state_dir=tmp_path / "sender-state")
+    receiver.state.room = sender.state.room
+    receiver.approve(sender.public_key)
+    receiver._session_id = "receiver-session"
+    receiver._peers[sender.public_key] = "sender-session"
+    sender_box = NaClBox(
+        sender._store.key.to_curve25519_private_key(),
+        VerifyKey(bytes.fromhex(receiver.public_key)).to_curve25519_public_key(),
+    )
+    frames = []
+    for _ in range(2):
+        message_id = secrets.token_hex(16)
+        now = int(time.time())
+        body = {
+            "v": 1,
+            "from": sender.public_key,
+            "to": receiver.public_key,
+            "from_session": "sender-session",
+            "to_session": "receiver-session",
+            "room": receiver._binding(sender.public_key),
+            "id": message_id,
+            "sent_at": now,
+            "expires_at": now + 30,
+            "kind": "pong",
+            "payload": {
+                "reply_to": secrets.token_hex(16),
+                "label": "sender",
+                "workspace_id": sender.state.workspace_id,
+            },
+        }
+        frames.append(
+            {
+                "type": "message",
+                "from": sender.public_key,
+                "session": "sender-session",
+                "id": message_id,
+                "ciphertext": base64.b64encode(
+                    sender_box.encrypt(json.dumps(body).encode())
+                ).decode(),
+            }
+        )
+
+    with patch.object(relay_client, "Box", wraps=relay_client.Box) as box:
+        for frame in frames:
+            await receiver._receive_encrypted(frame)
+        assert box.call_count == 1
 
 
 @pytest.mark.asyncio
