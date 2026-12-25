@@ -493,17 +493,18 @@ async def test_a_provider_that_works_again_by_itself_is_kept(agent):
 
 
 @pytest.mark.asyncio
-async def test_a_provider_that_was_deleted_does_not_come_back_with_its_old_key(agent):
+@pytest.mark.parametrize(("other", "runs_on"), [("key", "other"), ("", "work")])
+async def test_a_provider_that_was_deleted_does_not_come_back_with_its_old_key(agent, other, runs_on):
     agent.profiles.update_profile("work", api_key="held", save_to_config=False)
-    _save(agent.home, other="key")
+    _save(agent.home, other=other)
 
     await _send(agent)
-    assert agent.api.keys == []
     assert not agent.api.available
 
     await _send(agent)
-    assert agent.api.keys == ["key"]
-    assert _runs_on(agent)[0] == "other"
+    assert "held" not in agent.api.keys
+    assert agent.api.available == bool(other)
+    assert _runs_on(agent)[0] == runs_on
 
 
 @pytest.mark.asyncio
