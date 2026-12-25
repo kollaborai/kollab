@@ -1,0 +1,29 @@
+// The Vite servers that the browser suites start: each has a cache folder of its own (#2968), and the chat store
+// harness opens its page only when Vite has done its work for it (#2363).
+import { existsSync } from "node:fs";
+import { expect, it } from "vitest";
+import { startChatStoreVite } from "./acceptance/chat-store-browser.mjs";
+import { openVite } from "./learn-browser-acceptance.mjs";
+
+it("two servers at once share no cache folder, and each removes its own", async () => {
+  const servers = await Promise.all([openVite(), openVite()]);
+  const folders = servers.map(({ server }) => server.config.cacheDir);
+  await Promise.all(servers.map(({ server }) => server.close()));
+
+  expect(folders[0]).not.toBe(folders[1]);
+  expect(folders.filter(existsSync)).toEqual([]);
+});
+
+it("the chat store page finds every dependency bundled and its script transformed", async () => {
+  const { vite, close } = await startChatStoreVite("turn-settle");
+  const { depsOptimizer, moduleGraph } = vite.environments.client;
+  const script = await moduleGraph.getModuleByUrl("/tests/acceptance/turn-settle.fixture.tsx");
+  const { optimized, discovered } = depsOptimizer!.metadata;
+  const folder = vite.config.cacheDir;
+  await close();
+
+  expect(Object.keys(optimized)).toContain("react");
+  expect(Object.keys(discovered)).toEqual([]);
+  expect(script?.transformResult?.code).toBeTruthy();
+  expect(existsSync(folder)).toBe(false);
+});
