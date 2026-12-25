@@ -195,7 +195,11 @@ function CodeEditorFolder({
   const setSidebarView = useEditorStore((s) => s.setSidebarView);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [fileFilterOpen, setFileFilterOpen] = useState(false);
-  const sidebar = useFileSidebarVisibility();
+  const sidebar = useFileSidebarVisibility(active && mode === "git");
+  /** On a phone the list lies over the editor: a picked file closes it. */
+  const picked = () => {
+    if (shouldHideSidebarAfterFileSelection(sidebar)) sidebar.hide();
+  };
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Git has its own view now: a sidebar choice saved as "git" falls back to the file tree
@@ -298,6 +302,7 @@ function CodeEditorFolder({
               daemonNotice={daemonNotice}
               onOpenFile={(absPath) => void openFileInActivePane(workspace, absPath)}
               onOpenDiff={(absPath, headContent) => void openWorkspaceDiff(workspace, absPath, headContent)}
+              onFileSelect={picked}
             />
           ) : (
             <>
@@ -321,17 +326,16 @@ function CodeEditorFolder({
                 workspace={workspace}
                 daemonNotice={daemonNotice}
                 filterOpen={fileFilterOpen}
-                onFileSelect={() => {
-                  if (shouldHideSidebarAfterFileSelection(sidebar)) sidebar.hide();
-                }}
+                onFileSelect={picked}
               />}
-              {sidebarView === "search" && <SearchPanel workspace={workspace} />}
+              {sidebarView === "search" && <SearchPanel workspace={workspace} onFileSelect={picked} />}
               {sidebarView === "config" && <EditorConfigPanel />}
             </>
           )}
         </FloatingFileSidebar>
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* On a phone the open list lies over the editor: the ends of the empty editor's text would show beside it. */}
+        <div className={cn("flex min-w-0 flex-1 flex-col overflow-hidden", sidebar.narrow && sidebar.visible && "[&_[data-empty-editor]]:invisible")}>
           <SplitContainer workspace={workspace} showFilePicker={sidebar.narrow && !sidebar.visible} onOpenFiles={sidebar.toggle} />
         </div>
       </div>

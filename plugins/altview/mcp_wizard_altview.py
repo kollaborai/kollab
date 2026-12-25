@@ -510,8 +510,14 @@ class McpWizardAltView(AltView):
         """Add through the Apps service, the same path as /mcp add and the web Apps screen."""
         from kollabor.apps.service import AppsService
 
+        service = AppsService(mcp_manager=self._mcp_manager)
         try:
-            result = await AppsService(mcp_manager=self._mcp_manager).add(f"mcp:{name}")
+            row = next((row for row in service.rows() if row["id"] == f"mcp:{name}"), {})
+            if row.get("state") == "available" and row["note"]:  # what Add installs first
+                # This screen draws nothing while a key is handled, and an install takes minutes.
+                self._status_message = f"{row['note']}, which can take minutes: run /mcp add {name}"
+                return
+            result = await service.add(f"mcp:{name}")
         except (ValueError, KeyError, OSError) as exc:
             self._status_message = str(exc)
             return

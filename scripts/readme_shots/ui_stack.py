@@ -8,7 +8,8 @@ ports), KOLLAB_HUB_SOLO=1, BROWSER=true, KOLLAB_WEBUI_HOSTS unset, PYTHONSAFEPAT
 and the dist is built from the worktree (a stale bundle lies). The URL is written to <outdir>/stack.json.
 This keeps the stack's state apart from yours. It is not a sandbox: code in the worktree runs as you and can read your
 files by their full path, so use it only for code you would run yourself (#3200).
-On macOS the hub folder is hidden with sandbox-exec. On Linux it needs bubblewrap, and `up` refuses to run without it.
+The stack has a hub folder of its own. On macOS sandbox-exec also hides the shared ones. On Linux it needs bubblewrap,
+and `up` refuses to run without it.
 """
 
 import argparse
@@ -26,23 +27,27 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-# The engine lists every agent presence under /tmp/kollabor-hub (hardcoded). Stack processes may not LIST that
-# folder, or real agent names would show in the sidebar of a public screenshot. Only the listing is denied: a stat
-# is not, and the hub's own startup runs mkdir(exist_ok=True) on the folder.
+# The engine lists every agent presence under /tmp/kollabor-hub, unless KOLLAB_HUB_SOCKET_ROOT names another folder.
+# Stack processes may not LIST that folder either, or real agent names could show in the sidebar of a public
+# screenshot. Only the listing is denied: a stat is not, and the hub's own startup runs mkdir(exist_ok=True) on it.
 HUB_ROOT = "/private/tmp/kollabor-hub"  # /tmp is a symlink; sandbox rules match the real path
 FORBIDDEN = {7433, 8080, 7434, 8081, 5173}
 STAMPED = "packages/kollabor-webui/frontend/package.json"
 PROC = Path("/proc")
+READY_SECONDS = 300  # a slow or busy computer needs more than a minute (#3586)
 
 
 def sandbox_cmd(root=HUB_ROOT):
-    return ["/usr/bin/sandbox-exec", "-p", f'(version 1)(allow default)(deny file-read-data (literal "{root}"))']
+    rules = "".join(f'(deny file-read-data (literal "{path}"))' for path in (root, f"{root}-dev"))
+    return ["/usr/bin/sandbox-exec", "-p", f"(version 1)(allow default){rules}"]
 
 
 def hub_dir(d):
     """The stack's private hub folder, outside <d>: agents open sockets in it, and the review chain copies <d> for its
-    reviewer, which fails on a socket."""
-    return Path.home() / ".rv" / f"ui-{hashlib.sha256(str(Path(d).resolve()).encode()).hexdigest()[:12]}"
+    reviewer, which fails on a socket. macOS agents get this path itself, and a socket's path has room for 104
+    characters there, so it is no longer than the shared folder's."""
+    name = f"ui-{hashlib.sha256(str(Path(d).resolve()).encode()).hexdigest()[:12]}"
+    return Path("/tmp") / name if sys.platform == "darwin" else Path.home() / ".rv" / name
 
 
 def private_hub_cmd(d):
@@ -106,6 +111,8 @@ def stack_env(home, wt):
     # channel so the web UI reads the same folder; without it every page says "authentication is not ready".
     env.update(KOLLAB_RUNTIME_CHANNEL="dev", KOLLAB_PROJECT_ROOT=str(proj), HOME=str(home), KOLLAB_NO_KEYRING="1",
                KOLLAB_HUB_SOLO="1", BROWSER="true", PYTHONSAFEPATH="1", PYTHONPATH=os.pathsep.join(srcs))
+    if sys.platform == "darwin":  # Linux mounts the same folder over the shared ones (private_hub_cmd)
+        env["KOLLAB_HUB_SOCKET_ROOT"] = str(hub_dir(Path(home).parent))
     return env
 
 
@@ -195,6 +202,27 @@ def demo_session(home, ep, env):
             time.sleep(5)
 
 
+def wait_ready(procs, ep, url):
+    """Wait until the web UI answers. Returns "" then, else why it will not: a program ended, or the limit passed."""
+    end = time.monotonic() + READY_SECONDS
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", ep), timeout=2).close()  # the engine listens a few seconds later
+            # /api/config answers 200 only once the web UI can read the engine's login token
+            if urllib.request.urlopen(url + "/api/config", timeout=2).status == 200:
+                if time.monotonic() >= end:
+                    return f"still not ready after {READY_SECONDS} seconds"
+                return ""
+        except Exception:
+            pass
+        for name, process in procs.items():
+            if process.poll() is not None:
+                return f"the {name} ended with exit code {process.returncode}"
+        if time.monotonic() >= end:
+            return f"still not ready after {READY_SECONDS} seconds"
+        time.sleep(1)
+
+
 def up(a):
     wt, d = Path(a.wt).resolve(), Path(a.dir).resolve()
     d.mkdir(parents=True, exist_ok=True)
@@ -226,7 +254,7 @@ def up(a):
         return 2
     skip_welcome(dist)
     ep, wp = free_port(7500), free_port(8200)
-    pids = []
+    procs = {}
     web_env = {"KOLLAB_WEBUI_PORT": str(wp), "KOLLAB_ENGINE_URL": f"http://127.0.0.1:{ep}",
                "KOLLAB_FRONTEND_DIST": str(dist)}
     for name, cmd, extra in (
@@ -236,22 +264,15 @@ def up(a):
         log = open(d / f"{name}.log", "w")
         p = subprocess.Popen(wrap + cmd, cwd=wt, env={**env, **extra}, stdout=log, stderr=log,
                              stdin=subprocess.DEVNULL, start_new_session=True)
-        pids.append(p.pid)
+        procs[name] = p
+        pids = [process.pid for process in procs.values()]
         (d / "stack.json").write_text(json.dumps({"pids": pids, "engine_port": ep, "web_port": wp}))
         if name == "engine":
             time.sleep(3)
     url = f"http://127.0.0.1:{wp}"
-    for _ in range(60):  # /api/config answers 200 only once the web UI can read the engine's login token
-        try:
-            socket.create_connection(("127.0.0.1", ep), timeout=2).close()  # the engine listens a few seconds later
-            if urllib.request.urlopen(url + "/api/config", timeout=2).status == 200:
-                (d / "stack.json").write_text(json.dumps({"pids": pids, "engine_port": ep, "web_port": wp, "url": url}))
-                break
-        except Exception:
-            time.sleep(1)
-    else:
-        url = ""
-    if url:
+    problem = wait_ready(procs, ep, url)
+    if not problem:
+        (d / "stack.json").write_text(json.dumps({"pids": pids, "engine_port": ep, "web_port": wp, "url": url}))
         try:
             note = demo_session(home, ep, env)
         except Exception as error:  # without a session most screens stay closed, and a review would blame the PR for it
@@ -263,7 +284,7 @@ def up(a):
         (d / "demo.log").write_text(note + "\n")
         print(url)
         return 0
-    print(f"STACK DID NOT COME UP; see {d}/engine.log and {d}/web.log")
+    print(f"STACK DID NOT COME UP: {problem}; see {d}/engine.log and {d}/web.log")
     down(a)
     return 3
 
