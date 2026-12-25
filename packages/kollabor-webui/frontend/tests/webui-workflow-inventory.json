@@ -287,6 +287,44 @@
       ]
     },
     {
+      "name": "Code and Git pages on a phone and a tablet",
+      "controls": [
+        "Files sidebar button",
+        "file list",
+        "code editor"
+      ],
+      "states": [
+        "list open over the empty editor",
+        "list closed",
+        "list beside the editor",
+        "tap on the text of an open file"
+      ],
+      "status": "automated",
+      "suites": [
+        "code-phone-3427"
+      ],
+      "coverage": [
+        "tests/acceptance/code-phone-3427.browser.mjs"
+      ]
+    },
+    {
+      "name": "Empty chat",
+      "controls": [
+        "Start Session",
+        "Guided Setup"
+      ],
+      "states": [
+        "no session at phone, tablet and desktop width"
+      ],
+      "status": "automated",
+      "suites": [
+        "empty-chat-3043"
+      ],
+      "coverage": [
+        "tests/issue-3043-empty-chat.browser.mjs"
+      ]
+    },
+    {
       "name": "Terminal over the request transport",
       "controls": [
         "Code panel Terminal screen in a proxied web UI",
@@ -945,7 +983,6 @@
       "src/App.tsx:Button:1",
       "src/App.tsx:Button:2",
       "src/App.tsx:Button:3",
-      "src/App.tsx:Button:4",
       "src/App.tsx:ChatRuntime:1",
       "src/App.tsx:ChatSession:1",
       "src/App.tsx:ChatStoreProvider:1",
