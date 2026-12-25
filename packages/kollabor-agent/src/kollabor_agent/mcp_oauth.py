@@ -1,24 +1,27 @@
 """Coordinate an MCP SDK OAuth flow without opening a browser on the daemon."""
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncGenerator
 from urllib.parse import urlsplit
 
 import httpx2
-from mcp.client.auth import OAuthClientProvider
+from mcp.client.auth import OAuthClientProvider, OAuthFlowError
 from mcp.client.auth.oauth2 import TokenStorage
 from mcp.client.auth.utils import (
     build_oauth_authorization_server_metadata_discovery_urls,
     build_protected_resource_metadata_discovery_urls,
     create_oauth_metadata_request,
+    extract_resource_metadata_from_www_auth,
     handle_auth_metadata_response,
     handle_protected_resource_response,
     issuers_match,
     validate_authorization_response_iss,
     validate_metadata_issuer,
 )
-from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
+from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata, OAuthMetadata, ProtectedResourceMetadata
+from pydantic import ValidationError
 
 from .mcp_oauth_storage import MCPTokenStorage
 
@@ -58,7 +61,34 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
 
     def __init__(self, *args, storage: MCPTokenStorage, **kwargs):
         self._stored = storage
+        self.raw_advertised_issuer: str | None = None
+        self.raw_metadata_issuer: str | None = None
         super().__init__(*args, storage=storage, **kwargs)
+
+    async def _capture_issuer(self, response: httpx2.Response, *, resource: bool) -> None:
+        """Retain validated metadata's original issuer spelling before SDK normalization."""
+        if response.status_code != 200:
+            return
+        try:
+            raw = json.loads(await response.aread())
+            if not isinstance(raw, dict):
+                return
+            if resource:
+                ProtectedResourceMetadata.model_validate(raw)
+                issuers = raw.get("authorization_servers")
+                if isinstance(issuers, list) and issuers and isinstance(issuers[0], str):
+                    self.raw_advertised_issuer = issuers[0]
+            else:
+                OAuthMetadata.model_validate(raw)
+                issuer = raw.get("issuer")
+                if not isinstance(issuer, str):
+                    return
+                if self.raw_advertised_issuer is not None and issuer != self.raw_advertised_issuer:
+                    raise OAuthFlowError("Authorization server metadata issuer mismatch")
+                self.raw_metadata_issuer = issuer
+        except (json.JSONDecodeError, UnicodeDecodeError, ValidationError):
+            # The SDK owns discovery fallback and error handling for malformed metadata.
+            return
 
     async def async_auth_flow(
         self, request: httpx2.Request
@@ -78,6 +108,8 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                 and tokens
                 and tokens.refresh_token
             ):
+                self.raw_advertised_issuer = None
+                self.raw_metadata_issuer = None
                 if not client or not client.issuer:
                     raise RuntimeError("Stored MCP authorization needs a new sign-in")
                 resource_metadata = None
@@ -86,6 +118,7 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                 ):
                     _validate_auth_url(url, self.context.server_url)
                     response = yield create_oauth_metadata_request(url)
+                    await self._capture_issuer(response, resource=True)
                     if response.status_code >= 500 or response.status_code == 429:
                         raise RuntimeError("MCP authorization metadata is unavailable")
                     resource_metadata = await handle_protected_resource_response(
@@ -112,6 +145,7 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                 ):
                     _validate_auth_url(url, self.context.server_url)
                     response = yield create_oauth_metadata_request(url)
+                    await self._capture_issuer(response, resource=False)
                     ok, metadata = await handle_auth_metadata_response(response)
                     if not ok:
                         break
@@ -128,12 +162,31 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                 self.context.auth_server_url = issuer
 
             inner = super().async_auth_flow(request)
+            resource_urls: set[httpx2.URL] = set()
             try:
                 try:
                     outgoing = await inner.__anext__()
                     while True:
                         _validate_auth_url(str(outgoing.url), self.context.server_url)
                         response = yield outgoing
+                        if response.status_code == 401 and outgoing.url == httpx2.URL(self.context.server_url):
+                            self.raw_advertised_issuer = None
+                            self.raw_metadata_issuer = None
+                            challenge_url = extract_resource_metadata_from_www_auth(response)
+                            resource_urls = {
+                                httpx2.URL(url) for url in build_protected_resource_metadata_discovery_urls(
+                                    challenge_url, self.context.server_url
+                                )
+                            }
+                        if outgoing.url in resource_urls:
+                            await self._capture_issuer(response, resource=True)
+                        auth_urls = {
+                            httpx2.URL(url) for url in build_oauth_authorization_server_metadata_discovery_urls(
+                                self.context.auth_server_url, self.context.server_url
+                            )
+                        }
+                        if outgoing.url in auth_urls:
+                            await self._capture_issuer(response, resource=False)
                         outgoing = await inner.asend(response)
                 except StopAsyncIteration:
                     pass
@@ -190,13 +243,26 @@ class MCPAuthorization:
         self._challenge.set_result(url)
 
     async def _receive_callback(self) -> AuthorizationCodeResult:
-        return await self._callback
+        result = await self._callback
+        self.validate_response_issuer(result.iss)
+        raw_issuer = getattr(self.provider, "raw_metadata_issuer", None)
+        metadata = self.provider.context.oauth_metadata
+        if result.iss is not None and raw_issuer is not None and metadata is not None:
+            # The SDK compares its normalized metadata object. The raw comparison
+            # above is authoritative; adapt only the already-validated result.
+            result = result.model_copy(update={"iss": str(metadata.issuer)})
+        return result
 
     async def challenge(self, timeout: float = 30) -> str:
         return await asyncio.wait_for(asyncio.shield(self._challenge), timeout)
 
     def validate_response_issuer(self, issuer: str | None) -> None:
         """Apply the SDK's issuer rule to success and error callbacks alike."""
+        raw_issuer = getattr(self.provider, "raw_metadata_issuer", None)
+        if raw_issuer is not None and issuer is not None:
+            if issuer != raw_issuer:
+                raise OAuthFlowError("Authorization response issuer mismatch")
+            return
         validate_authorization_response_iss(issuer, self.provider.context.oauth_metadata)
 
     def complete(self, *, code: str, state: str, issuer: str | None = None) -> None:
