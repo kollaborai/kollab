@@ -971,6 +971,37 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return result
 
+    async def _require_mcp_fenced_authorization(self) -> None:
+        try:
+            result = await self._rpc.call("state.mcp_fenced_authorization_capabilities", {}, timeout=self._timeout)
+        except RpcMethodNotFound:
+            raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent") from None
+        if not isinstance(result, dict) or result.get("fenced_authorization") is not True:
+            raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent")
+
+    async def begin_fenced_remote_mcp_authorization(
+        self, name: str, callback_uri: str, operation_id: str,
+    ) -> dict[str, Any]:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.begin_fenced_remote_mcp_authorization",
+            {"name": name, "callback_uri": callback_uri, "operation_id": operation_id}, timeout=45,
+        )
+        if (not isinstance(result, dict) or result.get("error") or result.get("attempt_id") != operation_id
+                or result.get("operation_id_confirmed") != operation_id):
+            raise ValueError("Agent could not confirm remote MCP authorization")
+        return result
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str, operation_id: str) -> None:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.abandon_fenced_remote_mcp_authorization", {"name": name, "operation_id": operation_id},
+            timeout=self._timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error") or result.get("status") != "abandoned"
+                or result.get("operation_id_confirmed") != operation_id):
+            raise ValueError("Agent could not confirm remote MCP authorization cleanup")
+
     async def complete_remote_mcp_authorization(
         self, name: str, attempt_id: str, state: str, issuer: str | None,
         code: str | None, error: str | None,

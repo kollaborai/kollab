@@ -520,6 +520,11 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
     async def _mcp_stop_capabilities(_params: dict[str, Any]) -> dict[str, Any]:
         return {"verified_stop": True}
 
+    async def _mcp_fenced_authorization_capabilities(_params: dict[str, Any]) -> dict[str, Any]:
+        return {"fenced_authorization": all(callable(getattr(state_service, name, None)) for name in (
+            "begin_fenced_remote_mcp_authorization", "abandon_fenced_remote_mcp_authorization",
+        ))}
+
     async def _disconnect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
         if not isinstance(name, str) or not name.strip():
@@ -625,6 +630,38 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return await state_service.begin_remote_mcp_authorization(name, callback_uri)
         except Exception:
             return {"error": "Remote MCP authorization could not start"}
+
+    async def _begin_fenced_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        name, operation = params.get("name"), params.get("operation_id")
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)):
+            return {"error": "Invalid remote MCP authorization operation"}
+        try:
+            callback = validate_remote_callback_uri(params.get("callback_uri"))
+            result = await state_service.begin_fenced_remote_mcp_authorization(name, callback, operation)
+            if (not isinstance(result, dict) or result.get("status") not in ("connected", "authorization_required")
+                    or result.get("attempt_id") != operation):
+                raise ValueError
+            return {**result, "operation_id_confirmed": operation}
+        except Exception:
+            return {"error": "Remote MCP authorization could not start"}
+
+    async def _abandon_fenced_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        name, operation = params.get("name"), params.get("operation_id")
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)):
+            return {"error": "Invalid remote MCP authorization operation"}
+        try:
+            await state_service.abandon_fenced_remote_mcp_authorization(name, operation)
+        except Exception:
+            return {"error": "Remote MCP authorization cleanup failed"}
+        return {"status": "abandoned", "operation_id_confirmed": operation}
 
     async def _complete_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
         caller = current_rpc_caller_context()
@@ -1172,12 +1209,15 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.enable_mcp_server": _enable_mcp_server,
         "state.disable_mcp_server": _disable_mcp_server,
         "state.mcp_stop_capabilities": _mcp_stop_capabilities,
+        "state.mcp_fenced_authorization_capabilities": _mcp_fenced_authorization_capabilities,
         "state.disconnect_mcp_server": _disconnect_mcp_server,
         "state.connect_mcp_server": _connect_mcp_server,
         "state.capture_mcp_overrides": _capture_mcp_overrides,
         "state.restore_mcp_overrides": _restore_mcp_overrides,
         "state.begin_mcp_authorization": _begin_mcp_authorization,
         "state.begin_remote_mcp_authorization": _begin_remote_mcp_authorization,
+        "state.begin_fenced_remote_mcp_authorization": _begin_fenced_remote_mcp_authorization,
+        "state.abandon_fenced_remote_mcp_authorization": _abandon_fenced_remote_mcp_authorization,
         "state.complete_remote_mcp_authorization": _complete_remote_mcp_authorization,
         "state.access_mcp_primitive": _access_mcp_primitive,
         "state.get_mcp_elicitations": _get_mcp_elicitations,

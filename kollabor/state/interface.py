@@ -659,6 +659,16 @@ class StateService(Protocol):
         """Start remote authorization using the local operator's callback."""
         ...
 
+    async def begin_fenced_remote_mcp_authorization(
+        self, name: str, callback_uri: str, operation_id: str,
+    ) -> dict[str, Any]:
+        """Start a pre-recorded operation that can be fenced before arrival."""
+        ...
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str, operation_id: str) -> None:
+        """Fence late starts and confirm cleanup for the selected operation."""
+        ...
+
     async def complete_remote_mcp_authorization(
         self, name: str, attempt_id: str, state: str, issuer: str | None,
         code: str | None, error: str | None,

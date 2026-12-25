@@ -18,8 +18,11 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import threading
 import unicodedata
+import weakref
 from contextlib import suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -127,6 +130,21 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
 _NO_PROGRAM = "Its settings do not name a program that Kollab can start."
 _CANCELLED = "The start was cancelled."
 _STOPPED = "It started, but then it stopped."
+
+
+@dataclass
+class _RemoteAuthorizationFence:
+    server: str
+    owner: weakref.ReferenceType
+    loop: asyncio.AbstractEventLoop
+    task: asyncio.Task | None = None
+    cleanup_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+# The integration can be replaced without restarting the daemon. Fences must
+# survive that replacement and are retained for the lifetime of this process.
+_REMOTE_AUTH_FENCES: dict[str, _RemoteAuthorizationFence] = {}
+_REMOTE_AUTH_FENCES_LOCK = threading.Lock()
 
 
 class MCPIntegration:
@@ -1099,10 +1117,15 @@ class MCPIntegration:
             await receiver.close()
             raise
 
-    async def begin_remote_mcp_authorization(self, server_name: str, callback_uri: str) -> Dict[str, Any]:
+    async def begin_remote_mcp_authorization(
+        self, server_name: str, callback_uri: str, *, _attempt_id: str | None = None,
+    ) -> Dict[str, Any]:
         """Start an internal remote flow using a validated local operator callback."""
         callback_uri = validate_remote_callback_uri(callback_uri)
-        result = await self.begin_mcp_authorization(server_name, callback_uri)
+        if _attempt_id is None:
+            result = await self.begin_mcp_authorization(server_name, callback_uri)
+        else:
+            result = await self.begin_mcp_authorization(server_name, callback_uri, _attempt_id=_attempt_id)
         if result.get("status") == "authorization_required":
             attempt_id = result.get("attempt_id")
             attempt = self._oauth_attempts.get(attempt_id) if isinstance(attempt_id, str) else None
@@ -1127,6 +1150,69 @@ class MCPIntegration:
         if result.get("status") == "connected":
             return {**result, "callback_uri": callback_uri}
         return result
+
+    @staticmethod
+    def _valid_remote_operation(server_name: str, operation_id: str) -> bool:
+        return (isinstance(server_name, str) and 0 < len(server_name) <= 64
+                and isinstance(operation_id, str)
+                and re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation_id) is not None)
+
+    async def begin_fenced_remote_mcp_authorization(
+        self, server_name: str, callback_uri: str, operation_id: str,
+    ) -> Dict[str, Any]:
+        """Start once using the caller's already-persisted operation identifier."""
+        if not self._valid_remote_operation(server_name, operation_id):
+            raise ValueError("Invalid remote MCP authorization operation")
+        with _REMOTE_AUTH_FENCES_LOCK:
+            if operation_id in _REMOTE_AUTH_FENCES:
+                raise ValueError("Remote MCP authorization operation already exists")
+            if len(_REMOTE_AUTH_FENCES) >= 128:
+                raise ValueError("Remote MCP authorization capacity reached; restart the agent")
+            fence = _RemoteAuthorizationFence(server_name, weakref.ref(self), asyncio.get_running_loop())
+            task = asyncio.create_task(
+                self.begin_remote_mcp_authorization(server_name, callback_uri, _attempt_id=operation_id)
+            )
+            fence.task = task
+            _REMOTE_AUTH_FENCES[operation_id] = fence
+
+        def consume_result(done: asyncio.Task) -> None:
+            with _REMOTE_AUTH_FENCES_LOCK:
+                if fence.task is done:
+                    fence.task = None
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(consume_result)
+        return await asyncio.shield(task)
+
+    async def abandon_fenced_remote_mcp_authorization(self, server_name: str, operation_id: str) -> None:
+        """Fence late starts and confirm cleanup of this operation only."""
+        if not self._valid_remote_operation(server_name, operation_id):
+            raise ValueError("Invalid remote MCP authorization operation")
+        with _REMOTE_AUTH_FENCES_LOCK:
+            fence = _REMOTE_AUTH_FENCES.get(operation_id)
+            if fence is None:
+                if len(_REMOTE_AUTH_FENCES) >= 128:
+                    raise ValueError("Remote MCP authorization capacity reached; restart the agent")
+                fence = _RemoteAuthorizationFence(server_name, weakref.ref(self), asyncio.get_running_loop())
+                _REMOTE_AUTH_FENCES[operation_id] = fence
+            elif (fence.server != server_name or fence.owner() is not self
+                    or fence.loop is not asyncio.get_running_loop()):
+                raise ValueError("Remote MCP authorization owner changed; cleanup is incomplete")
+        async with fence.cleanup_lock:
+            task = fence.task
+            if task is not None and not task.done():
+                if not task.cancelling():
+                    task.cancel()
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    current = asyncio.current_task()
+                    if current is not None and current.cancelling():
+                        raise
+                except Exception:
+                    pass
+            await self.abandon_mcp_authorization_start(server_name, operation_id)
 
     async def complete_remote_mcp_authorization(
         self, server_name: str, attempt_id: str, state: str, issuer: str | None,
@@ -1206,7 +1292,9 @@ class MCPIntegration:
                 raise ValueError("MCP client registration is unavailable") from None
         return storage, options
 
-    async def begin_mcp_authorization(self, server_name: str, redirect_uri: str) -> Dict[str, Any]:
+    async def begin_mcp_authorization(
+        self, server_name: str, redirect_uri: str, *, _attempt_id: str | None = None,
+    ) -> Dict[str, Any]:
         """Start one authorization attempt; caller must bind the redirect to its device."""
         config = self.mcp_servers.get(server_name)
         if not isinstance(config, dict) or config.get("type") != "http":
@@ -1214,6 +1302,8 @@ class MCPIntegration:
         url = config.get("url")
         if not isinstance(url, str) or self._validate_server_config(server_name, config):
             raise ValueError("Remote MCP server URL is invalid")
+        if _attempt_id is not None and _attempt_id in self._oauth_attempts:
+            raise ValueError("MCP authorization operation already exists")
         if any(attempt[0] == server_name for attempt in self._oauth_attempts.values()):
             raise ValueError("Authorization is already in progress for this server")
 
@@ -1226,7 +1316,7 @@ class MCPIntegration:
         except BaseException:
             lease.close()
             raise
-        attempt_id = secrets.token_urlsafe(24)
+        attempt_id = _attempt_id if _attempt_id is not None else secrets.token_urlsafe(24)
         connection._mcp_authorization_attempt_id = attempt_id
         connect_started = False
 

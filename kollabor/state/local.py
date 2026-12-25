@@ -3660,6 +3660,20 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         return await integration.begin_remote_mcp_authorization(name, callback_uri)
 
+    async def begin_fenced_remote_mcp_authorization(
+        self, name: str, callback_uri: str, operation_id: str,
+    ) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.begin_fenced_remote_mcp_authorization(name, callback_uri, operation_id)
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str, operation_id: str) -> None:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        await integration.abandon_fenced_remote_mcp_authorization(name, operation_id)
+
     async def complete_remote_mcp_authorization(
         self, name: str, attempt_id: str, state: str, issuer: str | None,
         code: str | None, error: str | None,
