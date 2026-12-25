@@ -7,9 +7,10 @@ const browser = await launchAcceptanceBrowser();
 try {
   for (const [width, height] of [[390, 844], [820, 1180], [1440, 900]]) {
     const view = await openPage(browser, baseUrl, makeFixtures({ sessions: [] }), { viewport: { width, height }, isMobile: width < 640 });
-    await view.page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    view.page.setDefaultTimeout(120_000); // for every wait: it only ends a hang
+    await view.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     const start = view.page.getByRole("button", { name: "Start Session", exact: true });
-    await start.waitFor({ timeout: 120_000 });
+    await start.waitFor();
     assert.deepEqual(await start.locator("..").getByRole("button").allInnerTexts(), ["Start Session", "Guided Setup"], `${width}px`);
     await view.context.close();
   }
