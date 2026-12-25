@@ -1,0 +1,198 @@
+"""Streamable HTTP MCP connection built on the official MCP client."""
+
+import asyncio
+import logging
+from typing import Any
+
+import httpx2
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
+
+from .mcp_log_redaction import protected_mcp_diagnostics
+
+logger = logging.getLogger(__name__)
+
+
+class MCPHttpConnection:
+    """Keep an SDK client alive in the task that owns its async context.
+
+    The SDK's transport uses an AnyIO task group, so entering and exiting it
+    from different tasks is invalid. A dedicated task owns the whole lifetime;
+    callers can still issue concurrent requests through the client.
+    """
+
+    def __init__(
+        self,
+        server_name: str,
+        url: str,
+        *,
+        auth: Any = None,
+        http_transport: httpx2.AsyncBaseTransport | None = None,
+        startup_timeout: float = 30,
+    ):
+        self.server_name = server_name
+        self.url = url
+        self.auth = auth
+        self._http_transport = http_transport
+        self._startup_timeout = startup_timeout
+        self.initialized = False
+        self.capabilities: list[str] = []
+        self.protocol_version: str | None = None
+        self.error_kind: str | None = None
+        self._pending_requests: set[asyncio.Task[Any]] = set()
+        self._client: Client | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._ready: asyncio.Future[bool] | None = None
+        self._stop = asyncio.Event()
+        self._close_lock = asyncio.Lock()
+
+    async def connect(self) -> bool:
+        if self._task is not None:
+            return self.initialized
+        self._ready = asyncio.get_running_loop().create_future()
+        self._task = asyncio.create_task(
+            self._run(), name=f"mcp_http:{self.server_name}"
+        )
+        try:
+            return await asyncio.wait_for(
+                asyncio.shield(self._ready), timeout=self._startup_timeout
+            )
+        except TimeoutError:
+            await self.close()
+            return False
+        except asyncio.CancelledError:
+            await self.close()
+            raise
+
+    async def initialize(self) -> bool:
+        # Client.__aenter__ completes MCP negotiation before marking ready.
+        return self.initialized
+
+    async def _run(self) -> None:
+        with protected_mcp_diagnostics():
+            await self._run_protected()
+
+    async def _run_protected(self) -> None:
+        assert self._ready is not None
+
+        async def observe(response: httpx2.Response) -> None:
+            if response.request.url != httpx2.URL(self.url):
+                return
+            if response.status_code == 401 or (
+                response.status_code == 403
+                and "insufficient_scope" in response.headers.get("www-authenticate", "")
+            ):
+                self.error_kind = "auth_required"
+            elif response.status_code < 400:
+                self.error_kind = None
+
+        try:
+            async with httpx2.AsyncClient(
+                auth=self.auth,
+                follow_redirects=False,
+                transport=self._http_transport,
+                timeout=httpx2.Timeout(300, connect=30),
+                event_hooks={"response": [observe]},
+            ) as http:
+                transport = streamable_http_client(self.url, http_client=http)
+                async with Client(
+                    transport, raise_exceptions=True, cache=None
+                ) as client:
+                    self._client = client
+                    capabilities = client.session.server_capabilities
+                    self.capabilities = [
+                        name for name in ("tools", "resources", "prompts")
+                        if capabilities is not None and getattr(capabilities, name, None) is not None
+                    ]
+                    self.protocol_version = client.session.protocol_version
+                    self.initialized = True
+                    if not self._ready.done():
+                        self._ready.set_result(True)
+                    await self._stop.wait()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Endpoint URLs, headers, and OAuth errors may contain credentials.
+            logger.warning("Remote MCP connection failed for %s", self.server_name)
+            if not self._ready.done():
+                self._ready.set_result(False)
+        finally:
+            self.initialized = False
+            self._client = None
+            if not self._ready.done():
+                self._ready.set_result(False)
+
+    async def list_tools(self) -> list[dict[str, Any]]:
+        with protected_mcp_diagnostics():
+            return await self._list_tools_protected()
+
+    async def _list_tools_protected(self) -> list[dict[str, Any]]:
+        if self._client is None or not self.initialized:
+            return []
+        capabilities = self._client.session.server_capabilities
+        if capabilities is not None and capabilities.tools is None:
+            return []
+        task = asyncio.current_task()
+        if task is not None:
+            self._pending_requests.add(task)
+        try:
+            tools: list[dict[str, Any]] = []
+            cursor: str | None = None
+            seen: set[str] = set()
+            while True:
+                result = await self._client.list_tools(cursor=cursor)
+                tools.extend(
+                    t.model_dump(by_alias=True, exclude_none=True) for t in result.tools
+                )
+                cursor = result.next_cursor
+                if cursor is None:
+                    return tools
+                if cursor in seen or len(seen) >= 1000:
+                    raise ValueError(
+                        "Remote MCP server returned invalid tool pagination"
+                    )
+                seen.add(cursor)
+        finally:
+            if task is not None:
+                self._pending_requests.discard(task)
+
+    async def call_tool(
+        self, tool_name: str, arguments: dict[str, Any], timeout: float | None = None
+    ) -> dict[str, Any]:
+        with protected_mcp_diagnostics():
+            return await self._call_tool_protected(tool_name, arguments, timeout)
+
+    async def _call_tool_protected(
+        self, tool_name: str, arguments: dict[str, Any], timeout: float | None
+    ) -> dict[str, Any]:
+        if self._client is None or not self.initialized:
+            return {"error": "Server not initialized"}
+        task = asyncio.current_task()
+        if task is not None:
+            self._pending_requests.add(task)
+        try:
+            result = await self._client.call_tool(
+                tool_name, arguments, read_timeout_seconds=timeout
+            )
+            return result.model_dump(by_alias=True, exclude_none=True)
+        finally:
+            if task is not None:
+                self._pending_requests.discard(task)
+
+    async def close(self) -> None:
+        async with self._close_lock:
+            task = self._task
+            if task is None:
+                return
+            self._stop.set()
+            if not self.initialized:
+                task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                # Suppress cancellation of the owned task, not of this caller.
+                caller = asyncio.current_task()
+                if not task.cancelled() or (caller is not None and caller.cancelling()):
+                    raise
+            finally:
+                self._task = None
