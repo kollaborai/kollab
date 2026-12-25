@@ -29,7 +29,7 @@ async def test_browser_socket_requires_exact_origin_native_still_rejects_browser
     app = relay_service.create_app(relay_service.RelayConfig(ORIGIN, "f" * 32, dev_in_memory=True))
     async with TestClient(TestServer(app)) as client:
         response = await client.get("/relay/v1/phone/status")
-        assert await response.json() == {"protocol": "kollab-phonelink/1", "ready": True}
+        assert await response.json() == {"protocol": "kollab-phonelink/1", "ready": True, "push": []}
         page = await client.get("/relay/v1/phone/")
         assert page.status == 200 and page.headers["Referrer-Policy"] == "no-referrer"
         assert page.headers["Cache-Control"] == "no-store"
