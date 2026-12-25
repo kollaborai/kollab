@@ -42,6 +42,18 @@ describe("the command list comes back with the connection (#3532)", () => {
     expect(microphone()).toBe(true);
   });
 
+  it("keeps a reconnect pending through the next connecting state", async () => {
+    listCommands.mockImplementationOnce(down).mockResolvedValue(voice);
+    await connect("reconnecting");
+    expect(seen.status).toBe("unavailable");
+
+    await connect("connecting");
+    await connect("live");
+    expect(listCommands).toHaveBeenCalledTimes(2);
+    expect(seen.status).toBe("ready");
+    expect(microphone()).toBe(true);
+  });
+
   it("waits for a real reconnect when the chat starts live", async () => {
     listCommands.mockImplementationOnce(down).mockResolvedValue(voice);
     await connect("live");
