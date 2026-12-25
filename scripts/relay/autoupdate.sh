@@ -101,16 +101,20 @@ def sign(found):
         return bytes([int(byte, 16) if byte else int(octal, 8) % 256])
     if short or long:
         return chr(min(int(short or long, 16), 0x10FFFF)).encode(errors="replace")
-    return bytes([dict(zip(b"abfnrtvs\n", b"\a\b\f\n\r\t\v  ")).get(other[0], other[0])])
+    return bytes([dict(zip(b"abfnrtvs", b"\a\b\f\n\r\t\v ")).get(other[0], other[0])])
 
 def follow_unit(file):
-    """Of the specifiers only %h is known here: the home folder of root, or of the updater's user."""
-    for line in re.findall(rb"(?s)(?:[^\\\n]|\\.?)+", file.read_bytes()):
-        line = re.sub(rb"(?s)\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))", sign, line)
-        for place in (home, "/root"):
-            text = os.fsdecode(line).replace("\0", " ").replace("%h", place)
-            follow(text)
-            follow(re.sub("[\"']", "", text))
+    """The lines as systemd.syntax(7) says: without notes, and each with the lines that go on after a backslash. Then
+    each path as it is written, as in a command, and without quotes. Of the specifiers only %h, the home folder of root
+    or of the updater's user, and %% are known here."""
+    text = re.sub(rb"(?m)^[ \t]*[#;].*\n?", b"", file.read_bytes())
+    text = re.sub(rb"(?s)\\(\n[ \t]*|.)", lambda found: b" " if found[1][:1] == b"\n" else found[0], text)
+    for line in text.split(b"\n"):
+        command = re.sub(rb"(?s)\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))", sign, line)
+        for read in (line, command, re.sub(b"[\"']", b"", command)):
+            for place in (home, "/root"):
+                read_there = os.fsdecode(read).replace("\0", " ")
+                follow(re.sub("%[%h]", lambda found: place if found[0] == "%h" else "%", read_there))
 
 def units(path):
     target = ask(os.readlink, path)
