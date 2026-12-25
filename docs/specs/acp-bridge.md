@@ -305,8 +305,9 @@ for the next turn, and anything else always does.
 The daemon WebUI queue uses that same steering mechanism for direct user
 inputs. A plain queue send joins the active turn when steering is advertised; a
 slash command and an agent notification do not use that path. Send Now keeps
-its claimed queue prefix reserved while it tries steering. The original request ID, text,
-and attachment refs are committed to one history row before the steering call.
+its claimed queue prefix reserved while it tries steering. The original request
+ID, text, and attachment refs are committed to one history row before the
+steering call.
 A confirmed steer settles that queue item without adding an ACP prompt. If
 steering is refused or unavailable, the current turn is stopped through the
 same cancellation path as the Stop button and the item starts as the next turn.
