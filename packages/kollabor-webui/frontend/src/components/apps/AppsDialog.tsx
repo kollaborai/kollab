@@ -53,10 +53,6 @@ const matchesQuery = (row: AppRow, q: string) =>
     .toLowerCase()
     .includes(q);
 
-/** A form's fields to fill in, to tell whether two forms ask for the same. */
-const inputsOf = (form: PanelForm) =>
-  JSON.stringify(form.sections.flatMap((section) => section.fields).filter((field) => field.type !== "label"));
-
 /** PanelHost's formChanges: an action form (it has `context`) sends every editable, non-secret field. */
 function formChanges(panel: PanelForm, draft: Draft): Record<string, unknown> {
   const edits = serializeDraft(draft);
@@ -311,11 +307,11 @@ export function AppsDialog({
       else {
         setFormErrors(result.errors ?? {});
         if (result.panel?.kind === "form") {
-          // A refused Add sends its form as it is now, perhaps with another command to check. What was typed stays,
-          // unless a field changed: a secret must not turn up in a field that shows it.
+          // A refused Add sends its form as it is now. With another command to check (its context says so), nothing that
+          // was typed goes along: a token meant for the environment could end up in the command.
           const next = result.panel as PanelForm;
           setForm((shown) => shown && next);
-          if (inputsOf(next) !== inputsOf(form)) setDraft({});
+          if (JSON.stringify(next.context) !== JSON.stringify(form.context)) setDraft({});
         }
       }
       showResult(result);
