@@ -345,10 +345,10 @@ def _merge_openrouter_variants(
     for entry, mapped in zip(ordered_entries, mapped_entries):
         if entry["id"] == registry_key:
             continue
-        # A lookup takes every field from an exact entry, also a missing one.
-        # So what the tagged row does not state comes from the entry it has, or
-        # else from the untagged one, which the lookup used until now.
-        variant = {**untagged, **saved(entry["id"]), **mapped}
+        # What the tagged row does not state stays as its own entry has it. A
+        # new entry starts from the untagged one, which the lookup used until
+        # now: it takes every field from an exact entry, also a missing one.
+        variant = {**(saved(entry["id"]) or untagged), **mapped}
         for field in LIMIT_FIELDS:
             limits = [
                 value
