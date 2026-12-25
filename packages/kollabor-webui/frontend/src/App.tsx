@@ -880,6 +880,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         api.listAgentPool(true),
         includeLaunchPool ? api.listLaunchPool(workspacePathRef.current.trim()) : null,
       ]);
+      agentPoll.current?.drop();
       const next = result.agents || [];
       setAgents(next);
       setLiveAgents(result.live || []);
@@ -900,7 +901,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     api
       .listLaunchPool(workspacePath.trim())
       .then((result) => {
-        if (!stale) applyLaunchPool(result.agents || []);
+        if (stale) return;
+        agentPoll.current?.drop();
+        applyLaunchPool(result.agents || []);
       })
       .catch(() => {});
     return () => {

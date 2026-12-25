@@ -48,6 +48,8 @@ export function startBackgroundPoll(read: (signal: AbortSignal, fresh: boolean) 
     wake();
   };
   return {
+    /** For a list that came another way: an answer that is on its way can be older, so it is asked for once more. */
+    drop: () => request.abort(),
     now: () => {
       fresh = true;
       again();
