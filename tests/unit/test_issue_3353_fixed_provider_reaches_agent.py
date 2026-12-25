@@ -200,6 +200,22 @@ async def test_what_the_session_chose_gives_way_when_the_fixed_provider_does_not
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refused", [{"temperature": 3.0}, {"top_p": 1.5}, {"max_tokens": -1}, {"temperature": 3.0, "top_p": -1}]
+)
+async def test_only_the_setting_that_no_provider_takes_gives_way(agent, refused):
+    # Nothing checked it while the agent had no provider.
+    agent.profiles.update_profile("work", model=PICKED, supports_tools=False, save_to_config=False, **refused)
+    _save(agent.home, model=PICKED, work="key", other="", temperature=0.5)
+
+    await agent.state.set_active_profile("work")
+
+    active = agent.profiles.get_active_profile()
+    assert (active.temperature, active.top_p, active.max_tokens) == (0.5, None, 4096)
+    assert (active.model, active.supports_tools) == (PICKED, False)
+
+
+@pytest.mark.asyncio
 async def test_a_choice_that_was_saved_is_the_sessions_own_no_more(agent):
     agent.profiles.update_profile("work", model="picked-and-saved", save_to_config=True)
     _save(agent.home, model="saved-since", work="key", other="")
@@ -585,18 +601,24 @@ async def test_what_the_session_chose_stays_its_own_when_the_same_was_saved_sinc
     assert agent.profiles.get_active_profile().temperature == 0.1
 
 
-@pytest.mark.asyncio
-async def test_a_harness_that_was_added_starts_with_the_model_of_its_profile(agent):
+def _add_harness(agent, settings, runs=("fast", "high")):
+    """A harness added since, whose Default Profile asks for the model `fast`; it answers what it then runs."""
     path = agent.home / ".kollab" / "config.json"
     saved = json.loads(path.read_text())
     saved["kollabor"]["llm"]["profiles"]["added"] = {"provider": "acp", "command": ["harness"]}
     path.write_text(json.dumps(saved))
     agent.profiles.config = _Config(agent.home)
-    _save_default(agent.home, "added", "fast", effort="high")
+    _save_default(agent.home, "added", "fast", **settings)
     harness = _Harness(None)
-    options = [{"id": "model", "currentValue": "fast"}, {"id": "effort", "currentValue": "high"}]
+    options = [{"id": "model", "currentValue": runs[0]}, {"id": "effort", "currentValue": runs[1]}]
     harness.advertised_config_options = lambda: options
     agent.state._event_bus = SimpleNamespace(get_service={"acp_orchestrator": harness}.get)
+    return harness
+
+
+@pytest.mark.asyncio
+async def test_a_harness_that_was_added_starts_with_the_model_of_its_profile(agent):
+    harness = _add_harness(agent, {"effort": "high"})
 
     await _send(agent)
     await _send(agent)
@@ -604,6 +626,34 @@ async def test_a_harness_that_was_added_starts_with_the_model_of_its_profile(age
     assert agent.profiles.get_active_profile().name == "added"
     assert harness.options == {"loadout": ("fast", "high")}
     assert harness.locked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting", [{"temperature": 0.5}, {"max_tokens": 100}])
+async def test_a_default_profile_with_a_setting_no_harness_takes_gives_way_to_the_saved_provider(agent, setting):
+    _save(agent.home, model=SONNET, work="", other="key")
+    harness = _add_harness(agent, setting)
+
+    await _send(agent)
+    await _send(agent)
+
+    assert _runs_on(agent) == ("other", SONNET)
+    assert not hasattr(harness, "options")  # it was not even started
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("runs", [("slow", "high"), ("fast", "low")])
+async def test_a_default_profile_that_its_harness_refuses_gives_way_to_the_saved_provider(agent, runs):
+    _save(agent.home, model=SONNET, work="", other="key")
+    _add_harness(agent, {"effort": "high"}, runs)
+
+    await _send(agent)
+    assert _runs_on(agent) == ("work", "picked")
+    await _send(agent)
+
+    assert _runs_on(agent) == ("other", SONNET)
+    assert agent.api.available
+    assert agent.profiles.active_loadout_name != "First"
 
 
 class _Lock(asyncio.Lock):
