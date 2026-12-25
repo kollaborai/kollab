@@ -1,7 +1,7 @@
 """Missing built-in identity information must fail MCP scope checks closed."""
 
-from kollabor_agent.mcp_identity import scope_allows_mcp_tool
 from kollabor_agent import tool_registry
+from kollabor_agent.mcp_identity import scope_allows_mcp_tool
 
 
 def test_scope_denies_when_builtin_registry_is_unavailable(monkeypatch):
