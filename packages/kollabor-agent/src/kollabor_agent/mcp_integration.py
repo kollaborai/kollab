@@ -1056,9 +1056,11 @@ class MCPIntegration:
                 logger.debug(f"Skipping disabled MCP server: {server_name}")
                 continue
 
+            self.start_errors[server_name] = "Its settings do not name a program that Kollab can start."
             if server_config.get("type") == "stdio":
                 command = self._command_from_config(server_config)
                 if command:
+                    self.start_errors[server_name] = ""
                     tools = await self._connect_and_list_tools(server_name, command)
                     discovered[server_name] = {
                         "name": server_name,

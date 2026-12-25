@@ -20,8 +20,8 @@ const CATEGORY_HEADING = /^###\s+(.+?)\s*$/;
 const BULLET = /^\s*[-*]\s+(.+?)\s*$/;
 const CHANGELOG_URL = "https://github.com/kollaborai/kollab/blob/main/kollabor/updates/CHANGELOG.md";
 
-/** Parse only top-level release sections; nested markdown is shown as plain text. `shows` picks the entries. */
-export function parseChangelog(markdown: string, shows: (item: string) => boolean = () => true): ChangeSection[] {
+/** Parse only top-level release sections; nested markdown is shown as plain text. `shows` picks the headings and entries. */
+export function parseChangelog(markdown: string, shows: (text: string) => boolean = () => true): ChangeSection[] {
   const sections: ChangeSection[] = [];
   let version: string | null = null;
   let date: string | undefined;
@@ -30,7 +30,9 @@ export function parseChangelog(markdown: string, shows: (item: string) => boolea
   let activeGroup: ChangeGroup | undefined;
 
   const finish = () => {
-    const shown = groups.map((group) => ({ ...group, items: group.items.filter(shows) })).filter((group) => group.items.length > 0);
+    const shown = groups
+      .map((group) => ({ ...group, items: group.items.filter(shows) }))
+      .filter((group) => shows(group.category) && group.items.length > 0);
     if (version && shown.length > 0) {
       sections.push({ version, ...(date ? { date } : {}), groups: shown });
     }
@@ -79,9 +81,9 @@ export function parseChangelog(markdown: string, shows: (item: string) => boolea
   return sections.slice(0, 2);
 }
 
-/** What the store app bundles: only what it shows, and no entry that names another phone platform (App Store guideline 2.3.10). */
+/** What the store app bundles: only what it shows, and nothing that names another phone platform (App Store guideline 2.3.10). */
 export function storeChangelog(markdown: string): string {
-  return parseChangelog(markdown, (item) => !/android|google play/i.test(item))
+  return parseChangelog(markdown, (text) => !/android|google play/i.test(text))
     .map(({ version, date, groups }) => [
       `## [${version}]${date ? ` - ${date}` : ""}`,
       ...groups.flatMap(({ category, items }) => [`### ${category}`, ...items.map((item) => `- ${item}`)]),
