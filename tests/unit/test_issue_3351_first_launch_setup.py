@@ -27,7 +27,6 @@ from kollabor.state.interface import ProfileActivationError
 from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
 from kollabor.state.snapshots import ProfileSnapshot
-from kollabor_ai import profile_manager
 from kollabor_ai.jobs import get_jobs, resolve
 from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 from kollabor_config.service import ConfigService
@@ -394,15 +393,27 @@ def _add_provider(tmp_path, monkeypatch, *answers, port=1, in_use="default"):
     return view, profiles, config, window_service
 
 
-def test_a_refused_provider_can_be_corrected_and_saved_again(tmp_path, monkeypatch):
-    view, profiles, config, window_service = _add_provider(
-        tmp_path, monkeypatch, {"error": "the address is wrong"}, SWITCHED
-    )
+def _saved_addresses(tmp_path):
+    saved = json.loads((tmp_path / ".kollab" / "config.json").read_text())
+    profiles = saved["kollabor"]["llm"]["profiles"]
+    return {name: entry.get("base_url") for name, entry in profiles.items() if name.startswith("local")}
+
+
+@pytest.mark.parametrize(
+    ("address", "says"),
+    [
+        ("http://192.168.1.5:11434/v1", "must use HTTPS"),
+        ("localhost:11434", "must start with http"),
+        ("", "Enter a server address"),
+    ],
+)
+def test_an_address_that_cannot_work_is_corrected_before_anything_is_saved(tmp_path, monkeypatch, address, says):
+    view, profiles, config, _ = _add_provider(tmp_path, monkeypatch, SWITCHED)
+    view._values["base_url"] = address
 
     asyncio.run(view._save())
     assert not view.result_saved
-    assert "the address is wrong" in view._error
-    # Nothing of it stays, so leaving now changes nothing and the next try is not a second provider.
+    assert says in view._error
     assert profiles.get_profile("local") is None
     assert not get_jobs(config)["default"].use
 
@@ -410,18 +421,23 @@ def test_a_refused_provider_can_be_corrected_and_saved_again(tmp_path, monkeypat
     asyncio.run(view._save())
     assert view.result_saved
     assert view.result_profile_name == "local"
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:2/v1"}
     assert resolve(config, profiles, "default").provider_profile == "local"
-    saved = json.loads((tmp_path / ".kollab" / "config.json").read_text())
-    added = [name for name in saved["kollabor"]["llm"]["profiles"] if name.startswith("local")]
-    assert added == ["local"]
-    assert saved["kollabor"]["llm"]["profiles"]["local"]["base_url"] == "http://127.0.0.1:2/v1"
+
+
+def test_a_provider_the_agent_refuses_stays_saved_and_the_form_is_done(tmp_path, monkeypatch):
+    # Taking it back could take along what another window saved since, and saving again would add a second one.
+    view, profiles, config, window_service = _add_provider(tmp_path, monkeypatch, {"error": "a turn is running"})
+
+    asyncio.run(view._save())
+    assert view.result_saved
+    assert view.result_profile_name == "local"
+    assert "'local' is saved" in view.result_summary
+    assert "a turn is running" in view.result_summary
+    assert "ready" not in view.result_summary
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
+    assert resolve(config, profiles, "default").provider_profile == "local"
     window_service.switch_profile.assert_not_awaited()
-
-
-def _saved_addresses(tmp_path):
-    saved = json.loads((tmp_path / ".kollab" / "config.json").read_text())
-    profiles = saved["kollabor"]["llm"]["profiles"]
-    return {name: entry.get("base_url") for name, entry in profiles.items() if name.startswith("local")}
 
 
 def test_two_windows_that_add_the_same_provider_keep_both(tmp_path, monkeypatch):
@@ -572,128 +588,7 @@ def test_a_provider_in_use_that_is_not_the_default_yet_is_not_saved_twice(tmp_pa
     assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
 
 
-def _project_config(tmp_path):
-    """The project has providers of its own, so every saved provider is written there too."""
-    path = tmp_path / ".kollab-project" / "config.json"
-    path.parent.mkdir()
-    path.write_text(json.dumps({"kollabor": {"llm": {"profiles": {"team": {"provider": "custom", "model": "m"}}}}}))
-    return path
-
-
-def _names(path):
-    return sorted(json.loads(path.read_text())["kollabor"]["llm"]["profiles"])
-
-
-def test_a_refused_provider_leaves_the_config_of_the_project_too(tmp_path, monkeypatch):
-    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"}, SWITCHED)
-    project = _project_config(tmp_path)
-    monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
-
-    asyncio.run(view._save())
-    assert not view.result_saved
-    assert _names(project) == ["team"]
-
-    asyncio.run(view._save())
-    assert view.result_profile_name == "local"
-    assert _names(project) == ["local", "team"]
-
-
-def test_a_refused_provider_takes_only_its_own_copy_out_of_the_project(tmp_path, monkeypatch):
-    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
-    project = _project_config(tmp_path)
-    monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
-    answer = _Daemon.call
-
-    async def edited_meanwhile(self, method, params, timeout=None):
-        if method != "state.get_active_profile":
-            data = json.loads(project.read_text())
-            data["kollabor"]["llm"]["profiles"]["local"]["model"] = "mine"
-            project.write_text(json.dumps(data))
-        return await answer(self, method, params, timeout)
-
-    monkeypatch.setattr(_Daemon, "call", edited_meanwhile)
-    asyncio.run(view._save())
-    assert not view.result_saved
-    assert _saved_addresses(tmp_path) == {}
-    assert _names(project) == ["local", "team"]
-
-
-def test_a_refused_provider_that_was_edited_meanwhile_stays(tmp_path, monkeypatch):
-    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
-    shared = tmp_path / ".kollab" / "config.json"
-    answer = _Daemon.call
-
-    async def edited_meanwhile(self, method, params, timeout=None):
-        if method != "state.get_active_profile":
-            data = json.loads(shared.read_text())
-            data["kollabor"]["llm"]["profiles"]["local"]["base_url"] = "http://127.0.0.1:2/v1"
-            shared.write_text(json.dumps(data))
-        return await answer(self, method, params, timeout)
-
-    monkeypatch.setattr(_Daemon, "call", edited_meanwhile)
-    asyncio.run(view._save())
-    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:2/v1"}
-    assert view.result_saved
-    assert "the address is wrong" in view.result_summary
-
-
-def test_a_refused_provider_whose_key_was_replaced_meanwhile_stays(tmp_path, monkeypatch):
-    # The config only names the stored key, so another window's new key leaves the entry as it was.
-    keys = {}
-    monkeypatch.setattr(profile_manager, "_keyring_get", keys.get)
-    monkeypatch.setattr(profile_manager, "_keyring_set", lambda name, key: not keys.update({name: key}))
-    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the key is wrong"}, {"error": "the key is wrong"})
-    view._values["api_key"] = "first"
-    asyncio.run(view._save())
-    assert _saved_addresses(tmp_path) == {}
-    answer = _Daemon.call
-
-    async def new_key_meanwhile(self, method, params, timeout=None):
-        if method != "state.get_active_profile":
-            assert keys["local"] == "first"
-            keys["local"] = "second"
-        return await answer(self, method, params, timeout)
-
-    monkeypatch.setattr(_Daemon, "call", new_key_meanwhile)
-    asyncio.run(view._save())
-    assert list(_saved_addresses(tmp_path)) == ["local"]
-    assert view.result_saved
-    assert "the key is wrong" in view.result_summary
-
-
-def test_a_refused_provider_that_stays_in_the_project_is_called_saved(tmp_path, monkeypatch):
-    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
-    project = _project_config(tmp_path)
-    monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
-    write = profile_manager.write_text_atomic
-
-    def read_only_by_now(path, text, **options):
-        if path == project and "local" not in json.loads(text)["kollabor"]["llm"]["profiles"]:
-            raise PermissionError(f"{path} is read-only")
-        return write(path, text, **options)
-
-    monkeypatch.setattr(profile_manager, "write_text_atomic", read_only_by_now)
-    asyncio.run(view._save())
-    assert view.result_saved
-    assert "'local' is saved" in view.result_summary
-    assert "the address is wrong" in view.result_summary
-    assert _names(project) == ["local", "team"]
-
-
-def test_deleting_a_provider_leaves_the_entry_of_the_project(tmp_path, monkeypatch):
-    # The project can hold its own values under the same name. Only an addition that failed is taken out of both.
-    view, profiles, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED)
-    project = _project_config(tmp_path)
-    monkeypatch.setattr(profile_manager, "get_local_config_path_candidates", lambda folder=None: [project])
-    asyncio.run(view._save())
-    profiles.set_active_profile("default", persist=False)
-
-    assert profiles.delete_profile("local")
-    assert _saved_addresses(tmp_path) == {}
-    assert _names(project) == ["local", "team"]
-
-
-def test_a_provider_the_daemon_took_is_never_removed(tmp_path, monkeypatch):
+def test_a_provider_the_daemon_took_is_connected_also_when_this_window_cannot_follow(tmp_path, monkeypatch):
     view, profiles, config, _ = _add_provider(tmp_path, monkeypatch, SWITCHED)
 
     def fails(name, **options):
@@ -705,16 +600,6 @@ def test_a_provider_the_daemon_took_is_never_removed(tmp_path, monkeypatch):
     assert view.result_summary == "Provider 'local' is connected and ready."
     assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
     assert resolve(config, profiles, "default").provider_profile == "local"
-
-
-def test_a_refused_provider_that_cannot_be_removed_is_called_saved(tmp_path, monkeypatch):
-    view, profiles, config, _ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
-    monkeypatch.setattr(profiles, "delete_profile", lambda name, **options: False)
-
-    asyncio.run(view._save())
-    assert view.result_saved
-    assert "'local' is saved" in view.result_summary
-    assert "the address is wrong" in view.result_summary
 
 
 # ------------------------------------------------------ the question to the daemon
