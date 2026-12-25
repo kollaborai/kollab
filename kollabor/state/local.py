@@ -1544,6 +1544,21 @@ class LocalStateService(StateService):
 
     # === System ===
 
+    async def get_voice_state(self) -> dict[str, Any]:
+        """Read voice status without collecting the rest of the system snapshot."""
+        requested = running = False
+        activity: dict[str, Any] = {}
+        if self._event_bus is not None:
+            plugin = self._event_bus.get_service("voice_plugin")
+            voice = plugin.status() if plugin is not None else {}
+            requested = bool(voice.get("requested"))
+            running = bool(voice.get("running"))
+            activity = dict(voice.get("activity") or {})
+            transcript = voice.get("last_transcript") or {}
+            if requested and transcript.get("text"):
+                activity["heard"] = transcript["text"]
+        return {"voice_requested": requested, "voice_running": running, "voice_activity": activity}
+
     async def get_system_info(self) -> SystemInfoSnapshot:
         """Read daemon-level system info.
 
@@ -1564,7 +1579,7 @@ class LocalStateService(StateService):
         except Exception as e:
             logger.debug(f"get_system_info: cwd lookup failed: {e}")
             cwd = ""
-        git_branch = self._resolve_git_branch(cwd) if cwd else ""
+        git_branch = await asyncio.to_thread(self._resolve_git_branch, cwd) if cwd else ""
 
         tmux_count = 0
         if self._event_bus is not None:
@@ -1636,20 +1651,14 @@ class LocalStateService(StateService):
                 except Exception as e:
                     logger.debug(f"plugin_registry count error: {e}")
 
-        voice_requested = voice_running = False
-        voice_activity = {}
-        if self._event_bus is not None:
-            try:
-                voice_plugin = self._event_bus.get_service("voice_plugin")
-                voice = voice_plugin.status() if voice_plugin is not None else {}
-                voice_requested = bool(voice.get("requested"))
-                voice_running = bool(voice.get("running"))
-                voice_activity = dict(voice.get("activity") or {})
-                transcript = voice.get("last_transcript") or {}
-                if voice_requested and transcript.get("text"):
-                    voice_activity["heard"] = transcript["text"]
-            except Exception as e:
-                logger.debug(f"voice status error: {e}")
+        try:
+            voice = await self.get_voice_state()
+        except Exception as e:
+            logger.debug(f"voice status error: {e}")
+            voice = {"voice_requested": False, "voice_running": False, "voice_activity": {}}
+        voice_requested = voice["voice_requested"]
+        voice_running = voice["voice_running"]
+        voice_activity = voice["voice_activity"]
 
         startup_state, startup_error = (
             self._startup_status() if self._startup_status is not None else ("", "")

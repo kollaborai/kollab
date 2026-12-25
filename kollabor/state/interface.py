@@ -237,6 +237,10 @@ class StateService(Protocol):
 
     # === System ===
 
+    async def get_voice_state(self) -> dict[str, Any]:
+        """Return the current voice status."""
+        ...
+
     async def get_system_info(self) -> SystemInfoSnapshot:
         """Return daemon-level system info (cwd, git branch, pid, uptime)."""
         ...

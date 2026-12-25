@@ -399,6 +399,12 @@ class RemoteStateService(StateService):
 
     # === System ===
 
+    async def get_voice_state(self) -> dict[str, Any]:
+        result = await self._rpc.call("state.get_voice_state", {}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError(f"state.get_voice_state expected dict, got {type(result).__name__}")
+        return result
+
     async def get_system_info(self) -> SystemInfoSnapshot:
         """Fetch the daemon's system info (cwd, git branch, pid, uptime)."""
         logger.debug("state rpc: get_system_info")

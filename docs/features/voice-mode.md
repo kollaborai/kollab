@@ -364,3 +364,5 @@ spoken replies only; typed messages never see them.
 These settings are the default voice prompt: every agent without a voice prompt of its own speaks
 with them. An agent given its own voice prompt through the engine API keeps it. In
 the terminal, Instructions is a one-line field; a line break typed in the web UI shows there as ⏎.
+
+In the web composer, voice activity pauses while the tab is hidden and resumes when it becomes visible. Temporary connection failures retain the last activity while the connection retries.

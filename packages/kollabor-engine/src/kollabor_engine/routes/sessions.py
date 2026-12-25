@@ -1318,6 +1318,20 @@ async def get_session(session_id: str):
     raise HTTPException(status_code=404, detail="Session not found")
 
 
+@router.get("/{session_id}/voice-state")
+async def get_session_voice_state(session_id: str):
+    """Read voice activity without gathering unrelated session snapshots."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        voice = await session.state.get_voice_state()
+    except Exception as exc:
+        logger.debug("Session %s voice state failed: %s", session_id, exc)
+        raise HTTPException(status_code=503, detail="Voice state unavailable") from exc
+    return {"voice_requested": voice.get("voice_requested"), "voice_activity": voice.get("voice_activity")}
+
+
 @router.get("/{session_id}/state")
 async def get_session_state(session_id: str):
     """Return live daemon state used by the web settings/inspector panels."""

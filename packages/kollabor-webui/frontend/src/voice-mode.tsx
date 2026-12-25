@@ -56,7 +56,7 @@ export const useVoiceMode = () => useContext(VoiceModeContext);
  * takes, and the daemon runs it (LocalStateService._run_web_slash_command).
  *
  * The mic's state is the daemon's own: `voice_requested` from
- * VoicePlugin.status(), carried in the session state's system snapshot. It is
+ * VoicePlugin.status(), carried by the voice-state endpoint. It is
  * read on mount (so a reload, or voice mode started from the terminal, shows
  * the real state), again once each toggle's run ends, and every
  * ACTIVITY_POLL_MS while voice is on, with `voice_activity`, so the composer
@@ -88,12 +88,13 @@ export function VoiceModeProvider({
   const [error, setError] = useState<string | null>(null);
   const [activity, setActivity] = useState<VoiceActivity | null>(null);
   const activeInput = useRef<{ id: string; started: boolean } | null>(null);
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
 
   /** The daemon's voice_requested, or undefined when it cannot say. */
   const readRequested = useCallback(async () => {
     try {
-      const requested = (await api.getSessionState(sessionId)).system
-        ?.voice_requested;
+      const requested = (await api.getVoiceState(sessionId)).voice_requested;
       return typeof requested === "boolean" ? requested : undefined;
     } catch {
       return undefined;
@@ -167,8 +168,7 @@ export function VoiceModeProvider({
     return () => window.clearTimeout(timer);
   }, [pending]);
 
-  // While voice is on, follow the service: a stopped service or /voice off from
-  // the terminal turns the mic off here too.
+  // Pause hidden tabs, keep the last activity on failure, and retry with backoff.
   useEffect(() => {
     if (!on) {
       setActivity(null);
@@ -176,24 +176,37 @@ export function VoiceModeProvider({
     }
     let cancelled = false;
     let timer = 0;
+    let generation = 0;
+    let delay = ACTIVITY_POLL_MS;
     const poll = async () => {
-      let system: Record<string, unknown> | null | undefined;
+      if (cancelled || document.hidden) return;
+      const current = generation;
       try {
-        system = (await api.getSessionState(sessionId)).system;
+        const voice = await api.getVoiceState(sessionId);
+        if (cancelled || document.hidden || current !== generation) return;
+        setActivity((voice.voice_activity as VoiceActivity | undefined) ?? null);
+        if (voice.voice_requested === false && !pendingRef.current) setOn(false);
+        delay = ACTIVITY_POLL_MS;
       } catch {
-        system = undefined;
+        if (cancelled || document.hidden || current !== generation) return;
+        delay = Math.min(delay * 2, 30_000);
       }
-      if (cancelled) return;
-      setActivity((system?.voice_activity as VoiceActivity | undefined) ?? null);
-      if (system?.voice_requested === false && !pending) setOn(false);
-      timer = window.setTimeout(poll, ACTIVITY_POLL_MS);
+      timer = window.setTimeout(poll, delay);
     };
+    const visibilityChanged = () => {
+      generation += 1;
+      window.clearTimeout(timer);
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", visibilityChanged);
     void poll();
     return () => {
       cancelled = true;
+      generation += 1;
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
     };
-  }, [api, on, pending, sessionId]);
+  }, [api, on, sessionId]);
 
   const value = useMemo(
     () => ({ pending: pending !== null, error, on, toggle, activity }),

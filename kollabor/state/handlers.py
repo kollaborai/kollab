@@ -257,6 +257,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         snapshot = await state_service.get_processing_state()
         return snapshot.to_dict()
 
+    async def _get_voice_state(params: dict[str, Any]) -> dict[str, Any]:
+        return await state_service.get_voice_state()
+
     async def _get_system_info(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_system_info()
         return snapshot.to_dict()
@@ -967,6 +970,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.set_hub_participation": _set_hub_participation,
         "state.get_processing_state": _get_processing_state,
         "state.get_system_info": _get_system_info,
+        "state.get_voice_state": _get_voice_state,
         # Goal layer: attach clients execute /goal daemon-side where the
         # conversation identity, store, and driver live
         "state.goal_command": _goal_command,

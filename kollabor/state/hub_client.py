@@ -204,6 +204,12 @@ class HubStateClient:
             )
         return ProcessingSnapshot.from_dict(result)
 
+    async def get_voice_state(self) -> dict[str, Any]:
+        result = await self._rpc.call("state.get_voice_state", {}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError(f"state.get_voice_state expected dict, got {type(result).__name__}")
+        return result
+
     async def get_system_info(self) -> SystemInfoSnapshot:
         result = await self._rpc.call(
             "state.get_system_info", {}, timeout=self._timeout

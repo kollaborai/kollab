@@ -1541,6 +1541,12 @@ export class EngineApi {
     return this.json<Session>(`/sessions/${encodeURIComponent(sessionId)}`);
   }
 
+  getVoiceState(sessionId: string) {
+    return this.json<{ voice_requested?: boolean; voice_activity?: Record<string, unknown> }>(
+      `/sessions/${encodeURIComponent(sessionId)}/voice-state`,
+    );
+  }
+
   getSessionState(sessionId: string) {
     return this.json<SessionState>(
       `/sessions/${encodeURIComponent(sessionId)}/state`,
