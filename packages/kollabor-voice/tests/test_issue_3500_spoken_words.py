@@ -32,6 +32,7 @@ from kollabor_voice.spoken_form import spoken_form
             "Look in a folder, then a folder.",
         ),
         ("It broke in src/cart/total.py:42!", "It broke in a file!"),
+        (r"I changed C:\Users\Ada\shop\cart.py.", "I changed a file."),
         ("See ./build/out/ and ../notes.md", "See a folder and a file"),
         ("The key is in /etc/ssl/.hidden/key.pem?", "The key is in a file?"),
         (

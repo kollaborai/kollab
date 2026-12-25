@@ -101,6 +101,10 @@ them, and no voice screen shows classifier controls, status or decisions.
 - A talk-over stops the talking, not the work (#3506). The worker reports the line up
   to where the user heard it and what they missed (`heard`, `missed` on the turn), and
   the agent reads it with the user's words. Nothing in the history is rewritten.
+- Turn mutations on an attached socket, including `state.send_message`,
+  `state.send_message_batch`, `state.cancel_current_request`, ACP submit and cancel,
+  and interactive input, stay FIFO. Independent RPCs such as state reads run
+  concurrently, so no unrelated handler waits on a turn.
 - A Stop while a tool waits for approval ends the turn at once and leaves the prompt
   open (`PermissionManager.park_confirmations`, called from
   `LLMService.cancel_current_request`; see "Approvals by voice"). ACP's Stop
