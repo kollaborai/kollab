@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { viteBundled } from "./vite-bundled.mjs";
+import { ownViteServer, viteBundled } from "./vite-bundled.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(scriptDir, "..");
@@ -381,30 +381,26 @@ async function json(route, body, status = 200) {
 }
 
 export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
-  // Keep helper-only subprocesses light; browser suites load Vite on demand.
-  const { createServer } = await import("vite");
-  // Each server gets a cache of its own. Suites or checkouts that share the dep-optimizer cache serialize their cold
-  // starts, reload mid-suite (#1022) and write over each other's bundles, so that a page never loads (#2968).
-  const ownCache = cacheDir ? null : fs.mkdtempSync(path.join(os.tmpdir(), "kollab-vite-cache-"));
-  const server = await createServer({
+  const server = await (cacheDir ? (await import("vite")).createServer : ownViteServer)({
     configFile: path.join(frontendRoot, "vite.config.ts"),
     ...(configLoader ? { configLoader } : {}),
     root: frontendRoot,
     logLevel: "error",
     clearScreen: false,
-    cacheDir: cacheDir ?? ownCache,
+    ...(cacheDir ? { cacheDir } : {}),
     ...(optimizeDeps ? { optimizeDeps } : {}),
     server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
-  if (ownCache) {
-    const close = server.close.bind(server);
-    server.close = () => close().finally(() => fs.rmSync(ownCache, { recursive: true, force: true }));
+  try {
+    await server.listen();
+    await viteBundled(server);
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Vite did not expose its local listener address.");
+    return { server, baseUrl: `http://127.0.0.1:${address.port}` };
+  } catch (error) {
+    await server.close();
+    throw error;
   }
-  await server.listen();
-  await viteBundled(server);
-  const address = server.httpServer?.address();
-  if (!address || typeof address === "string") throw new Error("Vite did not expose its local listener address.");
-  return { server, baseUrl: `http://127.0.0.1:${address.port}` };
 }
 
 export async function openPage(browser, baseUrl, fixtures, options = {}) {

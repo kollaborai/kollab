@@ -4,13 +4,12 @@
 // CHROME_PATH and PLAYWRIGHT_CORE_PATH select local browser installs; KOLLAB_BROWSER_ARTIFACT_DIR supplies the output folder.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { createServer } from "vite";
+import { ownViteServer } from "./vite-bundled.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
@@ -21,7 +20,7 @@ const widths = [1440, 820, 390];
 const themes = ["dark", "light"];
 const browserErrors = [];
 const externalRequests = [];
-const vite = await createServer({
+const vite = await ownViteServer({
   root: frontendRoot,
   configFile: false,
   plugins: [react(), tailwindcss()],
@@ -31,7 +30,6 @@ const vite = await createServer({
       "@aliimam/icons": path.join(frontendRoot, "node_modules/@aliimam/icons/dist/index.mjs"),
     },
   },
-  cacheDir: await mkdtemp(path.join(tmpdir(), "kollab-add-provider-glyphs-2723-vite-")),
   optimizeDeps: { entries: ["tests/providers-area-2330.fixture.tsx"] },
   base: "./",
   clearScreen: false,
@@ -150,5 +148,4 @@ try {
 } finally {
   await browser?.close();
   await vite.close();
-  await rm(vite.config.cacheDir, { recursive: true, force: true });
 }
