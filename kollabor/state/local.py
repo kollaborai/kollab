@@ -1975,17 +1975,20 @@ class LocalStateService(StateService):
         async with transition() if callable(transition) else nullcontext():
             if profiles is None or not self._waits_for_a_provider():
                 return
-            own = profiles.active_profile_name
-            if await self._takes(own) or not self._waits_for_a_provider():
+            read_config_again = getattr(profiles.config, "reload", None)
+            if callable(read_config_again):
+                read_config_again()  # it does so once a second, and this message may be faster
+            saved, own = profiles.as_saved(), profiles.active_profile_name
+            if saved.get_profile(own) is None:
+                self._override_profile(own, {"api_key": ""})  # deleted since: it must not come back with a held key
+            elif await self._takes(own):
+                return
+            if not self._waits_for_a_provider():
                 return  # a switch that fails starts the old provider again, and that can work by now
             if not self._llm_service.api_service.refused_without_provider:
                 return  # nobody was told yet
             from kollabor_ai.jobs import resolve
 
-            read_config_again = getattr(profiles.config, "reload", None)
-            if callable(read_config_again):
-                read_config_again()  # it does so once a second, and this message may be faster
-            saved = profiles.as_saved()
             loadout = resolve(profiles.config, saved, "default")
             name = loadout.provider_profile if loadout is not None else saved.active_profile_name
             added = saved.get_profile(name)
@@ -2446,6 +2449,8 @@ class LocalStateService(StateService):
         # and never written to config -- a launch flag must not rewrite the
         # user's saved profile (spec R3 / invariant I5).
         own_model = {key: chosen.pop(key) for key in ("model", "effort") if key in chosen}
+        if "model" not in own_model and self._profile_manager.get_profile(name).get_model() != ran_model:
+            own_model = {}  # a level goes with the model it was chosen for
         if model or effort:
             # "" is the model's own default: it clears an earlier pick.
             asked = {"model": model or None, "effort": effort}
