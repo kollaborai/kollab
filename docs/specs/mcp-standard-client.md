@@ -437,6 +437,48 @@ audited HTTPS boundary and actual proxy-log verification before use. Do not
 send that callback through the existing phone route merely because it is
 reachable, or weaken PhoneLink's end-to-end privacy claim.
 
+#### Proposed dedicated callback mailbox
+
+One implementation path is a separate, explicitly trusted HTTPS callback
+service. This is Kollab infrastructure, not an MCP or OAuth extension. The
+service and every TLS-terminating intermediary can see an authorization code;
+they must not be the PhoneLink relay, and the operator must approve and verify
+their deployment and logging policy separately. The engine registers the
+SDK-generated state with the callback service before returning the sign-in URL
+to the phone. It authenticates with a configured service credential and creates
+a separate random, per-attempt retrieval secret. The callback service accepts
+one matching success or denial, keeps it in bounded short-lived memory, and
+returns it once only to an authenticated engine presenting that retrieval
+secret. The daemon still checks state and issuer and performs the token exchange;
+the engine's broker retains the initiating phone and session binding. Revocation,
+cancellation, expiry, lost service state, or ambiguous delivery fails closed and
+requires another attempt. In this design, neither authorization codes nor
+retrieval secrets pass through the PhoneLink relay. The existing experimental
+manual-completion route can carry a code inside the encrypted PhoneLink path;
+it is not the proposed browser handoff. A service restart may discard pending
+attempts.
+
+The browser callback response must be generic, non-cacheable, and contain no
+third-party resources. It removes its query from browser history immediately.
+Service endpoints reject ambiguous or oversized input, never reflect values,
+bound both pending and consumed records, and do not log request targets or
+bodies. The reverse proxy and any other intermediary must be independently
+verified not to record callback queries, secret-bearing headers or bodies; this
+includes tracing and request instrumentation. The prototype accepts one
+high-entropy service credential and is single-operator, not a multi-tenant
+service. Initial deployment is one process until shared storage has an explicit
+atomic, isolated design; multiple workers would route callbacks to different
+memories.
+All wiring stays disabled until the service, authenticated engine polling,
+initiating-device status and cancellation, deployment configuration, and actual
+proxy log behavior have been tested together.
+
+The draft contains a standalone single-process mailbox application and a
+bounded engine HTTP client. Neither is mounted or configured by Kollab; the
+broker and UI do not call them. Offline tests cover authentication, one-time
+delivery, expiry, cancellation, malformed input, response limits and redirects.
+Those tests do not prove a deployed service or real proxy privacy.
+
 The installed Python SDK 2.3.0 loads a stored token and client record without
 reconstructing `token_expiry_time` or discovered authorization-server metadata.
 Its refresh request falls back to the resource origin's `/token` when metadata
