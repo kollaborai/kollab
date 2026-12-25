@@ -51,5 +51,5 @@ describe("MetaballLoader reduced motion", () => {
       await browser?.close();
       await server.close();
     }
-  }, 60_000);
+  });
 });

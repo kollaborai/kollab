@@ -28,5 +28,5 @@ describe("PhoneLink store loader build (#2147)", () => {
       else process.env.KOLLAB_STORE_BUILD = previousStoreBuild;
       rmSync(outDir, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 });
