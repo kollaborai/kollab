@@ -42,6 +42,19 @@ def parse_json_int(text: str) -> int | float:
         return float(text)
 
 
+def apply_overrides(current: Dict[str, Any], overrides: Dict[str, Any]) -> None:
+    """Put a person's entries on top of the bundled ones.
+
+    Their entry for a model counts for its tagged ids (":tee") too: the lookup
+    falls back to it, so a bundled entry of a tagged id must not answer first.
+    """
+    own = {name.lower() for name in overrides}
+    for name in list(current):
+        if name not in own and name.rsplit(":", 1)[0] in own:
+            del current[name]
+    current.update(overrides)
+
+
 def load_model_registry() -> Dict[str, Any]:
     """Load and merge the model registry.
 
@@ -100,14 +113,7 @@ def load_model_registry() -> Dict[str, Any]:
                     if not isinstance(current, dict):
                         current = {}
                         registry[section] = current
-                    # A person's entry for a model counts for its tagged ids
-                    # (":tee") too: the lookup falls back to it, so a bundled
-                    # entry of the tagged id must not answer before it.
-                    own = {name.lower() for name in overrides}
-                    for name in list(current):
-                        if name not in own and name.rsplit(":", 1)[0] in own:
-                            del current[name]
-                    current.update(overrides)
+                    apply_overrides(current, overrides)
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("Failed to load user model overrides %s: %s", user_path, exc)
 
