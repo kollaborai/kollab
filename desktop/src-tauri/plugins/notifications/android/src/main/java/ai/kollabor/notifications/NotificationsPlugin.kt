@@ -55,6 +55,7 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
             finish(invoke) { invoke.resolve() }; return
         }
         try {
+            host.getSharedPreferences("kollab-notifications", Activity.MODE_PRIVATE).edit().putBoolean("firebase-started", true).apply()
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
                 if (!pending.contains(invoke)) return@addOnCompleteListener
                 if (!task.isSuccessful || task.result.isNullOrBlank()) {
@@ -77,7 +78,9 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
         host.runOnUiThread {
             pending.toList().forEach { finish(it) { it.reject("Notifications could not start.") } }
             try { Keys(host).forget() } catch (_: Exception) { }
-            try { if (FirebaseApp.getApps(host).isNotEmpty()) FirebaseMessaging.getInstance().deleteToken() } catch (_: Exception) { }
+            val prefs = host.getSharedPreferences("kollab-notifications", Activity.MODE_PRIVATE)
+            try { if (prefs.getBoolean("firebase-started", false) && FirebaseApp.getApps(host).isNotEmpty()) FirebaseMessaging.getInstance().deleteToken() } catch (_: Exception) { }
+            prefs.edit().remove("firebase-started").apply()
             NotificationManagerCompat.from(host).cancelAll()
             invoke.resolve()
         }

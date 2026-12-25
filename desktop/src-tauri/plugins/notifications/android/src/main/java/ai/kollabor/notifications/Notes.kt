@@ -22,6 +22,7 @@ object Notes {
         try {
             val json = JSONObject(openSeal(Base64.decode(data.getValue("sealed"), Base64.DEFAULT), key))
             require(json.getInt("v") == 1)
+            require(json.getString("kind").isNotBlank())
             val t = json.getString("title").takeIf { it.isNotBlank() } ?: error("title")
             val b = json.getString("body").takeIf { it.isNotBlank() } ?: error("body")
             val s = json.getString("session").takeIf { it.isNotBlank() } ?: error("session")

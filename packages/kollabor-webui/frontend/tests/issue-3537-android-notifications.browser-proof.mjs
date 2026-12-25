@@ -78,7 +78,7 @@ try {
     assert.ok(overflow <= 0, `overflow ${overflow}`);
     await dialog.getByRole("button", { name: "Open Settings" }).click();
     assert.equal(await page.evaluate(() => window.__openedSettings), true);
-    console.log(`PASS: notifications on Android at ${viewport.width} px: the tap, a chat that is gone, a no; overflow ${overflow}`);
+    console.log(`PASS: notifications on Android at ${viewport.width} px: pending hidden, a no and settings; overflow ${overflow}`);
     await context.close();
   }
 } finally {

@@ -51,7 +51,7 @@ export function nativeNotifications(): NativeNotifications | null {
  */
 export async function renewNotifications(api: NotificationsApi): Promise<void> {
   const native = nativeNotifications();
-  if (!native) return;
+  if (!native || (native.available && !await native.available())) return;
   const { on, finished, approval, show_text } = await api.phoneNotifications();
   if (!on) return;
   const address = await native.enable();
