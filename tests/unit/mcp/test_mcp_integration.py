@@ -1008,9 +1008,9 @@ class TestMCPIntegration(unittest.TestCase):
         mcp = MCPIntegration(event_bus=self.event_bus)
         tools = asyncio.run(mcp._connect_and_list_tools("test-server", "echo test"))
 
-        self.assertEqual([tool["name"] for tool in tools], ["good_tool"])
-        self.assertIn("good_tool", mcp.tool_registry)
-        self.assertNotIn("bad_tool", mcp.tool_registry)
+        self.assertEqual(len(tools), 1)
+        self.assertEqual(mcp.tool_registry[tools[0]["name"]]["remote_name"], "good_tool")
+        self.assertEqual([item["remote_name"] for item in mcp.tool_registry.values()], ["good_tool"])
 
     @patch("kollabor_agent.mcp_integration.MCPServerConnection")
     def test_connect_and_list_tools_passes_server_environment(self, mock_connection):

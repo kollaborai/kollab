@@ -262,7 +262,7 @@ directly for project-specific configuration, then run `/mcp reload`.
 ## Session-Requested Servers
 
 An engine session can request configured MCP servers for its daemon. Those
-servers are enabled in that daemon's memory and reloaded for the session;
+servers are enabled in that daemon's memory and connected individually;
 their saved `enabled` settings do not change. Use `/mcp enable` or the Settings
 panel to change a saved preference for later sessions.
 
@@ -288,6 +288,11 @@ MCP tools integrate with the permission system:
 
 approve? [o]nce/[s]ession/[p]roject/[d]eny
 ```
+
+Use `mcp:<server>:<tool>` to identify a tool in agent scopes or on-demand
+loading. Providers receive a safe wire name tied to the server and tool. A raw
+tool name is accepted only when it identifies one registered server; use the
+qualified name if multiple servers advertise the same tool.
 
 ## Multiple Instances
 

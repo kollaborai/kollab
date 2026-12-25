@@ -32,6 +32,7 @@ from kollabor_config.config_utils import (
 from kollabor_events.models import EventType
 
 from .mcp_http import MCPHttpConnection
+from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, resolve_mcp_name
 from .mcp_oauth import MCPAuthorization
 from .mcp_oauth_callback import MCPLoopbackCallback
 from .mcp_oauth_storage import MCPTokenStorage
@@ -50,8 +51,15 @@ def _valid_json_rpc_id(value: Any) -> bool:
     return isinstance(value, str) or type(value) is int
 
 
-def _remote_tool_id(server: str, endpoint: str, name: str) -> str:
-    """Give a remote tool a stable provider-safe identity tied to its server."""
+def _safe_mcp_name(value: Any) -> bool:
+    return (
+        isinstance(value, str) and 0 < len(value) <= 4096
+        and not any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in value)
+    )
+
+
+def _mcp_tool_id(server: str, endpoint: str, name: str) -> str:
+    """Give a tool a stable provider-safe identity tied to its server."""
     digest = hashlib.sha256(f"{server}\0{endpoint}\0{name}".encode()).hexdigest()[:20]
     readable = re.sub(r"[^A-Za-z0-9_-]", "_", name)[:38] or "tool"
     return f"mcp_{digest}_{readable}"
@@ -856,9 +864,7 @@ class MCPIntegration:
         if "type" not in config:
             errors.append(f"{server_name}: Missing 'type' field")
         elif config["type"] not in ("stdio", "http"):
-            errors.append(
-                f"{server_name}: Invalid type '{config.get('type')}'"
-            )
+            errors.append(f"{server_name}: Invalid server type")
 
         if config.get("type") == "http":
             url = config.get("url")
@@ -890,7 +896,7 @@ class MCPIntegration:
                     # Check if executable exists in PATH
                     if not shutil.which(executable):
                         errors.append(
-                            f"{server_name}: Command '{executable}' not found in PATH. "
+                            f"{server_name}: Command {executable!r} not found in PATH. "
                             f"Ensure the MCP server is installed and accessible."
                         )
             except ValueError as e:
@@ -959,6 +965,14 @@ class MCPIntegration:
                     valid_servers = {}
                     validation_errors = []
                     for server_name, server_config in servers.items():
+                        if not _safe_mcp_name(server_name):
+                            validation_errors.append("MCP server has an unsafe name")
+                            logger.warning("MCP config contains an unsafe server name; server skipped")
+                            continue
+                        if not isinstance(server_config, dict):
+                            validation_errors.append("MCP server definition is invalid")
+                            logger.warning("MCP server %s has an invalid definition; server skipped", server_name)
+                            continue
                         errors = self._validate_server_config(
                             server_name, server_config
                         )
@@ -1570,6 +1584,8 @@ class MCPIntegration:
         Returns:
             List of tool definitions from the server
         """
+        if not _safe_mcp_name(server_name):
+            raise ValueError("Invalid MCP server name")
         generation = getattr(self, "_connection_generation", 0)
         server_config = self.mcp_servers.get(server_name, {})
         remote = server_config.get("type") == "http"
@@ -1743,8 +1759,8 @@ class MCPIntegration:
 
             tool_name = tool.get("name")
             input_schema = _normalize_mcp_input_schema(tool.get("inputSchema"))
-            if not isinstance(tool_name, str) or not tool_name:
-                logger.warning("Skipping MCP tool with invalid name from %s", server_name)
+            if not _safe_mcp_name(tool_name):
+                logger.warning("Skipping MCP tool with unsafe name from %s", server_name)
                 continue
             if input_schema is None:
                 logger.warning(
@@ -1769,7 +1785,8 @@ class MCPIntegration:
             if len(label) > 256:
                 label = label[:255] + "…"
 
-            exposed_name = _remote_tool_id(server_name, command, tool_name) if remote else tool_name
+            exposed_name = _mcp_tool_id(server_name, command, tool_name)
+            canonical_name = f"mcp:{server_name}:{tool_name}"
             registered_tool = {
                 **tool,
                 "name": exposed_name,
@@ -1778,6 +1795,7 @@ class MCPIntegration:
             self.tool_registry[exposed_name] = {
                 "server": server_name,
                 "remote_name": tool_name,
+                "canonical_name": canonical_name,
                 "display_name": label,
                 "definition": {
                     "name": exposed_name,
@@ -1796,6 +1814,8 @@ class MCPIntegration:
                     {
                         "tool_name": exposed_name,
                         "server_name": server_name,
+                        "canonical_name": canonical_name,
+                        "mcp_tool_name": tool_name,
                         "definition": registered_tool,
                     },
                     source="mcp_integration",
@@ -1830,6 +1850,9 @@ class MCPIntegration:
                                     server_name = server_info.get(
                                         "name", server_dir.name
                                     )
+                                    if not _safe_mcp_name(server_name):
+                                        logger.warning("Skipping local MCP server with unsafe name")
+                                        continue
                                     discovered[server_name] = {
                                         "name": server_name,
                                         "path": str(server_dir),
@@ -1841,7 +1864,7 @@ class MCPIntegration:
                                     )
                             except Exception as e:
                                 logger.warning(
-                                    f"Failed to load manifest from {server_dir}: {e}"
+                                    "Failed to load manifest from %r: %s", str(server_dir), e
                                 )
 
     async def _validate_server(self, server_config: Dict) -> bool:
@@ -1900,9 +1923,20 @@ class MCPIntegration:
             True if registration successful
         """
         try:
-            self.tool_registry[tool_name] = {
+            if not _safe_mcp_name(tool_name) or not _safe_mcp_name(server):
+                return False
+            config = self.mcp_servers.get(server, {})
+            endpoint = config.get("url") if config.get("type") == "http" else self._command_from_config(config)
+            alias = _mcp_tool_id(server, endpoint or "", tool_name)
+            definition = dict(tool_definition or {})
+            if "name" in definition:
+                definition["name"] = alias
+            self.tool_registry[alias] = {
                 "server": server,
-                "definition": tool_definition or {},
+                "remote_name": tool_name,
+                "canonical_name": f"mcp:{server}:{tool_name}",
+                "display_name": tool_name,
+                "definition": definition,
                 "enabled": True,
             }
             logger.info(f"Registered MCP tool: {tool_name} from {server}")
@@ -1930,12 +1964,16 @@ class MCPIntegration:
         if not self._mcp_enabled():
             return {"error": "MCP is disabled for this process"}
 
-        if tool_name not in self.tool_registry:
+        resolved_name, ambiguous = resolve_mcp_name(self.tool_registry, tool_name)
+        if ambiguous:
+            return {"error": "MCP tool name is ambiguous; use mcp:server:tool"}
+        if resolved_name is None:
             return {
                 "error": f"Tool '{tool_name}' not found",
                 "available_tools": list(self.tool_registry.keys()),
             }
 
+        tool_name = resolved_name
         tool_info = self.tool_registry[tool_name]
         server_name = tool_info["server"]
 
@@ -1946,7 +1984,9 @@ class MCPIntegration:
         if self.event_bus:
             await self.event_bus.emit_with_hooks(
                 EventType.MCP_TOOL_CALL_PRE,
-                {"tool_name": tool_name, "server_name": server_name, "params": params},
+                {"tool_name": tool_name, "server_name": server_name, "params": params,
+                 "canonical_name": canonical_mcp_name(tool_name, tool_info),
+                 "mcp_tool_name": tool_info.get("remote_name", tool_name)},
                 source="mcp_integration",
             )
 
@@ -1995,6 +2035,8 @@ class MCPIntegration:
                     {
                         "tool_name": tool_name,
                         "server_name": server_name,
+                        "canonical_name": canonical_mcp_name(tool_name, tool_info),
+                        "mcp_tool_name": tool_info.get("remote_name", tool_name),
                         "result": result,
                     },
                     source="mcp_integration",
@@ -2166,23 +2208,19 @@ class MCPIntegration:
         mcp_enabled = self._mcp_enabled()
         allowed_mcp_tools = self._get_bundle_tool_list() if mcp_enabled else None
         mcp_tool_entries = self.tool_registry.items() if mcp_enabled else ()
+        identity_index = MCPIdentityIndex(self.tool_registry) if allowed_mcp_tools is not None else None
+        allowed_set = set(allowed_mcp_tools) if allowed_mcp_tools is not None else None
 
         # Add MCP tools from registry
         for tool_name, tool_info in mcp_tool_entries:
             if not tool_info.get("enabled", True):
                 continue
 
-            if allowed_mcp_tools is not None:
-                allowed = set(allowed_mcp_tools)
-                server_name = str(tool_info.get("server", ""))
-                permitted = (
-                    "mcp" in allowed
-                    or "mcp-tool" in allowed
-                    or tool_name in allowed
-                    or f"mcp:{server_name}:{tool_name}" in allowed
-                )
-                if not permitted:
-                    continue
+            if (
+                identity_index is not None and allowed_set is not None
+                and not identity_index.allows(allowed_set, tool_name)
+            ):
+                continue
 
             definition = tool_info.get("definition", {})
             if not isinstance(definition, dict):
@@ -2327,8 +2365,9 @@ class MCPIntegration:
         Returns:
             True if tool was enabled
         """
-        if tool_name in self.tool_registry:
-            self.tool_registry[tool_name]["enabled"] = True
+        resolved, ambiguous = resolve_mcp_name(self.tool_registry, tool_name)
+        if resolved is not None and not ambiguous:
+            self.tool_registry[resolved]["enabled"] = True
             logger.info(f"Enabled MCP tool: {tool_name}")
             return True
         return False
@@ -2342,8 +2381,9 @@ class MCPIntegration:
         Returns:
             True if tool was disabled
         """
-        if tool_name in self.tool_registry:
-            self.tool_registry[tool_name]["enabled"] = False
+        resolved, ambiguous = resolve_mcp_name(self.tool_registry, tool_name)
+        if resolved is not None and not ambiguous:
+            self.tool_registry[resolved]["enabled"] = False
             logger.info(f"Disabled MCP tool: {tool_name}")
             return True
         return False

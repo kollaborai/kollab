@@ -17,6 +17,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List, Optional
@@ -24,6 +25,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List
 from kollabor_events.models import EventType
 
 from .file_operations_executor import FileOperationsExecutor
+from .mcp_identity import canonical_mcp_name, resolve_mcp_name, scope_allows_mcp_tool
 from .mcp_integration import MCPIntegration
 from .runtime import room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
@@ -1790,16 +1792,8 @@ class ToolExecutor:
         if registry_name in scope or tool_type in scope:
             return True
         if tool_type == "mcp_tool" and isinstance(tool_name, str):
-            if tool_name in scope:
-                return True
-            mcp_tool = (
-                self.mcp_integration.tool_registry.get(tool_name)
-                if self.mcp_integration is not None
-                else None
-            )
-            server = mcp_tool.get("server", "") if mcp_tool else ""
-            if server and f"mcp:{server}:{tool_name}" in scope:
-                return True
+            registry = getattr(self.mcp_integration, "tool_registry", {})
+            return scope_allows_mcp_tool(scope, tool_name, registry)
         return False
 
     def register_plugin_handler(
@@ -1896,6 +1890,27 @@ class ToolExecutor:
         place remote clients need instrumented.
         """
         from kollabor_tui.display_tap import publish_semantic
+
+        if tool_data.get("type") == "mcp_tool":
+            # Names supplied by the model are not trusted display metadata.
+            # Resolve server and raw name from the registered wire identity.
+            tool_data = dict(tool_data)
+            for field in ("server_name", "mcp_tool_name", "mcp_canonical_name", "mcp_wire_name", "_mcp_identity_error"):
+                tool_data.pop(field, None)
+            registry = getattr(self.mcp_integration, "tool_registry", {})
+            name = tool_data.get("name")
+            if isinstance(name, str):
+                alias, ambiguous = resolve_mcp_name(registry, name)
+                if alias is not None and not ambiguous:
+                    item = registry[alias]
+                    tool_data.update({
+                        "server_name": item.get("server", ""),
+                        "mcp_tool_name": item.get("remote_name") or alias,
+                        "mcp_canonical_name": canonical_mcp_name(alias, item),
+                        "mcp_wire_name": alias,
+                    })
+                elif ambiguous:
+                    tool_data["_mcp_identity_error"] = "MCP tool name is ambiguous; use mcp:server:tool"
 
         tool_id = tool_data.get("id", "unknown")
         tool_name = self._get_display_name(tool_data)
@@ -2067,6 +2082,11 @@ class ToolExecutor:
         """
         tool_type = tool_data.get("type", "unknown")
         tool_id = tool_data.get("id", "unknown")
+        if tool_type == "mcp_tool" and tool_data.get("_mcp_identity_error"):
+            return ToolExecutionResult(
+                tool_id=tool_id, tool_type=tool_type, success=False,
+                error=tool_data["_mcp_identity_error"],
+            )
         voice_terminal_plan: VoiceTerminalPlan | None = None
         voice_terminal_timeout = self.terminal_timeout
         if is_voice_origin(execution_context) and not self.trust_all:
@@ -3773,13 +3793,14 @@ class ToolExecutor:
                     continue
 
                 server = tool_info.get("server", "unknown")
+                canonical = canonical_mcp_name(tool_name, tool_info)
                 definition = tool_info.get("definition", {})
                 description = definition.get("description", "")
 
-                searchable = f"{tool_name} {server} {description}".lower()
+                searchable = f"{tool_name} {canonical} {server} {description}".lower()
                 if query in searchable:
                     results.append({
-                        "name": f"mcp:{server}:{tool_name}",
+                        "name": canonical,
                         "category": "mcp",
                         "source": f"MCP ({server})",
                         "description": description.split(".")[0] + "." if description else "",
@@ -3861,14 +3882,8 @@ class ToolExecutor:
             and self._enforce_bundle_scope
             and self._bundle_tools is not None
         ):
-            parts = tool_name.split(":", 2)
-            mcp_tool_name = parts[2] if len(parts) == 3 else ""
-            if not (
-                "mcp" in self._bundle_tools
-                or "mcp-tool" in self._bundle_tools
-                or mcp_tool_name in self._bundle_tools
-                or tool_name in self._bundle_tools
-            ):
+            registry = getattr(self.mcp_integration, "tool_registry", {})
+            if not scope_allows_mcp_tool(self._bundle_tools, tool_name, registry):
                 allowed_tools = ", ".join(sorted(set(self._bundle_tools)))
                 return ToolExecutionResult(
                     tool_id=tool_id,
@@ -3991,9 +4006,25 @@ class ToolExecutor:
                 error="MCP integration is not available in this session.",
             )
 
-        # Look up in MCP tool registry
-        mcp_tool = self.mcp_integration.tool_registry.get(tool_name)
-        if mcp_tool is None:
+        # Resolve canonical display names to their provider-safe wire aliases.
+        registry = self.mcp_integration.tool_registry
+        matching = [
+            (alias, item) for alias, item in registry.items()
+            if item.get("server") == server and (alias == tool_name or item.get("remote_name", alias) == tool_name)
+        ]
+        if not matching:
+            other = [
+                (alias, item) for alias, item in registry.items()
+                if alias == tool_name or item.get("remote_name", alias) == tool_name
+            ]
+            if len(other) == 1:
+                actual_server = other[0][1].get("server", "")
+                return ToolExecutionResult(
+                    tool_id=tool_id,
+                    tool_type="tool_load",
+                    success=False,
+                    error=f"Tool '{tool_name}' belongs to server '{actual_server}', not '{server}'.",
+                )
             return ToolExecutionResult(
                 tool_id=tool_id,
                 tool_type="tool_load",
@@ -4001,18 +4032,14 @@ class ToolExecutor:
                 error=f"MCP tool not found: {tool_name}. Use tool-search to find available tools.",
             )
 
-        # Verify the server matches
-        actual_server = mcp_tool.get("server", "")
-        if actual_server and server != actual_server:
+        if len(matching) != 1:
             return ToolExecutionResult(
                 tool_id=tool_id,
                 tool_type="tool_load",
                 success=False,
-                error=(
-                    f"Tool '{tool_name}' belongs to server '{actual_server}', "
-                    f"not '{server}'. Correct name: mcp:{actual_server}:{tool_name}"
-                ),
+                error=f"MCP tool name is ambiguous: {full_name}",
             )
+        alias, mcp_tool = matching[0]
 
         # Check if server is connected
         if server not in self.mcp_integration.server_connections:
@@ -4046,7 +4073,7 @@ class ToolExecutor:
             f"  Description: {description}\n"
             f"  Schema: {schema_str}\n\n"
             f"This tool is now active. Use it as an MCP tool call with "
-            f"the name '{tool_name}'."
+            f"the name '{alias}'."
         )
 
         return ToolExecutionResult(
@@ -4057,7 +4084,8 @@ class ToolExecutor:
             metadata={
                 "loaded_tool": full_name,
                 "mcp_server": server,
-                "mcp_tool_name": tool_name,
+                "mcp_tool_name": mcp_tool.get("remote_name") or alias,
+                "mcp_wire_name": alias,
                 "category": "mcp",
             },
         )
@@ -5436,7 +5464,11 @@ class ToolExecutor:
             return f"terminal: {command}"
 
         elif tool_type == "mcp_tool":
-            name = tool_data.get("name", "mcp_tool")
+            canonical = tool_data.get("mcp_canonical_name")
+            if isinstance(canonical, str) and canonical:
+                return canonical
+            name = str(tool_data.get("name", "mcp_tool"))
+            name = "".join("�" if unicodedata.category(char) in {"Cc", "Cf", "Cs"} else char for char in name)
             # Clean up malformed tool names
             if "<" in name or ">" in name:
                 import re

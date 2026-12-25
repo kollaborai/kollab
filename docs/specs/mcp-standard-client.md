@@ -74,7 +74,13 @@ Pin the supported SDK line and record actual tested versions in the PR.
   schemas, structured and multimodal results, tool errors and progress. Preserve
   unique server/tool identity through model exposure, permissions, execution,
   events, history and all UI surfaces. Two servers with the same tool name must
-  not overwrite or invoke each other's tools.
+  not overwrite or invoke each other's tools. Follow the canonical-name and
+  provider-alias contract in [MCP server management](mcp-server-management.md).
+- For current Streamable HTTP, enforce the specification's `x-mcp-header`
+  schema rules, exclude tools with invalid annotations, and send the prescribed
+  `Mcp-Param-*` headers for valid annotated arguments. Do not log argument values.
+  The pinned SDK behavior has an offline fixture for valid and invalid cases;
+  see the [current tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
 - Implement server resources and resource templates, URI reads, pagination,
   change notifications and supported subscriptions; expose them to people and
   agents through an explicit user-controlled context path. Preserve content type,
@@ -301,6 +307,12 @@ interactive input requests, and full binary handling still need implementation
 and end-to-end verification. Resource responses are bounded after receipt and
 before crossing the state boundary; a streaming transport-level size limit is
 still needed to bound memory while receiving an oversized response.
+
+The current provider alias binds the server name, command or URL, and raw tool
+name. Local environment changes do not rotate that alias; permission persistence
+and revocation across such changes still need a safe identity policy. Registry
+events carry canonical and raw names, but their propagation through every
+history, reporting, and remote-client surface still needs end-to-end proof.
 
 Which deprecated transports and protocol extensions the pinned SDK actually
 supports must be established by executable interoperability tests. The OAuth
