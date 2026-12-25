@@ -5,9 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
 from kollabor_engine.mcp_remote_authorization import RemoteMCPAuthorizationBroker
 from kollabor_engine.session_context import SessionReadContext
+
+from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
 
 
 @pytest.fixture

@@ -21,6 +21,7 @@ import secrets
 import time
 from typing import Any
 
+from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
 from kollabor_rpc import current_rpc_caller_context
 
 from .chat_stream import register_chat_stream_handlers
@@ -633,6 +634,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": "Invalid remote MCP authorization response"}
         try:
             return await state_service.complete_remote_mcp_authorization(name, attempt, state, issuer, code, error)
+        except InvalidRemoteMCPCallback:
+            return {"error": "Invalid remote MCP authorization response", "error_code": "invalid_mcp_callback"}
         except Exception:
             return {"error": "Remote MCP authorization could not be completed"}
 

@@ -390,8 +390,7 @@ Complete the remote path before presenting it as supported.
 The draft rejects a start or status response if its engine session was replaced.
 It requests cancellation of a newly issued challenge from the old session and
 keeps cleanup running if the HTTP caller cancels during startup or cleanup.
-Cancellation failures are logged without callback details. These checks do not
-yet bind an attempt to a remote device. Cleanup of an abandoned start uses an
+Cancellation failures are logged without callback details. Cleanup of an abandoned start uses an
 internal attempt marker on its connection, including when it connects without a
 challenge. The daemon verifies that marker under the server lock before closing
 the connection, so it cannot close a replacement. It also prevents an older
@@ -404,10 +403,15 @@ configured `KOLLAB_MCP_REMOTE_CALLBACK_URI`. It requires a clean HTTPS URI,
 normalizes it consistently with the SDK, binds the challenge to that callback,
 and validates the original state and issuer before accepting a single success or
 denial. The daemon RPC methods accept only a locally verified operator; they do
-not establish a phone's identity. Offline fixtures cover registration, PKCE,
-token exchange, rejection and cleanup. There is no public callback service or
-device-bound engine/UI handoff yet, and the existing phone route must not be used
-as a substitute. Off-computer agent RPC also needs an authenticated caller model.
+not establish a phone's identity. An experimental engine broker and HTTP routes
+bind attempts to the server-owned PhoneLink context and live agent session;
+they require both the configured callback URI and
+`KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL=1`. Offline fixtures cover registration,
+PKCE, token exchange, ownership, revocation, rejection and cleanup. There is no
+public callback service or browser handoff yet. The routes have not been tested
+over the real PhoneLink transport or an installed device, and the existing phone
+route must not be used as a public callback substitute. Off-computer agent RPC
+also needs an authenticated caller model.
 
 The deployed DSK authorization-server metadata observed on 2026-12-25
 advertised only the `query` response mode and the authorization-code and refresh

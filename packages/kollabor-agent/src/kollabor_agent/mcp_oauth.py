@@ -30,6 +30,10 @@ from pydantic import ValidationError
 from .mcp_oauth_storage import MCPTokenStorage
 
 
+class InvalidRemoteMCPCallback(ValueError):
+    """A callback was rejected before its active authorization attempt was consumed."""
+
+
 def _validate_redirect_uri(uri: str) -> None:
     try:
         parsed = urlsplit(uri)

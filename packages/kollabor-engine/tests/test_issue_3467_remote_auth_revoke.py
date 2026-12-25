@@ -53,3 +53,66 @@ async def test_phone_revocation_notifies_broker_with_server_owned_context(monkey
     await tick.wait()
     assert called.is_set()
     broker.revoke_context.assert_awaited_once_with(context)
+
+
+@pytest.mark.asyncio
+async def test_phone_revocation_abandons_an_exchange_in_progress(monkeypatch, tmp_path):
+    callback = "https://callback.example/mcp/return"
+    attempt = "a" * 32
+    entered = asyncio.Event()
+    abandoned = asyncio.Event()
+
+    async def complete(*_args):
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def abandon(server, attempt_id):
+        assert (server, attempt_id) == ("fixture", attempt)
+        abandoned.set()
+
+    state = SimpleNamespace(
+        begin_remote_mcp_authorization=AsyncMock(
+            return_value={
+                "status": "authorization_required",
+                "attempt_id": attempt,
+                "callback_uri": callback,
+                "authorization_url": (
+                    "https://issuer.example/authorize?state=fixture-state&"
+                    "redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn"
+                ),
+            }
+        ),
+        complete_remote_mcp_authorization=AsyncMock(side_effect=complete),
+        abandon_mcp_authorization_start=AsyncMock(side_effect=abandon),
+    )
+    session = SimpleNamespace(state=state, _mcp_lock=asyncio.Lock())
+    broker = RemoteMCPAuthorizationBroker(callback, {"agent": session}.get)
+    link = phone_link.PhoneLink(
+        SimpleNamespace(state=SimpleNamespace(mcp_remote_authorization=broker)), directory=tmp_path
+    )
+    link.start = AsyncMock()
+    link._persist = MagicMock()
+    link._event = MagicMock()
+    link._invalidate = MagicMock()
+    context = SessionReadContext(owner_id="local", phone_id="phone-one")
+    link.records["phone-one"] = {"key": "a" * 64, "name": "Phone", "network": "fixture"}
+    link._read_contexts["phone-one"] = context
+    monkeypatch.setattr(phone_link, "get_daemon_pool", lambda: SimpleNamespace(close_streams_for_context=MagicMock()))
+    task = None
+    try:
+        await broker.start("agent", "fixture", context)
+        task = asyncio.create_task(
+            broker.complete("agent", "fixture", attempt, context, "fixture-state", None, "code", None)
+        )
+        await asyncio.wait_for(entered.wait(), 30)
+        await link.revoke("phone-one", close_client=False, return_status=False)
+        await asyncio.wait_for(abandoned.wait(), 30)
+        with pytest.raises((asyncio.CancelledError, ValueError)):
+            await task
+        assert context.revoked
+        state.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", attempt)
+    finally:
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await broker.close()

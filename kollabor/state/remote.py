@@ -20,6 +20,7 @@ import logging
 import re
 from typing import Any
 
+from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
 from kollabor_rpc.errors import RpcMethodNotFound
 
 from .context import ContextListSnapshot, ConversationContext
@@ -968,6 +969,8 @@ class RemoteStateService(StateService):
         )
         if not isinstance(result, dict):
             raise TypeError("Invalid MCP authorization response")
+        if result.get("error_code") == "invalid_mcp_callback":
+            raise InvalidRemoteMCPCallback("Invalid remote MCP authorization response")
         if result.get("error"):
             _raise_for_error(result)
         return result

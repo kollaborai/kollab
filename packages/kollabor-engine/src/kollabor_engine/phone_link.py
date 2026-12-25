@@ -589,6 +589,7 @@ class PhoneLink:
         # Calls stay unavailable until the voice bridge is injected (lane B).
         self.audio = PhoneAudioManager(open_phone_bridge or _no_phone_bridge)
         self._call_stops: set[asyncio.Task] = set()
+        self._mcp_auth_revocations: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
         self._review_lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
@@ -1429,6 +1430,17 @@ class PhoneLink:
             if context is not None:
                 context.revoked = True
                 get_daemon_pool().close_streams_for_context(context)
+                broker = getattr(getattr(self.app, "state", None), "mcp_remote_authorization", None)
+                if broker is not None:
+                    async def cancel_remote_authorizations() -> None:
+                        try:
+                            await broker.revoke_context(context)
+                        except Exception:
+                            logger.warning("Remote MCP authorization revocation failed")
+
+                    cleanup = asyncio.create_task(cancel_remote_authorizations())
+                    self._mcp_auth_revocations.add(cleanup)
+                    cleanup.add_done_callback(self._mcp_auth_revocations.discard)
             self._maintenance_errors.pop(f"maintenance:{identifier}", None)
             event_name = "revoked" if row["key"] else "invitation_cancelled"
             self._event(
@@ -2906,6 +2918,7 @@ class PhoneLink:
                 # before close returns, or a phone call's voice bridge outlives the app.
                 # Capped, so a stuck child cannot hang the app's exit.
                 await wait_capped(tuple(self._call_stops))
+                await wait_capped(tuple(self._mcp_auth_revocations))
                 if self._touch_tasks:
                     await wait_capped(tuple(self._touch_tasks))
                 await self.audio.shutdown()

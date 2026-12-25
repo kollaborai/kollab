@@ -364,6 +364,12 @@ async def _engine_lifespan(app: FastAPI):
                 await phone_link.close()
             except Exception:
                 logger.exception("PhoneLink close failed")
+        remote_mcp = getattr(app.state, "mcp_remote_authorization", None)
+        if remote_mcp is not None:
+            try:
+                await remote_mcp.close()
+            except Exception:
+                logger.warning("Remote MCP authorization cleanup failed")
         voice = getattr(app.state, "voice", None)
         if voice is not None:
             try:
@@ -419,6 +425,17 @@ def create_app(port: Optional[int] = None) -> FastAPI:
         version="0.1.0",
         lifespan=_engine_lifespan,
     )
+    app.state.mcp_remote_authorization = None
+    callback_uri = os.environ.get("KOLLAB_MCP_REMOTE_CALLBACK_URI", "")
+    if callback_uri and os.environ.get("KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL") == "1":
+        from .mcp_remote_authorization import RemoteMCPAuthorizationBroker
+
+        try:
+            app.state.mcp_remote_authorization = RemoteMCPAuthorizationBroker(
+                callback_uri, lambda session_id: get_session_registry().get(session_id)
+            )
+        except ValueError:
+            logger.warning("Remote MCP callback configuration is invalid")
     from .routes.plugins import PluginDispatcher, PluginEventHub, PluginServiceControls, PluginTokenStore
 
     app.state.plugin_events = PluginEventHub()

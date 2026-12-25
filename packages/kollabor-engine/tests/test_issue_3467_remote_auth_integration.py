@@ -4,13 +4,17 @@ import asyncio
 import logging
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from kollabor_engine.mcp_remote_authorization import RemoteMCPAuthorizationBroker
+from kollabor_engine.routes.sessions import router
+from kollabor_engine.session_context import SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
+
 from kollabor.state.handlers import register_state_handlers
 from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
 from kollabor_agent import mcp_integration
-from kollabor_engine.mcp_remote_authorization import RemoteMCPAuthorizationBroker
-from kollabor_engine.session_context import SessionReadContext
 from kollabor_rpc import RpcCallerContext, RpcServer
 
 
@@ -18,8 +22,10 @@ from kollabor_rpc import RpcCallerContext, RpcServer
 async def test_owned_callback_crosses_state_rpc_without_leaking_values(monkeypatch, tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     callback = "https://callback.example/mcp/return"
-    challenge = ("https://issuer.example/authorize?state=fixture-private-state&"
-                 "redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn")
+    challenge = (
+        "https://issuer.example/authorize?state=fixture-private-state&"
+        "redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn"
+    )
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", callback)
     monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
     original_authorization = mcp_integration.MCPAuthorization
@@ -72,14 +78,30 @@ async def test_owned_callback_crosses_state_rpc_without_leaking_values(monkeypat
     broker = RemoteMCPAuthorizationBroker(callback, registry.get)
     owner = SessionReadContext(owner_id="local", phone_id="phone-one")
     other = SessionReadContext(owner_id="local", phone_id="phone-two")
+    app = FastAPI()
+    app.include_router(router)
+    app.state.mcp_remote_authorization = broker
+
+    def scoped(context):
+        async def dispatch(scope, receive, send):
+            scope.setdefault("state", {})[SESSION_READ_CONTEXT_SCOPE_KEY] = context
+            await app(scope, receive, send)
+
+        return dispatch
+
+    path = "/sessions/agent/mcp/fixture/authorization/remote"
     try:
-        result = await broker.start("agent", "fixture", owner)
-        attempt = result["attempt_id"]
-        with pytest.raises(ValueError):
-            await broker.complete("agent", "fixture", attempt, other, "fixture-private-state", None, "fixture-private-code", None)
-        assert (await broker.complete(
-            "agent", "fixture", attempt, owner, "fixture-private-state", None, "fixture-private-code", None,
-        )) == {"status": "connected"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=scoped(owner)), base_url="http://test") as first:
+            result = await first.post(path)
+            assert result.status_code == 200
+            attempt = result.json()["attempt_id"]
+            payload = {"state": "fixture-private-state", "issuer": None, "code": "fixture-private-code", "error": None}
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=scoped(other)), base_url="http://test"
+            ) as second:
+                assert (await second.post(f"{path}/{attempt}/complete", json=payload)).status_code == 409
+            response = await first.post(f"{path}/{attempt}/complete", json=payload)
+            assert response.status_code == 200 and response.json() == {"status": "connected"}
         assert integration.server_connections["fixture"].initialized
         assert "fixture-private-state" not in caplog.text
         assert "fixture-private-code" not in caplog.text

@@ -37,6 +37,7 @@ from ..network_aggregate import merge_view_and_memberships
 from ..plugin_agent_runs import plugin_names_by_pid
 from ..server import get_session_registry, open_named_session
 from ..session import INLINE_PROFILE, EngineSession
+from ..session_context import SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
 from ..workspace_folder import folder_or_400
 from .media import _conversations_dir
 from .rosters import apply_persona
@@ -2378,6 +2379,89 @@ async def begin_mcp_authorization(session_id: str, server_name: str, request: Re
     if isinstance(result, dict) and result.get("status") == "connected":
         result = {key: value for key, value in result.items() if key != "attempt_id"}
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+def _remote_mcp_http_error(status: int, detail: str) -> HTTPException:
+    return HTTPException(status_code=status, detail=detail, headers={"Cache-Control": "no-store"})
+
+
+def _remote_mcp_authorization_context(request: Request) -> tuple[Any, SessionReadContext]:
+    scope_state = request.scope.get("state", {})
+    owner = scope_state.get(SESSION_READ_CONTEXT_SCOPE_KEY) if isinstance(scope_state, dict) else None
+    if not isinstance(owner, SessionReadContext) or owner.revoked:
+        raise _remote_mcp_http_error(403, "Remote MCP sign-in requires an approved phone")
+    broker = getattr(request.app.state, "mcp_remote_authorization", None)
+    if broker is None:
+        raise _remote_mcp_http_error(503, "Remote MCP sign-in is unavailable")
+    return broker, owner
+
+
+async def _remote_mcp_callback_body(request: Request) -> dict[str, Any]:
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 32768:
+            raise _remote_mcp_http_error(413, "Remote MCP authorization response is too large")
+        raw.extend(chunk)
+
+    def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError
+            result[key] = value
+        return result
+
+    try:
+        body = json.loads(raw, object_pairs_hook=unique_pairs)
+        if not isinstance(body, dict) or set(body) - {"state", "issuer", "code", "error"}:
+            raise ValueError
+    except (ValueError, UnicodeError, RecursionError):
+        raise _remote_mcp_http_error(400, "Invalid remote MCP authorization response") from None
+    return body
+
+
+@router.post("/{session_id}/mcp/{server_name}/authorization/remote")
+async def begin_remote_mcp_authorization(session_id: str, server_name: str, request: Request):
+    broker, owner = _remote_mcp_authorization_context(request)
+    try:
+        result = await broker.start(session_id, server_name, owner)
+    except ValueError:
+        raise _remote_mcp_http_error(409, "Remote MCP sign-in could not start") from None
+    except Exception:
+        raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{session_id}/mcp/{server_name}/authorization/remote/{attempt_id}/complete")
+async def complete_remote_mcp_authorization(session_id: str, server_name: str, attempt_id: str, request: Request):
+    broker, owner = _remote_mcp_authorization_context(request)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise _remote_mcp_http_error(400, "Invalid remote MCP authorization attempt")
+    body = await _remote_mcp_callback_body(request)
+    try:
+        result = await broker.complete(
+            session_id, server_name, attempt_id, owner,
+            body.get("state"), body.get("issuer"), body.get("code"), body.get("error"),
+        )
+    except ValueError:
+        raise _remote_mcp_http_error(409, "Remote MCP sign-in was not completed") from None
+    except Exception:
+        raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/{session_id}/mcp/{server_name}/authorization/remote/{attempt_id}")
+async def cancel_remote_mcp_authorization(session_id: str, server_name: str, attempt_id: str, request: Request):
+    broker, owner = _remote_mcp_authorization_context(request)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise _remote_mcp_http_error(400, "Invalid remote MCP authorization attempt")
+    try:
+        await broker.cancel(session_id, server_name, attempt_id, owner)
+    except ValueError:
+        raise _remote_mcp_http_error(409, "Remote MCP sign-in is no longer pending") from None
+    except Exception:
+        raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
+    return JSONResponse({"status": "cancelled"}, headers={"Cache-Control": "no-store"})
 
 
 class McpPrimitiveRequest(BaseModel):

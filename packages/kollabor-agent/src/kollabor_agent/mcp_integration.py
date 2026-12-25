@@ -35,7 +35,7 @@ from .mcp_command import split_command
 from .mcp_elicitation import MCPElicitationBroker
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
-from .mcp_oauth import MCPAuthorization, validate_remote_callback_uri
+from .mcp_oauth import InvalidRemoteMCPCallback, MCPAuthorization, validate_remote_callback_uri
 from .mcp_oauth_callback import MCPLoopbackCallback
 from .mcp_oauth_storage import MCPTokenStorage
 from .mcp_stdio_client import MCPServerConnection
@@ -1010,13 +1010,16 @@ class MCPIntegration:
                 or attempt_id not in getattr(self, "_remote_oauth_attempts", set())):
             raise ValueError("Invalid or expired OAuth callback")
         if (code is None) == (error is None):
-            raise ValueError("Invalid or expired OAuth callback")
+            raise InvalidRemoteMCPCallback("Invalid or expired OAuth callback")
         value = code if code is not None else error
         if (not isinstance(value, str) or not value or len(value) > (8192 if code is not None else 256)
                 or any(not 32 <= ord(char) <= 126 for char in value)
                 or (issuer is not None and (not isinstance(issuer, str) or not issuer or len(issuer) > 8192))):
-            raise ValueError("Invalid or expired OAuth callback")
-        attempt[1].validate_remote_response(state, issuer)
+            raise InvalidRemoteMCPCallback("Invalid or expired OAuth callback")
+        try:
+            attempt[1].validate_remote_response(state, issuer)
+        except ValueError:
+            raise InvalidRemoteMCPCallback("Invalid or expired OAuth callback") from None
         self._remote_oauth_attempts.discard(attempt_id)
         try:
             if error is not None:

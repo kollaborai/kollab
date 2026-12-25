@@ -1,0 +1,343 @@
+"""Device- and session-bound lifecycle for remote MCP authorization attempts."""
+
+import asyncio
+import logging
+import re
+import secrets
+import time
+from dataclasses import dataclass
+from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit
+
+from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback, validate_remote_callback_uri
+
+from .session_context import SessionReadContext
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(eq=False, slots=True)
+class _Attempt:
+    attempt_id: str
+    session_id: str
+    session: Any
+    server: str
+    owner: SessionReadContext
+    state: str
+    expires: float
+    timer: asyncio.TimerHandle | None = None
+    exchange: asyncio.Task | None = None
+
+
+class RemoteMCPAuthorizationBroker:
+    """Bind a daemon attempt to a verified phone context and one live agent."""
+
+    def __init__(
+        self,
+        callback_uri: str,
+        get_session: Callable[[str], Any],
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        ttl: float = 300,
+        limit: int = 128,
+    ):
+        self.callback_uri = validate_remote_callback_uri(callback_uri)
+        if ttl <= 0 or limit <= 0:
+            raise ValueError("Invalid remote MCP authorization limits")
+        self._get_session = get_session
+        self._clock = clock
+        self._ttl = ttl
+        self._limit = limit
+        self._starting = 0
+        self._start_done: set[asyncio.Event] = set()
+        self._attempts: dict[str, _Attempt] = {}
+        self._discarding: set[str] = set()
+        self._cleanup_tasks: set[asyncio.Task] = set()
+        self._closed = False
+
+    def _track(self, task: asyncio.Task) -> None:
+        self._cleanup_tasks.add(task)
+
+        def finished(done: asyncio.Task) -> None:
+            self._cleanup_tasks.discard(done)
+            if not done.cancelled():
+                try:
+                    done.result()
+                except Exception:
+                    logger.warning("Remote MCP authorization cleanup failed")
+
+        task.add_done_callback(finished)
+
+    @staticmethod
+    def _owner_valid(owner: Any) -> bool:
+        return isinstance(owner, SessionReadContext) and not owner.revoked
+
+    @staticmethod
+    def _challenge(result: Any, callback_uri: str) -> tuple[str, str, str]:
+        if not isinstance(result, dict):
+            raise ValueError("Invalid remote MCP authorization")
+        attempt_id, url = result.get("attempt_id"), result.get("authorization_url")
+        if (
+            not isinstance(attempt_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id)
+            or not isinstance(url, str)
+            or not url
+            or len(url) > 16384
+            or any(ord(char) <= 32 or ord(char) >= 127 for char in url)
+        ):
+            raise ValueError("Invalid remote MCP authorization")
+        try:
+            parsed = urlsplit(url)
+            _ = parsed.port
+            values = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=128)
+            states = values.get("state", [])
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or "@" in parsed.netloc
+                or parsed.fragment
+                or result.get("callback_uri") != callback_uri
+                or values.get("redirect_uri") != [callback_uri]
+                or len(states) != 1
+                or not states[0]
+                or not states[0].isascii()
+                or len(states[0]) > 8192
+            ):
+                raise ValueError
+        except ValueError:
+            raise ValueError("Invalid remote MCP authorization") from None
+        return attempt_id, url, states[0]
+
+    async def _abandon_result(self, session: Any, server: str, result: Any) -> None:
+        attempt_id = result.get("attempt_id") if isinstance(result, dict) else None
+        if (
+            isinstance(attempt_id, str)
+            and attempt_id
+            and attempt_id not in self._attempts
+            and attempt_id not in self._discarding
+        ):
+            self._discarding.add(attempt_id)
+            try:
+                async with asyncio.timeout(65):
+                    await session.state.abandon_mcp_authorization_start(server, attempt_id)
+            finally:
+                self._discarding.discard(attempt_id)
+
+    async def _abandon_result_safely(self, session: Any, server: str, result: Any) -> None:
+        task = asyncio.create_task(self._abandon_result(session, server, result))
+        self._track(task)
+        await asyncio.shield(task)
+
+    def _release_start(self, done: asyncio.Event) -> None:
+        if done in self._start_done:
+            self._start_done.discard(done)
+            self._starting -= 1
+            done.set()
+
+    async def _cleanup_start(self, task: asyncio.Task, session: Any, server: str, done: asyncio.Event) -> None:
+        try:
+            async with asyncio.timeout(110):
+                result = await task
+                await self._abandon_result(session, server, result)
+        except Exception:
+            logger.warning("Remote MCP authorization startup cleanup failed")
+        finally:
+            self._release_start(done)
+
+    async def start(self, session_id: str, server: str, owner: SessionReadContext) -> dict[str, Any]:
+        if self._closed or not self._owner_valid(owner) or len(self._attempts) + self._starting >= self._limit:
+            raise ValueError("Remote MCP authorization is unavailable")
+        session = self._get_session(session_id)
+        if session is None:
+            raise ValueError("Remote MCP authorization is unavailable")
+        self._starting += 1
+        start_done = asyncio.Event()
+        self._start_done.add(start_done)
+        cleanup_owns_reservation = False
+        try:
+            try:
+                async with asyncio.timeout(45):
+                    async with session._mcp_lock:
+                        task = asyncio.create_task(session.state.begin_remote_mcp_authorization(server))
+                        try:
+                            result = await asyncio.shield(task)
+                        except asyncio.CancelledError:
+                            cleanup = asyncio.create_task(self._cleanup_start(task, session, server, start_done))
+                            self._track(cleanup)
+                            cleanup_owns_reservation = True
+                            raise
+            except TimeoutError:
+                raise ValueError("Remote MCP authorization could not start") from None
+            candidate = result.get("attempt_id") if isinstance(result, dict) else None
+            if isinstance(candidate, str) and (candidate in self._attempts or candidate in self._discarding):
+                raise ValueError("Invalid remote MCP authorization")
+            if self._closed or not self._owner_valid(owner) or self._get_session(session_id) is not session:
+                await self._abandon_result_safely(session, server, result)
+                raise ValueError("Remote MCP authorization is unavailable")
+            if isinstance(result, dict) and result.get("status") == "connected":
+                return {"status": "connected"}
+            try:
+                attempt_id, url, state = self._challenge(result, self.callback_uri)
+                if result.get("status") != "authorization_required" or attempt_id in self._attempts:
+                    raise ValueError
+            except Exception:
+                await self._abandon_result_safely(session, server, result)
+                raise ValueError("Invalid remote MCP authorization") from None
+            attempt = _Attempt(attempt_id, session_id, session, server, owner, state, self._clock() + self._ttl)
+            self._attempts[attempt_id] = attempt
+            loop = asyncio.get_running_loop()
+            attempt.timer = loop.call_later(self._ttl, self._expire, attempt)
+            return {
+                "status": "authorization_required",
+                "attempt_id": attempt_id,
+                "authorization_url": url,
+                "callback_uri": self.callback_uri,
+            }
+        finally:
+            if not cleanup_owns_reservation:
+                self._release_start(start_done)
+
+    def _remove(self, attempt: _Attempt) -> bool:
+        if self._attempts.get(attempt.attempt_id) is not attempt:
+            return False
+        self._attempts.pop(attempt.attempt_id)
+        if attempt.timer is not None:
+            attempt.timer.cancel()
+        return True
+
+    async def _abandon(self, attempt: _Attempt) -> None:
+        if not self._remove(attempt):
+            return
+        self._discarding.add(attempt.attempt_id)
+        if attempt.exchange is not None and not attempt.exchange.done():
+            attempt.exchange.cancel()
+        try:
+            async with asyncio.timeout(65):
+                await attempt.session.state.abandon_mcp_authorization_start(attempt.server, attempt.attempt_id)
+        finally:
+            self._discarding.discard(attempt.attempt_id)
+
+    async def _abandon_safely(self, attempt: _Attempt) -> None:
+        task = asyncio.create_task(self._abandon(attempt))
+        self._track(task)
+        await asyncio.shield(task)
+
+    def _expire(self, attempt: _Attempt) -> None:
+        task = asyncio.create_task(self._abandon(attempt))
+        self._track(task)
+
+    async def _find(self, session_id: str, server: str, attempt_id: str, owner: SessionReadContext) -> _Attempt:
+        attempt = self._attempts.get(attempt_id)
+        if (
+            attempt is None
+            or attempt.session_id != session_id
+            or attempt.server != server
+            or attempt.owner is not owner
+        ):
+            raise ValueError("Invalid or expired remote MCP authorization")
+        if (
+            self._closed
+            or not self._owner_valid(owner)
+            or self._clock() >= attempt.expires
+            or self._get_session(session_id) is not attempt.session
+        ):
+            await self._abandon_safely(attempt)
+            raise ValueError("Invalid or expired remote MCP authorization")
+        return attempt
+
+    async def complete(
+        self,
+        session_id: str,
+        server: str,
+        attempt_id: str,
+        owner: SessionReadContext,
+        state: str,
+        issuer: str | None,
+        code: str | None,
+        error: str | None,
+    ) -> dict[str, Any]:
+        attempt = await self._find(session_id, server, attempt_id, owner)
+        value = code if code is not None else error
+        if (
+            attempt.exchange is not None
+            or not isinstance(state, str)
+            or not state.isascii()
+            or len(state) > 8192
+            or (code is None) == (error is None)
+            or not isinstance(value, str)
+            or not value
+            or len(value) > (8192 if code is not None else 256)
+            or any(not 32 <= ord(char) <= 126 for char in value)
+            or (issuer is not None and (not isinstance(issuer, str) or not issuer or len(issuer) > 8192))
+            or not secrets.compare_digest(state, attempt.state)
+        ):
+            raise ValueError("Invalid or expired remote MCP authorization")
+        task = asyncio.create_task(
+            attempt.session.state.complete_remote_mcp_authorization(
+                server,
+                attempt_id,
+                state,
+                issuer,
+                code,
+                error,
+            )
+        )
+        attempt.exchange = task
+        try:
+            result = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cleanup = asyncio.create_task(self._abandon(attempt))
+            self._track(cleanup)
+            raise
+        except InvalidRemoteMCPCallback:
+            if self._attempts.get(attempt_id) is attempt:
+                if (
+                    self._owner_valid(owner)
+                    and self._get_session(session_id) is attempt.session
+                    and self._clock() < attempt.expires
+                ):
+                    attempt.exchange = None
+                else:
+                    try:
+                        await self._abandon_safely(attempt)
+                    except Exception:
+                        pass
+            raise ValueError("Remote MCP authorization could not be completed") from None
+        except Exception:
+            try:
+                await self._abandon_safely(attempt)
+            except Exception:
+                pass
+            raise ValueError("Remote MCP authorization could not be completed") from None
+        if (
+            self._attempts.get(attempt_id) is not attempt
+            or not self._owner_valid(owner)
+            or self._get_session(session_id) is not attempt.session
+            or self._clock() >= attempt.expires
+        ):
+            await self._abandon_safely(attempt)
+            raise ValueError("Invalid or expired remote MCP authorization")
+        if not isinstance(result, dict) or result.get("status") not in {"connected", "denied"}:
+            await self._abandon_safely(attempt)
+            raise ValueError("Remote MCP authorization could not be completed")
+        self._remove(attempt)
+        return {"status": result["status"]}
+
+    async def cancel(self, session_id: str, server: str, attempt_id: str, owner: SessionReadContext) -> None:
+        attempt = await self._find(session_id, server, attempt_id, owner)
+        await self._abandon_safely(attempt)
+
+    async def revoke_context(self, owner: SessionReadContext) -> None:
+        await asyncio.gather(
+            *(self._abandon_safely(attempt) for attempt in list(self._attempts.values()) if attempt.owner is owner),
+            return_exceptions=True,
+        )
+
+    async def close(self) -> None:
+        self._closed = True
+        await asyncio.gather(
+            *(self._abandon_safely(attempt) for attempt in list(self._attempts.values())), return_exceptions=True
+        )
+        await asyncio.gather(*(done.wait() for done in tuple(self._start_done)))
+        if self._cleanup_tasks:
+            await asyncio.gather(*tuple(self._cleanup_tasks), return_exceptions=True)
