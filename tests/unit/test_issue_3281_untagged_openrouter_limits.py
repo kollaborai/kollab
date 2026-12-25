@@ -131,6 +131,20 @@ def test_a_tagged_entry_keeps_what_its_own_row_does_not_state():
     assert data["models"]["acme/model:tee"] == tagged
 
 
+def test_a_price_that_the_tagged_row_no_longer_names_is_cleared():
+    entry = {"provider": "openrouter", "context_window": 1000, "max_output": 1000, "pricing_in": 5.0}
+    data = {"models": {"acme/model": dict(entry), "acme/model:tee": {**entry, "max_output": 100}}}
+    rows = [
+        {**_row("acme/model", 1000, 1000), "pricing": {"prompt": "0.000005"}},
+        {**_row("acme/model:tee", 1000, 100), "pricing": {"prompt": "unknown"}},
+    ]
+
+    upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+
+    assert data["models"]["acme/model"]["pricing_in"] == 5.0
+    assert data["models"]["acme/model:tee"]["pricing_in"] is None
+
+
 def test_shipped_registry_has_the_documented_and_tagged_limits():
     models = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
         "models"
@@ -139,6 +153,23 @@ def test_shipped_registry_has_the_documented_and_tagged_limits():
     for model_id, (window, output) in SHIPPED_LIMITS.items():
         assert models[model_id]["context_window"] == window, model_id
         assert models[model_id]["max_output"] == output, model_id
+
+
+def test_a_persons_own_entry_counts_for_the_tagged_ids_too(tmp_path, monkeypatch):
+    own = tmp_path / "models.json"
+    monkeypatch.setattr(
+        model_registry, "resolve_global_path", lambda *parts: tmp_path.joinpath(*parts)
+    )
+
+    def window(entries):
+        own.write_text(json.dumps({"models": entries}))
+        monkeypatch.setattr(model_registry, "_REGISTRY", None)
+        return model_registry.resolve_context_window(INKLING_TEE, "openrouter")
+
+    mine = {"provider": "openrouter", "context_window": 200000}
+    assert window({INKLING: mine}) == 200000
+    assert window({INKLING: mine, INKLING_TEE: {**mine, "context_window": 9000}}) == 9000
+    assert window({"acme/other": mine}) == 524288
 
 
 def test_lookup_reports_the_tagged_window_and_the_untagged_window(monkeypatch):
