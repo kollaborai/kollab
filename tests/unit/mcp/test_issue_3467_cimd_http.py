@@ -1,0 +1,84 @@
+"""The SDK selects URL-based client metadata when the issuer supports it."""
+
+import asyncio
+from urllib.parse import parse_qs, urlsplit
+
+import httpx2
+import pytest
+from mcp.server import Server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+import kollabor_agent.mcp_oauth_storage as storage_module
+import kollabor_ai.oauth.token_storage as token_storage
+from kollabor_agent.mcp_http import MCPHttpConnection
+from kollabor_agent.mcp_oauth import MCPAuthorization
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("supports_cimd", [False, True])
+async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkeypatch, tmp_path, supports_cimd):
+    vault, registered, exchanges = {}, [], []
+    issuer = "https://fixture.test/auth"
+    metadata_url = "https://client.example/mcp/client.json"
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
+
+    async def resource(_request):
+        return JSONResponse({"resource": "https://fixture.test/mcp", "authorization_servers": [issuer]})
+
+    async def metadata(_request):
+        return JSONResponse({
+            "issuer": issuer, "authorization_endpoint": f"{issuer}/authorize", "token_endpoint": f"{issuer}/token",
+            "registration_endpoint": f"{issuer}/register", "response_types_supported": ["code"],
+            "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["none"],
+            "client_id_metadata_document_supported": supports_cimd,
+        })
+
+    async def register(request):
+        registered.append(True)
+        return JSONResponse({**await request.json(), "client_id": "dynamic-client", "token_endpoint_auth_method": "none"},
+                            status_code=201)
+
+    async def token(request):
+        exchanges.append(parse_qs((await request.body()).decode()))
+        return JSONResponse({"access_token": "fixture-token", "token_type": "Bearer"})
+
+    app = Starlette(routes=[
+        Route("/.well-known/oauth-protected-resource/mcp", resource),
+        Route("/.well-known/oauth-authorization-server/auth", metadata),
+        Route("/auth/register", register, methods=["POST"]), Route("/auth/token", token, methods=["POST"]),
+    ])
+    manager = StreamableHTTPSessionManager(app=Server("fixture", version="1"), stateless=True, json_response=True)
+
+    async def dispatch(scope, receive, send):
+        if scope["path"] == "/mcp":
+            if dict(scope["headers"]).get(b"authorization") != b"Bearer fixture-token":
+                return await JSONResponse({"error": "unauthorized"}, status_code=401, headers={
+                    "WWW-Authenticate": 'Bearer resource_metadata="https://fixture.test/.well-known/oauth-protected-resource/mcp"',
+                })(scope, receive, send)
+            return await manager.handle_request(scope, receive, send)
+        return await app(scope, receive, send)
+
+    store = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp")
+    auth = MCPAuthorization("https://fixture.test/mcp", "http://127.0.0.1:54321/callback", store,
+                            client_metadata_url=metadata_url)
+    connection = MCPHttpConnection("fixture", "https://fixture.test/mcp", auth=auth.provider,
+                                   http_transport=httpx2.ASGITransport(app=dispatch))
+    async with manager.run():
+        task = asyncio.create_task(connection.connect())
+        try:
+            challenge = parse_qs(urlsplit(await auth.challenge()).query)
+            expected = metadata_url if supports_cimd else "dynamic-client"
+            assert challenge["client_id"] == [expected]
+            assert registered == ([] if supports_cimd else [True])
+            auth.complete(code="fixture-code", state=challenge["state"][0])
+            assert await asyncio.wait_for(task, 30)
+            assert exchanges[0]["client_id"] == [expected]
+        finally:
+            auth.cancel()
+            await connection.close()
+            await asyncio.gather(task, return_exceptions=True)
