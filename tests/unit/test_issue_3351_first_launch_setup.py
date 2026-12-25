@@ -614,7 +614,7 @@ def test_a_refused_provider_that_stays_in_the_project_is_called_saved(tmp_path, 
     assert view.result_saved
     assert "'local' is saved" in view.result_summary
     assert "the address is wrong" in view.result_summary
-    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:1/v1"}
+    assert _names(project) == ["local", "team"]
 
 
 def test_a_provider_that_cannot_be_deleted_stays_whole(tmp_path, monkeypatch):
