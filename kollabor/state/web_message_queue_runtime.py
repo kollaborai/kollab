@@ -840,17 +840,17 @@ class WebMessageQueueRuntime:
             )
         return value is True
 
-    def _can_steer_turn(self) -> bool:
-        """Whether the running turn belongs to a harness that takes steering (#1653)."""
-        can_steer = getattr(
+    def _can_handle_plain_input_during_turn(self) -> bool:
+        """Whether an ACP turn can steer or stop for a direct plain input (#1653)."""
+        can_handle = getattr(
             getattr(self.state_service, "_llm_service", None),
-            "can_steer_active_turn",
+            "can_handle_plain_queue_input_during_active_turn",
             None,
         )
-        return callable(can_steer) and can_steer() is True
+        return callable(can_handle) and can_handle() is True
 
     def _must_wait_for_turn(self) -> bool:
-        return self._is_processing() and not self._can_steer_turn()
+        return self._is_processing() and not self._can_handle_plain_input_during_turn()
 
     async def _current_identity(self) -> ConversationIdentity | None:
         reader = getattr(self.state_service, "get_conversation_identity", None)
@@ -941,7 +941,10 @@ class WebMessageQueueRuntime:
                         if (
                             not send_now
                             and self._is_processing()
-                            and not (self._can_steer_turn() and _joins_turn(batch))
+                            and not (
+                                self._can_handle_plain_input_during_turn()
+                                and _joins_turn(batch)
+                            )
                         ):
                             break
                         bus = getattr(self.state_service, "_event_bus", None)

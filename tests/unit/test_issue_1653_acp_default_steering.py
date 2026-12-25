@@ -7,9 +7,10 @@ import json
 import sys
 from unittest.mock import MagicMock
 
+import acp
 import pytest
 
-from kollabor.llm.acp_bridge import ACPProfile, ACPResult, ACPRunner
+from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPResult, ACPRunner
 from kollabor.state.web_message_attachments import (
     AttachmentScopeBinding,
     WebMessageAttachmentRegistry,
@@ -85,12 +86,12 @@ async def _integration_services(tmp_path, connection):
     return state, llm, logger, acp_service, runner
 
 
-def _acp_result(admission, generation):
+def _acp_result(admission, generation, stop_reason="end_turn"):
     return ACPResult(
         generation=generation,
         session_id="session",
         text=admission.request_id,
-        stop_reason="end_turn",
+        stop_reason=stop_reason,
         updates=(),
         end_frame={"stopReason": "end_turn"},
         turn_id=admission.turn_id,
@@ -184,6 +185,12 @@ class _LostReceiptConnection(_Connection):
     async def ext_method(self, method, params):
         await super().ext_method(method, params)
         raise ConnectionError("receipt lost")
+
+
+class _RefusedSteeringConnection(_Connection):
+    async def ext_method(self, method, params):
+        assert method == "session/steering"
+        raise acp.RequestError(-32601, "steering refused")
 
 
 @pytest.mark.asyncio
@@ -342,6 +349,80 @@ async def test_queue_runtime_delivers_a_plain_message_while_the_turn_runs(
 
 
 @pytest.mark.asyncio
+async def test_queue_runtime_interrupts_unsteerable_acp_for_plain_message(
+    tmp_path, monkeypatch
+):
+    from kollabor.state.web_message_queue_runtime import register_web_message_queue_runtime
+    from kollabor_rpc.context import (
+        RpcCallerContext,
+        _reset_rpc_caller_context,
+        _set_rpc_caller_context,
+    )
+
+    finish_active = asyncio.Event()
+    active_started = asyncio.Event()
+    plain_started = asyncio.Event()
+    connection = _Connection(on_cancel=finish_active)
+    state, llm, logger, acp_service, runner = await _integration_services(
+        tmp_path, connection
+    )
+    runner.initialize_metadata = {"steering": {"supported": False}}
+    started = []
+
+    async def run_prompt(admission, generation):
+        runner._active_generation = generation
+        runner._active_turn_id = admission.turn_id
+        started.append(admission.request_id)
+        if admission.request_id == "active":
+            active_started.set()
+            await finish_active.wait()
+        else:
+            plain_started.set()
+        return _acp_result(
+            admission,
+            generation,
+            "cancelled" if admission.request_id == "active" else "end_turn",
+        )
+
+    runner._run_prompt = run_prompt
+    active = acp_service.admit("current work", request_id="active", source="web")
+    await asyncio.gather(*tuple(acp_service._history_tasks))
+    runtime = register_web_message_queue_runtime(MagicMock(), state)
+    monkeypatch.setattr(type(runtime), "_ensure_supervisor", lambda _self: None)
+    drain = asyncio.create_task(runner._drain_queue())
+    try:
+        await active_started.wait()
+        caller = _set_rpc_caller_context(RpcCallerContext.from_unix_peer(501))
+        try:
+            added = await runtime.add_input({"id": "plain", "text": "send this now"})
+        finally:
+            _reset_rpc_caller_context(caller)
+
+        assert added["accepted"] is True
+        await runtime._dispatch_known_scopes()
+        assert connection.cancel_calls == 1
+        await asyncio.wait_for(plain_started.wait(), timeout=5)
+        with pytest.raises(ACPError, match="cancelled"):
+            await active.future
+        assert started == ["active", "plain"]
+        rows = [json.loads(line) for line in logger.session_file.read_text().splitlines()]
+        assert sum(
+            row.get("type") == "user"
+            and row.get("message", {}).get("metadata", {}).get("request_id") == "plain"
+            for row in rows
+        ) == 1
+    finally:
+        await runtime.close()
+        finish_active.set()
+        runner._closing = True
+        runner._queue_release.set()
+        runner._queue_changed.set()
+        drain.cancel()
+        await asyncio.gather(drain, return_exceptions=True)
+        await acp_service.close()
+
+
+@pytest.mark.asyncio
 async def test_refused_message_is_not_overtaken_by_the_next_one(tmp_path):
     """After a refusal the message waits in the harness queue; later ones stay behind it."""
     from kollabor.llm.acp_bridge import ACPAdmission
@@ -357,4 +438,77 @@ async def test_refused_message_is_not_overtaken_by_the_next_one(tmp_path):
         assert llm.can_steer_active_turn() is False
     finally:
         runner._active_context = None
+        await acp_service.close()
+
+
+@pytest.mark.asyncio
+async def test_refused_plain_web_message_stops_turn_and_is_admitted(tmp_path):
+    queue = WebMessageQueue(scope_id="conversation-scope")
+    batch_id = queue.new_batch_id()
+    request_id = queue.new_request_id()
+    await queue.enqueue_batch(
+        queue.new_operation_id(),
+        batch_id,
+        (WebMessage(request_id, json.dumps({"text": "deliver promptly"}).encode()),),
+    )
+    attachments = WebMessageAttachmentRegistry(
+        resolve_scope=lambda _params, _caller: AttachmentScopeBinding(
+            queue.scope_id, queue.incarnation
+        ),
+        validate_owner_id=lambda _binding, _request_id: True,
+    )
+    finish_active = asyncio.Event()
+    active_started = asyncio.Event()
+    connection = _RefusedSteeringConnection(on_cancel=finish_active)
+    state, llm, _logger, acp_service, runner = await _integration_services(
+        tmp_path, connection
+    )
+    started = []
+
+    async def run_prompt(admission, generation):
+        runner._active_generation = generation
+        runner._active_turn_id = admission.turn_id
+        started.append(admission.request_id)
+        if admission.request_id == "active":
+            active_started.set()
+            await finish_active.wait()
+            return _acp_result(admission, generation, "cancelled")
+        return _acp_result(admission, generation)
+
+    runner._run_prompt = run_prompt
+    active = acp_service.admit("current work", request_id="active", source="web")
+    await asyncio.gather(*tuple(acp_service._history_tasks))
+    identity = ConversationIdentity(
+        llm._current_conversation_uid(), llm.get_conversation_revision()
+    )
+    worker = WebMessageQueueWorker(
+        queue,
+        identity,
+        state.get_conversation_identity,
+        WebMessageQueueDispatcher(state, attachments),
+    )
+    drain = asyncio.create_task(runner._drain_queue())
+    try:
+        await active_started.wait()
+        result = await worker.dispatch_batch(batch_id, send_now=False)
+
+        assert result.status is WorkerStatus.ADMITTED
+        assert connection.cancel_calls == 1
+        assert started == ["active"]
+        assert runner._queue.qsize() == 1
+        queued = runner._queue._queue[0]
+        assert queued.request_id == request_id
+        finish_active.set()
+        with pytest.raises(ACPError, match="cancelled"):
+            await active.future
+        await asyncio.wait_for(queued.future, timeout=5)
+        assert started == ["active", request_id]
+        assert runner._queue.empty()
+    finally:
+        finish_active.set()
+        runner._closing = True
+        runner._queue_release.set()
+        runner._queue_changed.set()
+        drain.cancel()
+        await asyncio.gather(drain, return_exceptions=True)
         await acp_service.close()

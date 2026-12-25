@@ -308,12 +308,11 @@ and an agent notification do not use that path. Send Now keeps its claimed
 queue prefix reserved while it tries steering. The original request ID, text,
 and attachment refs are committed to one history row before the steering call.
 A confirmed steer settles that queue item without adding an ACP prompt. If the
-harness does not advertise steering, or explicitly refuses a Send Now steer,
-the current turn is stopped through the same cancellation path as the Stop
-button and the item starts as the next turn. A refused plain queue send stays
-in FIFO order for the next turn without stopping the current one, and messages
-typed after it wait behind it. Room posts and goal replies always get their own
-turn. If a steering
+harness explicitly refuses a steer, the current turn is stopped through the same
+cancellation path as the Stop button and the item starts as the next turn. The
+same happens for Send Now when the harness does not advertise steering; a plain
+send then waits for the turn to end. Room posts and goal replies always get
+their own turn. If a steering
 receipt is lost after the request may have been sent, the queue item is marked
 in doubt and is never automatically sent again. For a plain send the harness
 queue goes on with the next item.
