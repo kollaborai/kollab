@@ -5153,10 +5153,16 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         result = tool_data.get("summary", tool_data.get("result", ""))
         card = self._task_ledger.request_qa(task_id, result)
-        if card and self._presence:
-            agents = await self._presence.discover_agents_async()
+        if card:
+            remote = bool(parse_handle(card.report_to) or card.report_to.startswith("relay:"))
+            try:
+                agents = await self._presence.discover_agents_async() if self._presence and not remote else []
+            except Exception:
+                agents = []
             reviewers = [a for a in agents if a.identity == card.report_to]
-            send_back = send_back_call(card.id, self._identity.identity, any(map(runs_on_acp, reviewers)))
+            device = self._relay_device_name() if remote else ""
+            worker = format_handle(self._identity.identity, device) if device else self._identity.identity
+            send_back = send_back_call(card.id, worker, remote or any(map(runs_on_acp, reviewers)))
             qa_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
@@ -5167,23 +5173,26 @@ class HubPlugin(BasePlugin):
                     f"[task {card.id} complete - QA needed]\n"
                     f"directive: {card.directive}\n"
                     f"result: {result}\n\n"
-                    "this counts as approved, so a good result needs no answer.\n"
-                    f"to send it back for rework: {send_back}"
+                    + ("a good result needs no answer.\n" if remote else
+                       "this counts as approved, so a good result needs no answer.\n")
+                    + f"to send it back for rework: {send_back}"
                 ),
                 scope=MessageScope.DIRECT.value,
                 metadata={
                     "task_complete": True,
                     "task_report": True,
                     "task_id": card.id,
+                    "task_outcome": True,
                 },
             )
-            for a in reviewers:
-                await self._deliver_to_agent(a, qa_msg)
-            output = (
-                f"task {task_id} marked complete, routed to {card.report_to} for QA"
-            )
-        elif card:
-            output = f"task {task_id} marked complete (presence unavailable, reviewer not notified)"
+            try:
+                rejections = await self._route_message(qa_msg)
+            except Exception as exc:
+                rejections = [(card.report_to, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} marked complete (reviewer not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} marked complete, routed to {card.report_to} for QA"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -5219,7 +5228,7 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         notes = tool_data.get("notes", "")
         card = self._task_ledger.qa_approve(task_id, self._identity.identity, notes)
-        if card and self._presence:
+        if card:
             approve_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
@@ -5231,16 +5240,16 @@ class HubPlugin(BasePlugin):
                     f"notes: {notes}"
                 ),
                 scope=MessageScope.DIRECT.value,
+                metadata={"task_outcome": True},
             )
-            agents = await self._presence.discover_agents_async()
-            for a in agents:
-                if a.identity == card.assignee:
-                    await self._deliver_to_agent(a, approve_msg)
-            output = f"task {task_id} approved, notified {card.assignee}"
-        elif card:
-            output = (
-                f"task {task_id} approved (presence unavailable, assignee not notified)"
-            )
+            try:
+                rejections = await self._route_message(approve_msg)
+            except Exception as exc:
+                rejections = [(card.assignee, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} approved (assignee not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} approved, notified {card.assignee}"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -5272,7 +5281,7 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         reason = tool_data.get("reason", "")
         card = self._task_ledger.qa_reject(task_id, self._identity.identity, reason)
-        if card and self._presence:
+        if card:
             reject_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
@@ -5284,16 +5293,16 @@ class HubPlugin(BasePlugin):
                     f"reason: {reason}"
                 ),
                 scope=MessageScope.DIRECT.value,
+                metadata={"task_outcome": True},
             )
-            agents = await self._presence.discover_agents_async()
-            for a in agents:
-                if a.identity == card.assignee:
-                    await self._deliver_to_agent(a, reject_msg)
-            output = f"task {task_id} rejected, returned to {card.assignee} for rework"
-        elif card:
-            output = (
-                f"task {task_id} rejected (presence unavailable, assignee not notified)"
-            )
+            try:
+                rejections = await self._route_message(reject_msg)
+            except Exception as exc:
+                rejections = [(card.assignee, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} rejected (assignee not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} rejected, returned to {card.assignee} for rework"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -13730,9 +13739,15 @@ class HubPlugin(BasePlugin):
             )
         elif (
             message.scope == MessageScope.DIRECT.value
-            and (message.metadata or {}).get("task_cron_ack")
-            and message.to not in discovered_identities
-            and not (self._identity and message.to == self._identity.identity)
+            and ((message.metadata or {}).get("task_cron_ack") or (message.metadata or {}).get("task_outcome"))
+            and (
+                message.to not in discovered_identities
+                or ((message.metadata or {}).get("task_outcome")
+                    and self._identity and message.to == self._identity.identity
+                    and message.to not in delivered_identities)
+            )
+            and (not self._identity or message.to != self._identity.identity
+                 or (message.metadata or {}).get("task_outcome"))
         ):
             reason = "target is not a routable hub identity"
             rejections.append((message.to, reason))
