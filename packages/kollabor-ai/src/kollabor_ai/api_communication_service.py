@@ -188,6 +188,8 @@ class APICommunicationService:
         self._provider_error: Optional[str] = (
             None  # Error message if provider init failed
         )
+        # A request was refused since a provider last worked: the chat has said that none is available.
+        self.refused_without_provider = False
         self._use_provider = True  # Always use provider system (no legacy fallback)
         self._initialized = False
 
@@ -631,6 +633,7 @@ class APICommunicationService:
 
             self._provider = provider
             self._provider_error = None
+            self.refused_without_provider = False
             set_resolver = getattr(provider, "set_media_resolver", None)
             if callable(set_resolver):
                 set_resolver(self._media_resolver)
@@ -795,7 +798,8 @@ class APICommunicationService:
             # Don't raise - we want cleanup to complete even if there are errors
 
     def _provider_unavailable_error(self) -> ProviderError:
-        """Build a safe, profile-specific error for a missing stream provider."""
+        """Build a safe, profile-specific error for a missing stream provider, and note that it was needed."""
+        self.refused_without_provider = True
         profile = getattr(self, "_profile", None)
         profile_name = getattr(profile, "name", None) or "active profile"
         provider = str(

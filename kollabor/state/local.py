@@ -1961,15 +1961,13 @@ class LocalStateService(StateService):
         profiles = self._profile_manager
         transition = getattr(self._llm_service, "provider_transition", None)
         async with transition() if callable(transition) else nullcontext():
-            told, self._said_no_provider = getattr(self, "_said_no_provider", False), False
             if profiles is None or not self._waits_for_a_provider():
                 return
             own = profiles.active_profile_name
             if await self._takes(own) or not self._waits_for_a_provider():
                 return  # a switch that fails starts the old provider again, and that can work by now
-            self._said_no_provider = True
-            if not told:
-                return
+            if not self._llm_service.api_service.refused_without_provider:
+                return  # nobody was told yet
             from kollabor_ai.jobs import resolve
 
             read_config_again = getattr(profiles.config, "reload", None)
@@ -1979,7 +1977,7 @@ class LocalStateService(StateService):
             loadout = resolve(profiles.config, saved, "default")
             name = loadout.provider_profile if loadout is not None else saved.active_profile_name
             added = saved.get_profile(name)
-            if name == own or added is None:
+            if added is None or (name == own and loadout is None):
                 return
             if profiles.get_profile(name) is None:
                 profiles.hold_profile(added)
