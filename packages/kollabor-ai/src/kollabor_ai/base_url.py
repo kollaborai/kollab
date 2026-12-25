@@ -4,6 +4,7 @@ What counts is the host the value names, never its text: "not a URL localhost" a
 http://example.com/localhost only mention localhost.
 """
 
+import re
 from typing import Optional
 from unicodedata import category
 from urllib.parse import urlsplit
@@ -14,6 +15,8 @@ def base_url_host(value: str) -> Optional[str]:
     value = value.strip()
     if any(c.isspace() or category(c) == "Cc" for c in value):
         return None
+    if re.search(r"%(?![0-9A-Fa-f]{2})", value):
+        return None
     try:
         parts = urlsplit(value)
         parts.port  # raises for a port that is not one
@@ -22,6 +25,8 @@ def base_url_host(value: str) -> Optional[str]:
     except ValueError:
         return None
     if parts.scheme not in ("http", "https") or not parts.netloc or "\\" in parts.netloc:
+        return None
+    if parts.netloc.count("@") > 1:
         return None
     return host.removesuffix(".") or None
 
