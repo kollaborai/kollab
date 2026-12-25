@@ -673,6 +673,10 @@ class MCPIntegration:
             errors = self.server_errors = {}
         try:
             await connection.close()
+        except asyncio.CancelledError:
+            pending[server_name] = connection
+            errors[server_name] = "server_stop_failed"
+            raise
         except Exception:
             pending[server_name] = connection
             errors[server_name] = "server_stop_failed"
