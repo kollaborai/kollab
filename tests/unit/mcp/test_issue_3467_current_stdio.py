@@ -9,7 +9,6 @@ import pytest
 
 from kollabor_agent.mcp_integration import MCPIntegration
 
-
 _SERVER = '''
 import asyncio
 from mcp.server import Server

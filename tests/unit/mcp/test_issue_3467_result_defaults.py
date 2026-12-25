@@ -12,7 +12,6 @@ import pytest
 from kollabor_agent.mcp_http import MCPHttpConnection
 from kollabor_agent.mcp_stdio_client import MCPServerConnection
 
-
 _SERVER = '''
 import json,sys
 for line in sys.stdin:
