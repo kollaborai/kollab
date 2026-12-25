@@ -12,6 +12,7 @@ Provides validated data models for:
 import re
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Union
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
@@ -81,6 +82,12 @@ class ProviderConfig(BaseModel):
     def _header_values(self) -> List[Optional[str]]:
         """What this provider puts into HTTP headers."""
         return [self.api_key]
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, v: str) -> str:
+        v.encode()  # half a character, as a broken JSON escape leaves it, cannot be sent (#3353)
+        return v
 
     @model_validator(mode="after")
     def validate_headers(self) -> "ProviderConfig":
@@ -209,9 +216,8 @@ class AnthropicConfig(ProviderConfig):
         Raises:
             ValueError: If version format is invalid
         """
-        # Basic format check (YYYY-MM-DD)
-        pattern = r"^\d{4}-\d{2}-\d{2}$"
-        if not re.match(pattern, v):
+        # YYYY-MM-DD, and nothing after it: it goes into a header.
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v):
             raise ValueError(
                 f"Anthropic API version must be in YYYY-MM-DD format, got: {v}"
             )
@@ -228,12 +234,15 @@ class CustomConfig(ProviderConfig):
     provider: Literal[ProviderType.CUSTOM] = ProviderType.CUSTOM
     base_url: Optional[str] = None  # Custom endpoint URL
     api_key: str = Field(default="", min_length=0)  # Override to allow empty key
+    timeout: Optional[float] = Field(default=120.0, ge=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def validate_headers(self) -> "CustomConfig":
-        """This provider's client sends any text, but no control character (#3353)."""
+        """This provider's client sends any text, but no control character, and one sign-in at a time (#3353)."""
         if re.search(r"[\x00-\x08\x0a-\x1f\x7f]", self.api_key):
             raise ValueError("The API key has a character that cannot be sent")
+        if self.api_key and "@" in urlsplit(self.base_url or "").netloc:
+            raise ValueError("An address with a user name cannot have an API key as well")
         return self
 
 
@@ -406,12 +415,12 @@ class GeminiConfig(ProviderConfig):
     project_id: Optional[str] = None
     location: Optional[str] = None
 
-    @field_validator("api_key")
+    @field_validator("api_key", "model")
     @classmethod
-    def validate_gemini_api_key(cls, v: str) -> str:
-        """The key is part of the address here, which takes no tab either (#3353)."""
-        if "\t" in v:
-            raise ValueError("The API key has a character that cannot be sent")
+    def validate_address(cls, v: str) -> str:
+        """Both are part of the address here, which takes no control character (#3353)."""
+        if re.search(r"[\x00-\x1f\x7f]", v):
+            raise ValueError("The API key or the model has a character that cannot be sent")
         return v
 
 
