@@ -326,6 +326,7 @@ export function SessionPanel({
   const activeSessionId = useRef(session.session_id);
   activeSessionId.current = session.session_id;
   const [mcpBusy, setMcpBusy] = useState<string | null>(null);
+  const [mcpErrors, setMcpErrors] = useState<Record<string, string>>({});
   const [mcpOpen, setMcpOpen] = useState(false);
   const [pendingMcpDelete, setPendingMcpDelete] = useState<string | null>(null);
   const [mcpDraft, setMcpDraft] = useState<{
@@ -389,6 +390,8 @@ export function SessionPanel({
   }, [session.approval_mode]);
 
   useEffect(() => {
+    setMcpErrors({});
+    setMcpBusy(null);
     void loadMcp(session.session_id);
   }, [loadMcp, session.session_id]);
 
@@ -409,16 +412,29 @@ export function SessionPanel({
   };
 
   const toggleMcp = async (serverName: string, connected: boolean) => {
+    const sessionId = session.session_id;
     setMcpBusy(serverName);
+    setMcpErrors((errors) => ({ ...errors, [serverName]: "" }));
     try {
-      if (connected) await api.disconnectMcp(session.session_id, serverName);
-      else await api.connectMcp(session.session_id, serverName);
+      if (connected) await api.disconnectMcp(sessionId, serverName);
+      else {
+        const result = await api.connectMcp(sessionId, serverName);
+        if (activeSessionId.current !== sessionId) return;
+        if (result.status !== "connected") {
+          setMcpErrors((errors) => ({ ...errors, [serverName]: result.reason || "Server did not connect" }));
+          await loadMcp();
+          return;
+        }
+      }
       await loadMcp();
+      if (activeSessionId.current !== sessionId) return;
       onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
     } catch (error) {
-      fail(error);
+      if (activeSessionId.current === sessionId) {
+        setMcpErrors((errors) => ({ ...errors, [serverName]: errorText(error) }));
+      }
     } finally {
-      setMcpBusy(null);
+      if (activeSessionId.current === sessionId) setMcpBusy(null);
     }
   };
 
@@ -908,6 +924,11 @@ export function SessionPanel({
                           ? "Session tools unavailable"
                           : toolSummary}
                       </p>
+                      {mcpErrors[name] ? (
+                        <p className="text-destructive truncate text-xs" title={mcpErrors[name]}>
+                          {mcpErrors[name]}
+                        </p>
+                      ) : null}
                       <div className="flex items-center justify-end gap-1">
                         {editable || !canEstablishOwnership ? (
                           <>
@@ -937,11 +958,11 @@ export function SessionPanel({
                           type="button"
                           size="sm"
                           variant={connected ? "outline" : "default"}
-                          disabled={mcpBusy === name || visibleSessionMcpLoad !== "success"}
+                          disabled={mcpBusy !== null || visibleSessionMcpLoad !== "success"}
                           onClick={() => void toggleMcp(name, connected)}
                         >
                           {mcpBusy === name
-                            ? "…"
+                            ? (connected ? "Disconnecting…" : "Connecting…")
                             : connected
                               ? "Disconnect"
                               : "Connect"}

@@ -236,6 +236,10 @@ not evidence that an agent supplied the server; edit and delete controls stay
 disabled until global configuration is known. Connection controls stay available
 when session state is known.
 
+While a server connects, its button shows progress. If it cannot connect, the
+server stays offline and its row shows the reason. A successful connection is
+shown as connected.
+
 Disconnecting a server from the session panel closes it for that session and
 removes its tools from the live agent. The saved MCP settings are unchanged, so
 later sessions can still use the server.

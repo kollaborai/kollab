@@ -168,6 +168,7 @@ class MCPServerConnection:
         self.startup_timeout = startup_timeout
         self.process: Optional[asyncio.subprocess.Process] = None
         self.initialized = False
+        self.error = ""
         self._closing = False
         self._read_buffer = b""
         self._pending_requests: Dict[str, asyncio.Future] = {}
@@ -180,6 +181,7 @@ class MCPServerConnection:
 
     async def connect(self) -> bool:
         """Start the MCP server process."""
+        self.error = ""
         try:
             command_parts = split_command(self.command)
             env = {**os.environ, **self.extra_env}
@@ -203,11 +205,22 @@ class MCPServerConnection:
             return True
         except Exception as e:
             logger.error(f"Failed to start MCP server {self.server_name}: {e}")
+            if isinstance(e, FileNotFoundError):
+                self.error = (
+                    "Working directory not found"
+                    if self.cwd and e.filename == str(self.cwd)
+                    else "Executable not found"
+                )
+            elif isinstance(e, PermissionError):
+                self.error = "Permission denied starting server"
+            else:
+                self.error = "Could not start server process"
             return False
 
     async def initialize(self) -> bool:
         """Send MCP initialize request and wait for response."""
         if not self.process:
+            self.error = "Server process unavailable"
             logger.error(f"MCP server {self.server_name} process not available")
             return False
 
@@ -265,10 +278,16 @@ class MCPServerConnection:
                     self.server_name,
                     self._stderr_bytes,
                 )
+            self.error = (
+                f"Server exited with code {self.process.returncode}"
+                if self.process and self.process.returncode is not None
+                else "Server did not respond during initialization"
+            )
             return False
 
         # Check for error response
         if "error" in response:
+            self.error = "Server rejected initialization"
             error_info = response["error"]
             error_msg = error_info.get("message", "Unknown error")
             error_code = error_info.get("code", "unknown")
@@ -289,6 +308,7 @@ class MCPServerConnection:
             return True
 
         # Unexpected response format
+        self.error = "Server returned an invalid initialization response"
         logger.warning(
             f"MCP server {self.server_name} initialization failed: "
             f"Unexpected response format (no 'result' or 'error' key): {response!r}"
@@ -753,6 +773,7 @@ class MCPIntegration:
         self.session_servers: Dict[str, Dict[str, Any]] = {}
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
         self.server_connections: Dict[str, MCPServerConnection] = {}
+        self.connection_errors: Dict[str, str] = {}
         # Connections are tracked while they are being established as well as
         # after they are registered.  ESC cancellation must be able to close a
         # server that is still blocked in initialize/tools-list.
@@ -1065,6 +1086,7 @@ class MCPIntegration:
             servers after the reload.
         """
         self._cancel_requested = False
+        self.connection_errors = {}
 
         if not self._mcp_enabled():
             await self.shutdown()
@@ -1114,6 +1136,10 @@ class MCPIntegration:
             "reconnected": len(reconnected),
             "failed": len(failed_servers),
             "failed_servers": failed_servers,
+            "failure_reasons": {
+                name: self.connection_errors.get(name, "Server did not connect")
+                for name in failed_servers
+            },
             "cancelled": cancelled,
         }
 
@@ -1308,6 +1334,10 @@ class MCPIntegration:
         Returns:
             List of tool definitions from the server
         """
+        if not hasattr(self, "connection_errors"):
+            self.connection_errors = {}
+        self.connection_errors.pop(server_name, None)
+
         # Emit server connection attempt event
         if self.event_bus:
             await self.event_bus.emit_with_hooks(
@@ -1360,6 +1390,9 @@ class MCPIntegration:
             ]
 
         if not await connection.connect():
+            self.connection_errors[server_name] = (
+                getattr(connection, "error", "") or "Could not start server process"
+            )
             self._active_connections.discard(connection)
             logger.warning(f"Failed to connect to MCP server: {server_name}")
             if self.event_bus:
@@ -1374,6 +1407,9 @@ class MCPIntegration:
             return []
 
         if not await connection.initialize():
+            self.connection_errors[server_name] = (
+                getattr(connection, "error", "") or "Server failed to initialize"
+            )
             logger.warning(f"Failed to initialize MCP server: {server_name}")
             await connection.close()
             self._active_connections.discard(connection)
@@ -1400,6 +1436,7 @@ class MCPIntegration:
         # connection has already been closed and must not be registered as
         # successfully reconnected just because it returned an empty list.
         if not connection.initialized:
+            self.connection_errors[server_name] = "Server disconnected while loading tools"
             await connection.close()
             self._active_connections.discard(connection)
             return []
