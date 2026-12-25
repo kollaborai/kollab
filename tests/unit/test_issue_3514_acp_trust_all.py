@@ -150,6 +150,33 @@ async def test_live_change_widens_and_narrows_again(
 
 
 @pytest.mark.asyncio
+async def test_mode_change_during_close_does_not_reach_old_runner(make_manager):
+    manager = make_manager(ApprovalMode.DEFAULT)
+    orchestrator, runner, connection = await session(manager, CLAUDE)
+    close_started = asyncio.Event()
+    finish_close = asyncio.Event()
+
+    async def hold_close():
+        close_started.set()
+        await finish_close.wait()
+
+    runner.close = hold_close
+    close_task = asyncio.create_task(orchestrator.close())
+    try:
+        await close_started.wait()
+        assert orchestrator._closed
+        assert orchestrator._runner is runner
+
+        manager.set_approval_mode(ApprovalMode.TRUST_ALL, persist=False)
+        await asyncio.gather(*tuple(orchestrator._mode_tasks))
+
+        assert connection.calls == []
+    finally:
+        finish_close.set()
+        await close_task
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("narrower", [ApprovalMode.DEFAULT, ApprovalMode.CONFIRM_ALL])
 async def test_leaving_trust_all_narrows_a_session_that_started_wide(make_manager, narrower):
     manager = make_manager(ApprovalMode.TRUST_ALL)
