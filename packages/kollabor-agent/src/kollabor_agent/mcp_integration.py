@@ -355,7 +355,7 @@ class MCPServerConnection:
         if "error" in answer and answer["error"]["code"] == -32601:
             return []  # it offers something else than tools
         result = answer.get("result")
-        tools = result.get("tools", []) if isinstance(result, dict) else None
+        tools = result.get("tools") if isinstance(result, dict) else None
         if not isinstance(tools, list):
             logger.warning("MCP server %s did not answer with a list of tools", self.server_name)
             self.initialized = False  # the caller ends the start
@@ -1464,14 +1464,6 @@ class MCPIntegration:
                 )
             return []
 
-        # Emit server connected event
-        if self.event_bus:
-            await self.event_bus.emit_with_hooks(
-                EventType.MCP_SERVER_CONNECTED,
-                {"server_name": server_name, "command": command},
-                source="mcp_integration",
-            )
-
         # List tools
         tools = await connection.list_tools()
 
@@ -1483,7 +1475,21 @@ class MCPIntegration:
             self.start_errors[server_name] = "It started, but did not list its tools."
             await connection.close()
             self._active_connections.discard(connection)
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_ERROR,
+                    {"server_name": server_name, "error": "Listing tools failed"},
+                    source="mcp_integration",
+                )
             return []
+
+        # Emit server connected event
+        if self.event_bus:
+            await self.event_bus.emit_with_hooks(
+                EventType.MCP_SERVER_CONNECTED,
+                {"server_name": server_name, "command": command},
+                source="mcp_integration",
+            )
 
         # Register tools
         valid_tools: List[Dict[str, Any]] = []
