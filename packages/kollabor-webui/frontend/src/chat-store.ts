@@ -261,6 +261,8 @@ export class LiveChatStore implements LiveStore {
   private readonly cache: ChatRowCache | undefined;
   private readonly beforeResend: ((signal: AbortSignal) => Promise<void>) | undefined;
   private readonly resendWaitMs: number;
+  /** While the chat is being moved, every message waits for the same move, so they go out in their order. */
+  private moving: Promise<void> | undefined;
   private attempts = 0;
   private started = false;
   private disposed = false;
@@ -407,11 +409,12 @@ export class LiveChatStore implements LiveStore {
       this.goalReplyOwners.set(input.id, input.goal_reply_id);
       this.setGoalReplyPending(input.id);
     }
-    const resend = this.lastReplyHadNoProvider();
+    if (this.waitsForAProvider(input.id)) this.moving ??= this.moveToReadyProvider();
+    const { moving } = this;
     const localSend = this.beginSend(input);
     let response: Response;
     try {
-      if (resend) await this.moveToReadyProvider();
+      if (moving) await moving;
       response = await this.transport.request(`/sessions/${this.enc}/inputs`, {
         method: "POST",
         body: JSON.stringify(input),
@@ -449,13 +452,14 @@ export class LiveChatStore implements LiveStore {
     const timer = setTimeout(() => wait.abort(), this.resendWaitMs);
     await Promise.race([this.beforeResend?.(wait.signal), over]).catch(() => {});
     clearTimeout(timer);
+    this.moving = undefined;
   }
 
-  /** Whether the chat's last reply failed because its provider cannot be used. */
-  private lastReplyHadNoProvider(): boolean {
-    const reply = [...this.state.rows].reverse().find((row) => row.kind === "reply");
-    return reply?.status === "failed"
-      && reply.parts.some((part) => part.type === "text" && beforeProviderUnavailable(part.text) !== null);
+  /** Whether the chat ends in a reply that failed because its provider cannot be used. A message after it is being answered. */
+  private waitsForAProvider(sending: string): boolean {
+    const last = [...this.state.rows].reverse().find((row) => row.kind === "reply" || (row.kind === "input" && row.id !== sending));
+    return last?.kind === "reply" && last.status === "failed"
+      && last.parts.some((part) => part.type === "text" && beforeProviderUnavailable(part.text) !== null);
   }
 
   /** Adds the pending row at the end of the rows. A send whose id is already on screen adds nothing. */
