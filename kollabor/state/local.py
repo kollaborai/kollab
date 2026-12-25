@@ -3391,6 +3391,15 @@ class LocalStateService(StateService):
                 raise ValueError(err)
         else:
             integration = getattr(self._llm_service, "mcp_integration", None)
+            if integration is None:
+                raise ValueError("MCP integration is not available")
+            # Definitions may have been added since this daemon started. Refresh
+            # config before resolving a per-session connection request, while
+            # retaining the session's explicit overrides.
+            load_config = getattr(integration, "_load_mcp_config", None)
+            if callable(load_config):
+                load_config()
+            integration.mcp_servers.update(integration.session_servers)
             server = getattr(integration, "mcp_servers", {}).get(name)
             if not isinstance(server, dict):
                 raise ValueError(f"MCP server {name!r} is not configured")

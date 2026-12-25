@@ -1335,18 +1335,22 @@ version = "0.35.0"
 source = { editable = "packages/kollabor-agent" }
 dependencies = [
     { name = "beautifulsoup4" },
+    { name = "httpx2" },
     { name = "kollabor-ai" },
     { name = "kollabor-config" },
     { name = "kollabor-events" },
+    { name = "mcp" },
     { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
+    { name = "httpx2", specifier = ">=2.17.0,<3" },
     { name = "kollabor-ai", editable = "packages/kollabor-ai" },
     { name = "kollabor-config", editable = "packages/kollabor-config" },
     { name = "kollabor-events", editable = "packages/kollabor-events" },
+    { name = "mcp", specifier = ">=2.3.0,<3" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
 

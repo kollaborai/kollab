@@ -6,7 +6,13 @@ status: active
 ---
 # MCP (Model Context Protocol)
 
-MCP enables Kollab to integrate with external tools and services through standardized JSON-RPC 2.0 over stdio. This allows the LLM to interact with filesystems, databases, APIs, and more.
+MCP enables Kollab to integrate with external tools and services through local
+stdio servers and remote Streamable HTTP servers. This allows the LLM to
+interact with filesystems, databases, APIs, and more.
+
+The HTTP transport currently supports anonymous endpoints. OAuth sign-in,
+resources, prompts, and the remaining current-standard client capabilities are
+under development; see [the client specification](../specs/mcp-standard-client.md).
 
 ## Overview
 
@@ -72,6 +78,26 @@ enabled servers.
 Local overrides global for the same server name.
 
 ### Server Schema
+
+In App Settings, select **MCP** to manage servers. Agent Settings → **MCP
+Servers** shows and controls the selected agent's connections.
+
+An anonymous remote server can also be configured as:
+
+```json
+{
+  "servers": {
+    "remote-docs": {
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "enabled": true
+    }
+  }
+}
+```
+
+The server name and endpoint contribute to remote tool identities. Changing
+either changes the tool identities presented to the permission system.
 
 ```json
 {
@@ -277,7 +303,9 @@ Run multiple servers of the same type:
 
 ## Protocol
 
-MCP uses JSON-RPC 2.0 over stdio:
+Local stdio connections currently use JSON-RPC 2.0 and the older initialize
+handshake shown below. Remote HTTP connections use the MCP SDK to negotiate
+the applicable protocol revision; current revisions do not use this handshake.
 
 ### Initialize
 

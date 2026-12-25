@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import type { EngineApi, McpServer } from "@/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { EngineApi, McpServer, McpServerConfig } from "@/api";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
+import { Button } from "@/components/ui/button";
 
 type McpState =
   | { sessionId: string; status: "sessionless" | "loading" | "empty" | "error" }
-  | { sessionId: string; status: "ready"; servers: Record<string, McpServer> };
+  | { sessionId: string; status: "ready"; servers: Record<string, McpServer>; definitions: Record<string, McpServerConfig> };
 
 const START = "Start a chat to see its MCP servers.";
 const EMPTY = "No MCP servers are listed for this chat.";
@@ -23,61 +24,77 @@ function readServers(reply: unknown): Record<string, McpServer> | null {
   return reply.servers as Record<string, McpServer>;
 }
 
-export function AgentMcpServers({ api, sessionId }: { api: EngineApi; sessionId: string }) {
-  const [state, setState] = useState<McpState>(() => ({
-    sessionId,
-    status: sessionId ? "loading" : "sessionless",
-  }));
-
-  useEffect(() => {
-    let current = true;
-    if (!sessionId) {
-      setState({ sessionId, status: "sessionless" });
-      return () => { current = false; };
-    }
-
-    setState({ sessionId, status: "loading" });
-    void api.getSessionMcp(sessionId).then((reply) => {
-      if (!current) return;
+export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly = false, onManage }: { api: EngineApi; definitionApi?: EngineApi; sessionId: string; readOnly?: boolean; onManage?: () => void }) {
+  const [state, setState] = useState<McpState>(() => ({ sessionId, status: sessionId ? "loading" : "sessionless" }));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const request = useRef(0);
+  const activeSession = useRef(sessionId);
+  activeSession.current = sessionId;
+  const load = useCallback(async (id: string, showLoading = true) => {
+    const serial = ++request.current;
+    if (!id) { setState({ sessionId: id, status: "sessionless" }); return; }
+    if (showLoading) setState({ sessionId: id, status: "loading" });
+    try {
+      const [reply, definitionsReply] = await Promise.all([api.getSessionMcp(id), definitionApi.listMcpServers()]);
+      if (serial !== request.current || activeSession.current !== id) return;
       const servers = readServers(reply);
-      setState(servers === null
-        ? { sessionId, status: "error" }
-        : Object.keys(servers).length
-          ? { sessionId, status: "ready", servers }
-          : { sessionId, status: "empty" });
-    }).catch(() => {
-      if (current) setState({ sessionId, status: "error" });
-    });
-    return () => { current = false; };
-  }, [api, sessionId]);
+      const definitions = definitionsReply.servers;
+      if (!servers || !isRecord(definitions)) { setState({ sessionId: id, status: "error" }); return; }
+      setState(Object.keys(servers).length || Object.keys(definitions).length
+        ? { sessionId: id, status: "ready", servers, definitions }
+        : { sessionId: id, status: "empty" });
+    } catch {
+      if (serial === request.current && activeSession.current === id) setState({ sessionId: id, status: "error" });
+    }
+  }, [api, definitionApi]);
+  useEffect(() => {
+    setError("");
+    setBusy(null);
+    void load(sessionId);
+    return () => { request.current += 1; };
+  }, [load, sessionId]);
 
-  const status = state.sessionId === sessionId
-    ? state.status
-    : sessionId ? "loading" : "sessionless";
-  const servers = state.sessionId === sessionId && state.status === "ready" ? state.servers : null;
+  const toggle = async (name: string, connected: boolean) => {
+    const id = sessionId;
+    setBusy(name); setError("");
+    try {
+      if (connected) await api.disconnectMcp(id, name);
+      else {
+        const result = await api.connectMcp(id, name);
+        if (result.status !== "connected") throw new Error("Connection failed");
+      }
+      if (activeSession.current === id) await load(id, false);
+    } catch {
+      if (activeSession.current === id) {
+        setError(`Could not ${connected ? "disconnect" : "connect"} ${name}.`);
+        await load(id, false);
+      }
+    } finally { if (activeSession.current === id) setBusy(null); }
+  };
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4 text-sm sm:px-6">
-      {status === "sessionless" ? <p className="text-muted-foreground">{START}</p>
-        : status === "loading" ? <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} label="Loading MCP servers" /></div>
-          : status === "empty" ? <p className="text-muted-foreground">{EMPTY}</p>
-            : status === "error" ? <p role="alert" className="text-destructive">{UNAVAILABLE}</p>
-              : servers ? (
-                <div className="min-h-0 overflow-y-auto rounded-lg bg-foreground/[0.035]">
-                  {Object.entries(servers).map(([name, server]) => (
-                    <div key={name} className="flex items-center justify-between gap-4 px-3 py-2.5">
-                      <span className="min-w-0 break-words">{name}</span>
-                      <span className="text-muted-foreground shrink-0">
-                        {server.status === "connected"
-                          ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}`
-                          : "Not Connected"}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-    </div>
-  );
+  const status = state.sessionId === sessionId ? state.status : sessionId ? "loading" : "sessionless";
+  const ready = state.sessionId === sessionId && state.status === "ready" ? state : null;
+  const names = ready ? Array.from(new Set([...Object.keys(ready.definitions), ...Object.keys(ready.servers)])) : [];
+  return <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4 text-sm sm:px-6">
+    {onManage ? <Button type="button" size="sm" variant="outline" className="self-start" onClick={onManage}>Manage Servers</Button> : null}
+    {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+    {status === "sessionless" ? <p className="text-muted-foreground">{START}</p>
+      : status === "loading" ? <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} label="Loading MCP servers" /></div>
+        : status === "empty" ? <p className="text-muted-foreground">{EMPTY}</p>
+          : status === "error" ? <p role="alert" className="text-destructive">{UNAVAILABLE}</p>
+            : ready ? <div className="min-h-0 overflow-y-auto rounded-lg bg-foreground/[0.035]">
+              {names.map((name) => {
+                const server = ready.servers[name];
+                const connected = server?.status === "connected";
+                const manageable = Boolean(server || ready.definitions[name]);
+                return <div key={name} className="flex items-center justify-between gap-4 px-3 py-2.5">
+                  <div className="min-w-0"><div className="break-words">{name}</div><div className="text-muted-foreground">{connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div></div>
+                  {!readOnly && manageable ? <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => void toggle(name, connected)}>{connected ? "Disconnect" : "Connect"}</Button> : null}
+                </div>;
+              })}
+            </div> : null}
+  </div>;
 }
 
 export function AgentPlugins() {

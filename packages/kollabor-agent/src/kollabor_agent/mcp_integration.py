@@ -10,6 +10,7 @@ Implements MCP JSON-RPC 2.0 protocol over stdio for:
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ import subprocess
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 from kollabor_config.config_utils import (
     get_config_directory_candidates,
@@ -27,6 +29,7 @@ from kollabor_config.config_utils import (
 )
 from kollabor_events.models import EventType
 
+from .mcp_http import MCPHttpConnection
 from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
 
 if TYPE_CHECKING:
@@ -40,6 +43,13 @@ MAX_MCP_FRAME_BYTES = 16 * 1024 * 1024
 
 def _valid_json_rpc_id(value: Any) -> bool:
     return isinstance(value, str) or type(value) is int
+
+
+def _remote_tool_id(server: str, endpoint: str, name: str) -> str:
+    """Give a remote tool a stable provider-safe identity tied to its server."""
+    digest = hashlib.sha256(f"{server}\0{endpoint}\0{name}".encode()).hexdigest()[:20]
+    readable = re.sub(r"[^A-Za-z0-9_-]", "_", name)[:38] or "tool"
+    return f"mcp_{digest}_{readable}"
 
 
 def _valid_json_rpc_params(message: Dict[str, Any]) -> bool:
@@ -752,11 +762,11 @@ class MCPIntegration:
         self.mcp_servers: Dict[str, Dict[str, Any]] = {}
         self.session_servers: Dict[str, Dict[str, Any]] = {}
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
-        self.server_connections: Dict[str, MCPServerConnection] = {}
+        self.server_connections: Dict[str, MCPServerConnection | MCPHttpConnection] = {}
         # Connections are tracked while they are being established as well as
         # after they are registered.  ESC cancellation must be able to close a
         # server that is still blocked in initialize/tools-list.
-        self._active_connections: set[MCPServerConnection] = set()
+        self._active_connections: set[MCPServerConnection | MCPHttpConnection] = set()
         self._cancel_requested = False
         self.event_bus = event_bus
         self.user_token = user_token
@@ -824,12 +834,25 @@ class MCPIntegration:
         # Check required fields
         if "type" not in config:
             errors.append(f"{server_name}: Missing 'type' field")
-        elif config["type"] != "stdio":
+        elif config["type"] not in ("stdio", "http"):
             errors.append(
-                f"{server_name}: Invalid type '{config.get('type')}' (only 'stdio' supported)"
+                f"{server_name}: Invalid type '{config.get('type')}'"
             )
 
-        if (
+        if config.get("type") == "http":
+            url = config.get("url")
+            try:
+                parsed = urlsplit(url) if isinstance(url, str) else None
+                if (
+                    not parsed or parsed.scheme not in ("http", "https")
+                    or not parsed.hostname or parsed.username or parsed.password
+                    or parsed.fragment
+                ):
+                    raise ValueError
+                _ = parsed.port
+            except ValueError:
+                errors.append(f"{server_name}: Invalid HTTP MCP server URL")
+        elif (
             "command" not in config
             or not isinstance(config["command"], str)
             or not config["command"].strip()
@@ -1028,16 +1051,26 @@ class MCPIntegration:
                 logger.debug(f"Skipping disabled MCP server: {server_name}")
                 continue
 
-            if server_config.get("type") == "stdio":
-                command = self._command_from_config(server_config)
+            if server_config.get("type") in ("stdio", "http"):
+                command = (
+                    server_config.get("url") if server_config.get("type") == "http"
+                    else self._command_from_config(server_config)
+                )
                 if command:
                     tools = await self._connect_and_list_tools(server_name, command)
                     discovered[server_name] = {
                         "name": server_name,
-                        "type": "stdio",
+                        "type": server_config.get("type"),
                         "tools": [t.get("name") for t in tools],
                         "tool_count": len(tools),
-                        "status": "connected" if tools else "no_tools",
+                        "status": (
+                            "connected" if tools else "no_tools"
+                            if server_config.get("type") != "http" or bool(
+                                self.server_connections.get(server_name)
+                                and self.server_connections[server_name].initialized
+                            )
+                            else "error"
+                        ),
                     }
                     if tools:
                         self._push_env_mcp_connect(server_name, len(tools))
@@ -1194,7 +1227,7 @@ class MCPIntegration:
         """
         self._cancel_requested = True
 
-        connections: list[MCPServerConnection] = []
+        connections: list[MCPServerConnection | MCPHttpConnection] = []
         for connection in [
             *self.server_connections.values(),
             *getattr(self, "_active_connections", set()),
@@ -1308,19 +1341,25 @@ class MCPIntegration:
         Returns:
             List of tool definitions from the server
         """
-        # Emit server connection attempt event
+        server_config = self.mcp_servers.get(server_name, {})
+        remote = server_config.get("type") == "http"
+        # Emit server connection attempt event without leaking endpoint query data.
         if self.event_bus:
             await self.event_bus.emit_with_hooks(
                 EventType.MCP_SERVER_CONNECT,
-                {"server_name": server_name, "command": command},
+                {"server_name": server_name, "command": "remote HTTP" if remote else command},
                 source="mcp_integration",
             )
 
         # Close existing connection if any
         if server_name in self.server_connections:
-            await self.server_connections[server_name].close()
+            previous = self.server_connections.pop(server_name)
+            await previous.close()
+        self.tool_registry = {
+            name: tool for name, tool in self.tool_registry.items()
+            if tool.get("server") != server_name
+        }
 
-        server_config = self.mcp_servers.get(server_name, {})
         configured_env = server_config.get("env", {})
         if not isinstance(configured_env, dict):
             configured_env = {}
@@ -1335,11 +1374,10 @@ class MCPIntegration:
         }
 
         # Create new connection, injecting session auth into subprocess env
-        connection = MCPServerConnection(
-            server_name,
-            command,
-            cwd=self.workspace,
-            extra_env=extra_env,
+        connection = (
+            MCPHttpConnection(server_name, command)
+            if remote
+            else MCPServerConnection(server_name, command, cwd=self.workspace, extra_env=extra_env)
         )
         self._active_connections.add(connection)
 
@@ -1359,7 +1397,13 @@ class MCPIntegration:
                 "MENTIKO_SESSION_ID"
             ]
 
-        if not await connection.connect():
+        try:
+            connected = await connection.connect()
+        except asyncio.CancelledError:
+            await connection.close()
+            self._active_connections.discard(connection)
+            raise
+        if not connected:
             self._active_connections.discard(connection)
             logger.warning(f"Failed to connect to MCP server: {server_name}")
             if self.event_bus:
@@ -1367,7 +1411,7 @@ class MCPIntegration:
                     EventType.MCP_SERVER_ERROR,
                     {
                         "server_name": server_name,
-                        "error": "Failed to start server process",
+                        "error": "Failed to connect to remote server" if remote else "Failed to start server process",
                     },
                     source="mcp_integration",
                 )
@@ -1385,16 +1429,18 @@ class MCPIntegration:
                 )
             return []
 
-        # Emit server connected event
-        if self.event_bus:
-            await self.event_bus.emit_with_hooks(
-                EventType.MCP_SERVER_CONNECTED,
-                {"server_name": server_name, "command": command},
-                source="mcp_integration",
-            )
-
         # List tools
-        tools = await connection.list_tools()
+        try:
+            tools = await connection.list_tools()
+        except asyncio.CancelledError:
+            await connection.close()
+            self._active_connections.discard(connection)
+            raise
+        except Exception:
+            logger.warning("MCP tool discovery failed for %s", server_name)
+            await connection.close()
+            self._active_connections.discard(connection)
+            return []
 
         # list_tools owns request timeout cleanup. A timed-out or cancelled
         # connection has already been closed and must not be registered as
@@ -1407,6 +1453,13 @@ class MCPIntegration:
         if not isinstance(tools, list):
             logger.warning("MCP server %s returned a non-list tool set", server_name)
             tools = []
+
+        if self.event_bus:
+            await self.event_bus.emit_with_hooks(
+                EventType.MCP_SERVER_CONNECTED,
+                {"server_name": server_name, "command": "remote HTTP" if remote else command},
+                source="mcp_integration",
+            )
 
         # Register tools
         valid_tools: List[Dict[str, Any]] = []
@@ -1434,14 +1487,17 @@ class MCPIntegration:
             elif not isinstance(description, str):
                 description = str(description)
 
+            exposed_name = _remote_tool_id(server_name, command, tool_name) if remote else tool_name
             registered_tool = {
                 **tool,
+                "name": exposed_name,
                 "inputSchema": input_schema,
             }
-            self.tool_registry[tool_name] = {
+            self.tool_registry[exposed_name] = {
                 "server": server_name,
+                "remote_name": tool_name,
                 "definition": {
-                    "name": tool_name,
+                    "name": exposed_name,
                     "description": description,
                     "parameters": input_schema,
                 },
@@ -1455,7 +1511,7 @@ class MCPIntegration:
                 await self.event_bus.emit_with_hooks(
                     EventType.MCP_TOOL_REGISTER,
                     {
-                        "tool_name": tool_name,
+                        "tool_name": exposed_name,
                         "server_name": server_name,
                         "definition": registered_tool,
                     },
@@ -1614,7 +1670,10 @@ class MCPIntegration:
         if not connection or not connection.initialized:
             # Try to reconnect
             server_config = self.mcp_servers.get(server_name, {})
-            command = self._command_from_config(server_config)
+            command = (
+                server_config.get("url") if server_config.get("type") == "http"
+                else self._command_from_config(server_config)
+            )
             if command:
                 await self._connect_and_list_tools(server_name, command)
                 connection = self.server_connections.get(server_name)
@@ -1632,8 +1691,16 @@ class MCPIntegration:
                     )
                 return error_result
 
+            # Reconnection can replace a server definition and its tool set.
+            # Never dispatch an old tool identity against the new connection.
+            tool_info = self.tool_registry.get(tool_name)
+            if not tool_info or tool_info.get("server") != server_name:
+                return {"error": f"Tool '{tool_name}' is no longer available"}
+
         try:
-            result = await connection.call_tool(tool_name, params, timeout=timeout)
+            result = await connection.call_tool(
+                tool_info.get("remote_name", tool_name), params, timeout=timeout
+            )
             logger.info(f"Executed MCP tool: {tool_name}")
 
             # Emit tool call post event
@@ -1650,9 +1717,11 @@ class MCPIntegration:
 
             return result
         except Exception as e:
-            logger.error(f"Failed to execute MCP tool {tool_name}: {e}")
+            is_remote = self.mcp_servers.get(server_name, {}).get("type") == "http"
+            error = "Remote MCP tool call failed" if is_remote else str(e)
+            logger.error("Failed to execute MCP tool %s: %s", tool_name, error)
 
-            error_result = {"error": str(e)}
+            error_result = {"error": error}
 
             # Emit error event
             if self.event_bus:
@@ -1661,7 +1730,7 @@ class MCPIntegration:
                     {
                         "server_name": server_name,
                         "tool_name": tool_name,
-                        "error": str(e),
+                        "error": error,
                     },
                     source="mcp_integration",
                 )

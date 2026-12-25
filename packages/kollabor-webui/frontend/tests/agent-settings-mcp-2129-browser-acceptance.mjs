@@ -14,7 +14,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-cor
 const here = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(here, "..");
 const outputDir = process.argv[2] ?? process.env.KOLLAB_BROWSER_ARTIFACT_DIR;
-const widths = [390, 820, 1280];
+const widths = [390, 820, 1440];
 const themes = ["dark", "light"];
 const browserErrors = [];
 const externalRequests = [];
@@ -76,7 +76,9 @@ try {
       await pane.getByText("Connected · 3 Tools", { exact: true }).waitFor({ state: "visible" });
       await pane.getByText("local-index", { exact: true }).waitFor({ state: "visible" });
       await pane.getByText("Not Connected", { exact: true }).waitFor({ state: "visible" });
-      assert.equal(await pane.getByRole("button").count(), 0, "MCP rows must remain read-only");
+      await pane.getByRole("button", { name: "Manage Servers" }).waitFor({ state: "visible" });
+      assert.equal(await pane.getByRole("button", { name: "Connect", exact: true }).count(), 1);
+      assert.equal(await pane.getByRole("button", { name: "Disconnect", exact: true }).count(), 1);
       const visibleText = await pane.innerText();
       assert.ok(!visibleText.includes("read_file"), "tool names must not appear in the MCP list");
       assert.ok(!visibleText.includes("fixture process details"), "server errors must not appear in the MCP list");
@@ -102,7 +104,7 @@ try {
 
   assert.deepEqual(browserErrors, [], browserErrors.join(" | "));
   assert.deepEqual(externalRequests, [], "browser attempted an external request");
-  console.log("Agent Settings MCP Servers browser proof passed for dark and light themes at 390, 820, and 1280px.");
+  console.log("Agent Settings MCP Servers browser proof passed for dark and light themes at 390, 820, and 1440px.");
 } finally {
   await browser?.close();
   await vite.close();

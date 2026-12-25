@@ -15,6 +15,7 @@ import os
 import re
 import tempfile
 from typing import Any, Dict
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, status  # type: ignore
 from pydantic import BaseModel
@@ -66,7 +67,9 @@ class MCPServerConfig(BaseModel):
     """MCP server configuration model."""
 
     type: str = "stdio"
-    command: str
+    command: str = ""
+    url: str = ""
+    args: list[str] | None = None
     enabled: bool = True
     description: str = ""
     env: Dict[str, str] = {}
@@ -77,7 +80,9 @@ class AddServerRequest(BaseModel):
 
     name: str
     type: str = "stdio"
-    command: str
+    command: str = ""
+    url: str = ""
+    args: list[str] | None = None
     enabled: bool = True
     description: str = ""
     env: Dict[str, str] = {}
@@ -87,10 +92,63 @@ class UpdateServerRequest(BaseModel):
     """Request to update an MCP server (name is in path)."""
 
     type: str = "stdio"
-    command: str
+    command: str = ""
+    url: str = ""
+    args: list[str] | None = None
     enabled: bool = True
     description: str = ""
     env: Dict[str, str] = {}
+
+
+_MASKED_SECRET = "••••••••"
+
+
+def _redact_server(server: dict[str, Any]) -> dict[str, Any]:
+    result = dict(server)
+    env = result.get("env")
+    if isinstance(env, dict):
+        result["env"] = {key: _MASKED_SECRET for key in env}
+    return result
+
+
+def _validate_definition(server: AddServerRequest | UpdateServerRequest) -> None:
+    if server.type == "stdio":
+        _validate_command(server.command)
+        return
+    if server.type != "http":
+        raise HTTPException(status_code=400, detail="Unsupported MCP server type")
+    try:
+        parsed = urlsplit(server.url)
+        if (
+            parsed.scheme not in ("http", "https") or not parsed.hostname
+            or parsed.username or parsed.password or parsed.fragment
+        ):
+            raise ValueError
+        _ = parsed.port
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid HTTP MCP server URL") from None
+
+
+def _definition(server: AddServerRequest | UpdateServerRequest, old: dict[str, Any] | None = None) -> dict[str, Any]:
+    previous_env = (old or {}).get("env", {})
+    env = {
+        key: previous_env[key] if value == _MASKED_SECRET and key in previous_env else value
+        for key, value in server.env.items()
+    }
+    result = {
+        "type": server.type,
+        "enabled": server.enabled,
+        "description": server.description,
+        "env": env,
+    }
+    result["url" if server.type == "http" else "command"] = (
+        server.url if server.type == "http" else server.command
+    )
+    if server.type == "stdio":
+        args = server.args if server.args is not None else (old or {}).get("args")
+        if args is not None:
+            result["args"] = args
+    return result
 
 
 def _load_mcp_config() -> Dict[str, Any]:
@@ -198,7 +256,11 @@ async def list_servers() -> Dict[str, Any]:
 
     enabled_count = sum(1 for s in servers.values() if s.get("enabled", True))
 
-    return {"servers": servers, "total": len(servers), "enabled": enabled_count}
+    return {
+        "servers": {name: _redact_server(server) for name, server in servers.items()},
+        "total": len(servers),
+        "enabled": enabled_count,
+    }
 
 
 @router.post("/servers", status_code=status.HTTP_201_CREATED)
@@ -216,7 +278,9 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
         HTTPException 400: If type is not 'stdio' or command is invalid.
     """
     # Validate command for safety
-    _validate_command(body.command)
+    _validate_definition(body)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", body.name):
+        raise HTTPException(status_code=400, detail="Invalid MCP server name")
 
     async with _mutation_lock_for_current_loop():
         config = await asyncio.to_thread(_load_mcp_config)
@@ -233,18 +297,7 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
             )
 
         # Validate type
-        if body.type != "stdio":
-            raise HTTPException(
-                status_code=400, detail="Only 'stdio' type is currently supported"
-            )
-
-        servers[body.name] = {
-            "type": body.type,
-            "command": body.command,
-            "enabled": body.enabled,
-            "description": body.description,
-            "env": body.env,
-        }
+        servers[body.name] = _definition(body)
 
         config["servers"] = servers
         await _save_mcp_config_off_thread(config)
@@ -252,7 +305,7 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     return {
         "ok": True,
         "name": body.name,
-        "config": servers[body.name],
+        "config": _redact_server(servers[body.name]),
         "file": str(GLOBAL_MCP_CONFIG),
     }
 
@@ -316,7 +369,7 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
         HTTPException 400: If command is invalid.
     """
     # Validate command for safety
-    _validate_command(body.command)
+    _validate_definition(body)
 
     async with _mutation_lock_for_current_loop():
         config = await asyncio.to_thread(_load_mcp_config)
@@ -332,16 +385,9 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
             )
 
         # Merge with existing config, update provided fields
-        servers[server_name]
-        servers[server_name] = {
-            "type": body.type,
-            "command": body.command,
-            "enabled": body.enabled,
-            "description": body.description,
-            "env": body.env,
-        }
+        servers[server_name] = _definition(body, servers[server_name])
 
         config["servers"] = servers
         await _save_mcp_config_off_thread(config)
 
-    return {"ok": True, "name": server_name, "config": servers[server_name]}
+    return {"ok": True, "name": server_name, "config": _redact_server(servers[server_name])}

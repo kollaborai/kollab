@@ -331,6 +331,7 @@ export function SessionPanel({
   const [mcpDraft, setMcpDraft] = useState<{
     original: string | null;
     name: string;
+    type: "stdio" | "http";
     command: string;
     description: string;
     enabled: boolean;
@@ -412,7 +413,10 @@ export function SessionPanel({
     setMcpBusy(serverName);
     try {
       if (connected) await api.disconnectMcp(session.session_id, serverName);
-      else await api.connectMcp(session.session_id, serverName);
+      else {
+        const result = await api.connectMcp(session.session_id, serverName);
+        if (result.status !== "connected") throw new Error(`${serverName}: connection failed`);
+      }
       await loadMcp();
       onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
     } catch (error) {
@@ -426,7 +430,8 @@ export function SessionPanel({
     setMcpDraft({
       original: name,
       name,
-      command: definition.command || "",
+      type: definition.type === "http" ? "http" : "stdio",
+      command: definition.type === "http" ? definition.url || "" : definition.command || "",
       description: definition.description || "",
       enabled: definition.enabled ?? true,
       env: definition.env
@@ -447,8 +452,8 @@ export function SessionPanel({
       if (eq > 0) env[trimmed.slice(0, eq)] = trimmed.slice(eq + 1);
     }
     const body = {
-      type: "stdio",
-      command: mcpDraft.command,
+      type: mcpDraft.type,
+      ...(mcpDraft.type === "http" ? { url: mcpDraft.command } : { command: mcpDraft.command }),
       description: mcpDraft.description,
       enabled: mcpDraft.enabled,
       env,
@@ -883,10 +888,10 @@ export function SessionPanel({
                           </span>
                           {/* A long command path must wrap anywhere, or its
                               width pushes the dialog past a phone screen. */}
-                          {definition.command ? (
+                          {definition.command || definition.url ? (
                             <span className="text-muted-foreground flex items-start gap-1 text-[0.6875rem] break-all">
                               <Code1Filled className="mt-0.5 size-3 shrink-0" />
-                              {definition.command}
+                              {definition.command || definition.url?.split("?")[0]}
                             </span>
                           ) : null}
                         </div>
@@ -983,9 +988,15 @@ export function SessionPanel({
                   setMcpDraft({ ...mcpDraft, name: e.target.value })
                 }
               />
+              <label className="text-sm">Transport
+                <select aria-label="Transport" className="w-full rounded-md border bg-background p-2" value={mcpDraft.type} onChange={(e) => setMcpDraft({ ...mcpDraft, type: e.target.value as "stdio" | "http", command: "" })}>
+                  <option value="stdio">Local Process</option>
+                  <option value="http">Remote HTTP</option>
+                </select>
+              </label>
               <Input
-                aria-label="Server command"
-                placeholder="command (e.g. npx -y @modelcontextprotocol/server-github)"
+                aria-label={mcpDraft.type === "http" ? "Server URL" : "Server command"}
+                placeholder={mcpDraft.type === "http" ? "https://example.com/mcp" : "command (e.g. npx -y @modelcontextprotocol/server-github)"}
                 value={mcpDraft.command}
                 onChange={(e) =>
                   setMcpDraft({ ...mcpDraft, command: e.target.value })
@@ -1047,6 +1058,7 @@ export function SessionPanel({
                 setMcpDraft({
                   original: null,
                   name: "",
+                  type: "stdio",
                   command: "",
                   description: "",
                   enabled: true,

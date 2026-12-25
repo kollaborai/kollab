@@ -16,6 +16,7 @@ const UNAVAILABLE = "MCP server status is unavailable.";
 
 type Api = {
   getSessionMcp: ReturnType<typeof vi.fn>;
+  listMcpServers: ReturnType<typeof vi.fn>;
   listAgentTypes: ReturnType<typeof vi.fn>;
   loadConfig: ReturnType<typeof vi.fn>;
 };
@@ -26,6 +27,7 @@ let root: Root;
 function createApi(): Api {
   return {
     getSessionMcp: vi.fn().mockResolvedValue({ servers: {} }),
+    listMcpServers: vi.fn().mockResolvedValue({ servers: {} }),
     listAgentTypes: vi.fn().mockResolvedValue({ types: [], count: 0 }),
     loadConfig: vi.fn().mockResolvedValue({}),
   };

@@ -14,6 +14,7 @@ const session: Session = {
 };
 
 const fixtureApi = {
+  listMcpServers: async () => ({ servers: {} }),
   getSessionMcp: async (sessionId: string) => {
     if (sessionId !== session.session_id) throw new Error("unexpected fixture session");
     return {

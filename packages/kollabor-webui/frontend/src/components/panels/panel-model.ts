@@ -8,6 +8,7 @@ export type SettingsTab =
   | "sidebar"
   | "network"
   | "phonelink"
+  | "mcp"
   | "security"
   | "voice"
   | "plugins"
@@ -16,7 +17,7 @@ export type SettingsTab =
   | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "sidebar" | "session" | "agent-types" | "providers" | "phonelink" | "security" | "plugins" | "cron" | "goals"
+  "sidebar" | "session" | "agent-types" | "providers" | "phonelink" | "mcp" | "security" | "plugins" | "cron" | "goals"
 >;
 export type SettingsIconKey =
   | "agent-types"
@@ -57,6 +58,7 @@ export const SETTINGS_TABS: readonly {
   { id: "sidebar", label: "Sidebar Settings", scope: "Display and motion on this device", icon: "sidebar" },
   { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
   { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
+  { id: "mcp", label: "MCP", scope: "Server connections on this computer", icon: "component" },
   { id: "security", label: "Security", scope: "Protect the phone app and command approvals", icon: "key" },
   { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: "microphone-2" },
   { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: "component" },
@@ -344,5 +346,5 @@ export function sessionlessPanelName(tab: PanelTab, haltFolder: string): string 
 
 /** The tabs a sessionless Settings mount offers. */
 export function sessionlessTabs(_haltedFolder: boolean): readonly SettingsTab[] {
-  return ["providers", "agent-types", "sidebar", "network", "plugins"];
+  return ["providers", "agent-types", "sidebar", "network", "mcp", "plugins"];
 }

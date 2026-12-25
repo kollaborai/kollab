@@ -813,6 +813,8 @@ export type McpServer = {
 export type McpServerConfig = {
   type?: string;
   command?: string;
+  url?: string;
+  args?: string[];
   enabled?: boolean;
   description?: string;
   env?: Record<string, string>;
