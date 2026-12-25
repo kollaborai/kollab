@@ -46,6 +46,11 @@ it("leaves out a heading that names another phone platform, with its entries", (
   expect(store).toBe(storeChangelog(CHANGELOG));
 });
 
+it.each(["## [Android preview] - 2026-12-24", "## [0.37.0] - Google Play"])("leaves out a release that is named after one: %s", (heading) => {
+  const store = storeChangelog(CHANGELOG.replace("## [0.36.0]", `${heading}\n\n### Added\n\n- Faster startup.\n\n## [0.36.0]`));
+  expect(store).toBe(storeChangelog(CHANGELOG));
+});
+
 it("leaves out a release that has nothing left to show", () => {
   const store = storeChangelog(CHANGELOG.replace("- The iPhone app shows the `Git` page.\n", ""));
   expect(parseChangelog(store).map((section) => section.version)).toEqual(["0.35.0", "0.34.0"]);

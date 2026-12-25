@@ -1,6 +1,7 @@
 """An MCP server that does not start says why, in words for a person (#3374)."""
 
 import asyncio
+import os
 import subprocess
 import sys
 
@@ -23,8 +24,8 @@ def start(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("KOLLAB_NO_MCP", raising=False)
 
-    async def run(command: str, settings: dict) -> str:
-        integration = MCPIntegration(workspace=tmp_path)
+    async def run(command: str, settings: dict, workspace) -> str:
+        integration = MCPIntegration(workspace=workspace)
         integration.session_servers["memory"] = {
             "type": "stdio", "command": command, "enabled": True, "env": {"TOKEN": SECRET}, **settings,
         }
@@ -35,7 +36,7 @@ def start(tmp_path, monkeypatch):
         assert summary["failed_servers"] == (["memory"] if summary["failed_reasons"] else [])
         return summary["failed_reasons"].get("memory", "")
 
-    return lambda command, settings={}: asyncio.run(run(command, settings))
+    return lambda command, settings={}, workspace=tmp_path: asyncio.run(run(command, settings, workspace))
 
 
 @pytest.mark.parametrize(
@@ -48,6 +49,31 @@ def start(tmp_path, monkeypatch):
 )
 def test_a_missing_program_is_named(start, command, reason):
     assert start(command) == reason
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no execute permission")
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [
+        (0o644, "This computer does not let Kollab run the program my-server."),
+        (0o755, "Its program could not be started: Exec format error."),  # no program for this computer
+    ],
+)
+def test_a_program_that_cannot_run_says_why(start, tmp_path, mode, reason):
+    program = tmp_path / "my-server"
+    program.write_text("not a program", encoding="utf-8")
+    program.chmod(mode)
+    assert start(str(program)) == reason
+
+
+@pytest.mark.parametrize("command", ["my-server '--name", "my-server --name\\"])
+def test_a_command_that_is_cut_off_says_so(start, command):
+    assert start(command) == "Its command is cut off: a quote is not closed, or it ends with a backslash."
+
+
+def test_a_missing_folder_is_not_taken_for_a_missing_program(start, tmp_path):
+    reason = start(subprocess.list2cmdline([sys.executable]), workspace=tmp_path / "gone")
+    assert reason == "The folder it starts in is missing or cannot be opened."
 
 
 def test_a_script_whose_program_is_missing_says_so(start, tmp_path):
