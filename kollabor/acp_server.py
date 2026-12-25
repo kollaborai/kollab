@@ -1,4 +1,4 @@
-"""Kollab as an ACP v1 agent, backed by the existing headless daemon.
+"""Kollab as an ACP v2 agent, backed by the existing headless daemon.
 
 Owned sessions stop their daemon on EOF. Attached sessions only detach. Each
 prompt and cancel carries an owner request ID through the daemon's turn queue.
@@ -17,8 +17,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import acp
 from acp.exceptions import RequestError
+from acp.experimental import v2 as acp_v2
+from acp.experimental.negotiation import AgentProtocolRouter
 from acp.schema import (
     AgentCapabilities,
     AgentMessageChunk,
@@ -646,6 +647,119 @@ class KollabACPAgent:
             raise first_error
 
 
+class _ACPServerV2Connection:
+    """Translate the existing session engine's updates into ACP v2 shapes."""
+
+    def __init__(self, connection: Any):
+        self.connection = connection
+        self.agent_message_ids: dict[str, str] = {}
+
+    def begin_prompt(self, session_id: str) -> None:
+        self.agent_message_ids[session_id] = uuid.uuid4().hex
+
+    async def session_update(self, session_id: str, update: Any) -> None:
+        if isinstance(update, SessionNotification):
+            update = update.update
+        if isinstance(update, AgentMessageChunk):
+            content = acp_v2.schema.TextContentBlock(
+                type="text", text=update.content.text
+            )
+            converted = acp_v2.schema.AgentMessageChunk(
+                message_id=self.agent_message_ids.setdefault(session_id, uuid.uuid4().hex),
+                content=content,
+            )
+        elif isinstance(update, AgentThoughtChunk):
+            content = acp_v2.schema.TextContentBlock(
+                type="text", text=update.content.text
+            )
+            converted = acp_v2.schema.AgentThoughtChunk(
+                message_id=self.agent_message_ids.setdefault(session_id, uuid.uuid4().hex),
+                content=content,
+            )
+        elif isinstance(update, UserMessageChunk):
+            content = acp_v2.schema.TextContentBlock(
+                type="text", text=update.content.text
+            )
+            converted = acp_v2.schema.UserMessageChunk(
+                message_id=uuid.uuid4().hex, content=content
+            )
+        elif isinstance(update, (ToolCallStart, ToolCallProgress)):
+            payload = update.model_dump(mode="json", by_alias=True, exclude_none=True)
+            payload["sessionUpdate"] = "tool_call_update"
+            converted = acp_v2.schema.SessionToolCallUpdate.model_validate(payload)
+        else:
+            raise RequestError.internal_error({
+                "reason": f"ACP v2 update is not supported: {type(update).__name__}"
+            })
+        await self.connection.session_update(session_id, converted)
+
+
+class _KollabACPAgentV2:
+    """ACP v2 wire adapter for the existing inbound session implementation."""
+
+    def __init__(self, agent: KollabACPAgent):
+        self.agent = agent
+        self.connection: _ACPServerV2Connection | None = None
+
+    def on_connect(self, connection: Any) -> None:
+        self.connection = _ACPServerV2Connection(connection)
+        self.agent.on_connect(self.connection)
+
+    async def initialize(self, protocol_version: int, **kwargs: Any) -> Any:
+        await self.agent.initialize(acp_v2.PROTOCOL_VERSION)
+        return acp_v2.schema.InitializeResponse(
+            protocol_version=acp_v2.PROTOCOL_VERSION,
+            info=acp_v2.schema.Implementation(name="kollab", version=__version__),
+            capabilities=acp_v2.schema.AgentCapabilities(
+                session=acp_v2.schema.SessionCapabilities()
+            ),
+        )
+
+    async def new_session(self, cwd: str, mcp_servers=None, **kwargs: Any) -> Any:
+        response = await self.agent.new_session(cwd, mcp_servers, **kwargs)
+        return acp_v2.schema.NewSessionResponse(session_id=response.sessionId)
+
+    async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> Any:
+        if self.connection is None:
+            raise RequestError.invalid_params({"reason": "initialize is required"})
+        self.agent._session(session_id)
+        if any(getattr(block, "type", "text") != "text" for block in prompt):
+            raise RequestError.invalid_params({"reason": "Kollab ACP prompts currently accept text"})
+        text = "".join(str(getattr(block, "text", "")) for block in prompt)
+        if not text.strip():
+            raise RequestError.invalid_params({"reason": "prompt is empty"})
+
+        message_id = uuid.uuid4().hex
+        self.connection.begin_prompt(session_id)
+        content = acp_v2.schema.TextContentBlock(type="text", text=text)
+        await self.connection.connection.session_update(
+            session_id,
+            acp_v2.schema.UserMessageChunk(message_id=message_id, content=content),
+        )
+        await self.connection.connection.session_update(
+            session_id, acp_v2.schema.RunningSessionStateUpdate()
+        )
+        try:
+            response = await self.agent.prompt(session_id, prompt, **kwargs)
+        except BaseException:
+            await self.connection.connection.session_update(
+                session_id, acp_v2.schema.IdleSessionStateUpdate()
+            )
+            raise
+        await self.connection.connection.session_update(
+            session_id,
+            acp_v2.schema.IdleSessionStateUpdate(stop_reason=response.stopReason),
+        )
+        return acp_v2.schema.PromptResponse(message_id=message_id)
+
+    async def cancel_session(self, session_id: str, **kwargs: Any) -> None:
+        await self.agent.cancel(session_id, **kwargs)
+
+
+def _create_protocol_router(agent: KollabACPAgent) -> AgentProtocolRouter:
+    return AgentProtocolRouter(v2=lambda _connection: _KollabACPAgentV2(agent))
+
+
 def main(argv: list[str] | None = None, *, protocol: Any = None) -> None:
     parser = argparse.ArgumentParser(prog="kollab acp")
     parser.add_argument("--attach")
@@ -653,14 +767,13 @@ def main(argv: list[str] | None = None, *, protocol: Any = None) -> None:
     args = parser.parse_args(argv)
     protocol = protocol or isolated_stdout()
     agent = KollabACPAgent(attach=args.attach, profile=args.llm)
+    router = _create_protocol_router(agent)
 
     async def run() -> None:
         reader, writer = await acp_streams(protocol)
         first_error = None
         try:
-            # SDK 0.12.1 gates the advertised resume/close routes behind this flag.
-            await acp.run_agent(agent, input_stream=writer, output_stream=reader,
-                                use_unstable_protocol=True)
+            await router.run(input_stream=writer, output_stream=reader)
         except BaseException as exc:
             first_error = exc
         try:
