@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-
 from kollabor_engine.routes import sessions
 
 
@@ -49,3 +48,63 @@ async def test_session_replacement_during_status_does_not_report_connected(monke
     with pytest.raises(HTTPException) as error:
         await sessions.mcp_authorization_status("agent", "server", "a" * 32)
     assert error.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_failed_stale_cancellation_does_not_disclose_details(monkeypatch, caplog):
+    registry = {}
+
+    async def begin(_name):
+        registry["agent"] = object()
+        return {"status": "authorization_required", "attempt_id": "a" * 32}
+
+    cancel = AsyncMock(side_effect=RuntimeError("private-callback-data"))
+    registry["agent"] = SimpleNamespace(
+        device=None, _mcp_lock=asyncio.Lock(),
+        state=SimpleNamespace(begin_mcp_authorization=begin, cancel_mcp_authorization=cancel),
+    )
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
+    with pytest.raises(HTTPException) as error:
+        await sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={}))
+    assert error.value.status_code == 409
+    assert "private-callback-data" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_cancelled_request_cleans_up_the_delayed_authorization(monkeypatch):
+    started, release, stopped, cleaned = (asyncio.Event() for _ in range(4))
+
+    async def begin(_name):
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            stopped.set()
+            raise
+        return {"status": "authorization_required", "attempt_id": "a" * 32}
+
+    async def cancel(name, attempt):
+        assert (name, attempt) == ("server", "a" * 32)
+        cleaned.set()
+
+    session = SimpleNamespace(
+        device=None, _mcp_lock=asyncio.Lock(),
+        state=SimpleNamespace(begin_mcp_authorization=begin, cancel_mcp_authorization=cancel),
+    )
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: {"agent": session})
+    request = asyncio.create_task(sessions.begin_mcp_authorization("agent", "server", SimpleNamespace(headers={})))
+    clean_wait = asyncio.create_task(cleaned.wait())
+    stop_wait = asyncio.create_task(stopped.wait())
+    try:
+        await asyncio.wait_for(started.wait(), 30)
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+        release.set()
+        completed, _ = await asyncio.wait({clean_wait, stop_wait}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+        assert clean_wait in completed
+        assert not stopped.is_set()
+    finally:
+        request.cancel()
+        clean_wait.cancel()
+        stop_wait.cancel()
+        await asyncio.gather(request, clean_wait, stop_wait, return_exceptions=True)
