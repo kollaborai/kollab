@@ -343,8 +343,9 @@ async def create_and_activate_profile(
         # start on no provider at all.
         _use_as_first_default(profile_manager, provider, name, model)
     except Exception as exc:  # noqa: BLE001 - saved and maybe in use by now
-        logger.warning("setup: no default after adding '%s': %s", name, exc)
-        open_points.append(f"It is not the default for new sessions ({exc})")
+        reason = redact_error(str(exc), api_key) or type(exc).__name__
+        logger.warning("setup: no default after adding '%s': %s", name, reason)
+        open_points.append(f"It is not the default for new sessions ({reason})")
     if open_points:
         raise ActivationUnconfirmed(name, *open_points)
     return name
@@ -470,7 +471,7 @@ async def _activate(
                 except TypeError:
                     profile_manager.set_active_profile(name)
             except Exception as exc:  # noqa: BLE001 - the daemon runs on it by now
-                logger.warning("setup: this window did not follow to '%s': %s", name, exc)
+                logger.warning("setup: this window did not follow to '%s': %s", name, redact_error(str(exc), api_key))
     if not activated:
         if llm_service is None:
             # First-run setups without an LLM service can update the manager directly.
@@ -924,7 +925,7 @@ class SetupPanel:
                 else:
                     ctx._profile_manager.set_active_profile(name, persist=True)
             except Exception as exc:  # noqa: BLE001 - whatever it is, the sign-in is saved by now
-                reason = redact_error(str(exc), tokens.access_token) or type(exc).__name__
+                reason = redact_error(str(exc), tokens.access_token, tokens.refresh_token) or type(exc).__name__
                 message = str(
                     ActivationUnconfirmed(name, f"The agent did not confirm the switch to it: {reason}")
                 )
