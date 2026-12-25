@@ -1921,14 +1921,9 @@ class LocalStateService(StateService):
             current = pm.get_active_profile() if pm is not None else None
             target = pm.get_profile(name) if pm is not None else None
 
-            def is_acp(profile: Any) -> bool:
-                provider = (profile.get_provider() if hasattr(profile, "get_provider")
-                            else getattr(profile, "provider", ""))
-                return str(provider).lower() == "acp"
-
             # Without a usable provider the target is taken as it is saved now, and that can be a harness.
             as_saved = reload_profile if target is None else self._waits_for_a_provider()
-            if is_acp(current) or is_acp(target) or as_saved:
+            if self._is_acp(current) or self._is_acp(target) or as_saved:
                 with transition():
                     return await self._set_active_profile_owned(
                         name, persist=persist, persist_local=persist_local,
@@ -1939,14 +1934,20 @@ class LocalStateService(StateService):
             reload_profile=reload_profile, model=model, effort=effort,
         )
 
+    @staticmethod
+    def _is_acp(profile: Any) -> bool:
+        """The profile runs on a harness, also when the environment names it."""
+        provider = (profile.get_provider() if hasattr(profile, "get_provider")
+                    else getattr(profile, "provider", ""))
+        return str(provider).lower() == "acp"
+
     def _waits_for_a_provider(self) -> bool:
         """No turn can run: the active provider is not usable. An ACP harness runs its own turns."""
         api_service = getattr(self._llm_service, "api_service", None)
         available = getattr(api_service, "is_provider_available", None)
         if not callable(available) or available() is not False:
             return False
-        active = self._profile_manager.get_active_profile()
-        return str(getattr(active, "provider", "")).lower() != "acp"
+        return not self._is_acp(self._profile_manager.get_active_profile())
 
     async def _set_active_profile_owned(
         self,
