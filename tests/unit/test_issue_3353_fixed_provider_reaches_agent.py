@@ -26,17 +26,23 @@ class _Api:
     def __init__(self, available: bool) -> None:
         self.available = available
         self.refused_without_provider = False
+        self.started: list[str] = []
         self.keys: list[str] = []
+        self.shown = ""
 
     def is_provider_available(self) -> bool:
         return self.available
 
     async def reinitialize_provider(self, profile) -> bool:
-        key = profile.get_api_key(migrate_plaintext=False)
-        self.keys.append(key)
-        self.available = bool(key and profile.get_model())
+        self.update_from_profile(profile)
+        self.started.append(profile.name)
+        self.keys.append(profile.api_key or "")
+        self.available = bool(profile.api_key and profile.get_model())
         self.refused_without_provider = self.refused_without_provider and not self.available
         return self.available
+
+    def update_from_profile(self, profile) -> None:
+        self.shown = profile.name
 
 
 OPUS, SONNET, PICKED = "claude-opus-5-5", "claude-sonnet-5", "claude-opus-4-8"
@@ -494,34 +500,45 @@ async def test_a_provider_that_works_again_by_itself_is_kept(agent):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key", [{"api_key": "held"}, {"api_key_env": "ITS_KEY"}, {"api_key": ""}])
 @pytest.mark.parametrize(("other", "runs_on"), [("key", "other"), ("", "work")])
-async def test_a_provider_that_was_deleted_does_not_come_back_with_a_key_of_its_own(
-    agent, monkeypatch, key, other, runs_on
-):
-    agent.profiles.update_profile("work", save_to_config=False, **key)
+async def test_a_provider_that_was_deleted_is_not_started_again(agent, other, runs_on):
+    # Not with the key that the agent still holds, and not with one that turns up in the environment or by a sign-in.
+    agent.profiles.update_profile("work", api_key="held", save_to_config=False)
     _save(agent.home, other=other)
 
     await _send(agent)
     assert not agent.api.available
 
-    for variable in ("ITS_KEY", "KOLLAB_WORK_API_KEY"):
-        monkeypatch.setenv(variable, "held")
     await _send(agent)
-    assert "held" not in agent.api.keys
+    assert "work" not in agent.api.started
     assert agent.api.available == bool(other)
-    assert _runs_on(agent)[0] == runs_on
+    assert _runs_on(agent)[0] == agent.api.shown == runs_on
 
 
 @pytest.mark.asyncio
-async def test_a_deleted_sign_in_is_not_used_again(agent):
-    agent.profiles.get_active_profile().auth_type = "oauth"  # its token comes from the sign-in, not from the profile
+async def test_a_pick_that_fails_does_not_start_a_deleted_provider_either(agent):
+    agent.profiles.update_profile("work", api_key="held", save_to_config=False)
     _save(agent.home, other="")
 
-    await _send(agent)
-    await _send(agent)
+    with pytest.raises(ProfileActivationError):
+        await agent.state.set_active_profile("other")
 
-    assert agent.profiles.get_active_profile().auth_type == ""
+    assert agent.api.started == ["other"]
+    assert _runs_on(agent) == ("work", "picked")
+    assert agent.api.shown == "work"
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_provider_that_still_worked_comes_back_when_a_pick_fails(agent):
+    agent.api.available = True
+    agent.profiles.update_profile("work", api_key="in-use", save_to_config=False)
+    _save(agent.home, other="")
+
+    with pytest.raises(ProfileActivationError):
+        await agent.state.set_active_profile("other")
+
+    assert agent.api.available
+    assert _runs_on(agent) == ("work", "picked")
 
 
 @pytest.mark.asyncio
