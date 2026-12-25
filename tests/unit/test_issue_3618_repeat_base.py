@@ -46,7 +46,9 @@ def _git(repo: Path, *args: str) -> str:
         "GIT_COMMITTER_NAME": "t",
         "GIT_COMMITTER_EMAIL": "t@example.com",
     }
-    return subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(
+        ["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=True
+    ).stdout.strip()
 
 
 def _commit(repo: Path, path: str) -> None:
@@ -86,7 +88,13 @@ def _run_step(name: str, repo: Path, old_base: str) -> tuple[int, list[str]]:
         "CALLS": str(calls),
         "BASE_REF": step["env"]["BASE_REF"].replace(EVENT_BASE, old_base),
     }
-    done = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=repo, env=env, capture_output=True, text=True)
+    done = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
     return done.returncode, calls.read_text().splitlines()
 
 
@@ -102,11 +110,19 @@ def test_only_the_files_of_the_pull_request_are_repeated(tmp_path: Path) -> None
 
 @pytest.mark.parametrize(
     ("name", "path"),
-    [("Repeat changed voice test files", VOICE), ("Repeat the browser checks when they change", UI_STACK)],
+    [
+        ("Repeat changed voice test files", VOICE),
+        ("Repeat the browser checks when they change", UI_STACK),
+    ],
 )
-def test_a_file_that_only_main_changed_is_not_repeated(tmp_path: Path, name: str, path: str) -> None:
+def test_a_file_that_only_main_changed_is_not_repeated(
+    tmp_path: Path, name: str, path: str
+) -> None:
     repo = tmp_path / "main_changed_it"
-    assert _run_step(name, repo, _checkout(repo, on_main=path, on_pr=FROM_PR)) == (0, [])
+    assert _run_step(name, repo, _checkout(repo, on_main=path, on_pr=FROM_PR)) == (
+        0,
+        [],
+    )
 
     repo = tmp_path / "pr_changed_it"
     code, calls = _run_step(name, repo, _checkout(repo, on_main=FROM_MAIN, on_pr=path))
@@ -114,7 +130,9 @@ def test_a_file_that_only_main_changed_is_not_repeated(tmp_path: Path, name: str
 
 
 @pytest.mark.parametrize("name", sorted(_steps()))
-def test_a_checkout_without_the_merge_fails_instead_of_skipping_the_tests(tmp_path: Path, name: str) -> None:
+def test_a_checkout_without_the_merge_fails_instead_of_skipping_the_tests(
+    tmp_path: Path, name: str
+) -> None:
     repo = tmp_path / "repo"
     old_base = _checkout(repo, on_main=FROM_MAIN, on_pr=FROM_PR)
     _git(repo, "switch", "-q", "pr")
