@@ -242,3 +242,35 @@ def test_a_server_counts_as_connected_only_when_it_listed_its_tools(tmp_path, an
     calls = asyncio.run(run())
     assert [call.args[0] for call in calls if call.args[1].get("server_name")] == [EventType.MCP_SERVER_CONNECT, last]
     assert SECRET not in str(calls)
+
+
+@pytest.mark.usefixtures("start")  # for its home folder
+@pytest.mark.parametrize("dies", ["memory", "notes"])
+def test_a_server_that_stops_right_after_its_start_says_so(tmp_path, dies):
+    """`notes` is announced as connected: either it stops at that moment, or `memory` does, which started before it."""
+    integration = MCPIntegration(workspace=tmp_path)
+    command = _lists(tmp_path, {"result": {"tools": [{"name": "remember", "inputSchema": {"type": "object"}}]}})
+    for name in ("memory", "notes"):
+        integration.session_servers[name] = {"type": "stdio", "command": command, "enabled": True}
+    events = []
+
+    async def emit(event, data, **_):
+        events.append((event, data.get("server_name")))
+        if event is EventType.MCP_SERVER_CONNECTED and data["server_name"] == "notes":
+            connection = integration.server_connections.get(dies) or next(iter(integration._active_connections))
+            connection.process.kill()
+            await connection._reader_task  # it sees the end of the output
+
+    integration.event_bus = SimpleNamespace(emit_with_hooks=emit, get_service=lambda name: None, config={})
+
+    async def run() -> dict:
+        try:
+            summary = await integration.reload_mcp_servers()
+            assert set(integration.server_connections) - set(summary["failed_servers"]) == {"memory", "notes"} - {dies}
+            return summary["failed_reasons"]
+        finally:
+            await integration.shutdown()
+
+    assert asyncio.run(run()) == {dies: "It started, but then it stopped."}
+    if dies == "notes":
+        assert (EventType.MCP_SERVER_ERROR, "notes") in events
