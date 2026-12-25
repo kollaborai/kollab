@@ -1323,6 +1323,10 @@ class ProfileManager:
     - Adapter instantiation for profiles
     """
 
+    # What the last save of each profile put into the global and the project's
+    # config. A save replaces this dict, it never changes it in place.
+    _written: Dict[str, Dict[str, dict]] = {}
+
     # Standard provider env vars -> auto-profile defaults
     # Order matters: first match wins when multiple keys are set
     PROVIDER_ENV_MAP: List[Dict[str, Any]] = [
@@ -1455,8 +1459,6 @@ class ProfileManager:
         self._local_folder = local_folder
         self._profiles: Dict[str, LLMProfile] = {}
         self._invalid_profile_errors: Dict[str, str] = {}
-        # What the last save of a profile put into the global and the project's config.
-        self._written: Dict[str, Dict[str, dict]] = {}
         self._active_profile_name: str = "default"
         # Treat a CLI --llm selection as "explicitly set" so the
         # oauth auto-activation path below won't override it. The actual
@@ -2796,14 +2798,14 @@ class ProfileManager:
                         json.dumps(config_data, indent=2, ensure_ascii=False),
                     )
 
-                self._written.setdefault(profile.name, {})[location] = entry
+                self._written[profile.name][location] = entry
                 logger.info(
                     f"Saved profile '{profile.name}' to {location} config: {config_path}"
                 )
                 return True
 
             global_path = get_global_config_path()
-            self._written.pop(profile.name, None)
+            self._written = {**self._written, profile.name: {}}
             _write_profile_config(global_path, "global", profile.name)
 
             # Also update local config if it already has LLM profiles
@@ -3607,7 +3609,7 @@ class ProfileManager:
             (path for path in get_local_config_path_candidates() if path.exists()),
             None,
         )
-        written = self._written.pop(name, {})
+        written = self._written.get(name, {})
         try:
             if just_added:
                 if project_path and "local" in written:
