@@ -1346,7 +1346,7 @@ class LocalStateService(StateService):
             tools_by_server: dict[str, list[str]] = {}
             details_by_server: dict[str, list[dict[str, str]]] = {}
             for tool_name, tool_entry in tool_registry.items():
-                if not isinstance(tool_entry, dict):
+                if not isinstance(tool_entry, dict) or not tool_entry.get("enabled", True):
                     continue
                 server_name = tool_entry.get("server", "")
                 if not server_name:
@@ -1386,7 +1386,7 @@ class LocalStateService(StateService):
 
             return McpSnapshot(
                 total_servers=len(server_names),
-                total_tools=len(tool_registry),
+                total_tools=sum(len(tools) for tools in tools_by_server.values()),
                 connected_servers=connected_count,
                 servers=servers,
             )

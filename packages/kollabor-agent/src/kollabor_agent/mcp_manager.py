@@ -239,7 +239,7 @@ class MCPManager:
 
             # Count tools from this server
             for tool_info in mcp_integration.tool_registry.values():
-                if tool_info.get("server") == server_name:
+                if tool_info.get("server") == server_name and tool_info.get("enabled", True):
                     tool_count += 1
 
         return {
@@ -359,6 +359,8 @@ class MCPManager:
         # Group tools by server
         server_tools: Dict[str, List[str]] = {}
         for tool_name, tool_info in tool_registry.items():
+            if not tool_info.get("enabled", True):
+                continue
             server_name = tool_info.get("server", "unknown")
             if server_name not in server_tools:
                 server_tools[server_name] = []
@@ -417,6 +419,8 @@ class MCPManager:
         server_tools: Dict[str, List[Dict]] = {}
 
         for tool_name, tool_info in tool_registry.items():
+            if not tool_info.get("enabled", True):
+                continue
             server_name = tool_info.get("server", "unknown")
             if server_filter and server_name != server_filter:
                 continue
