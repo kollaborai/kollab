@@ -9,9 +9,9 @@ from kollabor_voice.speech_adapter import AdapterError
 from test_speech_adapter import BINDING, mic, run, service, with_room  # noqa: F401
 
 
-async def lose(voice, seconds=60):
+async def lose(voice, seconds=90):
     """The room was frozen: the service's own loop finds the lease too old and drops it."""
-    voice.owner["heartbeat"] -= seconds
+    voice.owner["heartbeat"] = time.monotonic() - seconds
     if not voice.owner_alive():
         await voice.release_owner()
 
@@ -53,13 +53,30 @@ def test_a_quiet_room_takes_voice_back(service, monkeypatch):  # noqa: F811
     assert run(with_room(service, scenario)) == "livekit:room-1"
 
 
-def test_a_room_keeps_voice_through_a_freeze_of_ten_seconds(service):  # noqa: F811
-    async def scenario(adapter):
-        epoch = service.owner["epoch"]
-        await lose(service, 10)
-        return service.owner is not None and service.owner["epoch"] == epoch
+def test_a_line_survives_a_freeze_of_45_seconds(service):  # noqa: F811
+    async def frozen_mic():
+        async for frame in mic(6):
+            yield frame
+            if frame.sequence == 2:
+                await lose(service, 45)
 
-    assert run(with_room(service, scenario))
+    async def scenario(adapter):
+        heard = [
+            e.text
+            async for e in adapter.transcribe(BINDING, frozen_mic())
+            if e.kind == "transcript"
+        ]
+        spoken = 0
+        async for _ in adapter.synthesize(BINDING, "Hello.", asyncio.Event()):
+            spoken += 1
+            if spoken == 1:
+                await lose(service, 45)
+        whole = [
+            _ async for _ in adapter.synthesize(BINDING, "Hello.", asyncio.Event())
+        ]
+        return heard, spoken == len(whole)
+
+    assert run(with_room(service, scenario)) == (["hello room", "hello room"], True)
 
 
 def test_a_terminal_chat_still_lets_go_after_three_seconds(service):  # noqa: F811
