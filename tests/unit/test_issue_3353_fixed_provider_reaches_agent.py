@@ -7,6 +7,7 @@ profile has to read that one again, and nothing else it runs on may change.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor.state.interface import ProfileActivationError
 from kollabor.state.local import LocalStateService
 from kollabor_ai.profile_manager import ProfileManager
+from kollabor_events.dict_utils import safe_get
 
 
 class _Api:
@@ -143,6 +145,21 @@ async def test_a_token_limit_goes_with_the_model_it_was_chosen_for(agent, chosen
 
 
 @pytest.mark.asyncio
+async def test_a_token_limit_stays_with_a_model_that_the_environment_names(agent, monkeypatch):
+    monkeypatch.setenv("KOLLAB_MODEL", PICKED)
+    _save(agent.home, model=OPUS, work="", other="")
+    agent.profiles.reload()
+    agent.profiles.set_active_profile("work", persist=False)
+    agent.profiles.update_profile("work", max_tokens=1234, save_to_config=False)
+    _save(agent.home, model=SONNET, max_tokens=5000, work="key", other="")
+
+    await agent.state.set_active_profile("work")
+
+    active = agent.profiles.get_active_profile()
+    assert (active.model, active.get_model(), active.max_tokens) == (SONNET, PICKED, 1234)
+
+
+@pytest.mark.asyncio
 async def test_what_the_session_chose_gives_way_when_the_fixed_provider_does_not_take_it(agent):
     _save(agent.home, provider="openai", model="gpt-5.4", work="", other="")
     agent.profiles.reload()
@@ -254,8 +271,8 @@ class _Harness(ACPOrchestrator):
     async def close(self) -> None:
         pass
 
-    async def start(self, profile, **_options) -> None:
-        self.locked = self.transition_owned_by_current_task
+    async def start(self, profile, **options) -> None:
+        self.locked, self.options = self.transition_owned_by_current_task, options
 
 
 @pytest.mark.asyncio
@@ -272,3 +289,157 @@ async def test_a_provider_saved_as_a_harness_since_starts_under_its_lock(agent):
 
     assert agent.profiles.get_active_profile().provider == "acp"
     assert harness.locked
+
+
+# An agent does all of this by itself before a message that waits, so that no page has to.
+
+
+class _Config:
+    """The agent's config service, which follows the file."""
+
+    def __init__(self, home) -> None:
+        self.path = home / ".kollab" / "config.json"
+
+    def get(self, key, default=None):
+        return safe_get(json.loads(self.path.read_text()), key, default)
+
+
+def _save_default(home, provider_profile, model, **settings):
+    """The Default Profile, as Add Provider makes one for the first provider."""
+    path = home / ".kollab" / "config.json"
+    saved = json.loads(path.read_text())
+    llm = saved["kollabor"]["llm"]
+    llm["loadouts"] = {"First": {"provider_profile": provider_profile, "model": model, **settings}}
+    llm["jobs"] = {"default": {"use": "First"}}
+    path.write_text(json.dumps(saved))
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_message_finds_the_fixed_provider(agent):
+    _save(agent.home, work="saved-since", other="")
+
+    await agent.state.use_ready_provider()
+
+    assert agent.api.available
+    assert agent.api.keys == ["saved-since"]
+    assert _runs_on(agent) == ("work", "picked")
+
+
+@pytest.mark.asyncio
+async def test_an_agent_that_can_answer_is_left_alone(agent):
+    agent.api.available = True
+    _save(agent.home, work="saved-since", other="saved-since")
+
+    await agent.state.use_ready_provider()
+
+    assert agent.api.keys == []
+
+
+@pytest.mark.asyncio
+async def test_another_provider_is_taken_only_after_the_chat_said_that_none_is_ready(agent):
+    # The person picked `work`. Nothing moves them to another one before they were told that it cannot answer.
+    _save(agent.home, work="", other="", added="key")
+    agent.profiles.config = _Config(agent.home)
+    _save_default(agent.home, "added", SONNET, temperature=0.1)
+
+    await agent.state.use_ready_provider()
+    assert not agent.api.available
+    assert _runs_on(agent) == ("work", "picked")
+
+    await agent.state.use_ready_provider()
+    assert agent.api.available
+    assert _runs_on(agent) == ("added", SONNET)
+    assert agent.profiles.get_active_profile().temperature == 0.1
+    assert agent.profiles.active_loadout_name == "First"
+    assert json.loads(agent.profiles.config.path.read_text())["kollabor"]["llm"]["active_profile"] == "other"
+
+
+@pytest.mark.asyncio
+async def test_without_a_default_profile_the_saved_provider_is_taken(agent):
+    _save(agent.home, model=SONNET, work="", other="key")
+
+    await agent.state.use_ready_provider()
+    await agent.state.use_ready_provider()
+
+    assert _runs_on(agent) == ("other", SONNET)
+
+
+@pytest.mark.asyncio
+async def test_the_chat_says_it_again_when_no_provider_is_ready_yet(agent):
+    agent.profiles.config = _Config(agent.home)
+    _save_default(agent.home, "other", SONNET)
+
+    for _message in range(3):
+        await agent.state.use_ready_provider()
+
+        assert not agent.api.available
+        assert _runs_on(agent) == ("work", "picked")
+
+
+@pytest.mark.asyncio
+async def test_each_time_a_provider_is_lost_the_chat_says_so_first(agent):
+    _save(agent.home, work="", other="key")
+    await agent.state.use_ready_provider()
+    await agent.state.use_ready_provider()
+    assert _runs_on(agent)[0] == "other"
+    await agent.state.use_ready_provider()  # a message in between that was answered
+
+    _save(agent.home, work="key", other="")
+    path = agent.home / ".kollab" / "config.json"
+    path.write_text(path.read_text().replace('"active_profile": "other"', '"active_profile": "work"'))
+    agent.profiles.update_profile("other", api_key="", save_to_config=False)
+    agent.api.available = False
+    await agent.state.use_ready_provider()
+    assert _runs_on(agent)[0] == "other"
+    await agent.state.use_ready_provider()
+    assert _runs_on(agent)[0] == "work"
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_works_again_by_itself_is_kept(agent):
+    agent.profiles.update_profile("work", api_key="held", save_to_config=False)
+    _save(agent.home, work="", other="key")
+
+    await agent.state.use_ready_provider()
+    agent.api.available = False
+    await agent.state.use_ready_provider()
+
+    assert agent.api.available
+    assert _runs_on(agent) == ("work", "picked")
+
+
+@pytest.mark.asyncio
+async def test_a_harness_that_was_added_starts_with_the_model_of_its_profile(agent):
+    path = agent.home / ".kollab" / "config.json"
+    saved = json.loads(path.read_text())
+    saved["kollabor"]["llm"]["profiles"]["added"] = {"provider": "acp", "command": ["harness"]}
+    path.write_text(json.dumps(saved))
+    agent.profiles.config = _Config(agent.home)
+    _save_default(agent.home, "added", "fast", effort="high")
+    harness = _Harness(None)
+    options = [{"id": "model", "currentValue": "fast"}, {"id": "effort", "currentValue": "high"}]
+    harness.advertised_config_options = lambda: options
+    agent.state._event_bus = SimpleNamespace(get_service={"acp_orchestrator": harness}.get)
+
+    await agent.state.use_ready_provider()
+    await agent.state.use_ready_provider()
+
+    assert agent.profiles.get_active_profile().name == "added"
+    assert harness.options == {"loadout": ("fast", "high")}
+    assert harness.locked
+
+
+@pytest.mark.asyncio
+async def test_a_provider_picked_while_the_message_waited_stays(agent):
+    """The pick and the message want the same lock; whoever comes second finds a provider that can answer."""
+    lock = asyncio.Lock()
+    agent.state._llm_service.provider_transition = lambda: lock
+    _save(agent.home, work="key", other="key")
+
+    async with lock:
+        waiting = asyncio.create_task(agent.state.use_ready_provider())
+        await asyncio.sleep(0)
+        await agent.state._set_active_profile_serialized("other")
+    await waiting
+
+    assert _runs_on(agent)[0] == "other"
