@@ -314,24 +314,33 @@ class MCPServerConnection:
         """Request tools list from server."""
         if not self.initialized:
             return []
-
-        request = {
-            "jsonrpc": "2.0",
-            "id": str(uuid.uuid4()),
-            "method": "tools/list",
-            "params": {},
-        }
-
-        try:
-            response = await self._send_request(request, timeout=self.startup_timeout)
-        except (MCPRequestTimeoutError, MCPRequestInterruptedError):
-            return []
-        if response and "result" in response:
-            tools = response["result"].get("tools", [])
-            logger.info(f"Got {len(tools)} tools from {self.server_name}")
-            return tools  # type: ignore[no-any-return]
-
-        return []
+        tools: List[Dict[str, Any]] = []
+        cursor: str | None = None
+        seen: set[str] = set()
+        while True:
+            request = {
+                "jsonrpc": "2.0",
+                "id": str(uuid.uuid4()),
+                "method": "tools/list",
+                "params": {"cursor": cursor} if cursor is not None else {},
+            }
+            try:
+                response = await self._send_request(request, timeout=self.startup_timeout)
+            except (MCPRequestTimeoutError, MCPRequestInterruptedError):
+                return []
+            result = response.get("result") if isinstance(response, dict) else None
+            if not isinstance(result, dict) or not isinstance(result.get("tools", []), list):
+                return []
+            tools.extend(result.get("tools", []))
+            if len(tools) > 10000:
+                raise ValueError("MCP server returned too many tools")
+            cursor = result.get("nextCursor")
+            if cursor is None:
+                logger.info("Got %s tools from %s", len(tools), self.server_name)
+                return tools
+            if not isinstance(cursor, str) or cursor in seen or len(seen) >= 1000:
+                raise ValueError("MCP server returned invalid tool pagination")
+            seen.add(cursor)
 
     async def call_tool(
         self,

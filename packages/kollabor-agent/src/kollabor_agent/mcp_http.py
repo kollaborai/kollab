@@ -144,6 +144,8 @@ class MCPHttpConnection:
                 tools.extend(
                     t.model_dump(by_alias=True, exclude_none=True) for t in result.tools
                 )
+                if len(tools) > 10000:
+                    raise ValueError("Remote MCP server returned too many tools")
                 cursor = result.next_cursor
                 if cursor is None:
                     return tools
