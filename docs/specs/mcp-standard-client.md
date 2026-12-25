@@ -372,8 +372,16 @@ affected server's tools while retrying, then refetches after re-subscription;
 exhausted retries disconnect the server. Resource and prompt list changes mark
 open content views stale for both 2025 notifications and current subscriptions;
 a content-only monitoring failure leaves tools connected and warns the user.
-Resource-specific subscriptions, automatic agent use, interactive input requests, and
-full binary handling still need implementation and end-to-end verification.
+Explicit resource reads subscribe to updates where the server advertises that
+capability: current servers use `subscriptions/listen`, while older servers use
+`resources/subscribe`. Each connection retains at most 64 monitored URIs until
+disconnect and warns when it cannot monitor another. Current subscriptions retry
+after a lost stream and invalidate content across the gap. For older HTTP
+servers the SDK does not expose notification-stream liveness, so the UI warns
+that updates cannot be verified even after the subscription is accepted.
+Automatic agent use,
+interactive input requests, and full binary handling still need implementation
+and end-to-end verification.
 HTTP non-SSE response bodies are limited while
 streaming; SSE is limited per event by the SDK rather than by total stream
 length. The client requests uncompressed responses and rejects unexpected

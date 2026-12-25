@@ -92,9 +92,11 @@ you to inspect. **Add to Draft** appends it to the open chat for that agent and
 device; review the draft before sending. It is never sent automatically. Long lists
 show 200 entries at a time. Responses above the display limit are rejected.
 Tool, resource-list, and prompt-list changes refresh or mark the relevant
-view stale when the server supports notifications. Resource-specific
-subscriptions, interactive input requests, and automatic agent use remain under
-development.
+view stale when the server supports notifications. Kollab also monitors each
+explicitly read resource when its server supports subscriptions. It monitors up
+to 64 resources per server connection and warns if monitoring is unavailable;
+disconnecting ends those subscriptions. Interactive input requests and
+automatic agent use remain under development.
 
 An anonymous remote server can also be configured as:
 

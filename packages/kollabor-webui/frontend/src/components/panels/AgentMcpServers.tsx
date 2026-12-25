@@ -140,6 +140,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                     {server?.error_code === "scope_revoke_pending" ? <p role="alert" className="text-destructive">Tool changes are waiting for permission cleanup. Disconnect and reconnect to retry.</p> : null}
                     {server?.error_code === "change_notifications_recovering" ? <p role="status" className="text-muted-foreground">Reconnecting to tool updates…</p> : null}
                     {connected && server?.content_notifications_available === false ? <p role="status" className="text-muted-foreground">Server content updates are unavailable. Refresh lists before using them.</p> : null}
+                    {connected && server?.resource_notifications_available === false ? <p role="status" className="text-muted-foreground">Resource updates are unavailable. Read the resource again before using it.</p> : null}
                     {connected && available.length && !readOnly ? <McpPrimitiveBrowser key={JSON.stringify([device, sessionId, name])} api={api} sessionId={sessionId} device={device} server={name} capabilities={available} contentRevision={server?.content_revision} /> : null}
                     {connected && tools.length ? <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">View available tools</summary><ul className="mt-1 max-h-40 list-inside list-disc overflow-y-auto break-words text-muted-foreground">{tools.map((tool) => <li key={tool.name}>{tool.display_name}</li>)}</ul></details> : null}
                   </div>

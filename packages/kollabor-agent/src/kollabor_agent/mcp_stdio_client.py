@@ -123,6 +123,7 @@ class MCPServerConnection(MCPToolChangeNotifier):
                     stop.cancel()
                     ended.cancel()
                     await asyncio.gather(stop, ended, return_exceptions=True)
+                    await self._close_resource_subscriptions()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -204,12 +205,17 @@ class MCPServerConnection(MCPToolChangeNotifier):
     async def _get_primitive_protected(self, method: str, *args: Any) -> dict[str, Any]:
         if not self._client or not self.initialized:
             raise RuntimeError("MCP server is not connected")
+        client = self._client
         task = asyncio.current_task()
         if task is not None:
             self._pending_requests.add(task)
         try:
             async with self._timeout_factory(self.request_timeout):
-                result = await getattr(self._client, method)(*args)
+                if method == "read_resource":
+                    await self._subscribe_resource_changes(client, args[0], min(self.startup_timeout, 10))
+                    if self._tools_changed_closed or self._client is not client or not self.initialized:
+                        raise RuntimeError("MCP server is not connected")
+                result = await getattr(client, method)(*args)
             return result.model_dump(by_alias=True, exclude_none=True)
         except TimeoutError:
             try:

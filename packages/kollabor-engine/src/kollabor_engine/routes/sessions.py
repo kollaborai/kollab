@@ -2215,6 +2215,7 @@ def _matching_mcp_details(server, details: dict[str, Any]) -> dict[str, Any]:
         "tool_details": getattr(server, "tool_details", []),
         "content_revision": getattr(server, "content_revision", ""),
         "content_notifications_available": getattr(server, "content_notifications_available", None),
+        "resource_notifications_available": getattr(server, "resource_notifications_available", None),
     }
 
 
@@ -2248,6 +2249,9 @@ async def get_session_mcp(session_id: str):
             content_monitoring = extra.get("content_notifications_available")
             if isinstance(content_monitoring, bool):
                 result["servers"][server.name]["content_notifications_available"] = content_monitoring
+            resource_monitoring = extra.get("resource_notifications_available")
+            if isinstance(resource_monitoring, bool):
+                result["servers"][server.name]["resource_notifications_available"] = resource_monitoring
         elif server.enabled:
             result["servers"][server.name] = {
                 "status": "disconnected",

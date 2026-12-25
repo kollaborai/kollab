@@ -36,6 +36,9 @@ class MCPHttpConnection(MCPToolChangeNotifier):
         startup_timeout: float = 30,
     ):
         super().__init__()
+        # The SDK can stop retrying an older GET event stream without exposing
+        # its liveness to the client. Keep status conservative for that case.
+        self._legacy_resource_stream_observable = False
         self.server_name = server_name
         self.url = url
         self.auth = auth
@@ -120,7 +123,10 @@ class MCPHttpConnection(MCPToolChangeNotifier):
                     self.initialized = True
                     if not self._ready.done():
                         self._ready.set_result(True)
-                    await self._stop.wait()
+                    try:
+                        await self._stop.wait()
+                    finally:
+                        await self._close_resource_subscriptions()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -239,12 +245,17 @@ class MCPHttpConnection(MCPToolChangeNotifier):
         with protected_mcp_diagnostics():
             if self._client is None or not self.initialized:
                 raise RuntimeError("MCP server is not connected")
+            client = self._client
             task = asyncio.current_task()
             if task is not None:
                 self._pending_requests.add(task)
             try:
                 async with self._timeout_factory(self._request_timeout):
-                    result = await getattr(self._client, method)(*args)
+                    if method == "read_resource":
+                        await self._subscribe_resource_changes(client, args[0], min(self._startup_timeout, 10))
+                        if self._tools_changed_closed or self._client is not client or not self.initialized:
+                            raise RuntimeError("MCP server is not connected")
+                    result = await getattr(client, method)(*args)
                 return result.model_dump(by_alias=True, exclude_none=True)
             finally:
                 if task is not None:

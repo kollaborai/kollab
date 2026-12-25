@@ -814,6 +814,7 @@ export type McpServer = {
   error_code?: string;
   content_revision?: string;
   content_notifications_available?: boolean;
+  resource_notifications_available?: boolean;
 };
 
 export type McpServerConfig = {

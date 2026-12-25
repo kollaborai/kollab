@@ -7,8 +7,13 @@ from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
-from mcp.client.subscriptions import PromptsListChanged, ResourcesListChanged, ToolsListChanged
-from mcp.types import PromptListChangedNotification, ResourceListChangedNotification, ToolListChangedNotification
+from mcp.client.subscriptions import PromptsListChanged, ResourcesListChanged, ResourceUpdated, ToolsListChanged
+from mcp.types import (
+    PromptListChangedNotification,
+    ResourceListChangedNotification,
+    ResourceUpdatedNotification,
+    ToolListChangedNotification,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +37,18 @@ class MCPToolChangeNotifier:
         self._content_epoch = uuid.uuid4().hex
         self._content_version = 0
         self._subscription_filter: dict[str, bool] = {}
+        self._resource_lock = asyncio.Lock()
+        self._resource_monitors: dict[str, bool] = {}
+        self._resource_tasks: dict[str, asyncio.Task] = {}
+        self._resource_monitor_unavailable = False
+        self._resource_monitor_attempted = False
+        self._legacy_resource_stream_observable = True
+
+    @property
+    def resource_notifications_available(self) -> bool | None:
+        if not self._resource_monitor_attempted:
+            return None
+        return not self._resource_monitor_unavailable and all(self._resource_monitors.values())
 
     @property
     def content_revision(self) -> str:
@@ -53,8 +70,102 @@ class MCPToolChangeNotifier:
         if self.protocol_version != "2026-07-28":
             if isinstance(message, ToolListChangedNotification):
                 self._queue_tools_changed()
-            elif isinstance(message, (ResourceListChangedNotification, PromptListChangedNotification)):
+            elif isinstance(message, (ResourceListChangedNotification, PromptListChangedNotification,
+                                      ResourceUpdatedNotification)):
                 self._invalidate_content()
+
+    async def _subscribe_resource_changes(self, client: Any, uri: str, timeout: float) -> None:
+        """Monitor an explicitly read resource, with a bounded per-server set."""
+        self._resource_monitor_attempted = True
+        resources = getattr(client.session.server_capabilities, "resources", None)
+        if not getattr(resources, "subscribe", False):
+            self._resource_monitor_unavailable = True
+            return
+        async with self._resource_lock:
+            if self._tools_changed_closed or uri in self._resource_monitors:
+                return
+            if len(self._resource_monitors) >= 64:
+                self._resource_monitor_unavailable = True
+                return
+            self._resource_monitors[uri] = False
+            if self.protocol_version != "2026-07-28":
+                if not self._legacy_resource_stream_observable:
+                    self._resource_monitor_unavailable = True
+                try:
+                    async with asyncio.timeout(timeout):
+                        await client.subscribe_resource(uri)
+                    self._resource_monitors[uri] = True
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.warning("MCP resource updates are unavailable")
+                return
+            ready = asyncio.get_running_loop().create_future()
+            task = asyncio.create_task(self._watch_resource_changes(client, uri, timeout, ready))
+            self._resource_tasks[uri] = task
+            try:
+                async with asyncio.timeout(timeout):
+                    await asyncio.shield(ready)
+            except TimeoutError:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def _watch_resource_changes(self, client: Any, uri: str, timeout: float, ready: asyncio.Future) -> None:
+        started = False
+        retries = 0
+        try:
+            while not self._tools_changed_closed:
+                if started:
+                    if retries >= 3:
+                        break
+                    await self._subscription_retry_wait((1, 2, 4)[retries])
+                    retries += 1
+                try:
+                    async with AsyncExitStack() as stack:
+                        async with self._subscription_timeout_factory(timeout):
+                            subscription = await stack.enter_async_context(client.listen(resource_subscriptions=[uri]))
+                        if uri not in (getattr(subscription.honored, "resource_subscriptions", None) or ()):
+                            if not started:
+                                break
+                            continue
+                        self._resource_monitors[uri] = True
+                        if not started:
+                            started = True
+                            ready.set_result(True)
+                        else:
+                            self._invalidate_content()
+                        async for event in subscription:
+                            if isinstance(event, ResourceUpdated):
+                                retries = 0
+                                self._invalidate_content()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    if not started:
+                        break
+                    logger.warning("MCP resource update subscription ended")
+                if not started or self._tools_changed_closed:
+                    break
+                self._resource_monitors[uri] = False
+                self._invalidate_content()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if not self._tools_changed_closed:
+                logger.warning("MCP resource update recovery failed")
+        finally:
+            if not ready.done():
+                ready.set_result(False)
+            if not self._tools_changed_closed:
+                self._resource_monitors[uri] = False
+
+    async def _close_resource_subscriptions(self) -> None:
+        tasks = list(self._resource_tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._resource_tasks.clear()
 
     async def _start_tools_subscription(self, client: Any, timeout: float) -> None:
         capabilities = client.session.server_capabilities

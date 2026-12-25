@@ -261,6 +261,7 @@ class McpServerInfo(Snapshot):
     tool_details: list[dict[str, str]] = field(default_factory=list)
     content_revision: str = ""
     content_notifications_available: bool | None = None
+    resource_notifications_available: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         # Older attached clients construct this DTO strictly. New details use
