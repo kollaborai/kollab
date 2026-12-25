@@ -77,7 +77,8 @@ class MCPToolChangeNotifier:
     async def _subscribe_resource_changes(self, client: Any, uri: str, timeout: float) -> None:
         """Monitor an explicitly read resource, with a bounded per-server set."""
         self._resource_monitor_attempted = True
-        resources = getattr(client.session.server_capabilities, "resources", None)
+        session = getattr(client, "session", None)
+        resources = getattr(getattr(session, "server_capabilities", None), "resources", None)
         if not getattr(resources, "subscribe", False):
             self._resource_monitor_unavailable = True
             return
