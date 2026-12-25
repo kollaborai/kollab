@@ -8,6 +8,7 @@ Add Provider dialog (``plugins/altview/add_provider_altview.py``) imports ``PROV
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import time
 import uuid
@@ -917,9 +918,15 @@ class SetupPanel:
                 available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
                 model = openai_oauth.pick_best_model(available, fallback=model)
             name = "openai-oauth"
+            earlier = ctx._profile_manager.get_profile(name)
+            values_before = copy.deepcopy(vars(earlier)) if earlier else {}
             try:
                 save_openai_oauth_profile(ctx._profile_manager, tokens, model)
             except RuntimeError as exc:
+                if earlier:  # the agent goes on with what it had
+                    vars(earlier).update(values_before)
+                else:
+                    del ctx._profile_manager._profiles[name]
                 return error_result(str(exc))
             await OAuthTokenStorage().store_tokens("openai", tokens)
             message = f"Provider ready: profile '{name}' (openai_responses), model {model}, active now."
