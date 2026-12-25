@@ -169,7 +169,7 @@ class LoginCommandHandler(BaseCommandHandler):
                 try:
                     save_openai_oauth_profile(self.profile_manager, tokens, model)
                 except RuntimeError as exc:
-                    # The login view has stored the sign-in, so it counts; only the model is not there on the next launch.
+                    # The login view has stored the sign-in, so it counts; only its model is not saved.
                     not_saved = f"\n  saved:   no ({exc}; the next launch can use another model)"
 
                 # Switch through StateService when available. In attach mode
