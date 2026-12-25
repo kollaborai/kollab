@@ -16,7 +16,7 @@ TOOLS = {
     "sleep": "exit 0",
     # Root reads what the updater's own user cannot.
     "sudo": '[ ! -e "$STATE/no-sudo" ] || exit 1; [ "$1" = -n ] && shift; '
-    '[ "$1" != "$PYTHON" ] || chmod u+r "$STATE"/proc/41/*; exec "$@"',
+    '[ "$1" != "$PYTHON" ] || chmod u+r "$STATE"/proc/41/* 2>/dev/null; exec "$@"',
     "systemctl": "exit 0",
     "systemd-analyze": '[ ! -e "$STATE/no-unit-paths" ] || exit 1; '
     'if [ "$1" = --user ]; then echo "$STATE/user"; else echo "$STATE/missing"; echo "$STATE/system"; fi',
@@ -226,7 +226,7 @@ def _unreadable(path):
         ("root", lambda relay: (relay.state / "no-sudo").touch()),
         ("source-v2.conf", lambda relay: _unreadable(relay.dropin)),
         ("42/environ", lambda relay: _unreadable(relay.state / "proc/42/environ")),
-        ("processes", lambda relay: shutil.rmtree(relay.state / "proc")),
+        ("no processes", lambda relay: [shutil.rmtree(folder) for folder in (relay.state / "proc").iterdir()]),
         ("dropin-backup-9", lambda relay: (relay.home / "dropin-backup-9").symlink_to(relay.state / "nowhere")),
         ("rollback-9/dropin.conf", lambda relay: (relay.home / "rollback-9").mkdir()),
     ],

@@ -24,7 +24,7 @@
 #   PROC          /proc
 #
 # Install (as the user the relay runs as; it needs passwordless `sudo -n` for cp, tee
-# and systemctl, like deploy_relay.sh, and for bash, which looks for releases in use):
+# and systemctl, like deploy_relay.sh, and for python3, which looks for releases in use):
 #   cp scripts/relay/autoupdate.sh ~/.local/share/kollab-relay/autoupdate.sh
 #   echo 0.13.0 > ~/.local/share/kollab-relay/version     # the version running now
 #   sudo cp kollab-relay-update.service.example /etc/systemd/system/kollab-relay-update.service   # set User=
@@ -43,29 +43,81 @@ PROC=${PROC:-/proc}
 exec 9>"$RELAY_HOME/update.lock"
 flock -n 9 || exit 0  # a run is already in progress
 
-# Print every path that a systemd unit or drop-in, a rollback or a running process names or has open, and where its
-# links lead. Fails when one of them cannot be read. Runs as root: other users see only the arguments of a process.
-# usage: look <what a release's name looks like> <folders of the units, one per line>
+# Print the releases that a systemd unit or drop-in, a rollback or a running process names, has open or reaches through
+# a link. Fails and says why when one of them cannot be read. Runs as root: a process shows other users only its arguments.
+# usage: look <pattern of a release's name> <folders of the units, one per line>
 look() {
-  set -o pipefail
-  shopt -s nullglob
-  local folders=() folder backups=("$RELAY_HOME"/dropin-backup-*)
-  while IFS= read -r folder; do [ ! -d "$folder" ] || folders+=("$folder"); done <<<"$2"
-  {
-    # Each update leaves a backup and their names carry the time, so only the last one is a rollback. The folders
-    # are those of deploy_relay_tarball.sh.
-    cat /dev/null "$RELAY_HOME"/rollback-*/dropin.conf "${backups[@]: -1}" \
-      && find -L "${folders[@]}" -type f -exec cat {} + \
-      && find "${folders[@]}" -type l -print -exec readlink {} + \
-      && cd "$PROC" && readlink 1/exe \
-      && {
-        # Processes come and go meanwhile, and some have no program file.
-        cat [0-9]*/cmdline [0-9]*/environ [0-9]*/maps
-        find [0-9]*/cwd [0-9]*/exe [0-9]*/fd -type l -exec readlink {} +
-        true
-      } 2>/dev/null
-  } | tr '\0' '\n' | grep -aoE "$1|/[^[:space:]\"'=:;,]+" | sort -u | tr '\n' '\0' \
-    | xargs -0 bash -c 'printf "%s\n" "$@"; realpath "$@" 2>/dev/null; true' bash
+  sudo -n "$PYTHON" -I - "$RELAY_HOME" "$PROC" "$HOME" "$@" <<'PY'
+import os, re, sys
+from bisect import bisect
+from functools import cache
+from pathlib import Path
+
+relay, proc = Path(sys.argv[1]), Path(sys.argv[2])
+home, name_of_a_release, unit_folders = sys.argv[3:]
+is_dir, real = cache(os.path.isdir), cache(os.path.realpath)
+used, looked = set(), set()
+
+def note(text):
+    """Every release whose name is in the text."""
+    used.update(re.findall(name_of_a_release, text))
+
+def follow(text):
+    """Those as well that a path in the text leads to. A path can hold blanks or quotes, so each end is tried for as long
+    as the folder before it exists. Of systemd's own marks only %h and a written-out blank are known here."""
+    for line in set(re.split(r"[\0\n]", text)):
+        note(line)
+        line = line.replace("%h", home).replace(r"\x20", " ").replace(r"\s", " ")
+        ends = [found.start() for found in re.finditer(r"[\s\"'=:;,]|$", line)]
+        for begin in (found.start() for found in re.finditer("/", line)):
+            for path in (line[begin:end] for end in ends[bisect(ends, begin):]):
+                if not is_dir(os.path.dirname(path)):
+                    break
+                note(real(path) + "/")
+
+def units(path):
+    if path.is_symlink():
+        note(os.readlink(path))
+        note(real(path))
+    if real(path) in looked:
+        return
+    looked.add(real(path))
+    if path.is_dir():
+        for name in os.listdir(path):
+            units(path / name)
+    elif path.is_file():
+        follow(path.read_text(errors="replace"))
+
+def unless_ended(read, path, nothing=""):
+    """A process can end meanwhile, and one of the kernel has no program."""
+    try:
+        return read(path)
+    except (FileNotFoundError, ProcessLookupError):
+        return nothing
+
+try:
+    for folder in unit_folders.splitlines():
+        units(Path(folder))
+    # Each update leaves a backup and their names carry the time, so only the last one is a rollback. The folders are
+    # those of deploy_relay_tarball.sh.
+    kept = [folder / "dropin.conf" for folder in relay.glob("rollback-*")]
+    for rollback in kept + sorted(relay.glob("dropin-backup-*"))[-1:]:
+        follow(rollback.read_text(errors="replace"))
+    processes = [path for path in proc.iterdir() if path.name.isdigit()]
+    if not processes:
+        sys.exit(f"no processes in {proc}")
+    for process in processes:
+        for name in ("cmdline", "environ"):
+            follow(unless_ended(lambda path: path.read_text(errors="replace"), process / name))
+        for name in ("maps", "mountinfo"):  # the kernel writes real paths
+            note(unless_ended(lambda path: path.read_text(errors="replace"), process / name))
+        opened = [process / "fd" / name for name in unless_ended(os.listdir, process / "fd", [])]
+        for link in (process / "cwd", process / "exe", *opened):
+            note(unless_ended(os.readlink, link))
+except OSError as error:
+    sys.exit(f"cannot read {error.filename}: {error.strerror}")
+print(*used, sep="\n")
+PY
 }
 
 # Remove the releases that this script made, except the newest three and each one that look finds.
@@ -77,9 +129,8 @@ prune() (
   [ -n "$old" ] || exit 0
 
   units=$(systemd-analyze unit-paths && systemd-analyze --user unit-paths) \
-    || { echo "cannot tell where the systemd units are; nothing removed"; exit 1; }
-  used=$(sudo -n bash -c "$(declare -p RELAY_HOME PROC; declare -f look); look \"\$@\"" look "$made" "$units") \
-    || { echo "cannot read every unit, rollback and process as root; nothing removed"; exit 1; }
+    || { echo "cannot tell the unit folders; nothing removed"; exit 1; }
+  used=$(look "$made" "$units" 2>&1) || { echo "${used:-cannot look as root}; nothing removed"; exit 1; }
 
   failed=0
   while IFS= read -r name; do
