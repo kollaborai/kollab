@@ -633,11 +633,11 @@ class APICommunicationService:
 
             self._provider = provider
             self._provider_error = None
-            self.refused_without_provider = False
             set_resolver = getattr(provider, "set_media_resolver", None)
             if callable(set_resolver):
                 set_resolver(self._media_resolver)
             self._configure_generated_image_store()
+            self.refused_without_provider = False
 
             logger.info(
                 f"Provider initialized: {provider.provider_name} (model={provider.model})"

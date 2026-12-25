@@ -1976,8 +1976,9 @@ class LocalStateService(StateService):
             if profiles is None or not self._waits_for_a_provider():
                 return
             read_config_again = getattr(profiles.config, "reload", None)
-            if callable(read_config_again):
-                read_config_again()  # it does so once a second, and this message may be faster
+            # The config is read again once a second, and this message may be faster.
+            if callable(read_config_again) and read_config_again() is False:
+                return  # it cannot be read, so nobody knows what is saved now
             saved, own = profiles.as_saved(), profiles.active_profile_name
             if saved.get_profile(own) is not None and await self._takes(own):
                 return
@@ -1988,6 +1989,8 @@ class LocalStateService(StateService):
             from kollabor_ai.jobs import resolve
 
             loadout = resolve(profiles.config, saved, "default")
+            if loadout is not None and not self._apply_loadout(profiles.as_saved(), loadout):
+                loadout = None  # a new agent starts on the saved provider then
             name = loadout.provider_profile if loadout is not None else saved.active_profile_name
             added = saved.get_profile(name)
             if added is None or (name == own and loadout is None):
@@ -2005,6 +2008,29 @@ class LocalStateService(StateService):
             logger.info("provider %r cannot be used yet (%s)", name, type(exc).__name__)
             return False
         return True
+
+    def _apply_loadout(self, profiles: Any, loadout: Any) -> bool:
+        """Put a Profile's model and settings on its provider, in memory only. False when it does not take them.
+
+        A harness gets them when it starts.
+        """
+        if self._is_acp(profiles.get_profile(loadout.provider_profile)):
+            return True
+        layer: dict[str, Any] = {"save_to_config": False, "model": loadout.model}
+        if loadout.temperature is not None:
+            layer["temperature"] = loadout.temperature
+        from kollabor_ai.loadout_manager import loadout_sendable_effort
+
+        layer_effort = loadout_sendable_effort(profiles, loadout)
+        if layer_effort:
+            layer["effort"] = layer_effort
+        if loadout.max_tokens is not None:
+            layer["max_tokens"] = loadout.max_tokens
+        try:
+            return bool(profiles.update_profile(loadout.provider_profile, **layer))
+        except Exception as e:
+            logger.warning("Failed to apply loadout %r (%s)", loadout.name, type(e).__name__)
+            return False
 
     def _override_profile(self, name: str, overrides: dict[str, Any]) -> None:
         """Change a profile for this session only. What cannot be applied is logged, and the profile stays."""
@@ -2242,7 +2268,7 @@ class LocalStateService(StateService):
                 api_service = getattr(self._llm_service, "api_service", None)
                 reinitialize = getattr(api_service, "reinitialize_provider", None)
                 if waited and self._profile_manager.as_saved().get_profile(previous_profile_name) is None:
-                    # Deleted since: it is shown as before, but no key that turns up later may start it again.
+                    # Deleted since, a new agent would not have it: it is shown as before, but not started.
                     api_service.update_from_profile(current_profile)
                     return True
                 if callable(reinitialize):
@@ -2261,27 +2287,7 @@ class LocalStateService(StateService):
             # only: an attach/launch switch must never rewrite the user's
             # saved config fields. Explicit --model/--effort flags are
             # applied on top further down, mirroring the fresh-start path.
-            layer: dict[str, Any] = {
-                "save_to_config": False,
-                "model": loadout.model,
-            }
-            if loadout.temperature is not None:
-                layer["temperature"] = loadout.temperature
-            from kollabor_ai.loadout_manager import loadout_sendable_effort
-
-            layer_effort = loadout_sendable_effort(self._profile_manager, loadout)
-            if layer_effort:
-                layer["effort"] = layer_effort
-            if loadout.max_tokens is not None:
-                layer["max_tokens"] = loadout.max_tokens
-            try:
-                self._profile_manager.update_profile(name, **layer)
-            except Exception as e:
-                logger.warning(
-                    "Failed to apply loadout %r (%s)",
-                    loadout.name,
-                    type(e).__name__,
-                )
+            self._apply_loadout(self._profile_manager, loadout)
         if str(target_provider).lower() == "acp":
             if model:
                 raise ValueError("ACP profile owns model settings")
