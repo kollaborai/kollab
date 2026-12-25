@@ -7,8 +7,11 @@ from pathlib import Path
 
 import pytest
 
+from kollabor.panels.llm import model_registry_info
 from kollabor_ai import model_registry
 from plugins import context_compaction_plugin as compaction
+
+from .test_compaction_dual_gate import _make_auto_plugin, _wire_profile
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "update_model_directory.py"
@@ -203,6 +206,41 @@ def test_compaction_reads_a_persons_own_entry_the_same_way(tmp_path, monkeypatch
 
     assert models[INKLING] == mine
     assert INKLING_TEE not in models
+
+
+@pytest.mark.parametrize("spell", [str.lower, str.upper])
+def test_compaction_counts_on_a_persons_own_entry(tmp_path, monkeypatch, spell):
+    mine = {"provider": "openrouter", "context_window": 200000}
+    (tmp_path / "models.json").write_text(json.dumps({"models": {spell(INKLING): mine}}))
+    monkeypatch.setattr(
+        compaction, "resolve_global_path", lambda *parts: tmp_path.joinpath(*parts)
+    )
+    monkeypatch.setattr(compaction, "_MODEL_REGISTRY", compaction._load_model_registry())
+    plugin = _make_auto_plugin()
+
+    for model in (INKLING, INKLING_TEE):
+        _wire_profile(plugin, model, "openrouter")
+        assert plugin._resolve_context_window() == 200000, model
+
+
+@pytest.mark.parametrize("spell", [str.lower, str.upper])
+def test_a_reader_of_one_exact_id_gets_a_persons_own_entry(tmp_path, monkeypatch, spell):
+    # The model panel asks for the id as the provider lists it, in lower case.
+    monkeypatch.setattr(
+        model_registry, "resolve_global_path", lambda *parts: tmp_path.joinpath(*parts)
+    )
+    monkeypatch.setattr(model_registry, "_REGISTRY", None)
+    mine = {"provider": "openrouter", "max_output": 9000}
+    (tmp_path / "models.json").write_text(json.dumps({"models": {spell(INKLING): mine}}))
+
+    assert model_registry_info(INKLING) == mine
+
+
+def test_a_reader_of_one_exact_id_gets_the_bundled_entry_without_an_own_one(monkeypatch):
+    monkeypatch.setattr(model_registry, "_REGISTRY", None)
+
+    assert model_registry_info(INKLING)["max_output"] == 943718
+    assert model_registry_info(INKLING_TEE)["max_output"] == 471859
 
 
 def test_lookup_reports_the_tagged_window_and_the_untagged_window(monkeypatch):
