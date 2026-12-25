@@ -410,14 +410,6 @@ def _keyring_get(key_name: str) -> Optional[str]:
 _KEYRING_MIGRATION_TRIED: set[tuple[str, str]] = set()
 
 
-def _stored_key(entry: dict) -> Optional[str]:
-    """The API key of a saved profile, also when its entry only names one in the keyring or the vault."""
-    key = entry.get("api_key") or ""
-    if key.startswith(KEYRING_SENTINEL_PREFIX):
-        return _keyring_get(key[len(KEYRING_SENTINEL_PREFIX) :])
-    return key
-
-
 def _keyring_set(key_name: str, value: str) -> bool:
     """Store a value in OS keyring, else the encrypted vault (sync, graceful fallback).
 
@@ -1330,10 +1322,6 @@ class ProfileManager:
     - Active profile switching
     - Adapter instantiation for profiles
     """
-
-    # What the last save of each profile put into the global and the project's
-    # config, each with its key. A save replaces this dict, it never changes it in place.
-    _written: Dict[str, Dict[str, tuple]] = {}
 
     # Standard provider env vars -> auto-profile defaults
     # Order matters: first match wins when multiple keys are set
@@ -2809,21 +2797,19 @@ class ProfileManager:
                     saved_profiles = config_data["kollabor"]["llm"]["profiles"]
                     if new and location == "global" and profile.name in saved_profiles:
                         raise ValueError(f"'{profile.name}' was saved in the meantime")
-                    entry = saved_profiles[profile.name] = _build_profile_dict(secret_name)
+                    saved_profiles[profile.name] = _build_profile_dict(secret_name)
 
                     write_text_atomic(
                         config_path,
                         json.dumps(config_data, indent=2, ensure_ascii=False),
                     )
 
-                self._written[profile.name][location] = (entry, _stored_key(entry))
                 logger.info(
                     f"Saved profile '{profile.name}' to {location} config: {config_path}"
                 )
                 return True
 
             global_path = get_global_config_path()
-            self._written = {**self._written, profile.name: {}}
             _write_profile_config(global_path, "global", profile.name)
 
             # Also update local config if it already has LLM profiles
@@ -3568,7 +3554,7 @@ class ProfileManager:
         logger.info(f"Updated profile: {profile.name}")
         return True
 
-    def delete_profile(self, name: str, *, just_added: bool = False) -> bool:
+    def delete_profile(self, name: str) -> bool:
         """
         Delete a profile from memory and config file.
 
@@ -3576,8 +3562,6 @@ class ProfileManager:
 
         Args:
             name: Profile name to delete
-            just_added: Take a new profile back: only what saving it wrote,
-                also into the project's config. An entry changed since stays.
 
         Returns:
             True if deleted successfully, False otherwise
@@ -3599,7 +3583,7 @@ class ProfileManager:
             if not self._disable_provisioned_profile(name):
                 return False
         else:
-            if not self._delete_profile_from_config(name, just_added):
+            if not self._delete_profile_from_config(name):
                 return False
 
         # Remove from memory
@@ -3608,62 +3592,56 @@ class ProfileManager:
         logger.info(f"Deleted profile: {name}")
         return True
 
-    def _delete_profile_from_config(self, name: str, just_added: bool) -> bool:
+    def _delete_profile_from_config(self, name: str) -> bool:
         """
-        Delete a profile from the global config.json.
+        Delete a profile from global config.json.
+
+        Profiles are user-wide settings, so they're deleted from global config
+        (~/.kollab/config.json).
 
         Args:
             name: Profile name to delete
-            just_added: Delete exactly what saving it wrote, also in the project's config.json
 
         Returns:
             True if deleted successfully from config
         """
-        global_path = next(
-            (path for path in get_global_config_path_candidates() if path.exists()),
-            get_global_config_path(),
-        )
-        project_path = next(
-            (path for path in get_local_config_path_candidates() if path.exists()),
-            None,
-        )
-        written = self._written.get(name, {})
         try:
-            if just_added:
-                if project_path and "local" in written:
-                    self._remove_saved_profile(project_path, name, written["local"])
-                if not self._remove_saved_profile(global_path, name, written.get("global")):
-                    logger.info(f"Profile '{name}' was changed since it was added: kept")
-                    return False
-            else:
-                self._remove_saved_profile(global_path, name)
+            # Profiles are user-wide, always use global config
+            config_path = next(
+                (path for path in get_global_config_path_candidates() if path.exists()),
+                get_global_config_path(),
+            )
+            lock_path = config_path.with_name(f"{config_path.name}.lock")
+            with locked_file(lock_path, private=True):
+                if not config_path.exists():
+                    logger.warning(f"Config file not found: {config_path}")
+                    return True  # No config file, nothing to delete
+
+                # Load current config
+                config_data = json.loads(config_path.read_text(encoding="utf-8"))
+
+                # Check if profile exists in config
+                profiles = (
+                    config_data.get("kollabor", {}).get("llm", {}).get("profiles", {})
+                )
+                if name not in profiles:
+                    logger.debug(f"Profile '{name}' not in config file")
+                    return True  # Not in config, nothing to delete
+
+                # Remove profile from config
+                del config_data["kollabor"]["llm"]["profiles"][name]
+
+                # Write back
+                write_text_atomic(
+                    config_path, json.dumps(config_data, indent=2, ensure_ascii=False)
+                )
+
             logger.info(f"Deleted profile from config: {name}")
             return True
 
         except Exception as e:
             logger.error(f"Failed to delete profile from config: {e}")
             return False
-
-    @staticmethod
-    def _remove_saved_profile(
-        config_path: Path, name: str, only: Optional[tuple] = None
-    ) -> bool:
-        """Take a profile out of one config.json. False: its entry and key are not ``only`` anymore, and it stays."""
-        lock_path = config_path.with_name(f"{config_path.name}.lock")
-        with locked_file(lock_path, private=True):
-            if not config_path.exists():
-                return True
-            data = json.loads(config_path.read_text(encoding="utf-8"))
-            profiles = data.get("kollabor", {}).get("llm", {}).get("profiles") or {}
-            if name not in profiles:
-                return True
-            if only and (profiles[name], _stored_key(profiles[name])) != only:
-                return False
-            del profiles[name]
-            write_text_atomic(
-                config_path, json.dumps(data, indent=2, ensure_ascii=False)
-            )
-        return True
 
     def is_active(self, name: str) -> bool:
         """

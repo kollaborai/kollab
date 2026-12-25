@@ -87,9 +87,7 @@ class AddProviderAltView(AltView):
             self._name = self._existing_profile.name
             self._configure_fields()
             self._values["model"] = self._existing_profile.get_model() or ""
-            self._api_key_env_enabled = bool(
-                getattr(self._existing_profile, "api_key_env", "")
-            )
+            self._api_key_env_enabled = bool(getattr(self._existing_profile, "api_key_env", ""))
             self._values["base_url"] = self._existing_profile.get_endpoint() or ""
             if provider_name == "acp":
                 command = tuple(self._existing_profile.command or ())
@@ -302,9 +300,7 @@ class AddProviderAltView(AltView):
             "base_url": provider.default_base_url,
             "model": provider.default_model,
         }
-        self._api_key_env_enabled = bool(
-            getattr(self._existing_profile, "api_key_env", "")
-        )
+        self._api_key_env_enabled = bool(getattr(self._existing_profile, "api_key_env", ""))
         if self._existing_profile is not None:
             self._values["base_url"] = self._existing_profile.get_endpoint() or ""
             self._values["model"] = self._existing_profile.get_model() or ""
@@ -368,14 +364,14 @@ class AddProviderAltView(AltView):
             if not model:
                 self._error = "Enter a model name."
                 return
-            if (
-                self._api_key_env_enabled
-                and not os.environ.get(self._env_key_name(), "").strip()
-            ):
+            if self._api_key_env_enabled and not os.environ.get(self._env_key_name(), "").strip():
                 self._error = (
                     f"{self._env_key_name()} is not set on this computer. Set it and restart Kollab, "
                     "or paste the key instead."
                 )
+                return
+            if self._provider.base_url_required and not values.get("base_url", "").strip():
+                self._error = "Enter a server address."
                 return
             if (
                 self._provider.needs_key
@@ -401,9 +397,7 @@ class AddProviderAltView(AltView):
                         base_url=values.get("base_url", ""),
                         model=model,
                         api_key=values.get("api_key") or None,
-                        api_key_env=(
-                            self._env_key_name() if self._api_key_env_enabled else ""
-                        ),
+                        api_key_env=(self._env_key_name() if self._api_key_env_enabled else ""),
                         save_to_config=True,
                     )
                 if not saved:

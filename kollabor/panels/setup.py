@@ -235,7 +235,7 @@ def unique_profile_name(profile_manager: Any, base: str) -> str:
 
 
 class ActivationUnconfirmed(RuntimeError):
-    """The provider ``name`` is saved, but something after that is not certain.
+    """The provider ``name`` is saved, but it is not certain that it is in use.
 
     Neither a success nor a mistake to correct in the form: saving again would
     add a second provider.
@@ -243,12 +243,9 @@ class ActivationUnconfirmed(RuntimeError):
 
     def __init__(self, name: str, *open_points: str) -> None:
         self.name = name
-        self.open_points = open_points or (
-            "The agent has not confirmed the switch to it yet",
-        )
         super().__init__(
             f"Provider '{name}' is saved. "
-            + " ".join(f"{point.rstrip('.')}." for point in self.open_points)
+            + " ".join(f"{point.rstrip('.')}." for point in open_points)
             + " Check which model is shown before you send a message."
         )
 
@@ -269,8 +266,9 @@ async def create_and_activate_profile(
 ) -> str:
     """Create a user profile for ``provider`` and make it active; returns its name.
 
-    A provider that is refused is not kept. When it is saved and the rest is not
-    certain, ``ActivationUnconfirmed`` says what is open.
+    An address that cannot work is refused before anything is saved. A provider
+    that is saved stays saved: when the switch to it fails or is not certain,
+    ``ActivationUnconfirmed`` says what is open.
 
     Never fills a provider built-in in place: an existing name gets a suffix.
     ``state_service`` (the daemon's, or the attach client's RPC bridge) activates
@@ -285,6 +283,12 @@ async def create_and_activate_profile(
     name = (name or provider.key).strip()
     if not name or not name.isprintable():
         raise ValueError("Provider name must be printable and non-empty")
+    if (base_url or "").strip():
+        from kollabor_ai.base_url import https_or_local_base_url
+
+        base_url = https_or_local_base_url(
+            base_url, "Server address", "HTTP is only allowed for localhost."
+        )
 
     def create(name: str) -> bool:
         description = f"Created via Add Provider ({provider.label.strip()})"
@@ -329,18 +333,13 @@ async def create_and_activate_profile(
     open_points: list[str] = []
     try:
         await _activate(profile_manager, name, api_key, state_service, llm_service)
-    except ActivationUnconfirmed as exc:
-        open_points.extend(exc.open_points)
-    except Exception as exc:
-        # The form stays open to be corrected. Kept, the refused provider would
-        # sit beside the corrected one, and the first Default would stay on it.
-        forget = getattr(profile_manager, "delete_profile", None)
-        if not callable(forget) or forget(name, just_added=True):
-            raise
-        open_points.append(str(exc))
+    except Exception as exc:  # noqa: BLE001 - whatever it is, the provider is saved by now
+        # It stays saved: another window may have changed it meanwhile, and
+        # taking it back would take that along.
+        open_points.append(redact_error(str(exc), api_key) or type(exc).__name__)
     try:
-        # Also when the switch is not confirmed: without a Default the next
-        # session would start on no provider at all.
+        # Also when the switch failed: without a Default the next session would
+        # start on no provider at all.
         _use_as_first_default(profile_manager, provider, name, model)
     except Exception as exc:  # noqa: BLE001 - saved and maybe in use by now
         logger.warning("setup: no default after adding '%s': %s", name, exc)
@@ -427,14 +426,13 @@ async def _activate(
                 "setup: provider activation failed (previous profile restored=%s)",
                 exc.previous_profile_restored,
             )
-            if not exc.previous_profile_restored:
-                raise ActivationUnconfirmed(
-                    name,
-                    "The switch to it failed and the previous provider could not be restored",
-                ) from None
-            raise RuntimeError(
-                f"Could not activate '{name}': the previous profile remains active."
-            ) from None
+            if exc.previous_profile_restored:
+                message = (
+                    f"Could not activate '{name}': the previous profile remains active."
+                )
+            else:
+                message = f"Could not activate '{name}': the previous profile could not be restored."
+            raise RuntimeError(message) from None
         except Exception as exc:  # noqa: BLE001 - fall through to the fallbacks
             reason = redact_error(str(exc), api_key) or type(exc).__name__
             logger.warning("setup: state-service activation failed: %s", reason)
@@ -456,11 +454,11 @@ async def _activate(
                 if in_use == name:
                     activated = True
                 elif in_use and refused:
-                    raise RuntimeError(
-                        f"The agent did not take '{name}', so it is not saved: {reason}"
-                    ) from None
+                    raise RuntimeError(f"The agent did not take it: {reason}") from None
                 else:  # the daemon may still switch
-                    raise ActivationUnconfirmed(name) from None
+                    raise RuntimeError(
+                        "The agent has not confirmed the switch to it yet"
+                    ) from None
         if activated:
             # Keep this process's manager aligned without writing config twice.
             try:
@@ -907,19 +905,13 @@ class SetupPanel:
 
             tokens = flow["tokens"]
             await OAuthTokenStorage().store_tokens("openai", tokens)
-            values = (
-                payload.get("values")
-                if isinstance(payload.get("values"), dict)
-                else payload
-            )
+            values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
             if not str(values.get("oauth_model") or values.get("model") or "").strip():
                 # Nothing chosen: use the newest model this account serves, as
                 # `kollab --login openai` does, not a hardcoded slug (#2662).
                 from kollabor_ai.oauth import openai_oauth
 
-                available = await openai_oauth.query_codex_models(
-                    tokens.access_token, tokens.account_id
-                )
+                available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
                 model = openai_oauth.pick_best_model(available, fallback=model)
             name = save_openai_oauth_profile(ctx._profile_manager, tokens, model)
             if hasattr(ctx, "set_active_profile"):
@@ -941,8 +933,6 @@ class SetupPanel:
                 state_service=ctx,
                 llm_service=getattr(ctx, "_llm_service", None),
             )
-        except ActivationUnconfirmed as exc:
-            return ok_result(str(exc), panel=await self.describe(ctx, {}))
         except Exception as exc:  # noqa: BLE001 - shown to the person, redacted
             logger.error("setup: save failed: %s", redact_error(str(exc), api_key))
             return error_result(redact_error(str(exc), api_key))
