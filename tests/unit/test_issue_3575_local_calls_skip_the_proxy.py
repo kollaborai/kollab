@@ -19,19 +19,24 @@ import kollabor.cli as cli
 ANSWER = {"version": "1.2.3", "info": {"title": "Kollab WebUI", "x-kollab-channel": "stable"}}
 
 
+def closed_port() -> int:
+    """A port of this computer where nothing listens."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 @pytest.fixture(autouse=True, params=["http", "socks5"])
 def proxy(request, monkeypatch):
     """A proxy of each kind that no call gets through: its address refuses every connection."""
     monkeypatch.setattr(auth, "read_token_from_disk", lambda: "token")
     monkeypatch.setattr(phonelink, "read_token_from_disk", lambda: "token")
-    with socket.socket() as closed:
-        closed.bind(("127.0.0.1", 0))
-        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-            for spelled in (name, name.lower()):
-                monkeypatch.setenv(spelled, f"{request.param}://127.0.0.1:{closed.getsockname()[1]}")
-        for name in ("NO_PROXY", "no_proxy"):
-            monkeypatch.delenv(name, raising=False)
-        yield
+    address = f"{request.param}://127.0.0.1:{closed_port()}"
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        for spelled in (name, name.lower()):
+            monkeypatch.setenv(spelled, address)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -75,12 +80,10 @@ def test_the_launcher_sees_its_engine(monkeypatch, local):
         found.append(engine_version(local[0]))
         raise RuntimeError("far enough")
 
-    with socket.socket() as free:
-        free.bind(("127.0.0.1", 0))
-        monkeypatch.setenv("KOLLAB_WEBUI_PORT", str(free.getsockname()[1]))
-        monkeypatch.setattr(cli, "_pick_engine_port", pick)
-        with pytest.raises(SystemExit):
-            asyncio.run(cli._handle_cli_web_ui())
+    monkeypatch.setenv("KOLLAB_WEBUI_PORT", str(closed_port()))
+    monkeypatch.setattr(cli, "_pick_engine_port", pick)
+    with pytest.raises(SystemExit):
+        asyncio.run(cli._handle_cli_web_ui())
     assert found == ["1.2.3"]
 
 
