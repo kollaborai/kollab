@@ -3,6 +3,7 @@ package ai.kollabor.kollab
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
@@ -19,6 +20,8 @@ class MainActivity : TauriActivity() {
     // The app switcher shows no chat, terminal or file content, as the iOS cover does (#2152).
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
     fitOldWebView()
+    // The web view keeps every photo from the camera here. A chat has its own copy (#3533).
+    getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.listFiles()?.forEach { it.delete() }
   }
 
   // Web views before 139 leave the page under the keyboard, and the oldest also under the status bar. From 139 on they

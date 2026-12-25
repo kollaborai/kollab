@@ -9,7 +9,7 @@ import {
   useState,
   type FC,
 } from "react";
-import { CloseCircleFilled, Paperclip2Filled, DocumentTextFilled, RefreshFilled, InfoCircleFilled } from "@aliimam/icons";
+import { CameraFilled, CloseCircleFilled, GalleryFilled, Paperclip2Filled, DocumentTextFilled, RefreshFilled, InfoCircleFilled } from "@aliimam/icons";
 import {
   AttachmentPrimitive,
   ComposerPrimitive,
@@ -34,8 +34,10 @@ import {
   AvatarImage,
   AvatarFallback,
 } from "@/components/ui/avatar";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { cn } from "@/lib/utils";
+import { detectStorePlatform } from "@/phonelink/version-gate";
 import { synchronizeComposerImageTokens } from "./managed-tokens";
 import { useAuthenticatedImage } from "@/components/media/media-view";
 
@@ -332,19 +334,47 @@ export const ComposerAttachments: FC<{
 };
 
 export const ComposerAddAttachment: FC<{ disabled?: boolean }> = ({ disabled = false }) => {
+  const aui = useAui();
+  const paperclip = (
+    <TooltipIconButton
+      tooltip="Add Attachment"
+      side="top"
+      variant="ghost"
+      size="icon"
+      className="aui-composer-add-attachment hover:bg-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-9 shrink-0 rounded-full p-1 text-xs font-semibold active:scale-[0.96] motion-reduce:transition-none"
+      aria-label="Add Attachment"
+      disabled={disabled}
+    >
+      <Paperclip2Filled className="aui-attachment-add-icon size-5 stroke-[1.5px]" />
+    </TooltipIconButton>
+  );
+  // The iPhone and every browser have the camera in their own picker. The one of the Android app has not (#3533).
+  if (!__KOLLAB_STORE_BUILD__ || detectStorePlatform(navigator.userAgent) !== "android")
+    return <ComposerPrimitive.AddAttachment asChild>{paperclip}</ComposerPrimitive.AddAttachment>;
+
+  const takePhoto = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.setAttribute("capture", "environment");
+    input.hidden = true;
+    input.onchange = () => {
+      input.remove();
+      if (input.files?.[0]) void aui.composer.addAttachment(input.files[0]).catch(() => undefined); // the message box says why
+    };
+    input.oncancel = () => input.remove();
+    document.body.append(input);
+    input.click();
+  };
   return (
-    <ComposerPrimitive.AddAttachment asChild>
-      <TooltipIconButton
-        tooltip="Add Attachment"
-        side="top"
-        variant="ghost"
-        size="icon"
-        className="aui-composer-add-attachment hover:bg-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-9 shrink-0 rounded-full p-1 text-xs font-semibold active:scale-[0.96] motion-reduce:transition-none"
-        aria-label="Add Attachment"
-        disabled={disabled}
-      >
-        <Paperclip2Filled className="aui-attachment-add-icon size-5 stroke-[1.5px]" />
-      </TooltipIconButton>
-    </ComposerPrimitive.AddAttachment>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{paperclip}</DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start">
+        <ComposerPrimitive.AddAttachment asChild>
+          <DropdownMenuItem className="min-h-11"><GalleryFilled />Photo Library</DropdownMenuItem>
+        </ComposerPrimitive.AddAttachment>
+        <DropdownMenuItem className="min-h-11" onSelect={takePhoto}><CameraFilled />Take Photo</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };
