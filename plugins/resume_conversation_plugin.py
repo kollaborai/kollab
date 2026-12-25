@@ -2,10 +2,12 @@
 
 import json
 import logging
+from copy import deepcopy
 from datetime import datetime
 from pathlib import PureWindowsPath
 from typing import Any, Dict, List, Optional
 
+from kollabor_ai.message_content import content_to_text
 from kollabor_ai.session_naming import strip_session_decorations
 from kollabor_events.data_models import (
     ConversationMetadata,
@@ -22,6 +24,9 @@ from kollabor_events.models import (
 from kollabor_tui.visual_effects import AgnosterSegment
 
 logger = logging.getLogger(__name__)
+
+# Metadata that names a message and is the same in the live and the saved record.
+_MESSAGE_ID_KEYS = ("request_id", "turn_id", "voice_turn_id", "compaction_id", "hidden")
 
 
 class ResumeConversationPlugin:
@@ -368,6 +373,157 @@ class ResumeConversationPlugin:
             raise ValueError("Branch response did not include a success message")
         return result
 
+    @staticmethod
+    def _branch_message_identity(message: Any) -> tuple[Any, str, Any]:
+        """Return the fields shared by the live and saved message records."""
+        if isinstance(message, dict):
+            role = message.get("role", "")
+            content = message.get("content", "")
+            metadata = message.get("metadata", {}) or {}
+        else:
+            role = getattr(message, "role", "")
+            content = getattr(message, "content", "")
+            metadata = getattr(message, "metadata", {}) or {}
+        if role == "system" and metadata.get("system_initialization"):
+            return role, "", {"system_initialization": True}  # rendered again while the app runs
+        # The app adds other metadata, such as injected_context, to the live record only.
+        stable = {key: metadata[key] for key in _MESSAGE_ID_KEYS if key in metadata}
+        return role, content_to_text(content), stable
+
+    def _map_live_history_to_saved_messages(
+        self, live_history: list[Any], saved_messages: list[dict[str, Any]]
+    ) -> list[int]:
+        """Map the live history to saved rows only when the ordered match is unique."""
+        live_identities = [self._branch_message_identity(message) for message in live_history]
+        saved_identities = [
+            self._branch_message_identity(message) for message in saved_messages
+        ]
+
+        earliest: list[int] = []
+        saved_index = 0
+        for identity in live_identities:
+            while (
+                saved_index < len(saved_identities)
+                and saved_identities[saved_index] != identity
+            ):
+                saved_index += 1
+            if saved_index == len(saved_identities):
+                raise ValueError(
+                    "Could not confirm a saved message identity for the live conversation"
+                )
+            earliest.append(saved_index)
+            saved_index += 1
+
+        latest = [0] * len(live_identities)
+        saved_index = len(saved_identities) - 1
+        for live_index in range(len(live_identities) - 1, -1, -1):
+            identity = live_identities[live_index]
+            while saved_index >= 0 and saved_identities[saved_index] != identity:
+                saved_index -= 1
+            if saved_index < 0:
+                raise ValueError(
+                    "Could not confirm a saved message identity for the live conversation"
+                )
+            latest[live_index] = saved_index
+            saved_index -= 1
+
+        if earliest != latest:
+            raise ValueError(
+                "Could not uniquely match live messages to the saved conversation"
+            )
+        return earliest
+
+    async def _branch_current_session(self, branch_index: int) -> Dict[str, Any]:
+        """Save the active transcript, then branch it through the saved-session path."""
+        if bool(getattr(self.llm_service, "is_processing", False)):
+            raise ValueError("Cannot branch while a conversation turn is running.")
+
+        manager = self.conversation_manager
+        history = getattr(self.llm_service, "conversation_history", None)
+        if manager is None or not isinstance(history, list):
+            raise ValueError("No current conversation available")
+        if isinstance(branch_index, bool) or not isinstance(branch_index, int):
+            raise ValueError("Invalid branch index. The index must be a number.")
+        if branch_index < 0 or branch_index >= len(history):
+            raise ValueError(
+                f"Invalid index. Must be 0-{len(history) - 1}."
+            )
+
+        source_session_id = getattr(manager, "current_session_id", None)
+        if not isinstance(source_session_id, str) or not source_session_id:
+            raise ValueError("Cannot confirm the current conversation session id")
+
+        manager_messages = getattr(manager, "messages", None)
+        if not isinstance(manager_messages, list) or not all(
+            isinstance(message, dict) for message in manager_messages
+        ):
+            raise ValueError("Cannot confirm the saved conversation messages")
+
+        live_to_saved = self._map_live_history_to_saved_messages(
+            history, manager_messages
+        )
+        message_content_overrides: dict[str, Any] = {}
+        for live_index, saved_index in enumerate(live_to_saved):
+            message_uuid = manager_messages[saved_index].get("uuid")
+            if not isinstance(message_uuid, str) or not message_uuid:
+                raise ValueError("Cannot confirm a saved message identity")
+            live_message = history[live_index]
+            content = (
+                live_message.get("content", "")
+                if isinstance(live_message, dict)
+                else getattr(live_message, "content", "")
+            )
+            message_content_overrides[message_uuid] = deepcopy(content)
+
+        conversation_logger = getattr(manager, "conversation_logger", None) or getattr(
+            self, "conversation_logger", None
+        )
+        logger_session_id = getattr(conversation_logger, "session_id", None)
+        if logger_session_id and logger_session_id != source_session_id:
+            raise ValueError("Cannot confirm the live conversation session identity")
+
+        save_session = getattr(manager, "save_session", None)
+        try:
+            saved = callable(save_session) and save_session(
+                source_session_id,
+                message_content_overrides=message_content_overrides,
+            )
+        except Exception as exc:
+            raise ValueError(
+                "Could not save the current conversation; the branch was not started."
+            ) from exc
+        if saved is not True:
+            raise ValueError(
+                "Could not save the current conversation; the branch was not started."
+            )
+
+        try:
+            session_file = manager.conversations_dir / f"{source_session_id}.jsonl"
+            saved_data = json.loads(session_file.read_text(encoding="utf-8"))
+            persisted_messages = saved_data.get("messages")
+            if not isinstance(persisted_messages, list):
+                raise ValueError("saved transcript has no message list")
+            if len(persisted_messages) != len(manager_messages):
+                raise ValueError("saved transcript message count changed")
+            for live_index, saved_index in enumerate(live_to_saved):
+                persisted_message = persisted_messages[saved_index]
+                expected_uuid = manager_messages[saved_index].get("uuid")
+                if (
+                    not isinstance(persisted_message, dict)
+                    or persisted_message.get("uuid") != expected_uuid
+                    or self._branch_message_identity(persisted_message)
+                    != self._branch_message_identity(history[live_index])
+                ):
+                    raise ValueError("saved message identity changed during save")
+        except Exception as exc:
+            raise ValueError(
+                "Could not confirm the saved conversation; the branch was not started."
+            ) from exc
+
+        return await self._branch_saved_session(
+            source_session_id, live_to_saved[branch_index]
+        )
+
     async def _execute_branch_from_session(
         self, session_id: str, branch_index: int
     ) -> CommandResult:
@@ -381,54 +537,24 @@ class ResumeConversationPlugin:
             Command result.
         """
         try:
-            # Handle current conversation
             if session_id == "current":
-                if not self.llm_service or not hasattr(
-                    self.llm_service, "conversation_history"
-                ):
-                    return CommandResult(
-                        success=False,
-                        message="No current conversation available",
-                        display_type="error",
-                    )
-
-                current_messages = self.llm_service.conversation_history
-                if branch_index < 0 or branch_index >= len(current_messages):
-                    return CommandResult(
-                        success=False,
-                        message=f"Invalid index. Must be 0-{len(current_messages)-1}.",
-                        display_type="error",
-                    )
-
-                # Create branch from current - keep messages up to branch_index.
-                # Use the in-place helper so QueueProcessor / SessionManager /
-                # hub plugin keep their cached list reference valid.
-                branched_messages = current_messages[: branch_index + 1]
-                self._replace_conversation_history(branched_messages)
-
-                # Update session stats to reflect truncated messages
-                if hasattr(self.llm_service, "session_stats"):
-                    self.llm_service.session_stats["messages"] = len(branched_messages)
-
-                msg_count = len(branched_messages)
-                removed_count = len(current_messages) - msg_count
-
-                return CommandResult(
-                    success=True,
-                    message=f"[ok] Branched at message {branch_index}\n"
-                    f"    Kept {msg_count} messages, removed {removed_count}\n"
-                    f"    Continue the conversation from this point.",
-                    display_type="success",
-                )
-
-            result = await self._branch_saved_session(session_id, branch_index)
+                result = await self._branch_current_session(branch_index)
+            else:
+                result = await self._branch_saved_session(session_id, branch_index)
             from kollabor.llm.session_resume import resume_display_sequence
 
             coordinator = getattr(
                 getattr(self, "renderer", None), "message_coordinator", None
             )
             if coordinator is not None:
-                coordinator.display_message_sequence(resume_display_sequence(result))
+                sequence = (
+                    self._current_branch_display_sequence(
+                        branch_index, result["success_message"]
+                    )
+                    if session_id == "current"
+                    else resume_display_sequence(result)
+                )
+                coordinator.display_message_sequence(sequence)
             return CommandResult(
                 success=True,
                 message=result["success_message"],

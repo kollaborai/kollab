@@ -914,11 +914,14 @@ class RemoteStateService(StateService):
                 ]
         return normalized
 
+    # The agent starts one server after the other and waits up to 15 s for each answer, so this ends only a hang.
+    MCP_RELOAD_TIMEOUT: float = 1200.0
+
     async def reload_mcp_servers(self) -> dict[str, Any]:
         """Ask the daemon to hot-reload MCP config and reconnect servers."""
         logger.debug("state rpc: reload_mcp_servers")
         result = await self._rpc.call(
-            "state.reload_mcp_servers", {}, timeout=self._timeout
+            "state.reload_mcp_servers", {}, timeout=max(self._timeout, self.MCP_RELOAD_TIMEOUT)
         )
         if not isinstance(result, dict):
             raise TypeError(
