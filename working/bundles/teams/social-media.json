@@ -1,0 +1,25 @@
+{
+  "name": "social-media",
+  "description": "Plans, creates, schedules and measures social content across X, Instagram, TikTok, LinkedIn and YouTube, and runs community replies. Every post and reply is a draft until the human approves it.",
+  "roster": "social-crew",
+  "lead": "social-media-strategist",
+  "members": [
+    {
+      "persona": "social-media-strategist",
+      "agent": "team-lead",
+      "reports_to": null
+    },
+    {
+      "persona": "content-creator",
+      "reports_to": "social-media-strategist"
+    },
+    {
+      "persona": "community-manager",
+      "reports_to": "social-media-strategist"
+    },
+    {
+      "persona": "social-analyst",
+      "reports_to": "social-media-strategist"
+    }
+  ]
+}
