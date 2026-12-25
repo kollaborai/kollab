@@ -1,0 +1,51 @@
+import { expect, it } from "vitest";
+import { parseChangelog, storeChangelog } from "@/learn/changelog";
+
+const CHANGELOG = `# Changelog
+
+## [0.36.0] - 2026-12-23
+
+### Added
+
+- The iPhone app shows the \`Git\` page.
+- The Android app shows the Git page,
+  with the same tabs.
+
+### Fixed
+
+- A build for Google Play starts again.
+
+## [0.35.0] - 2026-12-20
+
+### Fixed
+
+- A long reply keeps its place.
+- Typed text is visible in an old
+  android web view.
+
+## [0.34.0] - 2026-12-12
+
+### Fixed
+
+- An older fix.
+`;
+
+it("holds the two shown releases, without entries that name another phone platform (#3394)", () => {
+  const store = storeChangelog(CHANGELOG);
+  expect(store).not.toMatch(/android|google play/i);
+  expect(store).not.toContain("0.34.0");
+  expect(store).not.toContain("with the same tabs");
+  expect(parseChangelog(store)).toEqual([
+    { version: "0.36.0", date: "2026-12-23", groups: [{ category: "Added", items: ["The iPhone app shows the Git page."] }] },
+    { version: "0.35.0", date: "2026-12-20", groups: [{ category: "Fixed", items: ["A long reply keeps its place."] }] },
+  ]);
+});
+
+it("leaves out a release that has nothing left to show", () => {
+  const store = storeChangelog(CHANGELOG.replace("- The iPhone app shows the `Git` page.\n", ""));
+  expect(parseChangelog(store).map((section) => section.version)).toEqual(["0.35.0", "0.34.0"]);
+});
+
+it("keeps every entry for the web UI and the desktop app", () => {
+  expect(parseChangelog(CHANGELOG).map((section) => section.groups.flatMap((group) => group.items).length)).toEqual([3, 2]);
+});
