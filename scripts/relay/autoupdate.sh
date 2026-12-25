@@ -63,18 +63,35 @@ def note(text):
     """Every release whose name is in the text."""
     used.update(re.findall(name_of_a_release, text))
 
-def follow(text):
-    """Those as well that a path in the text leads to. A path can hold blanks or quotes, so each end is tried for as long
-    as the folder before it exists. Of systemd's own marks only %h and a written-out blank are known here."""
-    for line in set(re.split(r"[\0\n]", text)):
-        note(line)
-        line = line.replace("%h", home).replace(r"\x20", " ").replace(r"\s", " ")
-        ends = [found.start() for found in re.finditer(r"[\s\"'=:;,]|$", line)]
-        for begin in (found.start() for found in re.finditer("/", line)):
-            for path in (line[begin:end] for end in ends[bisect(ends, begin):]):
-                if not is_dir(os.path.dirname(path)):
-                    break
-                note(real(path) + "/")
+@cache
+def follow(line):
+    """Those as well that a path in the line leads to. A path can hold blanks or quotes, so each end is tried for as long
+    as the folder before it exists."""
+    note(line)
+    ends = [found.start() for found in re.finditer(r"[\s\"'=:;,]|$", line)]
+    for begin in (found.start() for found in re.finditer("/", line)):
+        for path in (line[begin:end] for end in ends[bisect(ends, begin):]):
+            if not is_dir(os.path.dirname(path)):
+                break
+            note(real(path) + "/")
+
+def sign(found):
+    """What systemd reads for an escaped sign, see "Quoting" in systemd.service(5)."""
+    byte, octal, short, long, other = found.groups()
+    if byte or octal:
+        return bytes([int(byte, 16) if byte else int(octal, 8) % 256])
+    if short or long:
+        return chr(min(int(short or long, 16), 0x10FFFF)).encode(errors="replace")
+    return bytes([dict(zip(b"abfnrtvs\n", b"\a\b\f\n\r\t\v  ")).get(other[0], other[0])])
+
+def follow_unit(file):
+    """Of the specifiers only %h is known here: the home folder of root, or of the updater's user."""
+    for line in re.findall(rb"(?s)(?:[^\\\n]|\\.?)+", file.read_bytes()):
+        line = re.sub(rb"(?s)\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))", sign, line)
+        for place in (home, "/root"):
+            text = os.fsdecode(line).replace("\0", " ").replace("%h", place)
+            follow(text)
+            follow(re.sub("[\"']", "", text))
 
 def units(path):
     if path.is_symlink():
@@ -87,7 +104,7 @@ def units(path):
         for name in os.listdir(path):
             units(path / name)
     elif path.is_file():
-        follow(path.read_text(errors="replace"))
+        follow_unit(path)
 
 def unless_ended(read, path, nothing=""):
     """A process can end meanwhile, and one of the kernel has no program. EINVAL: ended, but its parent did not ask yet."""
@@ -105,15 +122,16 @@ try:
     # those of deploy_relay_tarball.sh.
     kept = [folder / "dropin.conf" for folder in relay.glob("rollback-*")]
     for rollback in kept + sorted(relay.glob("dropin-backup-*"))[-1:]:
-        follow(rollback.read_text(errors="replace"))
+        follow_unit(rollback)
     processes = [path for path in proc.iterdir() if path.name.isdigit()]
     if not processes:
         sys.exit(f"no processes in {proc}")
     for process in processes:
         for name in ("cmdline", "environ"):
-            follow(unless_ended(lambda path: path.read_text(errors="replace"), process / name))
+            for word in os.fsdecode(unless_ended(Path.read_bytes, process / name)).split("\0"):
+                follow(word)
         for name in ("maps", "mountinfo"):  # the kernel writes real paths
-            note(unless_ended(lambda path: path.read_text(errors="replace"), process / name))
+            note(os.fsdecode(unless_ended(Path.read_bytes, process / name)))
         opened = [process / "fd" / name for name in unless_ended(os.listdir, process / "fd", [])]
         for link in (process / "cwd", process / "exe", *opened):
             note(unless_ended(os.readlink, link))

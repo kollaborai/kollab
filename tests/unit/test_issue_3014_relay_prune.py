@@ -160,6 +160,7 @@ def test_prune_keeps_an_old_release_that_a_unit_is_linked_to(relay, there):
     [
         ("system/x.service", "ExecStart=-{link}/.venv/bin/kollab relay run\n"),
         ("system/x.service", 'ExecStart=/bin/env "{link}/.venv/bin/kollab" relay run\n'),
+        ("system/x.service", 'ExecStart={folder}/"my current relay"/.venv/bin/kollab relay run\n'),
         ("system/x.service", "WorkingDirectory={link}\n"),
         ("user/x.service", "ExecStart=%h/my current relay/.venv/bin/kollab relay run\n"),
         ("proc/41/cmdline", "python\0{link}/.venv/bin/kollab\0relay\0run\0"),
@@ -169,7 +170,7 @@ def test_prune_keeps_an_old_release_that_a_unit_is_linked_to(relay, there):
 def test_prune_follows_a_link_that_a_unit_or_a_process_names(relay, tmp_path, file, says):
     link = tmp_path / "my current relay"
     link.symlink_to(relay.releases / OLD[0])
-    (relay.state / file).write_text(says.format(link=link), encoding="utf-8")
+    (relay.state / file).write_text(says.format(link=link, folder=tmp_path), encoding="utf-8")
     assert relay.run("--prune").returncode == 0
     assert relay.left() == [OLD[0], *NEWEST]
 
