@@ -2,6 +2,7 @@
 
 import asyncio
 import contextvars
+import json
 import os
 import queue
 import subprocess
@@ -18,6 +19,33 @@ _STALLED: set[subprocess.Popen] = set()
 _STALLED_LOCK = threading.Lock()
 _MAX_STALLED = 32
 _EOF = object()
+
+
+def _valid_envelope(message: Any) -> bool:
+    """Validate the envelope before the SDK's permissive union parser."""
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+        return False
+    if "id" in message and not (isinstance(message["id"], str) or type(message["id"]) is int):
+        return False
+    if "method" in message:
+        return (
+            isinstance(message["method"], str)
+            and ("params" not in message or isinstance(message["params"], (dict, list)))
+            and "result" not in message and "error" not in message
+        )
+    if "id" not in message or ("result" in message) == ("error" in message):
+        return False
+    if "error" in message:
+        error = message["error"]
+        return (
+            isinstance(error, dict) and type(error.get("code")) is int
+            and isinstance(error.get("message"), str)
+        )
+    return True
+
+
+def _invalid_constant(_value: str) -> None:
+    raise ValueError("Invalid JSON constant")
 
 
 class MCPWriteState:
@@ -142,6 +170,9 @@ class MCPStdioTransport:
                     self._publish(ValueError("MCP server sent a truncated message"))
                     return
                 try:
+                    envelope = json.loads(line, parse_constant=_invalid_constant)
+                    if not _valid_envelope(envelope):
+                        raise ValueError("Invalid JSON-RPC envelope")
                     message = SessionMessage(types.jsonrpc_message_adapter.validate_json(line))
                 except Exception:
                     message = ValueError("MCP server sent an invalid message")
