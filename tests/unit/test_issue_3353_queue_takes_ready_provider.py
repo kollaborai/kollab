@@ -24,6 +24,7 @@ class _Agent(_State):
         self.order: list[str] = []
         self.started = asyncio.Event()
         self.ready = asyncio.Event()
+        self.both_sent = asyncio.Event()
 
     async def use_ready_provider(self) -> None:
         self.order.append("provider")
@@ -32,7 +33,10 @@ class _Agent(_State):
 
     async def submit_queue_message(self, message, *, queue_handoff, batch_lease=None):
         self.order.append("message")
-        return await super().submit_queue_message(message, queue_handoff=queue_handoff, batch_lease=batch_lease)
+        result = await super().submit_queue_message(message, queue_handoff=queue_handoff, batch_lease=batch_lease)
+        if len(self.dispatches) == 2:
+            self.both_sent.set()
+        return result
 
 
 async def _until(event: asyncio.Event) -> None:
@@ -51,9 +55,7 @@ async def test_the_agent_looks_for_a_provider_before_it_takes_a_message():
         assert agent.order == ["provider"]
 
         agent.ready.set()
-        await _until(agent.dispatched)
-        while len(agent.dispatches) < 2:
-            await asyncio.sleep(0)
+        await _until(agent.both_sent)
     finally:
         await runtime.close(timeout=1)
 
@@ -91,9 +93,7 @@ async def test_an_empty_queue_looks_for_nothing():
     try:
         await _enqueue_one(server)
         await _until(agent.dispatched)
-        runtime.wake_all()
-        while runtime._changes.qsize():
-            await asyncio.sleep(0)
+        await asyncio.wait_for(runtime._dispatch_known_scopes(), 60)  # what each wake of the queue runs
     finally:
         await runtime.close(timeout=1)
 

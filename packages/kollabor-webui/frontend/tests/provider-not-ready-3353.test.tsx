@@ -8,6 +8,7 @@ import type { EngineApi, Profile } from "../src/api";
 import { toRepository } from "../src/chat-runtime";
 import { ChatStoreProvider, type ChatSnapshot, type LiveStore } from "../src/chat-store";
 import type { ChatRow } from "../src/chat-stream";
+import { fetchChatStreamContent, type ChatStreamContentPreviewMarker } from "../src/chat-stream-content";
 import { Thread } from "../src/components/assistant-ui/thread";
 import { MediaImageProvider } from "../src/components/media/media-view";
 import { HomeStart } from "../src/components/shell/HomeStart";
@@ -115,10 +116,10 @@ function Harness({ store, children }: { store: LiveStore; children: ReactNode })
   return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
 }
 
-function renderReply(text: string, status = "failed") {
+function renderReply(text: string, status = "failed", preview?: ChatStreamContentPreviewMarker) {
   const row: ChatRow = {
     id: "reply-1", seq: 1, kind: "reply", role: "assistant", turn_id: "turn-1", status,
-    parts: [{ type: "text", text }], created_at: "2026-12-24T00:00:00Z",
+    parts: [{ type: "text", text, ...(preview && { chat_stream_content_preview: preview }) }], created_at: "2026-12-24T00:00:00Z",
   };
   const snapshot = {
     rows: [row], inputs: {}, goalReplies: {}, running: false, connection: "live", hasEarlier: false, olderStatus: "idle",
@@ -161,6 +162,22 @@ describe("chat", () => {
     expect(container.textContent).toContain("Half an answer.");
     expect(button("Open Providers")).toBeDefined();
     expect(container.textContent).not.toContain("/setup");
+  }, 60_000);
+
+  it("finds the error at the end of an answer that is too long for its row", async () => {
+    // The row has the first characters only, and the page loads the whole text. Here it is loaded already.
+    const content = `${"Half an answer. ".repeat(20)}\n\n${ENGINE_ERROR}`;
+    const place = { row_id: "reply-1", part_index: 0, field: "text", output_type: "text", output_revision: "a".repeat(64) } as const;
+    const marker = {
+      ...place, kind: "chat-stream-content-preview", session_id: "session-1", preview: content.slice(0, 40),
+      output_chars: content.length, output_bytes: content.length,
+    } as const;
+    const chunk = { ...place, content, offset: 0, next_offset: content.length, total_chars: content.length, done: true };
+    await fetchChatStreamContent(marker, { getChatStreamContent: async () => chunk });
+    renderReply(marker.preview, "failed", marker);
+    expect(container.textContent).toContain("Half an answer. Half an answer. Half an answer. Half an answer.");
+    expect(container.textContent).not.toContain("/setup");
+    expect(button("Open Providers")).toBeDefined();
   }, 60_000);
 
   it("leaves other failures and a reply that only quotes the error alone", () => {
