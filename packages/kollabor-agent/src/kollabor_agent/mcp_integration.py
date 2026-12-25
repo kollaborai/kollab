@@ -156,6 +156,21 @@ def _missing_program(program: str) -> str:
     return f"{_PROGRAM_NAMES.get(name, f'The program {name}')} is not installed on this computer."
 
 
+def _start_failure(error: Exception, program: str, folder: Optional[Path]) -> str:
+    """Why a server's program did not start, for a person. `program` is empty when its command could not be read."""
+    if isinstance(error, ValueError) and not program:
+        return "Its command is cut off: a quote is not closed, or it ends with a backslash."
+    if not isinstance(error, OSError):
+        return "Its program could not be started."
+    if folder and error.filename == str(folder):
+        return "The folder it starts in is missing or cannot be opened."
+    if isinstance(error, FileNotFoundError):
+        return _missing_program(program)
+    if isinstance(error, PermissionError):
+        return f"This computer does not let Kollab run the program {Path(program).name}."
+    return f"Its program could not be started: {(error.strerror or type(error).__name__).rstrip('.')}."
+
+
 class MCPServerConnection:
     """Manages a connection to an MCP server via stdio."""
 
@@ -195,9 +210,10 @@ class MCPServerConnection:
 
     async def connect(self) -> bool:
         """Start the MCP server process."""
-        self.start_error = "Its program could not be started."
+        program = ""
         try:
             command_parts = split_command(self.command)
+            program = command_parts[0]
             env = {**os.environ, **self.extra_env}
             self.process = await asyncio.create_subprocess_exec(
                 *command_parts,
@@ -219,8 +235,7 @@ class MCPServerConnection:
             self.start_error = ""
             return True
         except Exception as e:
-            if isinstance(e, FileNotFoundError) and e.filename != str(self.cwd):
-                self.start_error = _missing_program(command_parts[0])
+            self.start_error = _start_failure(e, program, self.cwd)
             logger.error(f"Failed to start MCP server {self.server_name}: {e}")
             return False
 

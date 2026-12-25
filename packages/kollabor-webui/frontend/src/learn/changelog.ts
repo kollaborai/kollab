@@ -33,7 +33,7 @@ export function parseChangelog(markdown: string, shows: (text: string) => boolea
     const shown = groups
       .map((group) => ({ ...group, items: group.items.filter(shows) }))
       .filter((group) => shows(group.category) && group.items.length > 0);
-    if (version && shown.length > 0) {
+    if (version && shows(`${version} ${date}`) && shown.length > 0) {
       sections.push({ version, ...(date ? { date } : {}), groups: shown });
     }
   };
