@@ -238,11 +238,11 @@ export interface GitPanelProps {
   onOpenFile: (absPath: string) => void;
   /** Open a diff tab: the file's absolute path and its HEAD content (null when the file is new). */
   onOpenDiff: (absPath: string, headContent: string | null) => void;
-  /** A commit's patch opens in the editor. */
-  onOpenCommit?: () => void;
+  /** The person picked a file or a commit; what it shows comes a moment later. */
+  onFileSelect?: () => void;
 }
 
-export function GitPanel({ sessionId, workspace, active = true, daemonNotice, onOpenFile, onOpenDiff, onOpenCommit }: GitPanelProps) {
+export function GitPanel({ sessionId, workspace, active = true, daemonNotice, onOpenFile, onOpenDiff, onFileSelect }: GitPanelProps) {
   // A commit's patch is a read-only tab with no file on disk behind it, and the diff props
   // cannot open one, so that tab goes to the editor store directly.
   const openVirtualFile = useEditorStore((s) => s.openVirtualFile);
@@ -368,6 +368,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
   // diff base is null. If HEAD cannot be read, the file opens plain.
   const handleFileOpen = useCallback(
     async (file: GitStatusEntry) => {
+      onFileSelect?.();
       const absPath = absolutePath(workspace, file.path);
       if (file.untracked || file.statusCode.startsWith("A")) {
         onOpenDiff(absPath, null);
@@ -382,7 +383,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
         if (owner === editorOwner() && epoch === editorOwnerEpoch()) onOpenFile(absPath);
       }
     },
-    [gitPost, onOpenDiff, onOpenFile, workspace],
+    [gitPost, onFileSelect, onOpenDiff, onOpenFile, workspace],
   );
 
   // A commit's full patch opens as a read-only diff tab in the editor.
@@ -395,7 +396,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
 
       const owner = editorOwner();
       const epoch = editorOwnerEpoch();
-      onOpenCommit?.();
+      onFileSelect?.();
       openVirtualFile(activePaneId, virtualPath, name, "diff", "");
       setFileLoading(virtualPath, true);
       const bufferId = useEditorStore.getState().fileCache.get(virtualPath)?.bufferId;
@@ -421,7 +422,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
         if (isCurrent()) setFileLoading(virtualPath, false);
       }
     },
-    [activePaneId, gitPost, onOpenCommit, openVirtualFile, setFileLoading],
+    [activePaneId, gitPost, onFileSelect, openVirtualFile, setFileLoading],
   );
 
   if (loading) {

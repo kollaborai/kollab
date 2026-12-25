@@ -300,15 +300,9 @@ function CodeEditorFolder({
               workspace={workspace}
               active={active}
               daemonNotice={daemonNotice}
-              onOpenFile={(absPath) => {
-                picked();
-                void openFileInActivePane(workspace, absPath);
-              }}
-              onOpenDiff={(absPath, headContent) => {
-                picked();
-                void openWorkspaceDiff(workspace, absPath, headContent);
-              }}
-              onOpenCommit={picked}
+              onOpenFile={(absPath) => void openFileInActivePane(workspace, absPath)}
+              onOpenDiff={(absPath, headContent) => void openWorkspaceDiff(workspace, absPath, headContent)}
+              onFileSelect={picked}
             />
           ) : (
             <>

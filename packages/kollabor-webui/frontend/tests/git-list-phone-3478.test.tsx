@@ -9,10 +9,10 @@ vi.mock("@/lib/code-fetch", async (load) => {
   return { ...actual, codeFetch: async () => new Response(JSON.stringify({ success: true, data: { default: "/w", folders: [{ path: "/w", branch: "main" }] } })) };
 });
 vi.mock("@/components/code/git/GitPanel", () => ({
-  GitPanel: ({ onOpenDiff, onOpenFile }: { onOpenDiff: (path: string, content: string | null) => void; onOpenFile: (path: string) => void }) => (
+  GitPanel: ({ onFileSelect }: { onFileSelect: () => void }) => (
     <>
-      <button onClick={() => onOpenDiff("/w/changed.txt", "before")}>changed.txt</button>
-      <button onClick={() => onOpenFile("/w/new.txt")}>new.txt</button>
+      <button onClick={onFileSelect}>changed.txt</button>
+      <button onClick={onFileSelect}>new.txt</button>
     </>
   ),
 }));
