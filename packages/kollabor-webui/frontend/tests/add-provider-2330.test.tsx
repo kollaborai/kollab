@@ -337,7 +337,7 @@ describe("Add Provider dialog (#2330)", () => {
   it("uses the approved dialog width and step heights with 520px field reading widths", async () => {
     await renderDialog();
     const dialog = host.querySelector('[data-slot="dialog-content"]')!;
-    expect(dialog.className).toContain("w-[min(760px,calc(100vw-2rem))]");
+    expect(dialog.className).toContain("w-[min(760px,var(--dialog-room))]");
     expect(dialog.className).toContain("h-[640px]");
     await click("Custom Endpoint");
     await click("Next");

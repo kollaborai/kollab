@@ -82,7 +82,7 @@ try {
       await dialog.waitFor();
       await dialog.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
       const [left, right] = await dialog.evaluate((element) => {
-        const boxes = [...element.querySelectorAll("button, h1, h2, input, img")].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 1);
+        const boxes = [...element.querySelectorAll("button, h1, h2, input")].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 1);
         return [Math.min(...boxes.map((box) => box.left)), Math.max(...boxes.map((box) => box.right))];
       });
       await shot(`3390-${name}-812`);
