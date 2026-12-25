@@ -68,9 +68,9 @@ cross-origin reads and is never cached.
   `kollabor_engine/phone_link.py`). From a phone you check for updates, close or
   put off the update notice, run Update Now, invite, approve and revoke phones,
   open the setup and connect panels, join a network, and use the Halt and Resume
-  panels, the same as on the computer (#3081). A plugin route allow-list also
-  permits plugin API calls, change events, settings, usage and redacted service
-  logs; plugin management remains computer-only for now (#3082).
+  panels, the same as on the computer (#3081). A paired phone can also manage
+  plugins, settings, secrets and background processes (#3082). Plugin-defined
+  local-only routes remain unavailable, and plugin web parts do not load (#1203).
   The operator-only review invite (`POST /phonelink/review-invite`) stays on the
   computer. The store phone app also shows its Paired Computer section, where its
   owner unpairs that phone.

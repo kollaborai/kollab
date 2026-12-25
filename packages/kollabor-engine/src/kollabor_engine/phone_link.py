@@ -1980,8 +1980,6 @@ class PhoneLink:
     def _validate_http_request(
         method: object, path: object, headers: object, size: object
     ) -> tuple[str, list[list[str]]]:
-        from .routes.plugins import remote_plugin_route_allowed
-
         try:
             parsed = urlsplit(path) if isinstance(path, str) else None
         except ValueError:
@@ -1997,11 +1995,10 @@ class PhoneLink:
             or "\x00" in decoded
             or any(part in {".", ".."} for part in decoded.split("/"))
             or parsed.fragment
-            # Plugin routes use an additional, narrower remote policy below.
+            or (decoded.startswith("/plugins/") and ("//" in decoded or "%" in decoded))
             or (decoded.split("/")[1] not in API_ROOTS and decoded.split("/")[1] != "plugins")
             or not voice_route_allowed(str(method), decoded)
             or not management_route_allowed(str(method), decoded)
-            or not remote_plugin_route_allowed(str(method), decoded)
         ):
             raise PhoneLinkError("This action is available only on the computer.")
         if type(size) is not int or not 0 <= size <= MAX_BODY or not isinstance(headers, list):
@@ -2436,7 +2433,7 @@ class PhoneLink:
             headers += [
                 (b"authorization", ("Bearer " + (get_token() or read_token_from_disk())).encode()),
                 (b"host", b"127.0.0.1"),
-                (b"x-kollab-plugin-remote", b"1"),
+                (b"x-kollab-plugin-remote", b"phone"),
             ]
             scope = {
                 "type": "http",
@@ -2833,7 +2830,7 @@ class PhoneLink:
         headers += [
             (b"authorization", ("Bearer " + (get_token() or read_token_from_disk())).encode()),
             (b"host", b"127.0.0.1"),
-            (b"x-kollab-plugin-remote", b"1"),
+            (b"x-kollab-plugin-remote", b"phone"),
         ]
         scope = {
             "type": "http",

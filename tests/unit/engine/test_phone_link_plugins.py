@@ -31,21 +31,10 @@ async def test_phone_allows_remote_plugin_routes(tmp_path, method, path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("method", "path"), [
-    ("POST", "/plugins/install"),
-    ("GET", "/plugins/jobs/123"),
-    ("DELETE", "/plugins/jobs/123"),
-    ("POST", "/plugins/jobs/123/confirm"),
-    ("POST", "/plugins/hello/update"),
-    ("PUT", "/plugins/hello/settings"),
-    ("POST", "/plugins/hello/enable"),
-    ("POST", "/plugins/hello/services/worker/start"),
-    ("DELETE", "/plugins/hello"),
-    ("PUT", "/plugins/hello/%73ettings"),
-    ("PUT", "/plugins/hello/%2573ettings"),
     ("POST", "/plugins/hello/api/../enable"),
     ("POST", "/plugins/hello//api/action"),
 ])
-async def test_phone_rejects_local_management_and_ambiguous_paths(tmp_path, method, path):
+async def test_phone_rejects_ambiguous_paths(tmp_path, method, path):
     link = PhoneLink(None, tmp_path)
     with pytest.raises(PhoneLinkError, match="only on the computer"):
         await link._http("phone", start(method, path, [
@@ -71,7 +60,7 @@ async def test_phone_replaces_caller_credentials_and_remote_marker(tmp_path, mon
     ]))
     await link._serve(link.exchanges[("phone", "a" * 32)])
     assert seen["headers"].count((b"authorization", b"Bearer host-secret")) == 1
-    assert (b"x-kollab-plugin-remote", b"1") in seen["headers"]
+    assert (b"x-kollab-plugin-remote", b"phone") in seen["headers"]
     assert (b"x-kollab-plugin-remote", b"0") not in seen["headers"]
     assert (b"accept", b"application/json") in seen["headers"]
 

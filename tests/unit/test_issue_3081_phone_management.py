@@ -80,7 +80,7 @@ def _request(headers):
 
 
 def test_an_approval_from_a_phone_is_recorded_as_the_phone():
-    actor = actor_from_request(_request({"x-kollab-plugin-remote": "1"}), "/phonelink/phones/{identifier}/approve")
+    actor = actor_from_request(_request({"x-kollab-plugin-remote": "phone"}), "/phonelink/phones/{identifier}/approve")
     assert actor["client_kind"] == "phone"
 
 

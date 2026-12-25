@@ -108,8 +108,8 @@ entries also have an on/off switch; Development entries have no switch because `
 enabled or disabled through the settings API.
 Buttons: Add Plugin, and Update and Remove for installed plugins. Add Plugin takes a git URL. Plugin settings move here from
 Settings → Configuration, which keeps only kollab's own settings, so each field shows in one place.
-Installing, updating, removing and turning plugins on or off work only from a page opened on this
-computer; over PhoneLink the tab is read-only and says `Manage plugins on this computer`.
+Installing, updating, removing and turning plugins on or off also work from a paired phone over
+PhoneLink. Other remote web pages remain read-only.
 
 Background process states include `Running · 2 h`; `Stopping`; `Running · No Heartbeat for 6 min` (a process that
 promised a heartbeat and went quiet); `Exited`; `Stopped` (stopped by you); `Stopped After 5 Crashes ·
@@ -386,10 +386,9 @@ All sit behind the existing bearer-token middleware.
 | `POST /plugins/{id}/enable`, `/disable`, `/remove` | manage; `409` if a service cannot be stopped during disable/remove (the plugin remains off and the stop can be retried); `503` for an I/O failure | no | no |
 
 "Plugin token: no" means only the user's engine token works. "Remote page: no" means the web UI's
-`/engine` proxy and the PhoneLink bridge refuse the route for any client that is not on this computer (the proxy sees the real
-client address; the engine behind it only ever sees the proxy), and the engine refuses it on requests the
-proxy marks as forwarded. PhoneLink and relay pages can inspect plugin inventory and use plugin routes
-allowed by the route table, including plugin API calls, but cannot install or manage plugins.
+`/engine` proxy refuses the route for a remote web page (the proxy sees the real client address; the
+engine behind it only sees the proxy), and the engine refuses requests the proxy marks as forwarded.
+A paired PhoneLink phone may use management routes; plugin-defined local-only routes still refuse it.
 
 ### Tokens and what plugin code can reach
 
@@ -885,7 +884,7 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
    palette omits the other's command, and the browser console warns which plugin owns the name. Turning
    off the first frees it for the second.
 9. If the page is open on a phone through PhoneLink, then plugin code is not imported, plugin inventory and
-   allowed service logs are readable, and Settings → Plugins is read-only with `Manage plugins on this computer`.
+   service logs are readable, and Settings → Plugins and Apps provide plugin management.
 10. If a plugin needs a newer kollab than the one running, then `add` refuses with `PR Chain needs kollab
     0.23.0 or newer; this is 0.22.1`.
 11. If the page URL has `?plugins=off` or kollab starts with `--no-plugins`, then no plugin code runs in
@@ -1013,8 +1012,9 @@ Red first; each test lands failing before its code:
   the daily counter from runs and `usage.jsonl`, its 429 and its midnight reset; a usage line written
   after midnight counts toward the new day.
 - `tests/unit/engine/test_plugin_policy.py`: absent `approval` means ask; secrets refused for a run with a
-  shell or network tool; `PUT settings` and `@ctx.local_only` routes refused for remote callers through
-  the proxy and the PhoneLink bridge; a token in a log line comes back redacted; a second wrapper exits
+  shell or network tool; `PUT settings` refused through the remote web proxy and `@ctx.local_only`
+  routes refused for both the proxy and the PhoneLink bridge; a token in a log line comes back redacted;
+  a second wrapper exits
   while the first holds the lock.
 - `packages/kollabor-webui/frontend/src/plugins/*.test.ts`: error boundary, Failed to Render, the 5 s
   suspended-render timeout, Retry with a new URL, a late import ignored, `plugins-changed` adds and removes
