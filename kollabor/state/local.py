@@ -2478,7 +2478,7 @@ class LocalStateService(StateService):
         # and never written to config -- a launch flag must not rewrite the
         # user's saved profile (spec R3 / invariant I5).
         picked = {key: chosen.pop(key) for key in ("model", "effort") if key in chosen}
-        if "model" not in picked and self._profile_manager.get_profile(name).get_model() != ran_model:
+        if picked and "model" not in picked and self._profile_manager.get_profile(name).get_model() != ran_model:
             picked = {}  # a level goes with the model it was chosen for
         own_model = picked
         if model or effort:
