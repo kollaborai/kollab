@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { gemEngine } from "../src/components/gems/gem-engine";
-import { drawProps } from "../src/components/gems/gem-props";
+import { drawKeyHands, drawProps } from "../src/components/gems/gem-props";
 
 describe("Super Mode laptop opacity (#2389)", () => {
   it.each([-1, 1])("keeps the original laptop on side %s solid through entry, turns and exit", (original) => {
@@ -26,6 +26,13 @@ describe("Super Mode laptop opacity (#2389)", () => {
       expect(drawn, `dual=${dual} facing=${facing}`).toEqual(dual < 0.02
         ? [{ side: original, alpha: 1 }]
         : [{ side: 1, alpha: original === 1 ? 1 : Math.min(1, dual * 1.5) }, { side: -1, alpha: original === -1 ? 1 : Math.min(1, dual * 1.5) }]);
+      // The hands on the keys are the gem's own: solid at whichever laptop it faces, also at one that fades.
+      drawn.length = 0;
+      const hands: { side: number; alpha: unknown }[] = [];
+      const at = new Proxy(ctx, { get: (target, key: string) => key === "ellipse" ? () => hands.push({ side, alpha: target.globalAlpha }) : target[key] });
+      drawKeyHands({ ctx: at, t: 5, since: 2, seed: 1, box: { x: 0, y: 0, s: 120 }, rgb: [120, 80, 200], desk: 1, deskSide: facing, laptopSide: original, dual, activity: "typing", still: false } as never);
+      expect(hands.length, `hands at dual=${dual}`).toBeGreaterThan(0);
+      for (const hand of hands) expect(hand, `dual=${dual} facing=${facing}`).toEqual({ side: facing, alpha: 1 });
     }
   });
 
