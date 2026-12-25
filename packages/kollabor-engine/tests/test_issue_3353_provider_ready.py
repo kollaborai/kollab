@@ -124,6 +124,20 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
             False,
             id="a header's name that cannot be sent",
         ),
+        *(
+            pytest.param({"provider": "openai_responses", "extra_headers": headers}, sent, id=f"{what} in a header")
+            for headers, sent, what in [
+                ({"Content-Length": "5"}, False, "a length that fits no message"),
+                ({"Transfer-Encoding": "gzip"}, False, "a way to send that the client does not know"),
+                ({"Transfer-Encoding": "chunked"}, True, "a way to send that it knows"),
+                ({"Host": "a", "host": "b"}, False, "two hosts"),
+            ]
+        ),
+        pytest.param(
+            {"provider": "openai_responses", "api_key": f"{KEY}\n", "extra_headers": {"Authorization": "Bearer a"}},
+            True,
+            id="a key that is not sent, because a header takes its place",
+        ),
         # The client would refuse these at every message, and call it a network error.
         *(
             pytest.param({"provider": provider, **more, "api_key": key + "\n"}, False, id=f"{provider}: a line break")
@@ -193,6 +207,16 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
             {"provider": "azure_openai", "azure_endpoint": AZURE, "model": "gpt-5.4\n"},
             False,
             id="a line break in the model, which is part of Azure's address",
+        ),
+        pytest.param(
+            {"provider": "azure_openai", "azure_endpoint": AZURE, "model": "gpt\u200b5.4", "deployment_id": "gpt"},
+            True,
+            id="a model that is not in Azure's address, because the deployment is",
+        ),
+        pytest.param(
+            {"provider": "azure_openai", "azure_endpoint": AZURE, "deployment_id": "gpt\n"},
+            False,
+            id="a line break in the deployment",
         ),
     ],
 )
