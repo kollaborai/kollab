@@ -75,6 +75,51 @@ async def test_destination_uses_single_peer_lookup():
 
 
 @pytest.mark.asyncio
+async def test_same_node_forward_checks_owner_once():
+    backend = RedisRelayBackend.__new__(RedisRelayBackend)
+    backend.node_id = "a" * 32
+    checks = 0
+
+    async def owner_valid():
+        nonlocal checks
+        checks += 1
+        return True
+
+    backend.owner_valid = owner_valid
+    state = relay_service.RelayState.__new__(relay_service.RelayState)
+    state.backend = backend
+    backend._state = state
+    sent = []
+
+    class WebSocket:
+        closed = False
+
+        async def send_str(self, value):
+            sent.append(json.loads(value))
+
+    destination = record(1)
+    client = relay_service.PeerConnection(WebSocket(), "127.0.0.1")
+    client.connection_id = destination.connection_id
+    client.room_hash = "b" * 64
+    client.key = destination.key
+    client.session = destination.session
+    client.announced = True
+    client.speaks_knocks = False
+    state.connections_by_id = {client.connection_id: client}
+
+    route = {
+        "room_hash": client.room_hash,
+        "from": "c" * 64,
+        "session": "d" * 32,
+        "id": "e" * 32,
+        "ciphertext": "YQ==",
+    }
+    assert await backend.forward(destination, route)
+    assert checks == 1
+    assert sent[0]["type"] == "message"
+
+
+@pytest.mark.asyncio
 async def test_room_sync_batches_shared_linked_presence():
     backend = setup_backend()
     peers = [record(i + 1) for i in range(8)]
