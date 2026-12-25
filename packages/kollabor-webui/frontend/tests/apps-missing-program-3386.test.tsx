@@ -90,7 +90,7 @@ it("looks again when the person comes back from the installer", async () => {
 });
 
 /** The confirm step of a server from the MCP Registry, as the daemon sends it. */
-const confirmForm = (runs: string, fingerprint: string): PanelForm => ({
+const confirmForm = (runs: string, fingerprint: string, secret = false): PanelForm => ({
   panel: "apps-install",
   kind: "form",
   title: "Add Notes",
@@ -99,7 +99,7 @@ const confirmForm = (runs: string, fingerprint: string): PanelForm => ({
     title: "Settings",
     fields: [
       { path: "_runs", label: "Runs", type: "label", value: runs, editable: false },
-      { path: "TOKEN", label: "Token", type: "text_input", value: null, editable: true },
+      { path: "TOKEN", label: "Token", type: "text_input", value: null, editable: true, secret },
     ],
   }],
   actions: [{ id: "install", label: "Add" }],
@@ -127,14 +127,17 @@ it("says that it is adding while the form's Add installs a program", async () =>
   expect(document.body.textContent).toContain("Installed Node.js. Added Notes.");
 });
 
-it("shows the command again when it has changed, and keeps what was typed", async () => {
-  await openForm(confirmForm("brew install node; npx notes", "f1"));
-  const token = document.querySelector<HTMLInputElement>("input[type=text], input:not([type])")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(token, "abc");
+const typeToken = (value: string) =>
+  act(async () => {
+    const token = document.querySelector<HTMLInputElement>("input:not([type=search])")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(token, value);
     token.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  const refusal = "What Add runs for this server has changed. Check the command again, then Add.";
+const refusal = "What Add runs for this server has changed. Check the command again, then Add.";
+
+it("shows the command again when it has changed, and keeps what was typed", async () => {
+  await openForm(confirmForm("brew install node; npx notes", "f1"));
+  await typeToken("abc");
   api.panelAction.mockResolvedValueOnce({ ok: false, message: refusal, panel: confirmForm("npx notes", "f2") });
 
   await act(async () => named("Add")!.click());
@@ -148,4 +151,27 @@ it("shows the command again when it has changed, and keeps what was typed", asyn
     changes: { TOKEN: "abc" },
     context: { id: "registry:notes", fingerprint: "f2" },
   });
+});
+
+it("puts no secret into a field that is not secret any more", async () => {
+  await openForm(confirmForm("npx notes", "f1", true));
+  await typeToken("s3cret");
+  api.panelAction.mockResolvedValueOnce({ ok: false, message: refusal, panel: confirmForm("npx notes --token {TOKEN}", "f2") });
+
+  await act(async () => named("Add")!.click());
+
+  expect(document.body.textContent).toContain("npx notes --token {TOKEN}");
+  expect([...document.querySelectorAll("input")].map((input) => input.value)).not.toContain("s3cret");
+
+  await act(async () => named("Add")!.click());
+  expect(api.panelAction).toHaveBeenLastCalledWith("s1", "apps-install", "install", {
+    changes: {},
+    context: { id: "registry:notes", fingerprint: "f2" },
+  });
+});
+
+it("draws no bar over a short form, which has no search", async () => {
+  await openForm(confirmForm("npx notes", "f1"));
+
+  expect(document.querySelector('[aria-label="Search settings"]')?.closest(".sticky") ?? null).toBeNull();
 });
