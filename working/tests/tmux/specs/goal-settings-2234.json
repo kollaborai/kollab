@@ -1,0 +1,25 @@
+{
+  "name": "goal-settings-2234",
+  "description": "Goals controls appear in the terminal config screen.",
+  "config": {
+    "command": "sh -c 'R=$(pwd); cd \"$HOME/project\"; exec ${KOLLAB_TEST_PYTHON:-$R/.venv/bin/python} \"$R/main.py\" --no-daemon'",
+    "app_init_sleep": 3,
+    "term_width": 120,
+    "term_height": 40
+  },
+  "steps": [
+    {"action": "shell", "command": "printf '{\"application\":{\"setup_completed\":true},\"plugins\":{\"hub\":{\"enabled\":false}},\"kollabor\":{\"llm\":{\"active_profile\":\"fake\",\"profiles\":{\"fake\":{\"provider\":\"custom\",\"model\":\"fake\",\"base_url\":\"http://127.0.0.1:9/v1\",\"api_key\":\"fake\"}}}}}' > \"$HOME/.kollab/config.json\""},
+    {"action": "start_app"},
+    {"action": "wait_for", "pattern": "[0-9]+ msg \\| [0-9]+ tok", "timeout": 60},
+    {"action": "slash_command", "command": "config"},
+    {"action": "wait_for", "pattern": "System Configuration", "timeout": 15},
+    {"action": "send_keys", "keys": "/Goals"},
+    {"action": "enter"},
+    {"action": "wait_for", "pattern": "Turn limit", "timeout": 15},
+    {"action": "capture"},
+    {"action": "assert_contains", "pattern": "Turn limit", "description": "Turn limit is visible"},
+    {"action": "assert_contains", "pattern": "Reviewer prompt", "description": "Reviewer prompt is visible"},
+    {"action": "escape"},
+    {"action": "control", "key": "c"}
+  ]
+}
