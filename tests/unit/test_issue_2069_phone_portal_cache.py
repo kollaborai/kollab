@@ -66,6 +66,7 @@ async def test_brotli_negotiation_and_asset_change(tmp_path, monkeypatch):
     loader.write_bytes(content)
     compressed = bytes.fromhex("0b078048656c6c6f2050686f6e654c696e6b03")
     (tmp_path / "loader.js.br").write_bytes(compressed)
+    (tmp_path / "loader.js.br.sha256").write_text(hashlib.sha256(content).hexdigest())
     monkeypatch.setattr(phone_portal, "static_directory", lambda: tmp_path)
     response = await phone_portal.phone_page(
         request("loader.js", headers={"Accept-Encoding": "gzip;q=0.5, br"})

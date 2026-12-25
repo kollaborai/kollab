@@ -161,6 +161,17 @@ async def phone_page(request: web.Request) -> web.StreamResponse:
     brotli_path = _file_below(root, asset + ".br")
     if brotli_path is not None and brotli_path.stat().st_mtime_ns < stat.st_mtime_ns:
         brotli_path = None
+    brotli_digest_path = _file_below(root, asset + ".br.sha256")
+    if brotli_path is not None:
+        try:
+            brotli_matches = (
+                brotli_digest_path is not None
+                and brotli_digest_path.read_text().strip() == digest
+            )
+        except (OSError, UnicodeError):
+            brotli_matches = False
+        if not brotli_matches:
+            brotli_path = None
     encoding = _encoding(
         request.headers.get("Accept-Encoding", ""), brotli_path is not None
     )

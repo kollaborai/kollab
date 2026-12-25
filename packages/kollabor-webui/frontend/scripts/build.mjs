@@ -35,6 +35,10 @@ mkdirSync(loader, { recursive: true });
 const shell = await bundle("phone-loader");
 writeFileSync(path.join(loader, "loader.js"), shell.js);
 writeFileSync(path.join(loader, "loader.js.br"), brotliCompressSync(shell.js));
+writeFileSync(
+  path.join(loader, "loader.js.br.sha256"),
+  createHash("sha256").update(shell.js).digest("hex"),
+);
 // The loader is cached immutably. Change its URL whenever its contents change
 // so a freshly served invitation cannot accidentally run an older loader.
 const loaderRevision = createHash("sha256").update(shell.js).digest("hex").slice(0, 16);
