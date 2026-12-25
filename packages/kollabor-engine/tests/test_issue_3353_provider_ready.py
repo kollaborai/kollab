@@ -137,6 +137,21 @@ def test_a_chatgpt_sign_in_that_is_gone_is_not_ready(monkeypatch, login, ready):
     assert "t" * 60 not in str(answer)
 
 
+def test_a_missing_chatgpt_sign_in_says_nothing_about_another_provider(monkeypatch):
+    monkeypatch.setattr(
+        "kollabor_ai.oauth.token_storage.stored_login_mark", lambda *_: ""
+    )
+    monkeypatch.setenv("KOLLAB_P_PROVIDER", "custom")
+    profile = LLMProfile(
+        name="p",
+        provider="openai_responses",
+        model="m",
+        auth_type="oauth",
+        base_url=OWN_SERVER,
+    )
+    assert routes._redacted_profile_dict(profile)["ready"] is True
+
+
 @pytest.mark.parametrize(
     ("last_check", "ready"),
     [("not_signed_in", False), ("signed_in", True), (None, True)],
