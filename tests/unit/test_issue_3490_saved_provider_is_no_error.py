@@ -4,13 +4,16 @@ An error keeps the form as it is, and pressing its button again adds the same pr
 """
 
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from kollabor.panels import setup
 from kollabor.panels.base import PanelError
-from kollabor_ai.profile_manager import ProfileManager
+from kollabor.state.local import LocalStateService
+from kollabor_ai.oauth.openai_oauth import OAuthTokens, openai_default_model
+from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 
 VALUES = {"provider": "anthropic", "api_key": "sk-not-a-real-key", "base_url": "", "model": "claude-sonnet-5"}
 
@@ -50,29 +53,45 @@ async def test_a_provider_that_was_saved_ends_the_form(busy_agent, tmp_path):
     assert _saved(tmp_path) == ["anthropic"]
 
 
-@pytest.mark.asyncio
-async def test_a_chatgpt_sign_in_that_was_saved_ends_the_form(busy_agent, monkeypatch):
-    stored = []
-
-    class Storage:
-        async def store_tokens(self, provider, _tokens):
-            stored.append(provider)
-
-    monkeypatch.setattr("kollabor_ai.oauth.OAuthTokenStorage", Storage)
+async def _finish_chatgpt(ctx, model):
     panel = setup.SetupPanel()
-    tokens = SimpleNamespace(access_token="access-secret", account_id="account")
+    tokens = OAuthTokens("access-secret", "refresh-secret", time.time() + 86400, "account")
     panel._oauth_flows["flow"] = {"status": "signed_in", "tokens": tokens}
-    values = {"provider": "openai-chatgpt", "oauth_model": "gpt-6-luna"}
+    values = {"provider": "openai-chatgpt", "oauth_model": model}
+    return panel, await panel.act(ctx, "finish", {"values": values, "oauth_flow_id": "flow"})
 
-    result = await panel.act(busy_agent, "finish", {"values": values, "oauth_flow_id": "flow"})
 
-    assert stored == ["openai"]
+@pytest.mark.asyncio
+async def test_a_chatgpt_sign_in_that_was_saved_ends_the_form(busy_agent, tmp_path):
+    assert openai_default_model() != "gpt-picked"
+    panel, result = await _finish_chatgpt(busy_agent, "gpt-picked")
+
+    # The next start has the sign-in with the chosen model; its token is not in the settings file.
+    assert ProfileManager().get_profile("openai-oauth").model == "gpt-picked"
+    assert "access-secret" not in (tmp_path / ".kollab" / "config.json").read_text()
     assert result["ok"] is True
     assert result["message"] == (
         "Provider 'openai-oauth' is saved. Could not activate 'openai-oauth': the previous profile remains active. "
         "Check which model is shown before you send a message."
     )
     assert panel._oauth_flows == {}  # done: the fresh form starts a new sign-in
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["gpt-picked", "gpt-picked-next"])
+async def test_the_model_chosen_at_the_chatgpt_sign_in_is_the_one_in_use(busy_agent, model):
+    """The switch reads the providers from the settings file again."""
+    manager = busy_agent._profile_manager
+    if model == "gpt-picked-next":  # a second sign-in
+        older = LLMProfile("openai-oauth", provider="openai_responses", model="gpt-older", auth_type="oauth")
+        manager.save_profile_values_to_config(older)
+        manager.reload()
+    agent = LocalStateService(None, manager)
+
+    _, result = await _finish_chatgpt(agent, model)
+
+    assert result["ok"] is True, result
+    assert (manager.get_active_profile().name, manager.get_active_profile().model) == ("openai-oauth", model)
 
 
 @pytest.mark.asyncio

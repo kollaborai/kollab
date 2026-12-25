@@ -32,3 +32,9 @@ async def test_an_agent_started_elsewhere_appears_after_a_background_poll(monkey
         assert await names() == ["a1", "b1"]  # the one after it
         running.pop()
         assert await names("&refresh=true") == ["a1"]  # a person's own action sees it at once
+        running.clear()
+        assert await names("&refresh=true") == []
+        reads.clear()
+        clock[0] += 3
+        assert await names() == []  # no agent is an answer, too: nothing is read again
+        assert reads == []
