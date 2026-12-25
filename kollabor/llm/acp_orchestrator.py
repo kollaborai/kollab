@@ -2318,6 +2318,8 @@ class ACPOrchestrator:
                 or runner._active_turn_id != turn_id or active is None
                 or (hasattr(active, "done") and active.done())):
             return
+        if self._spend_cut_turn == (runner, turn_id):
+            return
         llm = self.event_bus.get_service("llm_service")
         self._spend_cut_turn = (runner, turn_id)
         llm.session_stats["cut_by_spend_limit"] = 1
