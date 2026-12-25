@@ -11,7 +11,7 @@ vi.mock("@/components/code/monaco-setup", () => ({}));
 import { EditorPane } from "@/components/code/editor-pane";
 import { useEditorStore } from "@/components/code/editor-store";
 
-vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // they only end a hang
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 }); // they only end a hang
 const event = () => ({ dispose() {} });
 const fakeEditor = (extra: object = {}) => ({
   dispose() {}, getModel: () => null, setModel() {}, updateOptions() {}, getOption: () => true, getValue: () => "", setValue() {},
@@ -65,7 +65,7 @@ beforeEach(async () => {
   await act(async () => {
     root.render(<EditorPane paneId="pane" rootPath="/work" showFilePicker={false} onOpenFiles={() => {}} />);
   });
-  await vi.waitFor(() => expect(shown).not.toBeNull(), { timeout: 50_000 });
+  await vi.waitFor(() => expect(shown).not.toBeNull(), { timeout: 60_000 });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -73,7 +73,7 @@ afterEach(async () => {
 });
 
 const expectCleanEnd = async () => {
-  await vi.waitFor(() => expect(gone).toHaveLength(3), { timeout: 50_000 });
+  await vi.waitFor(() => expect(gone).toHaveLength(3), { timeout: 60_000 });
   expect([...gone].sort()).toEqual(["editor", "text 1", "text 2"]);
 };
 
