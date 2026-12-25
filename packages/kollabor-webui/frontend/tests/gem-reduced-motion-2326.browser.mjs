@@ -1,5 +1,6 @@
-// Regression proof for #2326: a reduced-motion Gem Lab keeps the Classic look
-// instead of rotating routines. Run with: node tests/gem-reduced-motion-2326.browser.mjs <outDir>
+// Regression proof for #2326: with reduced motion the gems of the Gem Lab play no routine, which is the Classic look,
+// and hold still. Checked from the start, and when it is switched on while routines play.
+// Run with: node tests/gem-reduced-motion-2326.browser.mjs <outDir>
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -29,33 +30,45 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || chromium.executablePath() });
-try {
-  const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
-  const page = await context.newPage();
+const frames = (page, count) => page.evaluate((n) => new Promise((resolve) => {
+  let seen = 0;
+  const next = () => (++seen >= n ? resolve() : requestAnimationFrame(next));
+  next();
+}), count);
+
+async function openRoutines(reducedMotion) {
+  const page = await browser.newPage({ reducedMotion, viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/gem-lab.html?view=routines&mode=busy`, { waitUntil: "load" });
-  await page.waitForFunction(() => document.querySelectorAll("canvas").length > 1);
-  await page.evaluate(() => new Promise((resolve) => {
-    let frames = 0;
-    const next = () => (++frames >= 10 ? resolve() : requestAnimationFrame(next));
-    next();
-  }));
-  assert.equal(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches), true);
-  const snapshots = () => page.evaluate(() => [...document.querySelectorAll("canvas")]
-    .filter((canvas) => {
-      const box = canvas.getBoundingClientRect();
-      return box.width > 0 && box.bottom > 0 && box.top < innerHeight;
-    })
-    .map((canvas) => canvas.toDataURL()));
-  const initial = await snapshots();
-  assert.ok(initial.length > 0, "the routine view has visible gem canvases");
-  await page.evaluate(() => new Promise((resolve) => {
-    let frames = 0;
-    const next = () => (++frames >= 660 ? resolve() : requestAnimationFrame(next));
-    next();
-  }));
-  assert.deepEqual(await snapshots(), initial, "reduced motion keeps each visible gem on its Classic look");
-  console.log(`PASS: ${initial.length} visible routine canvases stayed on Classic for 11 seconds with reduced motion enabled`);
-  await context.close();
+  await page.waitForFunction(() => [...window.gemEngine.avatars].filter((gem) => gem.visible && gem.lastRender).length > 1);
+  return page;
+}
+
+/** The routine that each gem on screen plays, as the engine picked it; null is Classic, standing still. */
+const routines = (page) => page.evaluate(() => [...window.gemEngine.avatars].filter((gem) => gem.visible).map((gem) => gem.play?.r.id ?? null));
+const pictures = (page) => page.evaluate(() => [...window.gemEngine.avatars].filter((gem) => gem.visible).map((gem) => gem.canvas.toDataURL()));
+
+async function staysClassic(page, when) {
+  await page.waitForFunction(() => matchMedia("(prefers-reduced-motion: reduce)").matches && [...window.gemEngine.avatars].every((gem) => !gem.visible || !gem.dirty));
+  await frames(page, 10);
+  const initial = await pictures(page);
+  await frames(page, 660);
+  // A routine that is frozen holds still too, so the engine has to say that there is none.
+  assert.deepEqual([...new Set(await routines(page))], [null], `reduced motion ${when}: no gem plays a routine`);
+  assert.deepEqual(await pictures(page), initial, `reduced motion ${when}: each gem on screen holds still`);
+  console.log(`${initial.length} gems on screen stayed on Classic for 660 frames with reduced motion ${when}`);
+  await page.close();
+}
+
+try {
+  await staysClassic(await openRoutines("reduce"), "from the start");
+
+  const page = await openRoutines("no-preference");
+  await page.waitForFunction(() => [...window.gemEngine.avatars].every((gem) => !gem.visible || gem.play?.c.u > 1));
+  const playing = await routines(page);
+  assert.ok(playing.filter((id) => id !== "classic").length > 1, `routines play before the switch: ${playing}`);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await staysClassic(page, `switched on while ${new Set(playing).size} routines played`);
+  console.log("PASS");
 } finally {
   await browser.close();
   server.close();
