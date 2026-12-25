@@ -125,7 +125,7 @@ def map_readiness(status: dict) -> SpeechReadiness:
                 "error",
                 "Voice needs an Apple silicon Mac to hear you.",
             )
-        # The web UI keys its Install speech model button on this sentence (voice-room.tsx).
+        # The web UI offers to install the model on this sentence (needsSpeechModel in room-state.ts).
         return SpeechReadiness(
             "error",
             "Voice needs a speech model on this computer.",

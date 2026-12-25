@@ -77,10 +77,3 @@ export type VoiceTranscriptChunk = {
   chunk_count: number;
   display_text_chunk: string;
 };
-
-export type VoiceLatency = {
-  stt_ms: number | null;
-  llm_first_token_ms: number | null;
-  first_audio_ms: number | null;
-  total_turn_ms: number | null;
-};

@@ -168,19 +168,19 @@ try {
     });
   });
   await check(context, "the microphone button sends this phone's sound to the computer", async (page) => {
-    await page.getByRole("button", { name: "Start voice mode" }).click();
+    await page.getByRole("button", { name: "Talk", exact: true }).click();
     await page.waitForFunction(
       () => window.__calls.some((call) => call.op === "call_tick" && call.micBytes === 6400), null,
     ).catch(async (error) => {
       const alert = await page.getByRole("alert").allInnerTexts();
       throw new Error(`calls ${JSON.stringify(await page.evaluate(() => window.__calls))}, on screen ${JSON.stringify(alert)}; ${error.message}`);
     });
-    const edges = await page.locator('[data-slot="aui_voice-room-state"]').evaluate((state) => ({
-      state: state.getBoundingClientRect().right,
-      bar: state.closest('[data-slot="aui_voice-room"]').getBoundingClientRect().right,
+    const edges = await page.getByRole("button", { name: "Mute", exact: true }).evaluate((mic) => ({
+      mic: mic.getBoundingClientRect().right,
+      box: mic.closest('[data-slot="aui_composer-shell"]').getBoundingClientRect().right,
     }));
     await page.screenshot({ path: path.join(screenshotDir, "store-is-phone-voice-390.png"), animations: "disabled" });
-    assert.ok(edges.state <= edges.bar, `the voice state runs past the message box: ${JSON.stringify(edges)}`);
+    assert.ok(edges.mic <= edges.box, `the microphone runs past the message box: ${JSON.stringify(edges)}`);
   });
   await context.close();
 } finally {

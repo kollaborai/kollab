@@ -1,4 +1,4 @@
-import { initialRoomState, reduceVoiceEvent, type VoiceRoomState } from "./room-state";
+import { initialRoomState, isActive, reduceVoiceEvent, type VoiceRoomState } from "./room-state";
 import type { VoiceApi } from "./voice-api";
 import { encodeCursor } from "./voice-api";
 import type { VoiceSessionView, VoiceStopReason } from "./types";
@@ -13,6 +13,8 @@ export type RoomLike = {
   /** Fires with whether the local user is an active speaker. */
   onLocalSpeaking(cb: (speaking: boolean) => void): void;
   onDisconnected(cb: () => void): void;
+  /** How loud the local microphone is right now, 0 to 1. */
+  level?(): number;
 };
 
 const MAX_STREAM_RETRIES = 3;
@@ -21,6 +23,13 @@ const LIVE = new Set(["ready", "listening", "hearing", "thinking", "speaking"]);
 
 const errorText = (reason: unknown) =>
   (reason instanceof Error ? reason.message : String(reason)).replace(/^\d{3}: /, "");
+
+/** The browser names why it gives no microphone; its message is for programmers and differs per browser. */
+const troubleWith = (reason: unknown): VoiceRoomState["trouble"] => {
+  const name = reason instanceof Error || reason instanceof DOMException ? reason.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "blocked";
+  return name === "NotFoundError" || name === "OverconstrainedError" ? "missing" : null;
+};
 
 /**
  * One voice room: create -> event stream -> join -> mic. State lives in
@@ -68,13 +77,30 @@ export class VoiceRoomController {
     this.listeners.forEach((cb) => cb());
   }
 
-  async start(sessionId: string, threadId: string | null) {
+  /** How loud the person is right now, 0 to 1. */
+  level = () => (this.state.micMuted ? 0 : (this.phoneAudio?.level ?? this.room?.level?.() ?? 0));
+
+  /** Drop what went wrong: the person goes on typing. */
+  forget() {
+    const { state, error, trouble, micError } = this.state;
+    if (!error && !trouble && !micError) return;
+    this.set({ state: isActive(this.state) ? state : "idle", error: null, trouble: null, micError: null });
+  }
+
+  /** The browser will not ask for the microphone again: only its own setting helps. */
+  denied() {
+    this.set({ trouble: "denied" });
+  }
+
+  /** `first` runs before the start, as a part of it: what it throws shows like a start that failed. */
+  async start(sessionId: string, threadId: string | null, first?: () => Promise<unknown>) {
     if (this.view || this.state.state === "starting" || this.state.state === "stopping") return;
     const epoch = ++this.epoch;
     this.set({ ...initialRoomState, state: "starting" });
     try {
       // Capture and audio playback must be unlocked synchronously by the tap.
       this.phoneAudio?.prepare();
+      if (first) await first();
       const creating = this.api.create(sessionId, threadId);
       this.creating = creating;
       const view = await creating.finally(() => (this.creating = null));
@@ -110,7 +136,7 @@ export class VoiceRoomController {
       if (epoch === this.epoch) this.set({ micAvailable: true });
     } catch (reason) {
       if (epoch !== this.epoch) return;
-      this.set({ state: "error", error: errorText(reason), retryable: true });
+      this.set({ state: "error", error: errorText(reason), trouble: troubleWith(reason), retryable: true });
       await this.teardown("error");
     }
   }
@@ -158,7 +184,7 @@ export class VoiceRoomController {
     if (!this.view || !this.state.micAvailable || this.state.micPending || this.state.state === "stopping") return;
     const nextMuted = !this.state.micMuted;
     const epoch = this.epoch;
-    this.set({ micPending: true, micError: null });
+    this.set({ micPending: true, micError: null, trouble: null });
     try {
       if (this.phoneAudio) {
         await this.phoneAudio.setMuted(nextMuted);
@@ -169,7 +195,7 @@ export class VoiceRoomController {
       }
       if (epoch === this.epoch) this.set({ micMuted: nextMuted });
     } catch (reason) {
-      if (epoch === this.epoch) this.set({ micError: errorText(reason) });
+      if (epoch === this.epoch) this.set({ micError: errorText(reason), trouble: troubleWith(reason) });
     } finally {
       if (epoch === this.epoch) this.set({ micPending: false });
     }

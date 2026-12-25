@@ -235,11 +235,24 @@ describe("one line and one button when something is wrong", () => {
     expect(voiceNotice(room({ state: "stopped" }))).toBeNull();
   });
 
+  const event = (name: string, payload: Record<string, unknown>) => ({
+    schema_version: 1, event_id: "1", event: name, voice_session_id: "v1", turn_id: null,
+    generation: 1, sequence: 1, occurred_at_utc_ms: 0, payload,
+  }) as never;
+
+  it("says where to allow the microphone, on a computer and on a phone", () => {
+    const denied = { ...initialRoomState, trouble: "denied" as const };
+    expect(voiceNotice(denied)?.line).toBe("Press the icon next to the address, then switch the microphone on.");
+    expect(voiceNotice(denied, true)?.line).toBe("Turn the microphone on for Kollab in your phone's settings.");
+  });
+
+  it("names the reason and not the end when another chat takes voice", () => {
+    let state = reduceVoiceEvent(live(), event("voice.error", { message: "Voice is active in another chat", retryable: false }));
+    state = reduceVoiceEvent(state, event("voice.state", { state: "error", detail: "The voice worker stopped.", retryable: true }));
+    expect(voiceNotice(state)).toMatchObject({ line: "Voice is on in another chat.", button: "Use It Here", does: "start" });
+  });
+
   it("shows a hiccup while voice stays on, and drops it when the talk goes on", () => {
-    const event = (name: string, payload: Record<string, unknown>) => ({
-      schema_version: 1, event_id: "1", event: name, voice_session_id: "v1", turn_id: null,
-      generation: 1, sequence: 1, occurred_at_utc_ms: 0, payload,
-    }) as never;
     const hurt = reduceVoiceEvent(live(), event("voice.error", { message: "The assistant went quiet.", retryable: true }));
     expect(voiceNotice(hurt)).toMatchObject({ line: "The assistant went quiet.", button: null });
     expect(voiceNotice(reduceVoiceEvent(hurt, event("voice.state", { state: "listening" })))).not.toBeNull();

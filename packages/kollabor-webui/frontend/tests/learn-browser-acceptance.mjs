@@ -380,7 +380,7 @@ async function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
+export async function openVite({ optimizeDeps, configLoader, cacheDir, plugins } = {}) {
   const server = await (cacheDir ? (await import("vite")).createServer : ownViteServer)({
     configFile: path.join(frontendRoot, "vite.config.ts"),
     ...(configLoader ? { configLoader } : {}),
@@ -389,6 +389,7 @@ export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
     clearScreen: false,
     ...(cacheDir ? { cacheDir } : {}),
     ...(optimizeDeps ? { optimizeDeps } : {}),
+    ...(plugins ? { plugins } : {}),
     server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
   try {

@@ -13,7 +13,7 @@ registerHooks({
     }
   },
 });
-const { initialRoomState, reduceVoiceEvent, isActive, isInterrupting, remoteNotice } = await import("../src/voice/room-state.ts");
+const { initialRoomState, reduceVoiceEvent, isActive } = await import("../src/voice/room-state.ts");
 const { VoiceRoomController } = await import("../src/voice/room-controller.ts");
 
 let seq = 0;
@@ -165,24 +165,6 @@ test("a model out of memory shows Low On Resources with the reason", () => {
   assert.equal(s.detail, "MemoryError: VibeVoice");
   assert.equal(s.retryable, true);
   assert.equal(s.error, "MemoryError: VibeVoice");
-});
-
-test("talking over the assistant shows interrupting; remote LLM shows the notice", () => {
-  const speaking = reduceVoiceEvent(initialRoomState, ev("voice.state", { state: "speaking" }));
-  assert.equal(isInterrupting(speaking), false);
-  assert.equal(isInterrupting({ ...speaking, userSpeaking: true }), true);
-  assert.equal(remoteNotice(speaking), null);
-  const remote = { ...speaking, view: view({ remote_llm: true, remote_llm_host: "api.example.com" }) };
-  assert.match(remoteNotice(remote) ?? "", /Remote LLM is listening \(api\.example\.com\)/);
-  assert.match(remoteNotice(remote, true) ?? "", /Audio is sent to your computer through PhoneLink/);
-});
-
-test("barge_in and latency events land in state", () => {
-  let s = reduceVoiceEvent(initialRoomState, ev("voice.state", { state: "listening", barge_in: true }));
-  assert.equal(s.bargedIn, true);
-  s = reduceVoiceEvent(s, ev("voice.metrics", { stt_ms: 120, llm_first_token_ms: null, first_audio_ms: 900, total_turn_ms: 2000 }));
-  assert.equal(s.latency?.first_audio_ms, 900);
-  assert.equal(s.latency?.llm_first_token_ms, null);
 });
 
 type Script = Array<Record<string, unknown>>;

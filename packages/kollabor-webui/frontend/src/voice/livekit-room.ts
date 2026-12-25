@@ -1,3 +1,4 @@
+import { loudness } from "./microphone";
 import type { RoomLike } from "./room-controller";
 
 /**
@@ -6,9 +7,11 @@ import type { RoomLike } from "./room-controller";
  * voice) is attached to hidden audio elements.
  */
 export async function createLiveKitRoom(): Promise<RoomLike> {
-  const { Room, RoomEvent, Track } = await import("livekit-client");
+  const { Room, RoomEvent, Track, createAudioAnalyser } = await import("livekit-client");
   const room = new Room({ adaptiveStream: false, dynacast: false });
   const audio = new Set<HTMLMediaElement>();
+  const sound = new Float32Array(1024);
+  let ear: ReturnType<typeof createAudioAnalyser> | null = null;
   room.on(RoomEvent.TrackSubscribed, (track) => {
     if (track.kind !== Track.Kind.Audio) return;
     const el = track.attach();
@@ -23,8 +26,24 @@ export async function createLiveKitRoom(): Promise<RoomLike> {
   });
   return {
     connect: (url, token) => room.connect(url, token),
-    setMicrophoneEnabled: (on) => room.localParticipant.setMicrophoneEnabled(on),
+    async setMicrophoneEnabled(on) {
+      await room.localParticipant.setMicrophoneEnabled(on);
+      const track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+      if (!on || ear || !track) return;
+      try {
+        ear = createAudioAnalyser(track, { fftSize: sound.length });
+      } catch {
+        // Only the glow needs it; voice works without.
+      }
+    },
+    level() {
+      if (!ear) return 0;
+      ear.analyser.getFloatTimeDomainData(sound);
+      return loudness(sound);
+    },
     disconnect() {
+      void ear?.cleanup();
+      ear = null;
       audio.forEach((el) => el.remove());
       audio.clear();
       return room.disconnect();
