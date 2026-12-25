@@ -113,7 +113,10 @@ class FakeAdapter:
                     **({"_meta": self.meta} if self.meta else {}),
                 })
             else:
-                wire.respond(message, {"protocolVersion": 1, "agentCapabilities": {}})
+                wire.respond(message, {
+                    "protocolVersion": 1, "agentCapabilities": {},
+                    **({"_meta": self.meta} if self.meta else {}),
+                })
         elif method == "session/new":
             options = [MODE_OPTION, BOOL_OPTION] if self.version == 2 else []
             wire.respond(message, {"sessionId": "s1", "configOptions": options})
@@ -515,10 +518,27 @@ async def test_steering_needs_the_v2_advertisement(adapters, meta, supported):
         await runner.close()
 
 
-async def test_v1_metadata_does_not_enable_v2_steering():
-    runner = object.__new__(ACPRunner)
-    runner.protocol_version = 1
-    runner.initialize_metadata = {"steering": {"supported": True}}
+@pytest.mark.parametrize("meta, supported", [(None, False), ({"steering": {"supported": True}}, True)])
+async def test_a_v1_connection_steers_on_its_own_advertisement(adapters, meta, supported):
+    # Steering is Kollab's own extension and real v1 adapters accept it today.
+    runner = adapters(FakeAdapter(version=1, meta=meta))
+    await runner.start()
+    try:
+        assert runner.protocol_status == "ACP protocol: v1 (transition)"
+        assert runner.supports_steering is supported
+    finally:
+        await runner.close()
+
+
+async def test_a_failed_restart_drops_the_previous_answers_steering(adapters):
+    adapter = FakeAdapter(meta={"steering": {"supported": True}})
+    runner = adapters(adapter)
+    await runner.start()
+    assert runner.supports_steering is True
+    await runner.close()
+    adapter.on_initialize = lambda wire, message: wire.respond(message, {"protocolVersion": 3})
+    with pytest.raises(ACPError):
+        await runner.start()
     assert runner.supports_steering is False
 
 
