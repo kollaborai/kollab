@@ -1860,6 +1860,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const queue = notificationTapQueue((sessionId) => {
       if (disposed) return;
       pluginHostActions.current.returnToChat();
+      setSessionView("chat");
       void pluginHostActions.current.selectSession(sessionId);
     });
     notificationQueue.current = queue;
