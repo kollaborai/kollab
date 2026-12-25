@@ -663,6 +663,10 @@ class StateService(Protocol):
         """Cancel one pending authorization attempt."""
         ...
 
+    async def abandon_mcp_authorization_start(self, name: str, attempt_id: str) -> None:
+        """Discard a start whose initiating request is no longer active."""
+        ...
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Test connection to an MCP server and return its status.
 

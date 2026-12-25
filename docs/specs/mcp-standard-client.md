@@ -391,9 +391,13 @@ The draft rejects a start or status response if its engine session was replaced.
 It requests cancellation of a newly issued challenge from the old session and
 keeps cleanup running if the HTTP caller cancels during startup or cleanup.
 Cancellation failures are logged without callback details. These checks do not
-yet bind an attempt to a remote device. A start that connects immediately without
-issuing a challenge also needs connection-specific cleanup if its initiating
-request is cancelled or its session is replaced.
+yet bind an attempt to a remote device. Cleanup of an abandoned start uses an
+internal attempt marker on its connection, including when it connects without a
+challenge. The daemon verifies that marker under the server lock before closing
+the connection, so it cannot close a replacement. It also prevents an older
+authorization from granting tools belonging to a replacement connection.
+Cleanup is best effort if the daemon cannot be reached; compatibility with an
+older daemon lacking the cleanup method still needs installed-runtime testing.
 
 The deployed DSK authorization-server metadata observed on 2026-12-25
 advertised only the `query` response mode and the authorization-code and refresh

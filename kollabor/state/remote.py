@@ -966,6 +966,16 @@ class RemoteStateService(StateService):
         if isinstance(result, dict) and result.get("error"):
             _raise_for_error(result)
 
+    async def abandon_mcp_authorization_start(self, name: str, attempt_id: str) -> None:
+        result = await self._rpc.call(
+            "state.abandon_mcp_authorization_start", {"name": name, "attempt_id": attempt_id},
+            timeout=self._timeout,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP authorization response")
+        if result.get("error"):
+            _raise_for_error(result)
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Ask the daemon for an MCP server's status dict.
 

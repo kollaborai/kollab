@@ -627,6 +627,18 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": "MCP authorization could not be cancelled"}
         return {"status": "cancelled"}
 
+    async def _abandon_mcp_authorization_start(params: dict[str, Any]) -> dict[str, Any]:
+        attempt, name = params.get("attempt_id"), params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        if not isinstance(attempt, str) or not attempt or len(attempt) > 128:
+            return {"error": "Invalid MCP authorization attempt"}
+        try:
+            await state_service.abandon_mcp_authorization_start(name, attempt)
+        except Exception:
+            return {"error": "MCP authorization cleanup failed"}
+        return {"status": "abandoned"}
+
     async def _test_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
         if not isinstance(name, str) or not name.strip():
@@ -1124,6 +1136,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.respond_mcp_elicitation": _respond_mcp_elicitation,
         "state.mcp_authorization_status": _mcp_authorization_status,
         "state.cancel_mcp_authorization": _cancel_mcp_authorization,
+        "state.abandon_mcp_authorization_start": _abandon_mcp_authorization_start,
         "state.test_mcp_server": _test_mcp_server,
         "state.get_mcp_tools": _get_mcp_tools,
         "state.reload_mcp_servers": _reload_mcp_servers,

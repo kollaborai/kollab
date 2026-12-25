@@ -3649,6 +3649,11 @@ class LocalStateService(StateService):
         if integration is not None and integration.mcp_authorization_status(name, attempt_id) == "pending":
             await integration.cancel_mcp_authorization(attempt_id)
 
+    async def abandon_mcp_authorization_start(self, name: str, attempt_id: str) -> None:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is not None:
+            await integration.abandon_mcp_authorization_start(name, attempt_id)
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Return live status for an MCP server.
 

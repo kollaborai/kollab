@@ -191,11 +191,14 @@ async def test_abandon_immediate_start_through_local_and_remote_state(integratio
 
 @pytest.mark.asyncio
 async def test_abandon_stops_real_sdk_http_connection(monkeypatch, tmp_path):
+    from kollabor_ai.oauth import token_storage
     from kollabor_agent import mcp_oauth_storage
     from kollabor_agent.mcp_http import MCPHttpConnection
 
     monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
     monkeypatch.setattr(mcp_oauth_storage, "_keyring_get", lambda _key: None)
+    monkeypatch.setattr(mcp_oauth_storage, "get_config_directory", lambda: tmp_path)
+    monkeypatch.setattr(token_storage, "get_config_directory", lambda: tmp_path)
     integration = mcp_integration.MCPIntegration(workspace=tmp_path)
     integration.mcp_servers["fixture"] = {"type": "http", "url": "https://fixture.invalid/mcp"}
 

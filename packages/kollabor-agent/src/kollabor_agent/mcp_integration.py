@@ -625,10 +625,14 @@ class MCPIntegration:
             await self._auto_grant_mcp_tools(server_name, tools)
         await self._refresh_native_tools_after_reload()
 
-    async def _finish_authorized_server(self, server_name: str, tools: List[Dict[str, Any]]) -> None:
+    async def _finish_authorized_server(
+        self, server_name: str, tools: List[Dict[str, Any]], expected_connection: Any = None,
+    ) -> None:
         # A disconnect or replacement may have happened during authorization.
         async with self._server_connection_lock(server_name):
             active = self.server_connections.get(server_name)
+            if expected_connection is not None and active is not expected_connection:
+                return
             if active and active.initialized:
                 current = [
                     tool for tool in tools
@@ -650,11 +654,13 @@ class MCPIntegration:
             async with self._server_connection_lock(server_name):
                 await self._disconnect_mcp_server_unlocked(server_name)
 
-    async def _disconnect_mcp_server_unlocked(self, server_name: str) -> None:
+    async def _disconnect_mcp_server_unlocked(self, server_name: str, *, allow_missing: bool = False) -> None:
         """Disconnect one server for this integration without changing config."""
         server_config = self.mcp_servers.get(server_name)
         if not isinstance(server_config, dict):
-            raise ValueError(f"MCP server {server_name!r} is not configured")
+            if not allow_missing:
+                raise ValueError(f"MCP server {server_name!r} is not configured")
+            server_config = None
 
         connection = self.server_connections.pop(server_name, None)
         if connection is None:
@@ -675,10 +681,13 @@ class MCPIntegration:
             finally:
                 if connection is not None:
                     self._active_connections.discard(connection)
-                self.session_servers[server_name] = {
-                    **server_config,
-                    "enabled": False,
-                }
+                if server_config is None:
+                    self.session_servers.pop(server_name, None)
+                else:
+                    self.session_servers[server_name] = {
+                        **server_config,
+                        "enabled": False,
+                    }
                 self._mark_oauth_disconnected(server_name)
                 await self._revoke_mcp_session_grants(server_name)
                 self.tool_registry = {
@@ -981,10 +990,11 @@ class MCPIntegration:
         authorization = MCPAuthorization(url, redirect_uri, storage)
         connection = MCPHttpConnection(server_name, url, auth=authorization.provider, startup_timeout=300)
         attempt_id = secrets.token_urlsafe(24)
+        connection._mcp_authorization_attempt_id = attempt_id
 
         async def connect_authorized() -> List[Dict[str, Any]]:
             tools = await self._connect_and_list_tools(server_name, url, connection_override=connection)
-            await self._finish_authorized_server(server_name, tools)
+            await self._finish_authorized_server(server_name, tools, connection)
             current = asyncio.current_task()
             if current is not None:
                 setattr(current, "_kollab_mcp_finalized", True)
@@ -994,6 +1004,7 @@ class MCPIntegration:
             connect_authorized(),
             name=f"mcp_oauth:{server_name}",
         )
+        setattr(task, "_kollab_mcp_connection", connection)
         self._oauth_attempts[attempt_id] = (server_name, authorization, task)
 
         def finished(done: asyncio.Task) -> None:
@@ -1003,7 +1014,7 @@ class MCPIntegration:
                 asyncio.create_task(receiver.close())
             active = self.server_connections.get(server_name)
             self._oauth_results.setdefault(
-                attempt_id, (server_name, "connected" if active and active.initialized else "failed")
+                attempt_id, (server_name, "connected" if active is connection and active.initialized else "failed")
             )
             while len(self._oauth_results) > 256:
                 self._oauth_results.pop(next(iter(self._oauth_results)))
@@ -1017,8 +1028,8 @@ class MCPIntegration:
             if task in done:
                 await task
                 active = self.server_connections.get(server_name)
-                if active and active.initialized:
-                    return {"status": "connected"}
+                if active is connection and active.initialized:
+                    return {"status": "connected", "attempt_id": attempt_id}
                 raise ValueError("MCP authorization could not start")
             return {"status": "authorization_required", "attempt_id": attempt_id, "authorization_url": await challenge}
         except BaseException:
@@ -1047,9 +1058,14 @@ class MCPIntegration:
             await asyncio.gather(task, return_exceptions=True)
             raise ValueError("MCP authorization timed out") from None
         if not getattr(task, "_kollab_mcp_finalized", False):
-            await self._finish_authorized_server(server_name, tools)
+            expected = getattr(task, "_kollab_mcp_connection", None)
+            if expected is None:
+                await self._finish_authorized_server(server_name, tools)
+            else:
+                await self._finish_authorized_server(server_name, tools, expected)
         active = self.server_connections.get(server_name)
-        if not active or not active.initialized:
+        expected = getattr(task, "_kollab_mcp_connection", None)
+        if not active or not active.initialized or (expected is not None and active is not expected):
             raise ValueError("MCP authorization failed")
         return {"status": "connected", "server_name": server_name}
 
@@ -1066,6 +1082,19 @@ class MCPIntegration:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         self._oauth_attempts.pop(attempt_id, None)
+
+    async def abandon_mcp_authorization_start(self, server_name: str, attempt_id: str) -> None:
+        """Discard a start whose caller went away, without closing a replacement."""
+        if not isinstance(attempt_id, str) or not attempt_id:
+            return
+        attempt = self._oauth_attempts.get(attempt_id)
+        if attempt is not None and attempt[0] == server_name:
+            await self.cancel_mcp_authorization(attempt_id)
+        async with self._mcp_reload_lock():
+            async with self._server_connection_lock(server_name):
+                active = self.server_connections.get(server_name)
+                if getattr(active, "_mcp_authorization_attempt_id", None) == attempt_id:
+                    await self._disconnect_mcp_server_unlocked(server_name, allow_missing=True)
 
     async def _connect_and_list_tools(
         self, server_name: str, command: str,

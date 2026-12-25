@@ -2336,7 +2336,7 @@ async def _cancel_started_mcp_authorization(session: EngineSession, server_name:
     attempt_id = result.get("attempt_id") if isinstance(result, dict) else None
     if isinstance(attempt_id, str) and attempt_id:
         try:
-            await session.state.cancel_mcp_authorization(server_name, attempt_id)
+            await session.state.abandon_mcp_authorization_start(server_name, attempt_id)
         except Exception:
             logger.warning("Could not cancel a stale MCP authorization attempt")
 
@@ -2375,6 +2375,8 @@ async def begin_mcp_authorization(session_id: str, server_name: str, request: Re
         _track_mcp_authorization_cleanup(cleanup)
         await asyncio.shield(cleanup)
         raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
+    if isinstance(result, dict) and result.get("status") == "connected":
+        result = {key: value for key, value in result.items() if key != "attempt_id"}
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 

@@ -41,8 +41,13 @@ def _setup(monkeypatch, tmp_path):
     return integration, executor
 
 
-def _connected(integration):
-    integration.server_connections['fixture'] = SimpleNamespace(initialized=True, close=AsyncMock())
+def _connected(integration, connection=None):
+    if connection is None:
+        connection = SimpleNamespace(initialized=True, close=AsyncMock())
+    else:
+        connection.initialized = True
+        connection.close = AsyncMock()
+    integration.server_connections['fixture'] = connection
     integration.tool_registry['wire'] = {
         'server': 'fixture', 'remote_name': 'probe', 'enabled': True,
         'definition': {'name': 'wire', 'parameters': {'type': 'object'}},
@@ -86,7 +91,7 @@ async def test_reused_authorization_grants_the_scoped_agent(monkeypatch, tmp_pat
             pass
 
     async def connect(_server, _url, connection_override=None):
-        return _connected(integration)
+        return _connected(integration, connection_override)
 
     monkeypatch.setattr(mcp_integration, 'MCPAuthorization', Authorization)
     monkeypatch.setattr(integration, '_connect_and_list_tools', connect)
