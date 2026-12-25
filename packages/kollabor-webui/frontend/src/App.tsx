@@ -209,7 +209,7 @@ function ChatSession({ api: engine, sessionId, onOutdated, children }: {
 }) {
   const [store] = useState(() => new LiveChatStore(engine, sessionId, {
     cache: browserChatRowCache,
-    beforeResend: () => takeReadyProvider(engine, sessionId),
+    beforeResend: (signal) => takeReadyProvider(engine, sessionId, signal),
   }));
   useEffect(() => {
     store.start();

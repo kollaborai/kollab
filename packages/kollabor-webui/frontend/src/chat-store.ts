@@ -259,7 +259,8 @@ export class LiveChatStore implements LiveStore {
   private savedRows: readonly ChatRow[] | null = null;
   private synced = false;
   private readonly cache: ChatRowCache | undefined;
-  private readonly beforeResend: (() => Promise<void>) | undefined;
+  private readonly beforeResend: ((signal: AbortSignal) => Promise<void>) | undefined;
+  private readonly resendWaitMs: number;
   private attempts = 0;
   private started = false;
   private disposed = false;
@@ -290,13 +291,16 @@ export class LiveChatStore implements LiveStore {
       goalReplyPollIntervalMs?: number;
       cache?: ChatRowCache;
       /** Awaited before a send that follows a reply no provider could give, to move the chat to one that can (#3353). */
-      beforeResend?: () => Promise<void>;
+      beforeResend?: (signal: AbortSignal) => Promise<void>;
+      /** How long that send waits for it at most. */
+      resendWaitMs?: number;
     } = {},
   ) {
     this.transport = transport;
     this.sessionId = sessionId;
     this.cache = options.cache;
     this.beforeResend = options.beforeResend;
+    this.resendWaitMs = options.resendWaitMs ?? 120_000; // a harness can take a minute to start
     this.enc = encodeURIComponent(sessionId);
     this.retryBaseMs = options.retryBaseMs ?? 500;
     this.maxAttempts = options.maxAttempts ?? 8;
@@ -407,8 +411,7 @@ export class LiveChatStore implements LiveStore {
     const localSend = this.beginSend(input);
     let response: Response;
     try {
-      // A chat that could not be moved still sends: its reply says again what is missing.
-      if (resend) await this.beforeResend?.().catch(() => {});
+      if (resend) await this.moveToReadyProvider();
       response = await this.transport.request(`/sessions/${this.enc}/inputs`, {
         method: "POST",
         body: JSON.stringify(input),
@@ -437,6 +440,15 @@ export class LiveChatStore implements LiveStore {
       throw new Error(`send failed: ${response.status}`);
     }
     if (input.goal_reply_id && tracksGoalReply) this.markGoalReplyAdmitted(input.id, input.goal_reply_id);
+  }
+
+  /** A chat that could not be moved in time, or at all, still sends: its reply says again what is missing. */
+  private async moveToReadyProvider(): Promise<void> {
+    const wait = new AbortController();
+    const over = new Promise<void>((resolve) => wait.signal.addEventListener("abort", () => resolve()));
+    const timer = setTimeout(() => wait.abort(), this.resendWaitMs);
+    await Promise.race([this.beforeResend?.(wait.signal), over]).catch(() => {});
+    clearTimeout(timer);
   }
 
   /** Whether the chat's last reply failed because its provider cannot be used. */

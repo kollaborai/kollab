@@ -144,13 +144,14 @@ function agentRefused(reason: unknown): boolean {
  * session in its folder starts on. The agent decides, by taking the switch or refusing it. Nobody picked this, so it
  * is not kept as the agent's own model (#3353).
  */
-export async function takeReadyProvider(api: EngineApi, sessionId: string): Promise<void> {
+export async function takeReadyProvider(api: EngineApi, sessionId: string, signal?: AbortSignal): Promise<void> {
   const session = await api.getSession(sessionId);
   const { profiles, active, default_loadout } = await api.listProfiles(session.workspace ?? "", session.device ? sessionId : "");
   const own: ModelChoice = {
     profile: session.profile ?? "", provider: session.provider ?? "", model: session.model ?? "", effort: session.effort ?? "",
   };
   for (const choice of [own, startingChoice(profiles, active, default_loadout)]) {
+    if (signal?.aborted) return; // the message went out without it
     if (!providerReady(profiles.find((profile) => profile.name === choice.profile), choice.model)) continue;
     if (!(await applyModelChoice(api, session, choice, false).then(() => false, agentRefused))) return;
   }
