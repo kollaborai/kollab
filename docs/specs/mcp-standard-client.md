@@ -363,9 +363,11 @@ user request, displaying text and the full structured response. A person can add
 the text to the matching open agent draft without sending it automatically.
 Automatic agent use, change notifications, subscriptions,
 interactive input requests, and full binary handling still need implementation
-and end-to-end verification. Resource responses are bounded after receipt and
-before crossing the state boundary; a streaming transport-level size limit is
-still needed to bound memory while receiving an oversized response.
+and end-to-end verification. HTTP non-SSE response bodies are limited while
+streaming; SSE is limited per event by the SDK rather than by total stream
+length. The client requests uncompressed responses and rejects unexpected
+content encoding so decompression cannot bypass those limits. The state
+boundary also applies its own response limit.
 Structured tool results reach the agent as JSON text alongside any text content;
 native typed multimodal result propagation still needs implementation and proof.
 
