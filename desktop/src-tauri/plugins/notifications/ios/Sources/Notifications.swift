@@ -1,0 +1,137 @@
+import Foundation
+import ObjectiveC
+import Security
+import Tauri
+import UIKit
+import UserNotifications
+import WebKit
+
+final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
+    private var waiting: [Invoke] = []
+    private var opened: String?
+    private var generation = 0
+    private let service = "ai.kollabor.kollab.notifications"
+    private let account = "seal-key"
+
+    private var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account,
+         kSecAttrAccessGroup as String: Bundle.main.object(forInfoDictionaryKey: "KollabKeychainGroup") as? String ?? ""]
+    }
+
+    private func key() throws -> Data {
+        var q = query
+        q[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecSuccess, let data = result as? Data, data.count == 32 { return data }
+        guard status == errSecItemNotFound else { throw NSError(domain: "notifications", code: Int(status)) }
+        var data = Data(count: 32)
+        let random = data.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
+        guard random == errSecSuccess else { throw NSError(domain: "notifications", code: Int(random)) }
+        q = query
+        q[kSecValueData as String] = data
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let added = SecItemAdd(q as CFDictionary, nil)
+        guard added == errSecSuccess else { throw NSError(domain: "notifications", code: Int(added)) }
+        return data
+    }
+
+    override func load(webview: WKWebView) {
+        if !UserDefaults.standard.bool(forKey: "kollab.notifications.installed") {
+            SecItemDelete(query as CFDictionary)
+            UserDefaults.standard.set(true, forKey: "kollab.notifications.installed")
+        }
+        UNUserNotificationCenter.current().delegate = self
+        guard let delegate = UIApplication.shared.delegate else { return }
+        let cls: AnyClass = object_getClass(delegate)!
+        let success = #selector(UIApplicationDelegate.application(_:didRegisterForRemoteNotificationsWithDeviceToken:))
+        let failure = #selector(UIApplicationDelegate.application(_:didFailToRegisterForRemoteNotificationsWithError:))
+        if class_getInstanceMethod(cls, success) == nil {
+            let block: @convention(block) (AnyObject, UIApplication, Data) -> Void = { [weak self] _, _, token in
+                DispatchQueue.main.async { self?.registered(token) }
+            }
+            class_addMethod(cls, success, imp_implementationWithBlock(block), "v@:@@")
+        }
+        if class_getInstanceMethod(cls, failure) == nil {
+            let block: @convention(block) (AnyObject, UIApplication, Error) -> Void = { [weak self] _, _, _ in
+                DispatchQueue.main.async { self?.finishError() }
+            }
+            class_addMethod(cls, failure, imp_implementationWithBlock(block), "v@:@@")
+        }
+        UIApplication.shared.delegate = nil
+        UIApplication.shared.delegate = delegate
+    }
+
+    @objc func enable(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            self.waiting.append(invoke)
+            guard self.waiting.count == 1 else { return }
+            self.generation += 1
+            let generation = self.generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                if generation == self.generation { self.finishError() }
+            }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, error in
+                DispatchQueue.main.async {
+                    guard generation == self.generation else { return }
+                    if error != nil { self.finishError() }
+                    else if !allowed { self.finishDenied() }
+                    else { UIApplication.shared.registerForRemoteNotifications() }
+                }
+            }
+        }
+    }
+
+    private func registered(_ token: Data) {
+        guard !waiting.isEmpty else { return }
+        do {
+            let value = try key().base64EncodedString()
+            let hex = token.map { String(format: "%02x", $0) }.joined()
+            guard hex.count >= 64 else { finishError(); return }
+            let calls = waiting; waiting.removeAll(); generation += 1
+            calls.forEach { $0.resolve(["token": hex, "key": value]) }
+        } catch { finishError() }
+    }
+    private func finishError() {
+        let calls = waiting; waiting.removeAll(); generation += 1
+        calls.forEach { $0.reject("Notifications could not start.") }
+    }
+    private func finishDenied() {
+        let calls = waiting; waiting.removeAll(); generation += 1
+        calls.forEach { $0.resolve() }
+    }
+    @objc func open_settings(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { invoke.reject("Settings unavailable."); return }
+            UIApplication.shared.open(url) { ok in if ok { invoke.resolve() } else { invoke.reject("Settings unavailable.") } }
+        }
+    }
+    @objc func forget(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            self.finishError()
+            let status = SecItemDelete(self.query as CFDictionary)
+            UIApplication.shared.unregisterForRemoteNotifications()
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            if status == errSecSuccess || status == errSecItemNotFound { invoke.resolve() }
+            else { invoke.reject("Could not erase notification key.") }
+        }
+    }
+    @objc func take_opened(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            let session = self.opened; self.opened = nil
+            invoke.resolve(["session": session as Any])
+        }
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) { completionHandler([]) }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let session = response.notification.request.content.userInfo["session"] as? String {
+            DispatchQueue.main.async { self.opened = session; self.trigger("opened", data: ["session": session]) }
+        }
+        completionHandler()
+    }
+}
+
+@_cdecl("init_plugin_kollab_notifications")
+public func initPlugin() -> Plugin { NotificationsPlugin() }
