@@ -2189,7 +2189,7 @@ const AssistantMessage: FC = () => {
       >
         {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
           <p data-slot="aui_empty-reply-notice" role="status" className="text-muted-foreground">
-            The model sent an empty reply.
+            {rowStatus === "cancelled" ? "Stopped before the agent answered." : "The model sent an empty reply."}
           </p>
         ) : null}
         <MessagePrimitive.GroupedParts
