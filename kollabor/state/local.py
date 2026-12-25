@@ -1983,10 +1983,8 @@ class LocalStateService(StateService):
             saved, own = profiles.as_saved(), profiles.active_profile_name
             if saved.get_profile(own) is not None and await self._takes(own):
                 return
-            if not self._waits_for_a_provider():
-                return  # a switch that fails starts the old provider again, and that can work by now
             if not self._llm_service.api_service.refused_without_provider:
-                return  # nobody was told yet
+                return  # nobody was told yet, or somebody picked one meanwhile
             from kollabor_ai.jobs import resolve
 
             default = resolve(profiles.config, saved, "default")
@@ -2287,8 +2285,8 @@ class LocalStateService(StateService):
 
                 api_service = getattr(self._llm_service, "api_service", None)
                 reinitialize = getattr(api_service, "reinitialize_provider", None)
-                if waited and self._profile_manager.as_saved().get_profile(previous_profile_name) is None:
-                    # Deleted since, a new agent would not have it: it is shown as before, but not started.
+                if waited:
+                    # Nothing ran before, and the person may have changed or deleted this one since: only show it again.
                     api_service.update_from_profile(current_profile)
                     return True
                 if callable(reinitialize):
