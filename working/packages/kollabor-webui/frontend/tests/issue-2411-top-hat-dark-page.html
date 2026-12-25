@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Top Hat on a Dark Page</title>
+    <style>
+      body {
+        box-sizing: border-box;
+        margin: 0;
+        min-height: 100vh;
+        padding: 24px;
+        color: #e8e6ef;
+        background: #111014;
+        font: 14px/1.4 system-ui, sans-serif;
+      }
+      main { min-height: calc(100vh - 48px); display: grid; place-items: center; }
+      figure { margin: 0; padding: 36px 36px 16px; text-align: center; }
+      #top-hat-avatar { width: 180px; height: 180px; }
+      figcaption { margin-top: 4px; color: #a9a6b4; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <figure data-top-hat>
+        <div id="top-hat-avatar"></div>
+        <figcaption>Black Top Hat on a dark page</figcaption>
+      </figure>
+    </main>
+    <script type="module" src="./issue-2411-top-hat-dark-page.fixture.tsx"></script>
+  </body>
+</html>
