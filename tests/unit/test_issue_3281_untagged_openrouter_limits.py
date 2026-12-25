@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 from kollabor_ai import model_registry
 from plugins import context_compaction_plugin as compaction
 
@@ -171,6 +173,23 @@ def test_a_persons_own_entry_counts_for_the_tagged_ids_too(tmp_path, monkeypatch
     assert window({INKLING: mine}) == 200000
     assert window({INKLING: mine, INKLING_TEE: {**mine, "context_window": 9000}}) == 9000
     assert window({"acme/other": mine}) == 524288
+
+
+@pytest.mark.parametrize("spell", [str.lower, str.upper])
+def test_a_persons_own_entry_counts_in_any_spelling(tmp_path, monkeypatch, spell):
+    # The lookup does not look at upper and lower case, so a bundled entry must not answer before a person's own.
+    monkeypatch.setattr(
+        model_registry, "resolve_global_path", lambda *parts: tmp_path.joinpath(*parts)
+    )
+    monkeypatch.setattr(model_registry, "_REGISTRY", None)
+    mine = {"provider": "openrouter", "context_window": 200000}
+    tagged = {**mine, "context_window": 9000}
+    entries = {spell(INKLING): mine, spell(INKLING_TEE): tagged}
+    (tmp_path / "models.json").write_text(json.dumps({"models": entries}))
+
+    assert model_registry.resolve_context_window(INKLING, "openrouter") == 200000
+    assert model_registry.resolve_context_window(INKLING_TEE, "openrouter") == 9000
+    assert entries.items() <= model_registry.get_model_registry()["models"].items()
 
 
 def test_compaction_reads_a_persons_own_entry_the_same_way(tmp_path, monkeypatch):
