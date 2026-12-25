@@ -575,6 +575,26 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         except Exception:
             return {"error": "MCP request could not be completed"}
 
+    async def _get_mcp_elicitations(_params: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return {"requests": await state_service.get_mcp_elicitations()}
+        except Exception:
+            return {"error": "MCP interaction requests are unavailable"}
+
+    async def _respond_mcp_elicitation(params: dict[str, Any]) -> dict[str, Any]:
+        name, request_id, action, content = (
+            params.get("name"), params.get("request_id"), params.get("action"), params.get("content")
+        )
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", request_id)
+                or action not in ("accept", "decline", "cancel")
+                or (content is not None and not isinstance(content, dict))):
+            return {"error": "Invalid MCP interaction response"}
+        try:
+            return {"accepted": await state_service.respond_mcp_elicitation(name, request_id, action, content)}
+        except Exception:
+            return {"error": "MCP interaction response could not be accepted"}
+
     async def _begin_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
         if not isinstance(name, str) or not name or len(name) > 64:
@@ -1100,6 +1120,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.restore_mcp_overrides": _restore_mcp_overrides,
         "state.begin_mcp_authorization": _begin_mcp_authorization,
         "state.access_mcp_primitive": _access_mcp_primitive,
+        "state.get_mcp_elicitations": _get_mcp_elicitations,
+        "state.respond_mcp_elicitation": _respond_mcp_elicitation,
         "state.mcp_authorization_status": _mcp_authorization_status,
         "state.cancel_mcp_authorization": _cancel_mcp_authorization,
         "state.test_mcp_server": _test_mcp_server,

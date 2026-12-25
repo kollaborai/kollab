@@ -227,6 +227,14 @@ class StateService(Protocol):
         """Access one explicitly selected server resource or prompt."""
         ...
 
+    async def get_mcp_elicitations(self) -> list[dict[str, Any]]:
+        """List ephemeral input requests owned by this session's live connections."""
+        ...
+
+    async def respond_mcp_elicitation(self, name: str, request_id: str, action: str, content: Any) -> bool:
+        """Answer one still-pending input request without persisting its contents."""
+        ...
+
     # === Hub ===
 
     async def get_hub_state(self) -> HubSnapshot:

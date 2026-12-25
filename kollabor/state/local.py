@@ -3608,6 +3608,28 @@ class LocalStateService(StateService):
             raise ValueError("MCP response exceeds the display limit")
         return response
 
+    async def get_mcp_elicitations(self) -> list[dict[str, Any]]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        broker = getattr(integration, "elicitation_broker", None)
+        if broker is None:
+            return []
+        requests = []
+        for name, connection in getattr(integration, "server_connections", {}).items():
+            if getattr(connection, "initialized", False):
+                requests.extend(item for item in broker.list_pending(connection) if item.get("server") == name)
+        return requests
+
+    async def respond_mcp_elicitation(self, name: str, request_id: str, action: str, content: Any) -> bool:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        connection = getattr(integration, "server_connections", {}).get(name)
+        broker = getattr(integration, "elicitation_broker", None)
+        if broker is None or connection is None or not getattr(connection, "initialized", False):
+            return False
+        if not any(item.get("id") == request_id and item.get("server") == name
+                   for item in broker.list_pending(connection)):
+            return False
+        return broker.respond(connection, request_id, action, content)
+
     async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
         integration = getattr(self._llm_service, "mcp_integration", None)
         if integration is None:

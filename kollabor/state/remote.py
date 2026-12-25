@@ -914,6 +914,31 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return result
 
+    async def get_mcp_elicitations(self) -> list[dict[str, Any]]:
+        result = await self._rpc.call("state.get_mcp_elicitations", {}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP interaction response")
+        if result.get("error"):
+            _raise_for_error(result)
+        requests = result.get("requests")
+        if not isinstance(requests, list) or len(requests) > 16 or any(not isinstance(item, dict) for item in requests):
+            raise TypeError("Invalid MCP interaction response")
+        return requests
+
+    async def respond_mcp_elicitation(self, name: str, request_id: str, action: str, content: Any) -> bool:
+        result = await self._rpc.call(
+            "state.respond_mcp_elicitation",
+            {"name": name, "request_id": request_id, "action": action, "content": content},
+            timeout=self._timeout,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP interaction response")
+        if result.get("error"):
+            _raise_for_error(result)
+        if not isinstance(result.get("accepted"), bool):
+            raise TypeError("Invalid MCP interaction response")
+        return result["accepted"]
+
     async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
         result = await self._rpc.call(
             "state.begin_mcp_authorization", {"name": name}, timeout=45,
