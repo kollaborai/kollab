@@ -160,10 +160,10 @@ def _permission_input_payload(tool_data: Dict[str, Any]) -> Dict[str, Any]:
     return {}
 
 
-def person_acted(session_id: str, act: str) -> None:
+def person_acted(session: "EngineSession", act: str) -> None:
     """A person sent the message ``act``, answered the prompt ``act``, or did a "stop"."""
     if EngineSession.phone_notifier is not None:
-        EngineSession.phone_notifier.person_acted(session_id, act)
+        EngineSession.phone_notifier.person_acted(session.session_id, act)
 
 
 class EngineSession:
@@ -1408,7 +1408,7 @@ class EngineSession:
         else:
             # Before the daemon has it: a phone may lock while the answer is on its way.
             request_id = request_id or uuid.uuid4().hex
-            person_acted(self.session_id, request_id)
+            person_acted(self, request_id)
         try:
             kwargs = {
                 "request_id": request_id,
@@ -1500,7 +1500,7 @@ class EngineSession:
         if input_source is not None:
             batch_kwargs["input_source"] = input_source
         for message in messages:
-            person_acted(self.session_id, message["request_id"])
+            person_acted(self, message["request_id"])
         result = await submit(messages, **batch_kwargs)
         if not isinstance(result, dict):
             raise TypeError("state.send_message_batch expected a result dict")
@@ -1552,7 +1552,7 @@ class EngineSession:
         state = self.daemon.state
         if state is None:
             return
-        person_acted(self.session_id, "stop")
+        person_acted(self, "stop")
         if voice_turn_id is None:
             self._track_cancel_task(
                 state.cancel_current_request(), name=f"cancel-{self.session_id}"
@@ -1602,7 +1602,7 @@ class EngineSession:
         """Cancel only this admitted owner, without a current-turn fallback."""
         if self.daemon is None or self.daemon.rpc is None:
             return {"cancelled": False, "request_id": request_id}
-        person_acted(self.session_id, "stop")
+        person_acted(self, "stop")
         if request_id.startswith("goal-"):
             result = await self.daemon.rpc.call("state.cancel_goal_reply", {"reply_id": request_id})
             if not isinstance(result, dict) or not isinstance(result.get("cancelled"), bool):
@@ -1643,7 +1643,7 @@ class EngineSession:
         payload = {"tool_id": tool_id, "permission_id": permission_id, "control": response}
         if option_id is not None:
             payload = {"tool_id": tool_id, "permission_id": permission_id, "option_id": option_id}
-        person_acted(self.session_id, permission_id)
+        person_acted(self, permission_id)
         try:
             result = await self.daemon.rpc.call(
                 PERMISSION_RESPONSE_RPC_METHOD,

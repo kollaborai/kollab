@@ -422,7 +422,7 @@ def test_the_chat_page_says_who_sent_a_message_sent_it_now_or_took_it_back(link,
                 "add_room_input": {"id": params.get("id"), "state": "started"},
             }[method.rpartition(".")[2]]
 
-    chats = {name: SimpleNamespace(daemon=SimpleNamespace(rpc=Agent())) for name in ("chat", "other")}
+    chats = {name: SimpleNamespace(session_id=name, daemon=SimpleNamespace(rpc=Agent())) for name in ("chat", "other")}
     monkeypatch.setattr(stream, "get_session_registry", lambda: chats)
     monkeypatch.setattr(EngineSession, "phone_notifier", SimpleNamespace(
         person_acted=lambda chat, act: told.append((chat, act, phone_link_module.current_phone.get()))))
