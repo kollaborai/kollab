@@ -181,6 +181,22 @@ describe("takeReadyProvider", () => {
     expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work"]);
   });
 
+  it("picks no model on a harness that came up after the message went out", async () => {
+    const harness: Profile = { name: "work", provider: "acp", ready: true };
+    const asDefault = { name: "work", profile: "work", provider: "acp", model: "opus", effort: "high" };
+    const { api, setSessionProfile } = engine({ profile: "default" }, { profiles: [NO_KEY, harness], default_loadout: asDefault });
+    const panelAction = vi.fn(async () => ({ ok: true }));
+    Object.assign(api, { panelAction });
+    const wait = new AbortController();
+    setSessionProfile.mockImplementationOnce(async () => {
+      wait.abort();
+      return { session_id: "s1", profile: "work", provider: "acp" } as Session;
+    });
+    await takeReadyProvider(api, "s1", wait.signal);
+    expect(setSessionProfile).toHaveBeenCalledTimes(1);
+    expect(panelAction).not.toHaveBeenCalled();
+  });
+
   it("starts the harness that the chat's own provider was saved as since", async () => {
     const harness: Profile = { name: "work", provider: "acp", ready: true };
     const asDefault = { name: "work", profile: "work", provider: "acp", model: "", effort: "" };
