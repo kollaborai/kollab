@@ -6,6 +6,8 @@ import UIKit
 import UserNotifications
 import WebKit
 
+private struct Opened: Encodable { let session: String? }
+
 final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     private var waiting: [Invoke] = []
     private var opened: String?
@@ -121,7 +123,7 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     @objc func take_opened(_ invoke: Invoke) {
         DispatchQueue.main.async {
             let session = self.opened; self.opened = nil
-            invoke.resolve(["session": session as Any])
+            invoke.resolve(Opened(session: session))
         }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) { completionHandler([]) }
