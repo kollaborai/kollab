@@ -174,6 +174,23 @@ async def test_a_level_does_not_go_with_a_model_that_was_chosen_after_it(agent):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("named", [{}, {"model": "gpt-5.5"}])
+async def test_a_level_chosen_again_for_the_new_model_counts(agent, named):
+    """It reads like the one that the model before left behind, but this one was chosen for the new model."""
+    _save(agent.home, provider="openai", model="gpt-5.4", effort="high", work="", other="")
+    agent.profiles.reload()
+    agent.profiles.set_active_profile("work", persist=False)
+    for pick in ({"effort": "none"}, {"model": "gpt-5.5"}, {"effort": "none", **named}):
+        agent.profiles.update_profile("work", save_to_config=False, **pick)
+    _save(agent.home, provider="openai", model="gpt-5.4", effort="high", work="key", other="")
+
+    await agent.state.set_active_profile("work")
+
+    active = agent.profiles.get_active_profile()
+    assert (active.model, active.effort) == ("gpt-5.5", "none")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("asked", [
     {"effort": "high"}, {"effort": "wild"},
     {"model": OPUS}, {"model": OPUS, "effort": "high"}, {"model": OPUS, "effort": ""},

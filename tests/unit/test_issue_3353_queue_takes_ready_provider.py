@@ -43,6 +43,10 @@ async def _until(event: asyncio.Event) -> None:
     await asyncio.wait_for(event.wait(), 60)  # only a hang takes that long
 
 
+async def _close(runtime) -> None:
+    assert await runtime.close(timeout=60)  # as above
+
+
 @pytest.mark.asyncio
 async def test_the_agent_looks_for_a_provider_before_it_takes_a_message():
     agent, server = _Agent(), RpcServer()
@@ -57,7 +61,7 @@ async def test_the_agent_looks_for_a_provider_before_it_takes_a_message():
         agent.ready.set()
         await _until(agent.both_sent)
     finally:
-        await runtime.close(timeout=1)
+        await _close(runtime)
 
     assert agent.order == ["provider", "message"] * 2
     assert [handoff.request_id for _, handoff, _ in agent.dispatches] == first["request_ids"] + second["request_ids"]
@@ -80,7 +84,7 @@ async def test_a_message_removed_during_the_search_does_not_hold_the_next_one_ba
         agent.ready.set()
         await _until(agent.dispatched)
     finally:
-        await runtime.close(timeout=1)
+        await _close(runtime)
 
     assert [handoff.request_id for _, handoff, _ in agent.dispatches] == second["request_ids"]
 
@@ -95,7 +99,7 @@ async def test_an_empty_queue_looks_for_nothing():
         await _until(agent.dispatched)
         await asyncio.wait_for(runtime._dispatch_known_scopes(), 60)  # what each wake of the queue runs
     finally:
-        await runtime.close(timeout=1)
+        await _close(runtime)
 
     assert agent.order == ["provider", "message"]
 
@@ -114,6 +118,6 @@ async def test_a_search_that_fails_does_not_hold_the_message_back():
         await _enqueue_one(server)
         await _until(agent.dispatched)
     finally:
-        await runtime.close(timeout=1)
+        await _close(runtime)
 
     assert agent.order == ["message"]

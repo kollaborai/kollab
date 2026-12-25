@@ -120,6 +120,37 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
             id="a header that cannot be sent",
         ),
         pytest.param(
+            {"provider": "openai_responses", "extra_headers": {"X Team": "a"}},
+            False,
+            id="a header's name that cannot be sent",
+        ),
+        # The client would refuse these at every message, and call it a network error.
+        *(
+            pytest.param({"provider": provider, **more, "api_key": key + "\n"}, False, id=f"{provider}: a line break")
+            for provider, more, key in [
+                ("openai", {}, KEY),
+                ("openai_responses", {}, KEY),
+                ("anthropic", {}, "sk-ant-" + "a" * 90),
+                ("gemini", {}, "AIza" + "a" * 35),
+                ("openrouter", {}, "sk-or-" + "a" * 60),
+                ("azure_openai", {"azure_endpoint": AZURE}, KEY),
+                ("custom", {"base_url": OWN_SERVER}, KEY),
+            ]
+        ),
+        pytest.param({"provider": "openai", "api_key": KEY + " "}, False, id="a space at the end"),
+        pytest.param({"provider": "openai", "api_key": f"\u201c{KEY}\u201d"}, False, id="openai: pasted quotes"),
+        pytest.param({"provider": "openai", "organization": "a\nb"}, False, id="an organization that cannot be sent"),
+        pytest.param(
+            {"provider": "openrouter", "api_key": "sk-or-" + "a" * 60, "x_title": "B\u00fcro"},
+            False,
+            id="an app name that cannot be sent",
+        ),
+        pytest.param(
+            {"provider": "custom", "base_url": OWN_SERVER, "api_key": "cl\u00e9 1"},
+            True,
+            id="an own server's key goes out in UTF-8",
+        ),
+        pytest.param(
             {"provider": "azure_openai", "azure_endpoint": AZURE}, True, id="Azure"
         ),
         pytest.param(
