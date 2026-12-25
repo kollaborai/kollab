@@ -1,10 +1,13 @@
 """Coordinate an MCP SDK OAuth flow without opening a browser on the daemon."""
 
 import asyncio
+import ipaddress
 import json
+import re
+import secrets
 import time
 from collections.abc import AsyncGenerator
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError
@@ -47,6 +50,43 @@ def _validate_redirect_uri(uri: str) -> None:
         raise ValueError(
             "OAuth redirect must use HTTPS or a loopback HTTP address"
         ) from None
+
+
+def validate_remote_callback_uri(uri: str) -> str:
+    """Accept only an explicitly configured, credential-free HTTPS callback."""
+    try:
+        if (not isinstance(uri, str) or not uri or len(uri) > 2048
+                or any(ord(char) <= 32 or ord(char) >= 127 for char in uri)
+                or any(char in uri for char in "?#\\")):
+            raise ValueError
+        parsed = urlsplit(uri)
+        port = parsed.port
+        host = parsed.hostname
+        authority = parsed.netloc
+        if (parsed.scheme != "https" or not host or "@" in authority or "%" in authority
+                or (parsed.path and not parsed.path.startswith("/")) or port == 0):
+            raise ValueError
+        if authority.startswith("["):
+            end = authority.find("]")
+            suffix = authority[end + 1:]
+            if end < 0 or (suffix and (not suffix.startswith(":") or not suffix[1:].isdigit())):
+                raise ValueError
+            ipaddress.IPv6Address(host)
+        else:
+            if ":" in authority and not authority.rsplit(":", 1)[1].isdigit():
+                raise ValueError
+            dns_name = host.removesuffix(".")
+            labels = dns_name.split(".")
+            if (len(dns_name) > 253 or not all(
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels
+            )):
+                raise ValueError
+        metadata = OAuthClientMetadata(client_name="Kollab", redirect_uris=[uri], token_endpoint_auth_method="none")
+        if not metadata.redirect_uris:
+            raise ValueError
+        return str(metadata.redirect_uris[0])
+    except ValueError:
+        raise ValueError("Remote MCP callback configuration is invalid") from None
 
 
 def _validate_auth_url(url: str, server_url: str) -> None:
@@ -263,6 +303,39 @@ class MCPAuthorization:
 
     async def challenge(self, timeout: float = 30) -> str:
         return await asyncio.wait_for(asyncio.shield(self._challenge), timeout)
+
+    def validate_remote_challenge(self, callback_uri: str, delivered_url: str | None = None) -> str:
+        """Bind the issued challenge to its configured callback and one state."""
+        try:
+            if self._callback.done() or not self._challenge.done() or self._challenge.cancelled():
+                raise ValueError
+            challenge = self._challenge.result()
+            if delivered_url is not None and delivered_url != challenge:
+                raise ValueError
+            parsed = urlsplit(challenge)
+            values = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=128)
+            states, redirects = values.get("state", []), values.get("redirect_uri", [])
+            if (parsed.fragment or len(states) != 1 or not states[0] or not states[0].isascii()
+                    or len(states[0]) > 8192 or redirects != [callback_uri]):
+                raise ValueError
+            return states[0]
+        except Exception:
+            raise ValueError("Invalid or expired OAuth callback") from None
+
+    def validate_remote_response(self, state: str, issuer: str | None) -> None:
+        """Validate state and issuer before a remote success or denial is consumed."""
+        try:
+            if not isinstance(state, str) or not state or not state.isascii() or len(state) > 8192:
+                raise ValueError
+            callbacks = self.provider.context.client_metadata.redirect_uris
+            if not callbacks:
+                raise ValueError
+            expected_state = self.validate_remote_challenge(str(callbacks[0]))
+            if not secrets.compare_digest(state, expected_state):
+                raise ValueError
+            self.validate_response_issuer(issuer)
+        except Exception:
+            raise ValueError("Invalid or expired OAuth callback") from None
 
     def _validated_raw_issuer(self) -> str | None:
         metadata = self.provider.context.oauth_metadata

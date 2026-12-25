@@ -35,7 +35,7 @@ from .mcp_command import split_command
 from .mcp_elicitation import MCPElicitationBroker
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
-from .mcp_oauth import MCPAuthorization
+from .mcp_oauth import MCPAuthorization, validate_remote_callback_uri
 from .mcp_oauth_callback import MCPLoopbackCallback
 from .mcp_oauth_storage import MCPTokenStorage
 from .mcp_stdio_client import MCPServerConnection
@@ -151,6 +151,7 @@ class MCPIntegration:
         self._pending_mcp_revocations: set[str] = set()
         self._servers_with_dynamic_grants: set[str] = set()
         self._oauth_attempts: Dict[str, tuple[str, MCPAuthorization, asyncio.Task]] = {}
+        self._remote_oauth_attempts: set[str] = set()
         self._oauth_callbacks: Dict[str, MCPLoopbackCallback] = {}
         self._oauth_results: Dict[str, tuple[str, str]] = {}
         self.elicitation_broker = MCPElicitationBroker()
@@ -968,6 +969,82 @@ class MCPIntegration:
             await receiver.close()
             raise
 
+    async def begin_remote_mcp_authorization(self, server_name: str) -> Dict[str, Any]:
+        """Start an internal remote flow using only the daemon's callback configuration."""
+        callback_uri = os.environ.get("KOLLAB_MCP_REMOTE_CALLBACK_URI", "")
+        callback_uri = validate_remote_callback_uri(callback_uri)
+        result = await self.begin_mcp_authorization(server_name, callback_uri)
+        if result.get("status") == "authorization_required":
+            attempt_id = result.get("attempt_id")
+            attempt = self._oauth_attempts.get(attempt_id) if isinstance(attempt_id, str) else None
+            if attempt is None or attempt[0] != server_name:
+                raise ValueError("MCP authorization expired or was cancelled")
+            try:
+                challenge_url = result.get("authorization_url")
+                if not isinstance(challenge_url, str):
+                    raise ValueError
+                attempt[1].validate_remote_challenge(callback_uri, challenge_url)
+            except Exception:
+                try:
+                    await self.cancel_mcp_authorization(attempt_id)
+                except Exception:
+                    logger.warning("Could not cancel an invalid MCP authorization challenge")
+                raise ValueError("MCP authorization challenge is invalid") from None
+            remote_attempts = getattr(self, "_remote_oauth_attempts", None)
+            if remote_attempts is None:
+                remote_attempts = self._remote_oauth_attempts = set()
+            remote_attempts.add(attempt_id)
+            return {**result, "callback_uri": callback_uri}
+        return result
+
+    async def complete_remote_mcp_authorization(
+        self, server_name: str, attempt_id: str, state: str, issuer: str | None,
+        code: str | None, error: str | None,
+    ) -> Dict[str, Any]:
+        """Consume an internally delivered callback after state and issuer validation.
+
+        The engine must bind this call to the initiating authenticated device.
+        """
+        attempt = self._oauth_attempts.get(attempt_id) if isinstance(attempt_id, str) else None
+        if (attempt is None or attempt[0] != server_name
+                or attempt_id not in getattr(self, "_remote_oauth_attempts", set())):
+            raise ValueError("Invalid or expired OAuth callback")
+        if (code is None) == (error is None):
+            raise ValueError("Invalid or expired OAuth callback")
+        value = code if code is not None else error
+        if (not isinstance(value, str) or not value or len(value) > (8192 if code is not None else 256)
+                or any(not 32 <= ord(char) <= 126 for char in value)
+                or (issuer is not None and (not isinstance(issuer, str) or not issuer or len(issuer) > 8192))):
+            raise ValueError("Invalid or expired OAuth callback")
+        attempt[1].validate_remote_response(state, issuer)
+        self._remote_oauth_attempts.discard(attempt_id)
+        try:
+            if error is not None:
+                await self.cancel_mcp_authorization(attempt_id)
+                self._oauth_results[attempt_id] = (server_name, "denied")
+                return {"status": "denied"}
+            if code is None:
+                raise ValueError("Invalid or expired OAuth callback")
+            return await self.complete_mcp_authorization(attempt_id, code, state, issuer)
+        except (Exception, asyncio.CancelledError):
+            async def cleanup() -> None:
+                async with asyncio.timeout(65):
+                    await self.abandon_mcp_authorization_start(server_name, attempt_id)
+
+            cleanup_task = asyncio.create_task(cleanup())
+            while not cleanup_task.done():
+                try:
+                    await asyncio.shield(cleanup_task)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            try:
+                cleanup_task.result()
+            except (Exception, asyncio.CancelledError):
+                logger.warning("Could not clean up a failed remote MCP authorization")
+            raise
+
     def mcp_authorization_status(self, server_name: str, attempt_id: str) -> str:
         attempt = self._oauth_attempts.get(attempt_id)
         if attempt and attempt[0] == server_name:
@@ -1009,6 +1086,7 @@ class MCPIntegration:
 
         def finished(done: asyncio.Task) -> None:
             self._oauth_attempts.pop(attempt_id, None)
+            getattr(self, "_remote_oauth_attempts", set()).discard(attempt_id)
             receiver = self._oauth_callbacks.pop(attempt_id, None)
             if receiver is not None:
                 asyncio.create_task(receiver.close())
@@ -1070,6 +1148,7 @@ class MCPIntegration:
         return {"status": "connected", "server_name": server_name}
 
     async def cancel_mcp_authorization(self, attempt_id: str) -> None:
+        getattr(self, "_remote_oauth_attempts", set()).discard(attempt_id)
         attempt = self._oauth_attempts.get(attempt_id)
         if attempt is None:
             return

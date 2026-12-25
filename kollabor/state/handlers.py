@@ -21,6 +21,8 @@ import secrets
 import time
 from typing import Any
 
+from kollabor_rpc import current_rpc_caller_context
+
 from .chat_stream import register_chat_stream_handlers
 from .interface import ProfileActivationError, enrollment_result, offer_failure
 from .local import LocalStateService
@@ -604,6 +606,36 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         except Exception:
             return {"error": "MCP authorization could not start"}
 
+    async def _begin_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        name = params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        try:
+            return await state_service.begin_remote_mcp_authorization(name)
+        except Exception:
+            return {"error": "Remote MCP authorization could not start"}
+
+    async def _complete_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        name, attempt, state = params.get("name"), params.get("attempt_id"), params.get("state")
+        issuer, code, error = params.get("issuer"), params.get("code"), params.get("error")
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(attempt, str) or not attempt or len(attempt) > 128
+                or not isinstance(state, str) or not state or len(state) > 8192
+                or any(value is not None and not isinstance(value, str) for value in (issuer, code, error))
+                or any(value is not None and len(value) > limit
+                       for value, limit in ((issuer, 8192), (code, 8192), (error, 256)))):
+            return {"error": "Invalid remote MCP authorization response"}
+        try:
+            return await state_service.complete_remote_mcp_authorization(name, attempt, state, issuer, code, error)
+        except Exception:
+            return {"error": "Remote MCP authorization could not be completed"}
+
     async def _mcp_authorization_status(params: dict[str, Any]) -> dict[str, Any]:
         attempt, name = params.get("attempt_id"), params.get("name")
         if not isinstance(name, str) or not name or len(name) > 64:
@@ -1131,6 +1163,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.capture_mcp_overrides": _capture_mcp_overrides,
         "state.restore_mcp_overrides": _restore_mcp_overrides,
         "state.begin_mcp_authorization": _begin_mcp_authorization,
+        "state.begin_remote_mcp_authorization": _begin_remote_mcp_authorization,
+        "state.complete_remote_mcp_authorization": _complete_remote_mcp_authorization,
         "state.access_mcp_primitive": _access_mcp_primitive,
         "state.get_mcp_elicitations": _get_mcp_elicitations,
         "state.respond_mcp_elicitation": _respond_mcp_elicitation,

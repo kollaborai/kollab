@@ -652,7 +652,18 @@ class StateService(Protocol):
         ...
 
     async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
-        """Begin a device-bound remote MCP authorization attempt."""
+        """Begin a same-host loopback MCP authorization attempt."""
+        ...
+
+    async def begin_remote_mcp_authorization(self, name: str) -> dict[str, Any]:
+        """Start remote authorization using the daemon's configured callback."""
+        ...
+
+    async def complete_remote_mcp_authorization(
+        self, name: str, attempt_id: str, state: str, issuer: str | None,
+        code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        """Deliver a callback already bound to the initiating device by the engine."""
         ...
 
     async def mcp_authorization_status(self, name: str, attempt_id: str) -> str:

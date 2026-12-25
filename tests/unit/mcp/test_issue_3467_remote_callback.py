@@ -139,6 +139,8 @@ async def test_remote_callback_is_single_use_for_success_and_denial(integration,
         None if denied else "fixture-code", "access_denied" if denied else None,
     )
     assert result["status"] == ("denied" if denied else "connected")
+    if denied:
+        assert integration._oauth_results["attempt"] == ("fixture", "denied")
     with pytest.raises(ValueError):
         await integration.complete_remote_mcp_authorization(
             "fixture", "attempt", "fixture-state", "https://issuer.example/auth", "fixture-code", None,
@@ -217,6 +219,41 @@ async def test_failed_remote_completion_abandons_its_attempt(integration):
             "fixture", "attempt", "fixture-state", "https://issuer.example/auth", "fixture-code", None,
         )
     integration.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", "attempt")
+
+
+@pytest.mark.asyncio
+async def test_repeated_cancellation_does_not_interrupt_remote_cleanup(integration):
+    auth = active_attempt(integration)
+    started, cleaning, release, cleaned = (asyncio.Event() for _ in range(4))
+
+    async def complete(_attempt, code, state, issuer):
+        auth.complete(code=code, state=state, issuer=issuer)
+        started.set()
+        await asyncio.Event().wait()
+
+    async def abandon(_name, _attempt):
+        cleaning.set()
+        await release.wait()
+        cleaned.set()
+
+    integration.complete_mcp_authorization = complete
+    integration.abandon_mcp_authorization_start = abandon
+    task = asyncio.create_task(integration.complete_remote_mcp_authorization(
+        "fixture", "attempt", "fixture-state", "https://issuer.example/auth", "fixture-code", None,
+    ))
+    try:
+        await asyncio.wait_for(started.wait(), 30)
+        task.cancel()
+        await asyncio.wait_for(cleaning.wait(), 30)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert cleaned.is_set()
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.asyncio

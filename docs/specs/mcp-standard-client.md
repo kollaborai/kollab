@@ -399,6 +399,16 @@ authorization from granting tools belonging to a replacement connection.
 Cleanup is best effort if the daemon cannot be reached; compatibility with an
 older daemon lacking the cleanup method still needs installed-runtime testing.
 
+The draft also has an internal daemon callback path using the explicitly
+configured `KOLLAB_MCP_REMOTE_CALLBACK_URI`. It requires a clean HTTPS URI,
+normalizes it consistently with the SDK, binds the challenge to that callback,
+and validates the original state and issuer before accepting a single success or
+denial. The daemon RPC methods accept only a locally verified operator; they do
+not establish a phone's identity. Offline fixtures cover registration, PKCE,
+token exchange, rejection and cleanup. There is no public callback service or
+device-bound engine/UI handoff yet, and the existing phone route must not be used
+as a substitute. Off-computer agent RPC also needs an authenticated caller model.
+
 The deployed DSK authorization-server metadata observed on 2026-12-25
 advertised only the `query` response mode and the authorization-code and refresh
 grants. A fragment-only callback or a device-code flow therefore cannot be

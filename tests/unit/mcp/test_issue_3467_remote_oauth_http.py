@@ -25,7 +25,8 @@ from kollabor_rpc import RpcCallerContext, RpcServer
 
 
 @pytest.mark.asyncio
-async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypatch, tmp_path, caplog):
+@pytest.mark.parametrize("token_failure", [False, True])
+async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypatch, tmp_path, caplog, token_failure):
     caplog.set_level(logging.DEBUG)
     saved = {}
     registrations = []
@@ -60,6 +61,8 @@ async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypat
     async def token(request):
         body = parse_qs((await request.body()).decode())
         token_calls.append(body)
+        if token_failure:
+            return JSONResponse({"error": "invalid_grant"}, status_code=400)
         return JSONResponse({"access_token": "fixture-token", "token_type": "Bearer", "expires_in": 3600})
 
     app = Starlette(routes=[
@@ -108,16 +111,24 @@ async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypat
             query = parse_qs(urlsplit(result["authorization_url"]).query)
             assert query["redirect_uri"] == [callback_uri]
             assert registrations[0]["redirect_uris"] == [callback_uri]
-            with pytest.raises(Exception):
+            with pytest.raises(ValueError):
                 await remote.complete_remote_mcp_authorization(
                     "fixture", result["attempt_id"], "wrong-state", issuer, "fixture-code", None,
                 )
             assert not token_calls
-            completed = await remote.complete_remote_mcp_authorization(
-                "fixture", result["attempt_id"], query["state"][0], issuer, "fixture-code", None,
-            )
-            assert completed["status"] == "connected"
-            assert integration.server_connections["fixture"].initialized
+            if token_failure:
+                with pytest.raises(ValueError):
+                    await remote.complete_remote_mcp_authorization(
+                        "fixture", result["attempt_id"], query["state"][0], issuer, "fixture-code", None,
+                    )
+                assert "fixture" not in integration.server_connections
+                assert result["attempt_id"] not in integration._oauth_attempts
+            else:
+                completed = await remote.complete_remote_mcp_authorization(
+                    "fixture", result["attempt_id"], query["state"][0], issuer, "fixture-code", None,
+                )
+                assert completed["status"] == "connected"
+                assert integration.server_connections["fixture"].initialized
             assert token_calls[0]["code"] == ["fixture-code"]
             verifier = token_calls[0]["code_verifier"][0]
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
