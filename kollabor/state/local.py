@@ -2489,16 +2489,15 @@ class LocalStateService(StateService):
         picked = {key: chosen.pop(key) for key in ("model", "effort") if key in chosen}
         if picked and "model" not in picked and self._profile_manager.get_profile(name).get_model() != ran_model:
             picked = {}  # a level goes with the model it was chosen for
-        own_model = picked
-        if model or effort:
-            # "" is the model's own default: it clears an earlier pick.
-            asked = {"model": model or None, "effort": effort}
-            own_model, picked = {key: value for key, value in asked.items() if value is not None}, {}
         if str(target_provider).lower() != "acp":
-            # Two steps: a level that the provider refuses takes its model along, not the other settings.
-            self._override_profile(name, own_model)
+            # One after the other: a level that the provider refuses takes its model along, not the other settings.
+            self._override_profile(name, picked)
             if chosen and self._profile_manager.get_profile(name).get_model() != ran_model:
                 chosen.pop("max_tokens", None)  # another model may not take a limit that high
+            if model or effort:
+                # On top of what the session had, as on a provider that works. "" is the model's own default: it
+                # clears an earlier pick.
+                self._override_profile(name, {"model": model or None, "effort": effort})
             self._drop_refused(name, chosen)
             self._override_profile(name, chosen)
             chosen.update(picked)
