@@ -22,6 +22,7 @@ try {
       localStorage.setItem("kollab.whats-new.v1", JSON.stringify({ seenVersion: "999.999.999" }));
     });
     const page = await context.newPage();
+    page.setDefaultTimeout(120_000); // the first page builds the whole app
     await page.route("**/*", (route) => {
       const request = route.request();
       const url = new URL(request.url());
