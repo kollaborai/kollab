@@ -158,6 +158,24 @@ def test_two_servers_that_need_the_same_program_install_it_once(env, node_lock):
     assert set(_service(env, available, catalog=catalog).mcp_manager.load_config()["servers"]) == {"web", "mail"}
 
 
+def test_a_server_that_was_set_up_during_the_install_stays_as_it_is(env):  # noqa: F811
+    """An install takes minutes, and another window can save a server with the same name in that time."""
+    available = {"brew"}
+    catalog = _with_node(_mcp("web", requires=["npx"]))
+    other = {"type": "stdio", "command": "npx", "args": ["other"], "env": {"TOKEN": "secret"}, "enabled": True}
+
+    def meanwhile():
+        available.update({"node", "npx"})
+        _service(env, available, catalog=catalog).mcp_manager.upsert_server("web", other)
+
+    svc = _service(env, available=available, run=FakeRun(after=meanwhile), catalog=catalog)
+
+    result = asyncio.run(svc.add("mcp:web"))
+
+    assert svc.mcp_manager.load_config()["servers"]["web"] == other
+    assert (result["ok"], result["message"]) == (False, "Installed Node.js. An MCP server named web is already set up.")
+
+
 def test_a_missing_field_is_asked_for_before_anything_is_installed(env):  # noqa: F811
     folder = {"name": "FOLDER", "label": "Folder", "to": "arg", "required": True}
     run = FakeRun()
