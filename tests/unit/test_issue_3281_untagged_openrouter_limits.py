@@ -93,14 +93,15 @@ def test_a_new_tagged_entry_starts_from_the_untagged_entry():
         "supports_vision": True,
         "supports_sampling": False,
         "effort_levels": ["low", "high"],
+        "notes": "Checked by hand.",
     }
     data = {"models": {"acme/model": dict(known)}}
     rows = [_row("acme/model", None, 1000), _row("acme/model:tee", None, 100)]
 
     upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
 
-    tagged = data["models"]["acme/model:tee"]
-    assert {field: tagged.get(field) for field in known} == {**known, "max_output": 100}
+    # Exactly that, so a capability nobody stated stays unknown.
+    assert data["models"]["acme/model:tee"] == {**known, "max_output": 100}
 
 
 def test_a_tagged_entry_keeps_what_its_own_row_does_not_state():
