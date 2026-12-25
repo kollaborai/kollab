@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import time
 
 import pytest
@@ -30,7 +31,7 @@ def test_agents_of_a_macos_stack_can_have_names_as_long_as_elsewhere(tmp_path, m
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the stack does not run on Windows")
-def test_each_stack_lists_its_own_agents_in_every_project_and_no_others(tmp_path, monkeypatch):
+def test_each_stack_lists_its_own_agents_in_every_project_and_no_others(tmp_path, monkeypatch, request):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(ui_stack.sys, "platform", "darwin")
     stacks = {}
@@ -39,6 +40,7 @@ def test_each_stack_lists_its_own_agents_in_every_project_and_no_others(tmp_path
         home.mkdir(parents=True)
         stacks[name] = ui_stack.stack_env(home, ui_stack.Path(__file__).parents[2])
         root = ui_stack.hub_dir(home.parent)
+        request.addfinalizer(lambda root=root: shutil.rmtree(root))  # it is not below tmp_path
         for project in ("project", "home/.kollab-dev/demo"):  # the stack's own project, and the one of its session
             folder = root / hub_project_socket_key(tmp_path / name / project)
             folder.mkdir(mode=0o700, parents=True)
