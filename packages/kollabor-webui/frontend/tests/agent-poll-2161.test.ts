@@ -39,9 +39,9 @@ it.each([
 
 it("polls with the background request, and refreshes after what a person does", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  const poll = app.slice(app.indexOf("const poll = async () => {"), app.indexOf("void poll();"));
+  const poll = app.slice(app.indexOf("= startBackgroundPoll("), app.indexOf("// A page served from an older"));
 
-  expect(poll).toContain("await api.pollAgents(workspacePathRef.current.trim(), controller.signal, fresh)");
+  expect(poll).toContain("await api.pollAgents(workspacePathRef.current.trim(), signal, fresh)");
   expect(poll).not.toMatch(/listAgentPool|listLaunchPool/);
   const action = app.slice(app.indexOf("const refreshAgentPool = "), app.indexOf("// Another folder lists other free agents"));
   expect(action).toContain("api.listAgentPool(true)");

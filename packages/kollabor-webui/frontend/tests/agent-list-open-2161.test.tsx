@@ -22,7 +22,8 @@ function OpenSidebar() {
 async function show(windowWidth: number) {
   width = windowWidth;
   const props = {
-    sessions: [], profiles: [], agents: [], liveAgents: [], launchChoices: [], offline: [], bundles: [],
+    sessions: [], profiles: [], agents: [], liveAgents: [], offline: [], bundles: [],
+    launchChoices: [{ ref: "lapis", name: "lapis", rosterLabel: "" }],
     api: { listProfiles: async () => ({ profiles: [] }) },
     network: { networks: [], device: "Local", remote: [] },
     hiddenAgents: { hidden: [], error: null, hide() {}, show() {}, showAll() {} },
@@ -41,6 +42,7 @@ beforeEach(() => {
     matches: width < Number(/max-width: (\d+)/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {},
   }));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = () => {};
   element = document.body.appendChild(document.createElement("div"));
   root = createRoot(element);
 });
@@ -60,6 +62,22 @@ it("New Session asks for the newest agents each time it opens", async () => {
   expect(onAgentListOpen).toHaveBeenCalledTimes(1);
   await press("new-session-options");
   expect(onAgentListOpen).toHaveBeenCalledTimes(2);
+});
+
+it("the list of agents in New Session asks for the newest ones each time it opens", async () => {
+  await show(1440);
+  await press("new-session-options");
+  onAgentListOpen.mockClear();
+  const key = (target: Element, name: string) =>
+    act(async () => void target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+
+  await key(document.querySelector("#new-session-gem")!, "Enter");
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+  expect(onAgentListOpen).toHaveBeenCalledTimes(1);
+
+  await key(document.querySelector('[role="option"]')!, "Escape");
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+  expect(onAgentListOpen).toHaveBeenCalledTimes(1);
 });
 
 it("a phone's list of agents asks for the newest ones when it slides in", async () => {
