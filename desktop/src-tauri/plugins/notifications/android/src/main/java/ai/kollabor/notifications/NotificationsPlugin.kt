@@ -12,6 +12,7 @@ import android.util.Base64
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
@@ -20,7 +21,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import com.google.android.gms.common.ConnectionResult
-import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.GoogleApiAvailabilityLight
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 
@@ -35,7 +36,7 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
     @Command fun available(invoke: Invoke) {
         val id = host.resources.getIdentifier("google_app_id", "string", host.packageName)
         val configured = id != 0 && host.getString(id).isNotBlank()
-        invoke.resolve(JSObject().put("available", configured && GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(host) == ConnectionResult.SUCCESS))
+        invoke.resolve(JSObject().put("available", configured && GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(host) == ConnectionResult.SUCCESS))
     }
     @Command fun enable(invoke: Invoke) {
         host.runOnUiThread {
@@ -92,7 +93,11 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
         opened = session
         trigger("opened", JSObject().put("session", session))
     }
-    override fun load(webView: WebView) { readIntent(host.intent) }
+    override fun load(webView: WebView) {
+        // The page can load after Kollab came to the front. Then the first onResume is gone already.
+        Notes.inFront = (host as? AppCompatActivity)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+        readIntent(host.intent)
+    }
     override fun onNewIntent(intent: Intent) { readIntent(intent) }
     override fun onResume(activity: AppCompatActivity) { Notes.inFront = true }
     override fun onPause(activity: AppCompatActivity) { Notes.inFront = false }
