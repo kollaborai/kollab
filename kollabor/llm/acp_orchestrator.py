@@ -147,6 +147,7 @@ class ACPOrchestrator:
         self._spend_cut_turn: tuple[object, int] | None = None
         self._spend_grace_tasks: set[asyncio.Task] = set()
         self._spend_notice_shown = False
+        self._spend_waiting = False
         self.identity = identity
         self.hub_plugin = hub_plugin
         self.permission_decider = permission_decider
@@ -248,7 +249,7 @@ class ACPOrchestrator:
     def is_processing(self) -> bool:
         """Whether an admitted ACP turn is active or waiting in FIFO."""
         runner = self._runner
-        if self.spend_paused and runner is not None:
+        if getattr(self, "_spend_waiting", False) and runner is not None:
             return bool(getattr(runner, "_active_rpc_task", None))
         return bool(
             self._completion_tasks
@@ -2235,8 +2236,13 @@ class ACPOrchestrator:
 
     async def _wait_for_limit(self) -> None:
         # ponytail: the per-agent limit can change in another process, so poll only while paused.
-        while self.spend_paused:
-            await spend_poll_sleep(1)
+        self._notice_spend_pause()
+        self._spend_waiting = True
+        try:
+            while self.spend_paused:
+                await spend_poll_sleep(1)
+        finally:
+            self._spend_waiting = False
         self._spend_notice_shown = False
         runner = self._runner
         llm = self.event_bus.get_service("llm_service")
