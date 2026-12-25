@@ -1320,7 +1320,8 @@ class MCPIntegration:
                     server_name, command, connection, tools, generation, remote, refresh=True
                 )
                 if self.server_errors.get(server_name) in {
-                    "identity_check_unavailable", "tool_identity_collision", "server_stop_failed"
+                    "identity_check_unavailable", "tool_identity_collision", "server_stop_failed",
+                    "change_notifications_unavailable",
                 }:
                     if self.server_connections.get(server_name) is connection:
                         self.server_connections.pop(server_name, None)
@@ -1495,6 +1496,22 @@ class MCPIntegration:
                 except Exception:
                     logger.warning("Could not publish an MCP disconnect")
 
+        async def report_subscription_loss() -> None:
+            rollback()
+            errors[server_name] = "change_notifications_unavailable"
+            stopped = await self._close_mcp_connection(server_name, connection)
+            if self.event_bus:
+                try:
+                    await self.event_bus.emit_with_hooks(
+                        EventType.MCP_SERVER_ERROR,
+                        {"server_name": server_name, "error": (
+                            "MCP tool change monitoring stopped" if stopped else "MCP server did not stop"
+                        )},
+                        source="mcp_integration",
+                    )
+                except Exception:
+                    logger.warning("Could not publish an MCP connection error")
+
         connected_event_started = False
         try:
             if self.event_bus and not refresh:
@@ -1510,11 +1527,7 @@ class MCPIntegration:
                     await notify_disconnect()
                 return []
             if getattr(connection, "change_notifications_available", None) is False:
-                rollback()
-                errors[server_name] = "change_notifications_unavailable"
-                await self._close_mcp_connection(server_name, connection)
-                if connected_event_started:
-                    await notify_disconnect()
+                await report_subscription_loss()
                 return []
             error_code = identity_error()
             if any(
@@ -1534,11 +1547,7 @@ class MCPIntegration:
                 logger.info("Registered %s MCP tools", len(staged))
             for event in events:
                 if getattr(connection, "change_notifications_available", None) is False:
-                    rollback()
-                    errors[server_name] = "change_notifications_unavailable"
-                    await self._close_mcp_connection(server_name, connection)
-                    if connected_event_started:
-                        await notify_disconnect()
+                    await report_subscription_loss()
                     return []
                 if self.event_bus:
                     await self.event_bus.emit_with_hooks(

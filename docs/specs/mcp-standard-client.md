@@ -364,9 +364,13 @@ release workflow requires them; this issue does not authorize publication.
 The draft can browse local and HTTP server resources, templates, and prompts on explicit
 user request, displaying text and the full structured response. A person can add
 the text to the matching open agent draft without sending it automatically.
-Automatic agent use, change notifications, subscriptions,
-interactive input requests, and full binary handling still need implementation
-and end-to-end verification. HTTP non-SSE response bodies are limited while
+The draft refreshes tool definitions after 2025 notifications and current
+tool-change subscriptions. It retires the affected server's tools if its
+subscription cannot be maintained; automatic re-subscription and refresh after
+loss still need implementation. Resource and prompt change notifications,
+resource subscriptions, automatic agent use, interactive input requests, and
+full binary handling still need implementation and end-to-end verification.
+HTTP non-SSE response bodies are limited while
 streaming; SSE is limited per event by the SDK rather than by total stream
 length. The client requests uncompressed responses and rejects unexpected
 content encoding so decompression cannot bypass those limits. The state
