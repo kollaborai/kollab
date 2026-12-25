@@ -8,6 +8,7 @@ from typing import Any
 
 from kollabor.panels.setup import (
     PROVIDERS,
+    ActivationUnconfirmed,
     ProviderChoice,
     create_and_activate_profile,
     redact_error,
@@ -369,6 +370,9 @@ class AddProviderAltView(AltView):
                     "or paste the key instead."
                 )
                 return
+            if self._provider.base_url_required and not values.get("base_url", "").strip():
+                self._error = "Enter a server address."
+                return
             if (
                 self._provider.needs_key
                 and (
@@ -423,6 +427,11 @@ class AddProviderAltView(AltView):
             self.result_saved = True
             self.result_profile_name = name
             self.result_summary = f"Provider '{name}' is connected and ready."
+        except ActivationUnconfirmed as exc:
+            # Saved, so this screen is done: saving again would add a second one.
+            self.result_saved = True
+            self.result_profile_name = exc.name
+            self.result_summary = str(exc)
         except Exception as exc:
             self._error = redact_error(
                 " ".join(str(exc).split())[:160], values.get("api_key", "")
