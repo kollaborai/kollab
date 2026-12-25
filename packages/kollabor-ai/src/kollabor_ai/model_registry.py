@@ -100,6 +100,13 @@ def load_model_registry() -> Dict[str, Any]:
                     if not isinstance(current, dict):
                         current = {}
                         registry[section] = current
+                    # A person's entry for a model counts for its tagged ids
+                    # (":tee") too: the lookup falls back to it, so a bundled
+                    # entry of the tagged id must not answer before it.
+                    own = {name.lower() for name in overrides}
+                    for name in list(current):
+                        if name not in own and name.rsplit(":", 1)[0] in own:
+                            del current[name]
                     current.update(overrides)
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("Failed to load user model overrides %s: %s", user_path, exc)

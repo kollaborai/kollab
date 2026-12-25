@@ -348,8 +348,7 @@ def _merge_openrouter_variants(
         # A lookup takes every field from an exact entry, also a missing one.
         # So what the tagged row does not state comes from the entry it has, or
         # else from the untagged one, which the lookup used until now.
-        stated = {field: value for field, value in mapped.items() if value is not None}
-        variant = {**untagged, **saved(entry["id"]), **stated}
+        variant = {**untagged, **saved(entry["id"]), **mapped}
         for field in LIMIT_FIELDS:
             limits = [
                 value
