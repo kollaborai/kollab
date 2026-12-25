@@ -398,6 +398,14 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
 :root { --focus-shade-strength: 10%; }
 .dark { --focus-shade-strength: 16%; }
 
+/* The mixed color of the focus shade. Old web views (113) drop a color-mix() with a var() from a box-shadow and paint the
+   full text color, so typed text cannot be seen (#3417). Mixed in a variable that is registered as a color, it works. */
+@property --focus-shade {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
 /* Keyboard focus uses a change in surface shade. Keep selection, validation,
    and hover styles independent of the focus indicator. The composer textarea
    delegates focus shading to its enclosing composer shell so autofocus does not
@@ -407,12 +415,14 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
   --tw-inset-ring-shadow: 0 0 #0000 !important;
-  box-shadow: inset 0 0 0 100vmax color-mix(in oklab, currentColor var(--focus-shade-strength), transparent) !important;
+  --focus-shade: color-mix(in oklab, currentColor var(--focus-shade-strength), transparent);
+  box-shadow: inset 0 0 0 100vmax var(--focus-shade) !important;
 }
 
 [data-slot="aui_composer-shell"]:has(.aui-composer-input:focus-visible),
 .aui-edit-composer-root:has(.aui-edit-composer-input:focus-visible) {
-  box-shadow: inset 0 0 0 100vmax color-mix(in oklab, var(--foreground) calc(var(--focus-shade-strength) * 0.45), transparent);
+  --focus-shade: color-mix(in oklab, var(--foreground) calc(var(--focus-shade-strength) * 0.45), transparent);
+  box-shadow: inset 0 0 0 100vmax var(--focus-shade);
 }
 
 /* Join code block body cleanly to its header while letting standalone <pre> keep top corners. */
