@@ -36,6 +36,9 @@ def test_valid_document_covers_loopback_or_exact_remote_callback(callback):
     (document(), "https://callback.example:444/return"),
     (document(), "http://127.0.0.1:54321/other"),
     (document(), "http://localhost:54321/callback"),
+    (document(redirect_uris=["http://@127.0.0.1/callback"]), "http://127.0.0.1:54321/callback"),
+    (document(redirect_uris=["HTTP://127.0.0.1/callback"]), "http://127.0.0.1:54321/callback"),
+    (document(redirect_uris=["http://127.0.0.1:0/callback"]), "http://127.0.0.1:54321/callback"),
     (b'{"client_id":"x","client_id":"y"}', "https://callback.example/return"),
     (b"x" * 65537, "https://callback.example/return"),
 ])
