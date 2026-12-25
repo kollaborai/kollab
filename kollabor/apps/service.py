@@ -25,6 +25,7 @@ from typing import Any, Awaitable, BinaryIO, Callable, Iterator
 
 from kollabor_agent import MCPManager
 from kollabor_agent.agent_manager import Skill
+from kollabor_agent.mcp_config_redaction import redact_url
 from kollabor_config.config_utils import (
     get_bundled_skills_dir,
     get_local_config_directory,
@@ -49,6 +50,13 @@ KIND_TITLES = (("mcp", "MCP Servers"), ("cli", "CLI Tools"), ("skill", "Skills")
 
 def _result(ok: bool, message: str, mcp_changed: bool = False, skills_changed: bool = False) -> dict[str, Any]:
     return {"ok": ok, "message": message, "mcp_changed": mcp_changed, "skills_changed": skills_changed}
+
+
+def _mcp_preview(mcp: dict[str, Any]) -> str:
+    if mcp.get("type") == "http":
+        return redact_url(str(mcp.get("url") or ""))[0]
+    command = str(mcp.get("command") or "")
+    return shlex.join([command, *map(str, mcp.get("args", []))]) if command else ""
 
 
 _MASCOT_SLUG_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")  # the catalog's ID part rule
@@ -860,7 +868,7 @@ class AppsService:
         self, app: dict[str, Any], configured: dict[str, Any], runtime: dict[str, dict[str, Any]]
     ) -> tuple[str, str, str, list[str]]:
         mcp = app["mcp"]
-        preview = shlex.join([mcp["command"], *mcp.get("args", [])])
+        preview = _mcp_preview(mcp)
         server = configured.get(app["id"])
         if isinstance(server, dict) and server.get("registry"):
             # Its own row lists it. This one would claim another server's command as the catalog's.
@@ -1034,7 +1042,7 @@ class AppsService:
             "state": state,
             "note": _runtime_note(runtime.get(key)),
             "badges": ["Registry"],  # its section already says MCP; a phone-width row keeps room for the name
-            "preview": shlex.join([str(server.get("command", "")), *map(str, server.get("args", []))]),
+            "preview": _mcp_preview(server),
             "actions": actions,
         }
 
@@ -1069,7 +1077,7 @@ class AppsService:
             "state": state,
             "note": note,
             "badges": ["Registry"],  # its section already says MCP; a phone-width row keeps room for the name
-            "preview": shlex.join([mcp["command"], *mcp["args"]]) if mcp["command"] else "",
+            "preview": _mcp_preview(mcp),
             "actions": ["add"] if state == "available" else [],
         }
 
@@ -1141,10 +1149,13 @@ class AppsService:
             for arg in _without(mcp.get("args", []), inputs, skipped)
         ]
 
+        connection = (
+            {"type": "http", "url": TOKEN_RE.sub(lambda m: arg_values.get(m.group(1), m.group(0)), mcp["url"])}
+            if mcp.get("type") == "http"
+            else {"type": "stdio", "command": mcp["command"], "args": args}
+        )
         entry = {
-            "type": "stdio",
-            "command": mcp["command"],
-            "args": args,
+            **connection,
             "env": env,
             "enabled": not unset,
             "description": app["description"],
@@ -1172,10 +1183,11 @@ class AppsService:
                 False, row["note"] if row["state"] == "unavailable" else f"{row['label']} is already {row['state']}"
             )
         # Save only what the confirm step showed: the registry can change in between.
+        kind = "connection" if app["mcp"].get("type") == "http" else "command"
         if not confirm:
-            return _result(False, f"{row['label']} needs its confirm step: /mcp add {row['id']} shows the command.")
+            return _result(False, f"{row['label']} needs its confirm step: /mcp add {row['id']} shows the {kind}.")
         if confirm != registry.fingerprint(app):
-            return _result(False, "This server changed in the MCP Registry. Check the command again, then Add.")
+            return _result(False, f"This server changed in the MCP Registry. Check the {kind} again, then Add.")
         extra = {"registry": name, "title": app["name"], "homepage": app["homepage"], "version": app["version"]}
         return self._add_mcp(app, values, extra)
 

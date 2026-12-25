@@ -15,11 +15,12 @@ import os
 import re
 import tempfile
 from typing import Any, Dict
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, status  # type: ignore
 from pydantic import BaseModel
 
+from kollabor_agent.mcp_config_redaction import MASKED_QUERY, redact_url, restore_masked_query
 from kollabor_config.config_utils import get_config_directory
 from kollabor_config.file_lock import lock, unlock
 
@@ -100,7 +101,7 @@ class UpdateServerRequest(BaseModel):
     env: Dict[str, str] = {}
 
 
-_MASKED_SECRET = "••••••••"
+_MASKED_SECRET = MASKED_QUERY
 
 
 def _redact_server(server: dict[str, Any]) -> dict[str, Any]:
@@ -110,19 +111,9 @@ def _redact_server(server: dict[str, Any]) -> dict[str, Any]:
         result["env"] = {key: _MASKED_SECRET for key in env}
     url = result.get("url")
     if isinstance(url, str):
-        try:
-            parsed = urlsplit(url)
-            # Old manually written configurations may contain userinfo even
-            # though the settings API no longer accepts it.
-            has_userinfo = "@" in parsed.netloc
-            host = parsed.netloc.rsplit("@", 1)[-1]
-            result["url"] = urlunsplit(
-                (parsed.scheme, host, parsed.path, _MASKED_SECRET if parsed.query or has_userinfo else "", "")
-            )
-            if has_userinfo:
-                result["url_requires_reentry"] = True
-        except ValueError:
-            result["url"] = ""
+        result["url"], has_userinfo = redact_url(url)
+        if has_userinfo:
+            result["url_requires_reentry"] = True
     return result
 
 
@@ -157,19 +148,11 @@ def _definition(server: AddServerRequest | UpdateServerRequest, old: dict[str, A
         "env": env,
     }
     target = server.url if server.type == "http" else server.command
-    if server.type == "http" and urlsplit(target).query == _MASKED_SECRET:
-        previous_url = (old or {}).get("url")
-        if not isinstance(previous_url, str):
-            raise HTTPException(status_code=400, detail="Enter the server URL query")
+    if server.type == "http":
         try:
-            current, previous = urlsplit(target), urlsplit(previous_url)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Enter a valid server URL") from None
-        if "@" in previous.netloc:
-            raise HTTPException(status_code=400, detail="Re-enter the URL without embedded credentials")
-        if not previous.query or current._replace(query="") != previous._replace(query=""):
-            raise HTTPException(status_code=400, detail="Re-enter the query when changing the server URL")
-        target = previous_url
+            target = restore_masked_query(target, (old or {}).get("url"))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
     result["url" if server.type == "http" else "command"] = target
     if server.type == "stdio":
         args = server.args if server.args is not None else (old or {}).get("args")

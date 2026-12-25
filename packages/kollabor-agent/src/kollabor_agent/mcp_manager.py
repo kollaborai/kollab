@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from kollabor_config.config_utils import resolve_global_path
 
+from .mcp_config_redaction import redact_url, restore_masked_query
 from .mcp_integration import MCPIntegration
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,10 @@ def _masked_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
     masked = dict(entry)
     if isinstance(entry.get("env"), dict):
         masked["env"] = {key: "***" if value else "" for key, value in entry["env"].items()}
+    if isinstance(entry.get("url"), str):
+        masked["url"], has_userinfo = redact_url(entry["url"])
+        if has_userinfo:
+            masked["url_requires_reentry"] = True
     return masked
 
 
@@ -151,6 +156,16 @@ class MCPManager:
             raise ValueError("; ".join(errors))
         config = self._read_settings()
         entry = dict(definition)
+        entry.pop("url_requires_reentry", None)
+        previous = config.get("servers", {}).get(name, {})
+        previous = previous if isinstance(previous, dict) else {}
+        if isinstance(entry.get("env"), dict) and isinstance(previous.get("env"), dict):
+            entry["env"] = {
+                key: previous["env"][key] if value == "***" and key in previous["env"] else value
+                for key, value in entry["env"].items()
+            }
+        if entry.get("type") == "http":
+            entry["url"] = restore_masked_query(entry["url"], previous.get("url"))
         config.setdefault("servers", {})[name] = entry
         self._write_settings(config)
         logger.info(f"MCP server '{name}' saved")

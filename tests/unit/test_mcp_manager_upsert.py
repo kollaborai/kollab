@@ -65,7 +65,7 @@ def test_upsert_replaces_an_existing_entry(manager):
 
 
 def test_upsert_rejects_a_definition_that_breaks_the_rules(manager):
-    with pytest.raises(ValueError, match="type"):
+    with pytest.raises(ValueError, match="HTTP MCP server URL"):
         manager.upsert_server("demo", _definition(type="http"))
 
     assert not manager.config_path.exists()

@@ -83,7 +83,8 @@ def _registry_confirm(row: dict, app: dict | None) -> str:
     if app is None or row["state"] != "available":
         return _line(row)
     inputs = app["mcp"]["inputs"]
-    lines = [f"{row['label']} ({row['id']})", f"  {NOT_REVIEWED}", f"  Runs: {row['preview']}"]
+    label = "Connects to" if app["mcp"].get("type") == "http" else "Runs"
+    lines = [f"{row['label']} ({row['id']})", f"  {NOT_REVIEWED}", f"  {label}: {row['preview']}"]
     defaults = [f"{inp['name']}={inp['default']}" for inp in inputs if inp.get("default") and not inp.get("secret")]
     if defaults:
         lines.append(f"  With: {' '.join(defaults)}")

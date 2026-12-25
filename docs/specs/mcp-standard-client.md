@@ -287,5 +287,8 @@ values are still stored in the local settings file; protect secret-bearing query
 values at rest without breaking legitimate server URLs. Discovery can also name
 a different authorization host: define
 and test the network-address policy, including DNS changes and private-address
-targets, before exposing OAuth broadly. Avoid guessing or silently narrowing
-the requested capability set.
+targets, before exposing OAuth broadly. Apps registry entries with no custom
+headers now use native Streamable HTTP; entries requiring headers and older SSE
+still use the existing bridge. Implement secure native headers and decide the
+deprecated transport policy before removing that dependency. Avoid guessing or
+silently narrowing the requested capability set.
