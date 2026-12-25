@@ -55,7 +55,7 @@ class SpeechReadiness:
 
 @dataclass(frozen=True)
 class SttEvent:
-    kind: str  # speech_start | transcript
+    kind: str  # speech_start | transcript | speaker_rejected
     text: str = ""
     language: str | None = None
     final: bool = True
@@ -307,6 +307,8 @@ class SpeechAdapter:
                 event = body.get("event")
                 if event == "speech_start":
                     yield SttEvent("speech_start")
+                elif event == "speaker_rejected":
+                    yield SttEvent("speaker_rejected")
                 elif event == "transcript":
                     yield SttEvent(
                         "transcript",
