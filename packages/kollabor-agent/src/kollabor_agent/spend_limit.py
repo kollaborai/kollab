@@ -18,12 +18,12 @@ class SpendLimit:
     def __init__(
         self,
         data_dir: Path,
-        agent_name: str,
+        agent_name: Callable[[], str],
         session_stats: dict,
         price_known: Callable[[], bool],
     ) -> None:
         self.path = Path(data_dir) / "spend-limits.json"
-        self.agent_name = agent_name
+        self._agent_name = agent_name  # the hub gives an agent its name after the start
         self.session_stats = session_stats
         self._price_known = price_known
 
@@ -41,7 +41,7 @@ class SpendLimit:
 
     @property
     def limit_usd(self) -> int | None:
-        value = self._read().get(self.agent_name)
+        value = self._read().get(self._agent_name())
         return value if type(value) is int and 1 <= value <= 1000 else None
 
     def set(self, usd: int | None) -> None:
@@ -51,9 +51,9 @@ class SpendLimit:
         with locked_file(self.path.with_name(self.path.name + ".lock"), private=True):
             limits = self._read()
             if usd is None:
-                limits.pop(self.agent_name, None)
+                limits.pop(self._agent_name(), None)
             else:
-                limits[self.agent_name] = usd
+                limits[self._agent_name()] = usd
             name = None
             try:
                 with tempfile.NamedTemporaryFile(
@@ -78,10 +78,21 @@ class SpendLimit:
     def price_known(self) -> bool:
         return bool(self._price_known())
 
+    def paused_after(self, cost_usd: float) -> bool:
+        """Whether the agent is at its limit once a call of this cost is counted too."""
+        limit = self.limit_usd
+        return limit is not None and (not self.price_known or self.used_usd + cost_usd >= limit)
+
     @property
     def paused(self) -> bool:
-        limit = self.limit_usd
-        return limit is not None and (not self.price_known or self.used_usd >= limit)
+        return self.paused_after(0.0)
+
+    @property
+    def pause_text(self) -> str:
+        """Why the agent is paused, for people."""
+        if not self.price_known:
+            return "Paused: no known price for this model."
+        return f"Paused at the ${self.limit_usd} spend limit."
 
     def state(self) -> dict:
         limit = self.limit_usd

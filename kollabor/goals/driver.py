@@ -78,6 +78,9 @@ def goal_execution_unavailable_reason(coordinator: Any) -> Optional[str]:
             "/goal is unavailable for ACP: Kollab cannot verify goal evidence "
             "or token spend yet. Switch to a native provider profile."
         )
+    queue = getattr(coordinator, "_queue_processor", None)
+    if getattr(queue, "spend_paused", False) is True:
+        return f"{queue.spend_limit.pause_text} Change the limit or the model, then resume the goal."
     return None
 
 

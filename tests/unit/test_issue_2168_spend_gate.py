@@ -285,7 +285,7 @@ def test_a_goal_waits_with_the_reason(agent):
     lapis.fixture.session_stats["total_cost_usd"] = 5
     lapis.limit.set(5)
     assert goal_execution_unavailable_reason(coordinator) == (
-        "Paused at the $5 spend limit. Raise the limit, then resume the goal."
+        "Paused at the $5 spend limit. Change the limit or the model, then resume the goal."
     )
 
 
