@@ -8,6 +8,7 @@ profile has to read that one again, and nothing else it runs on may change.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from types import SimpleNamespace
 
@@ -17,6 +18,7 @@ from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor.state.interface import ProfileActivationError
 from kollabor.state.local import LocalStateService
 from kollabor_ai.profile_manager import ProfileManager
+from kollabor_config.provisioned_state import default_provisioned_state_path
 from kollabor_events.dict_utils import safe_get
 
 
@@ -290,6 +292,38 @@ async def test_a_switch_that_fails_leaves_the_agent_on_what_it_ran(agent, name):
         await agent.state.set_active_profile(name)
 
     assert _runs_on(agent) == ("work", "picked")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrong", [{"effort": {"bad": 1}}, {"provider_profile": ["work"]}, {"temperature": "warm"}])
+async def test_a_default_profile_with_a_value_of_a_wrong_kind_gives_way(agent, wrong):
+    _save(agent.home, work="", other="key")
+    _save_default(agent.home, **{"provider_profile": "work", "model": SONNET, **wrong})
+    agent.profiles.config = _Config(agent.home)
+
+    await _send(agent)
+    with contextlib.suppress(Exception):  # the message goes out all the same
+        await _send(agent)
+
+    assert _runs_on(agent)[0] == "other"
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_came_with_a_network_is_not_taken_for_a_deleted_one(agent):
+    # Those are saved in a file of their own, and that one cannot be read now.
+    _save(agent.home, other="key")
+    own_file = default_provisioned_state_path()
+    own_file.parent.mkdir(mode=0o700, exist_ok=True)
+    own_file.write_text("{")
+    own_file.chmod(0o600)
+
+    await _send(agent)
+    await _send(agent)
+    assert _runs_on(agent) == ("work", "picked")
+
+    own_file.unlink()
+    await _send(agent)
+    assert _runs_on(agent)[0] == "other"
 
 
 @pytest.mark.asyncio
