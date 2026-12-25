@@ -9,6 +9,7 @@ import asyncio
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -138,6 +139,8 @@ class ACPOrchestrator:
         permission_decider: Any = None,
     ) -> None:
         self.event_bus = event_bus
+        self.reports_cost: bool | None = None
+        self._counted_process_cost = 0.0
         self.identity = identity
         self.hub_plugin = hub_plugin
         self.permission_decider = permission_decider
@@ -573,6 +576,7 @@ class ACPOrchestrator:
         elif self._loadout_override and self._loadout_override[0] != profile.name:
             self._loadout_override = None
         self._closed = False
+        self.reports_cost = None
         self._starting = True
         self._pending_ready_runner = None
         self._forget_session_picks()
@@ -714,6 +718,8 @@ class ACPOrchestrator:
     async def _runner_lifecycle(self, state: str, runner: ACPRunner) -> None:
         if runner is not self._runner:
             return
+        if state == "starting":
+            self._counted_process_cost = 0.0
         if state == "starting" and self.hub_plugin is not None:
             token, generation = self.hub_plugin.rotate_acp_hub_binding()
             self._binding = (token, generation)
@@ -1890,6 +1896,8 @@ class ACPOrchestrator:
         settled_usage: dict[str, Any] | None = None
         try:
             result = await admission.future
+            if result.stop_reason == "end_turn" and self.reports_cost is None:
+                self._set_reports_cost(False)
             # Once the adapter returned, its usage was incurred even if any
             # later binding or history operation fails or is cancelled.
             settled_usage = self._settle_turn_usage(result)
@@ -2203,6 +2211,46 @@ class ACPOrchestrator:
         self._delivery_tasks.add(task)
         task.add_done_callback(self._delivery_tasks.discard)
 
+    def _count_spend_report(self, cost: Any) -> None:
+        """Count cumulative USD reports once, even when a process restarts."""
+        if not isinstance(cost, dict):
+            return
+        currency = cost.get("currency")
+        if not isinstance(currency, str) or currency.upper() != "USD":
+            if isinstance(currency, str) and currency:
+                self._set_reports_cost(False)
+            return
+        amount = cost.get("amount")
+        if isinstance(amount, bool) or not isinstance(amount, (int, float, str)):
+            return
+        try:
+            amount = float(amount)
+        except (ValueError, OverflowError):
+            return
+        if not math.isfinite(amount) or amount < 0:
+            return
+        llm = self.event_bus.get_service("llm_service")
+        stats = getattr(llm, "session_stats", None)
+        if not isinstance(stats, dict):
+            return
+        delta = amount - self._counted_process_cost if amount >= self._counted_process_cost else amount
+        self._counted_process_cost = amount
+        stats["total_cost_usd"] = float(stats.get("total_cost_usd", 0.0) or 0.0) + delta
+        changed = self.reports_cost is not True
+        self.reports_cost = True
+        self._publish_spend(changed)
+
+    def _publish_spend(self, known_changed: bool = False) -> None:
+        llm = self.event_bus.get_service("llm_service")
+        limit = getattr(llm, "spend_limit", None)
+        if limit is not None and (known_changed or limit.limit_usd is not None):
+            publish_semantic(self.event_bus, "spend_limit", state=limit.state())
+
+    def _set_reports_cost(self, value: bool) -> None:
+        if self.reports_cost is not value:
+            self.reports_cost = value
+            self._publish_spend(True)
+
     def _on_runner_update(self, update: dict[str, Any]) -> Any:
         kind = "token" if update.get("kind") == "text" else str(update.get("kind", "update"))
         key = (str(update.get("request_id") or ""), int(update.get("turn_id") or 0))
@@ -2324,6 +2372,7 @@ class ACPOrchestrator:
                         success=payload.get("status") == "completed",
                     )
         if kind == "usage_update":
+            self._count_spend_report(payload.get("cost"))
             stats = getattr(llm, "session_stats", None)
             if isinstance(stats, dict):
                 stats["acp_usage"] = dict(payload)

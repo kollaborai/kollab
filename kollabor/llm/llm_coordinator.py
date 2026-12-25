@@ -2906,6 +2906,9 @@ class LLMService:
         return name if isinstance(name, str) else ""
 
     def _next_model_has_price(self) -> bool:
+        if self._profile_selects_acp()[0]:
+            acp = self._active_acp()
+            return getattr(acp, "reports_cost", None) is not False
         api = self.api_service
         return resolve_pricing(api.effective_provider_type, api.effective_model) is not None
 
