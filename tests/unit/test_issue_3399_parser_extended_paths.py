@@ -66,3 +66,10 @@ def test_double_quoted_windows_path_is_kept_as_typed(line, expected_args):
 )
 def test_escapes_typed_on_purpose_still_count(line, expected_args):
     assert _args(line) == expected_args
+
+
+@pytest.mark.parametrize("path", [r"C:\folder\my", r"\\server\share\my", r"\\?\C:\folder\my"])
+def test_a_space_after_a_separator_ends_every_windows_path(path):
+    # So `C:\folder\ --mode=read` is two arguments. A path with a space is quoted.
+    assert _args(f"/open {path}\\ file.txt") == [f"{path}\\", "file.txt"]
+    assert _args(f'/open "{path}\\ file.txt"') == [f"{path}\\ file.txt"]
