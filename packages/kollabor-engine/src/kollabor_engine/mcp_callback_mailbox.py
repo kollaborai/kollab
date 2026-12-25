@@ -79,7 +79,7 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-async def _body(request: Request) -> tuple[dict[str, str] | None, int]:
+async def _body(request: Request, *, digest_only: bool = False) -> tuple[dict[str, str] | None, int]:
     raw = bytearray()
     async for chunk in request.stream():
         if len(raw) + len(chunk) > _MAX_BODY:
@@ -87,9 +87,13 @@ async def _body(request: Request) -> tuple[dict[str, str] | None, int]:
         raw.extend(chunk)
     try:
         value = json.loads(raw, object_pairs_hook=_unique_pairs)
-        if not isinstance(value, dict) or set(value) != {"state", "secret"}:
+        if not isinstance(value, dict):
             raise ValueError
-        if not _opaque(value["state"]) or not _opaque(value["secret"]):
+        if digest_only:
+            if (set(value) != {"state_digest"} or not isinstance(value["state_digest"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", value["state_digest"])):
+                raise ValueError
+        elif set(value) != {"state", "secret"} or not _opaque(value["state"]) or not _opaque(value["secret"]):
             raise ValueError
         return value, 200
     except ValueError, UnicodeError, RecursionError:
@@ -192,10 +196,12 @@ def create_callback_app(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
-    async def checked_body(request: Request) -> tuple[dict[str, str] | None, JSONResponse | None]:
+    async def checked_body(
+        request: Request, *, digest_only: bool = False
+    ) -> tuple[dict[str, str] | None, JSONResponse | None]:
         if not authorized(request):
             return None, _error(401)
-        value, status = await _body(request)
+        value, status = await _body(request, digest_only=digest_only)
         if value is None:
             return None, _error(status)
         return value, None
@@ -257,6 +263,26 @@ def create_callback_app(
             return _error(404)
         entry.status, entry.response = "closed", None
         return _json(200, {"status": "cancelled"})
+
+    @app.post("/v1/abandon")
+    async def abandon(request: Request) -> JSONResponse:
+        body, error = await checked_body(request, digest_only=True)
+        if error is not None or body is None:
+            return error if error is not None else _error(400)
+        expire()
+        state = bytes.fromhex(body["state_digest"])
+        entry = entries.get(state)
+        if entry is None:
+            if len(entries) >= limit:
+                return _error(503)
+            entry = _Mailbox(b"", clock() + ttl, status="closed")
+            entries[state] = entry
+        else:
+            entry.status, entry.response, entry.expires = "closed", None, clock() + ttl
+            if entry.timer is not None:
+                entry.timer.cancel()
+        entry.timer = asyncio.get_running_loop().call_later(ttl, expire_one, state, entry)
+        return _json(200, {"status": "abandoned"})
 
     @app.get("/callback")
     async def callback(request: Request) -> HTMLResponse:

@@ -1,6 +1,7 @@
 """Device- and session-bound lifecycle for remote MCP authorization attempts."""
 
 import asyncio
+import hashlib
 import logging
 import re
 import secrets
@@ -335,16 +336,17 @@ class RemoteMCPAuthorizationBroker:
                         arm_done = True
                 if arm_done:
                     try:
-                        if attempt.mailbox_secret is None:
-                            failed = True
-                        else:
-                            async with asyncio.timeout(15):
+                        async with asyncio.timeout(15):
+                            if attempt.mailbox_secret is None:
+                                digest = hashlib.sha256(attempt.state.encode("ascii")).hexdigest()
+                                await self._mailbox.abandon_digest(digest)
+                            else:
                                 await self._mailbox.cancel(attempt.state, attempt.mailbox_secret)
-                            attempt.mailbox_cleaned = True
-                            attempt.mailbox_secret = None
-                            if attempt.scrub_timer is not None:
-                                attempt.scrub_timer.cancel()
-                                attempt.scrub_timer = None
+                        attempt.mailbox_cleaned = True
+                        attempt.mailbox_secret = None
+                        if attempt.scrub_timer is not None:
+                            attempt.scrub_timer.cancel()
+                            attempt.scrub_timer = None
                     except asyncio.CancelledError:
                         task = asyncio.current_task()
                         if task is not None and task.cancelling():

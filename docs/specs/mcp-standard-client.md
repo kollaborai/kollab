@@ -472,6 +472,26 @@ high-entropy service credential and is single-operator, not a multi-tenant
 service. Initial deployment is one process until shared storage has an explicit
 atomic, isolated design; multiple workers would route callbacks to different
 memories.
+
+For cleanup after a retrieval secret has been erased, the single-operator
+prototype exposes an authenticated, cleanup-only action keyed by the SHA-256
+digest of the state. It never returns the callback response or authorization code.
+It closes an existing entry or creates a bounded tombstone for an unknown
+digest, so an arm request arriving later cannot immediately recreate it. Its
+success response does not reveal whether an entry existed; an unavailable or
+full service is not a successful cleanup. At capacity, an authenticated caller
+can distinguish an existing digest from an unknown one because only the latter
+needs a new slot. The service credential and digest can be used to deny that
+attempt, so the credential remains operator-scoped and this action must not be
+treated as a multi-tenant authorization design.
+The tombstone lasts only for the service's bounded lifetime; it does not prove
+that an arbitrarily delayed request or a service restart cannot create a later
+entry. The polling API still requires the separate retrieval secret; the
+service and its TLS intermediaries can see the callback data. A normal
+cancellation 404 can mean a missing entry, a closed entry, or a secret
+mismatch. The client requires a successful cleanup-only acknowledgement
+before treating that response as cancelled.
+Durable engine recovery and generation-bound daemon cleanup are still needed.
 The wiring is experimental and disabled by default. Do not enable it for real
 use until the service, authenticated engine polling, initiating-device status
 and cancellation, deployment configuration, and actual proxy log behavior have
@@ -513,15 +533,17 @@ test-only certificate; DNS is restricted to that loopback listener. This does
 not verify an installed device, public callback host, or reverse proxy.
 Other offline tests cover authentication, one-time delivery, expiry,
 cancellation, malformed input, response limits and redirects. Those tests do
-not prove a deployed service, installed device, or real proxy privacy. Failed
-mailbox or daemon cleanup remains retryable in the running broker while its
-retrieval secret is available. Verified mailbox cancellation or delivery clears
-that secret immediately. For failed cleanup, a timer clears the broker's copy
-100 seconds after the authorization deadline, allowing one bounded cleanup
-pass; shutdown also clears it. An in-flight operation can temporarily retain
-its own copy, and a stopped event loop cannot run the timer. Erasing the secret
-does not claim that the service cancelled the mailbox: the unresolved cleanup
-stays blocked. Recovery after expiry or engine restart still needs a durable,
+not prove a deployed service, installed device, or real proxy privacy. Verified
+mailbox cancellation or delivery clears the retrieval secret immediately. For
+failed cleanup, a timer clears the broker's copy 100 seconds after the
+authorization deadline, allowing one bounded cleanup pass; shutdown also
+clears it. An in-flight operation can temporarily retain its own copy, and a
+stopped event loop cannot run the timer. After erasure, the running broker can
+retry the cleanup-only action using the state digest. It keeps the attempt
+blocked until the service explicitly acknowledges the tombstone and daemon
+cleanup also succeeds. If the original arm request never settles, cleanup
+remains blocked because its eventual outcome is unknown. This path has offline
+fixture coverage; recovery after engine restart still needs a durable,
 verifiable policy.
 
 The installed Python SDK 2.3.0 loads a stored token and client record without

@@ -1,6 +1,8 @@
 """Explicit, bounded engine client for a separately trusted callback mailbox."""
 
+import hashlib
 import json
+import re
 import secrets
 from typing import Any
 from urllib.parse import urlsplit
@@ -73,6 +75,22 @@ class CallbackMailboxClient:
         with protected_mcp_diagnostics():
             await self._http.aclose()
 
+    async def _request_json(self, operation: str, body: dict[str, str]) -> tuple[int, dict[str, Any]]:
+        try:
+            with protected_mcp_diagnostics():
+                response = await self._http.post(
+                    self._callback.copy_with(path=f"/v1/{operation}"), json=body
+                )
+                content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+                if content_type != "application/json":
+                    raise ValueError
+                value = json.loads(response.content, object_pairs_hook=_unique_pairs)
+                if not isinstance(value, dict):
+                    raise ValueError
+                return response.status_code, value
+        except Exception:
+            raise CallbackMailboxError("Callback mailbox is unavailable") from None
+
     async def _post(self, operation: str, state: str, secret: str) -> tuple[int, dict[str, Any]]:
         if (
             operation not in {"arm", "poll", "cancel"}
@@ -83,24 +101,12 @@ class CallbackMailboxClient:
             or secrets.compare_digest(self._service_secret, state)
         ):
             raise ValueError("Callback mailbox request is invalid")
-        try:
-            with protected_mcp_diagnostics():
-                response = await self._http.post(
-                    self._callback.copy_with(path=f"/v1/{operation}"), json={"state": state, "secret": secret}
-                )
-                content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-                if content_type != "application/json":
-                    raise ValueError
-                value = json.loads(response.content, object_pairs_hook=_unique_pairs)
-                if not isinstance(value, dict):
-                    raise ValueError
-                if response.status_code == 404 and operation == "cancel":
-                    if value != {"error": "Callback mailbox request unavailable"}:
-                        raise ValueError
-                    return 404, {}
-                return response.status_code, value
-        except Exception:
-            raise CallbackMailboxError("Callback mailbox is unavailable") from None
+        status, value = await self._request_json(operation, {"state": state, "secret": secret})
+        if status == 404 and operation == "cancel":
+            if value != {"error": "Callback mailbox request unavailable"}:
+                raise CallbackMailboxError("Callback mailbox is unavailable")
+            return 404, {}
+        return status, value
 
     async def arm(self, state: str, secret: str) -> None:
         status, result = await self._post("arm", state, secret)
@@ -144,5 +150,15 @@ class CallbackMailboxClient:
 
     async def cancel(self, state: str, secret: str) -> None:
         status, result = await self._post("cancel", state, secret)
-        if status != 404 and (status != 200 or result != {"status": "cancelled"}):
+        if status == 404:
+            await self.abandon_digest(hashlib.sha256(state.encode("ascii")).hexdigest())
+        elif status != 200 or result != {"status": "cancelled"}:
+            raise CallbackMailboxError("Callback mailbox is unavailable")
+
+    async def abandon_digest(self, state_digest: str) -> None:
+        """Close an attempt without retrieving its response or retaining its secret."""
+        if not isinstance(state_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", state_digest):
+            raise ValueError("Callback mailbox request is invalid")
+        status, result = await self._request_json("abandon", {"state_digest": state_digest})
+        if status != 200 or result != {"status": "abandoned"}:
             raise CallbackMailboxError("Callback mailbox is unavailable")
