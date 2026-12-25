@@ -15,6 +15,8 @@ let agreed = !storeBuild;
 try { agreed ||= localStorage.getItem(AI_CONSENT) === "1"; } catch { /* ask again */ }
 
 let scanning = false;
+let pendingInvite = null;
+const OPENED_LINK = "kollab.phone.opened-link";
 
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -66,9 +68,12 @@ function consentScreen() {
     button("Agree and Continue", "fill", () => {
       agreed = true;
       try { localStorage.setItem(AI_CONSENT, "1"); } catch { /* asked again at the next launch */ }
-      linkScreen();
+      const invite = pendingInvite;
+      pendingInvite = null;
+      if (invite) void openInvite(invite);
+      else linkScreen();
     }),
-    button("Not Now", "link", startScreen),
+    button("Not Now", "link", () => { pendingInvite = null; startScreen(); }),
     privacyLink()
   );
 }
@@ -129,6 +134,7 @@ async function startScan() {
     endScan();
     return pasteScreen();
   }
+  if (!scanning) return;
   scanScreen();
   let result;
   try {
@@ -136,7 +142,8 @@ async function startScan() {
   } catch {
     const cancelled = !scanning;
     endScan();
-    return cancelled ? linkScreen() : pasteScreen();
+    if (!cancelled) pasteScreen();
+    return;
   }
   if (!scanning) return;
   endScan();
@@ -225,6 +232,39 @@ function hasLink() {
   }
 }
 
+function openedLink(text) {
+  const invite = parseInvite(text, Date.now() / 1000);
+  if (!invite) return;
+  if (hasLink()) {
+    window.__KOLLAB_APP__ ||= {};
+    window.__KOLLAB_APP__.keptLink = true;
+    window.dispatchEvent(new CustomEvent("kollab:kept-link"));
+    return;
+  }
+  if (scanning) {
+    endScan();
+    void scanner("cancel").catch(() => {});
+  }
+  if (storeBuild && new URLSearchParams(location.search).has("demo")) {
+    try { sessionStorage.setItem(OPENED_LINK, invite.url); } catch { return; }
+    location.replace("./index.html");
+    return;
+  }
+  if (!agreed) {
+    pendingInvite = invite.url;
+    consentScreen();
+  } else {
+    void openInvite(invite.url);
+  }
+}
+
+window.addEventListener("kollab:opened-link", (event) => openedLink(event.detail));
+let savedOpenedLink = null;
+try {
+  savedOpenedLink = sessionStorage.getItem(OPENED_LINK);
+  sessionStorage.removeItem(OPENED_LINK);
+} catch { /* no pending link */ }
+
 let saved = null;
 try { saved = localStorage.getItem(DIRECTORY); } catch { /* no saved directory */ }
 const directory = launchDirectory(saved, location.search);
@@ -234,3 +274,4 @@ else if (storeBuild && query.has("relink")) linkScreen();
 else if (storeBuild && ((directory && hasLink()) || new URLSearchParams(location.hash.slice(1)).has("room"))) startStoreLoader();
 else if (!storeBuild && directory) resume(directory);
 else startScreen();
+if (savedOpenedLink) openedLink(savedOpenedLink);
