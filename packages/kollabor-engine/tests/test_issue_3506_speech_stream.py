@@ -102,6 +102,25 @@ async def test_a_quiet_stream_shows_that_it_lives(room, monkeypatch):
     await speech.aclose()
 
 
+async def test_an_agent_at_work_with_nothing_to_say_does_not_look_gone(room, monkeypatch):
+    """The worker hangs up on a stream that is silent for 45 s, whatever else the agent does."""
+    monkeypatch.setattr(voice_control, "SPEECH_KEEPALIVE_S", 0.05)
+    speech = await room.control.speech(room.sid)
+    assert await line(speech) == {"busy": False}
+
+    async def work():
+        while True:
+            tell(room, {"type": "tool_result", "name": "terminal"})
+            await asyncio.sleep(0.005)
+
+    working = asyncio.create_task(work())
+    try:
+        assert [await line(speech), await line(speech)] == [{}, {}]
+    finally:
+        working.cancel()
+        await speech.aclose()
+
+
 async def test_an_error_is_shown_and_said_and_the_stream_goes_on(room):
     speech = await room.control.speech(room.sid)
     await line(speech)
