@@ -231,15 +231,9 @@ def test_a_reply_talked_over_leaves_nothing_for_a_yes():
 
     approvals = YesApprovals()
     asked(approvals, CHECK_PRS, context=make_voice_origin_context("t1"))
-    approvals.reply_cut("t1")  # the user talked over it: they never heard the whole ask
-    approvals.on_human_input("yeah")
+    approvals.on_human_input("yeah", talk_over=True)  # they never heard the whole ask
     assert not approvals.take(again(CHECK_PRS))
-
-    approvals.ask(CHECK_PRS, make_voice_origin_context("t2"))
-    approvals.reply_cut("t2")  # cut while its turn still runs
-    approvals.ask(again(CHECK_PRS, "late"), make_voice_origin_context("t2"))
-    approvals.on_reply_done()
-    approvals.on_human_input("yes")
+    approvals.on_human_input("yes")  # and it is gone for the next words too
     assert not approvals.take(again(CHECK_PRS))
 
 

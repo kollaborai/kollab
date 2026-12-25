@@ -229,7 +229,6 @@ async def test_a_chain_a_safety_exit_stops_ends_its_requests(monkeypatch):
     processor.processing_queue.put_nowait(TaggedInput("a", ("A",)))
     processor.turn_completed = False
     processor._last_tool_error_sig = None
-    processor._open_voice_turn = None
     processor.message_display_service = MagicMock()
 
     async def batch(messages):
@@ -352,8 +351,6 @@ def _turn_processor():
     processor.active_request_ids = ()
     processor.active_origin_context = None
     processor.cancel_processing = False
-    processor._after_turn = []
-    processor._run_after_turn = AsyncMock()
     processor.tool_executor = SimpleNamespace(yes_approvals=None)
     processor._add_message_fn = lambda *args, **kwargs: None
     return processor
