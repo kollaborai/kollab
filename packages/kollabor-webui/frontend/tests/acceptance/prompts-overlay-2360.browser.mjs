@@ -11,7 +11,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-cor
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const output = path.resolve(process.argv[2] ?? path.join(process.env.TMPDIR ?? os.tmpdir(), "prompts-overlay-2360-proof"));
 const vite = await createServer({ root, configFile: path.join(root, "vite.config.ts"), clearScreen: false,
-  cacheDir: path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-prompts-overlay-vite-cache"),
+  cacheDir: fs.mkdtempSync(path.join(os.tmpdir(), "kollab-prompts-overlay-vite-cache-")),
   logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false } });
 let browser;
 try {
@@ -49,4 +49,5 @@ try {
 } finally {
   await browser?.close();
   await vite.close();
+  fs.rmSync(vite.config.cacheDir, { recursive: true, force: true });
 }

@@ -4,7 +4,7 @@
 // Omit the output folder to assert the states without writing screenshots.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ const vite = await createServer({
       "@aliimam/icons": path.join(frontendRoot, "node_modules/@aliimam/icons/dist/index.mjs"),
     },
   },
-  cacheDir: path.join(tmpdir(), "kollab-providers-area-2330-vite"),
+  cacheDir: await mkdtemp(path.join(tmpdir(), "kollab-providers-area-2330-vite-")),
   optimizeDeps: { entries: ["tests/providers-area-2330.fixture.tsx"] },
   base: "./",
   clearScreen: false,
@@ -229,4 +229,5 @@ try {
 } finally {
   await browser?.close();
   await vite.close();
+  await rm(vite.config.cacheDir, { recursive: true, force: true });
 }
