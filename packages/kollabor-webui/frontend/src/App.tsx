@@ -133,6 +133,7 @@ import { VoiceRoomProvider } from "./voice/voice-room";
 import { agentName, sessionHeading } from "@/utils/session-display";
 import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
+import { startBackgroundPoll } from "@/hooks/background-poll";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { useSharedDock } from "@/hooks/use-shared-dock";
@@ -869,12 +870,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSelectedIdentity((current) => keepPick(current, launchChoices));
   }, [launchChoices]);
 
-  // A person who opens a list of agents gets the next poll at once, with new lists (#2161).
-  const nextPoll = useRef({ fresh: false, now: () => {} });
-  const onAgentListOpen = useCallback(() => {
-    nextPoll.current.fresh = true;
-    nextPoll.current.now();
-  }, []);
+  // A person who opens a list of agents gets a new one at once (#2161).
+  const backgroundPoll = useRef<ReturnType<typeof startBackgroundPoll> | null>(null);
+  const onAgentListOpen = useCallback(() => backgroundPoll.current?.now(), []);
 
   const refreshAgentPool = useCallback(async (includeLaunchPool = true) => {
     try {
@@ -1010,98 +1008,33 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [activeId, loadSessions]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const pollTimerRef = { current: null as number | null };
-    let wakeResolver: (() => void) | null = null;
-    const waitWhileHidden = () => {
-      if (typeof document === "undefined" || document.visibilityState !== "hidden") {
-        return Promise.resolve();
-      }
-      return new Promise<void>((resolve) => {
-        const done = () => {
-          document.removeEventListener("visibilitychange", onVisibility);
-          controller.signal.removeEventListener("abort", done);
-          resolve();
-        };
-        const onVisibility = () => {
-          if (document.visibilityState !== "hidden") done();
-        };
-        document.addEventListener("visibilitychange", onVisibility);
-        controller.signal.addEventListener("abort", done, { once: true });
-      });
-    };
-    const waitPollDelay = (delayMs: number) =>
-      new Promise<void>((resolve) => {
-        const finish = () => {
-          if (pollTimerRef.current !== null) {
-            window.clearTimeout(pollTimerRef.current);
-            pollTimerRef.current = null;
-          }
-          if (wakeResolver === finish) wakeResolver = null;
-          controller.signal.removeEventListener("abort", finish);
-          resolve();
-        };
-        wakeResolver = finish;
-        pollTimerRef.current = window.setTimeout(finish, delayMs);
-        controller.signal.addEventListener("abort", finish, { once: true });
-      });
-    nextPoll.current.now = () => wakeResolver?.();
-    const onVisibleWake = () => {
-      if (typeof document !== "undefined" && document.visibilityState !== "hidden") {
-        wakeResolver?.();
-      }
-    };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibleWake);
-    }
-    const poll = async () => {
-      // The boot effect already loaded these lists. PhoneLink uses events
-      // for active sessions and a slower fallback for the sidebar.
-      const intervalMs = inPhoneApp(location.pathname) ? 15_000 : 3_000;
-      let delayMs = intervalMs;
-      await waitPollDelay(delayMs);
-      while (!controller.signal.aborted) {
-        await waitWhileHidden();
-        if (controller.signal.aborted) break;
-        const { fresh } = nextPoll.current;
-        nextPoll.current.fresh = false;
-        try {
-          const watched = activeIdRef.current;
-          const next = await loadSessions(controller.signal);
-          if (!controller.signal.aborted) {
-            // Deleted elsewhere (another tab, the CLI, a dead daemon): close it
-            // instead of retrying its streams every second. Only when the open
-            // session did not change mid-request, so a new one is never closed.
-            if (watched && watched === activeIdRef.current && !next.some((item) => item.session_id === watched)) {
-              setActiveId(null);
-            }
-          }
-          // Live hub state for the sidebar gems; skip the update when nothing
-          // moved so the chat does not re-render every poll.
-          const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), controller.signal, fresh);
-          const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
-          if (!controller.signal.aborted) {
-            setRestartAgents(restartFlag === true);
-            setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
-            setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
-            applyLaunchPool(launchResult.agents || []);
-          }
-          delayMs = intervalMs;
-        } catch {
-          // Keep the last known sidebar while the daemon is unavailable; back off to avoid storms.
-          delayMs = Math.min(delayMs * 2, 30_000);
+    // The boot effect already loaded these lists. PhoneLink uses events
+    // for active sessions and a slower fallback for the sidebar.
+    const poll = startBackgroundPoll(async (signal, fresh) => {
+      try {
+        const watched = activeIdRef.current;
+        const next = await loadSessions(signal);
+        // Deleted elsewhere (another tab, the CLI, a dead daemon): close it
+        // instead of retrying its streams every second. Only when the open
+        // session did not change mid-request, so a new one is never closed.
+        if (!signal.aborted && watched && watched === activeIdRef.current && !next.some((item) => item.session_id === watched)) {
+          setActiveId(null);
         }
-        if (!nextPoll.current.fresh) await waitPollDelay(delayMs);
+      } finally {
+        // Live hub state for the sidebar gems; skip the update when nothing
+        // moved so the chat does not re-render every poll.
+        const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), signal, fresh);
+        const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
+        if (!signal.aborted) {
+          setRestartAgents(restartFlag === true);
+          setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
+          setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
+          applyLaunchPool(launchResult.agents || []);
+        }
       }
-    };
-    void poll();
-    return () => {
-      controller.abort();
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibleWake);
-      }
-      if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
-    };
+    }, inPhoneApp(location.pathname) ? 15_000 : 3_000);
+    backgroundPoll.current = poll;
+    return poll.stop;
   }, [applyLaunchPool, loadSessions]);
 
   // A page served from an older (or newer) bundle than the running engine can

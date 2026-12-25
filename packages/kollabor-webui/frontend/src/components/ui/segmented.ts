@@ -15,4 +15,3 @@ export function segmentedItem(active: boolean, className?: string) {
     className,
   );
 }
-
