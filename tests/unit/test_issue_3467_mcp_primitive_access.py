@@ -40,7 +40,8 @@ async def test_resource_access_crosses_rpc_and_selected_session(monkeypatch):
     bridge = Bridge()
     register_state_handlers(bridge, local)
     remote = RemoteStateService(bridge)
-    monkeypatch.setattr(sessions, "get_session_registry", lambda: {"selected": SimpleNamespace(state=remote)})
+    registry = {"selected": SimpleNamespace(state=remote)}
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
     response = await sessions.access_mcp_primitive(
         "selected",
         "two",
