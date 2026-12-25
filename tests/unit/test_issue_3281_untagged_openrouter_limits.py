@@ -104,6 +104,18 @@ def test_a_new_tagged_entry_starts_from_the_untagged_entry():
     assert data["models"]["acme/model:tee"] == {**known, "max_output": 100}
 
 
+def test_an_untagged_entry_keeps_the_limits_its_row_leaves_out():
+    known = {"provider": "openrouter", "context_window": 1000, "max_output": 1000}
+    data = {"models": {"acme/model": dict(known)}}
+    rows = [{"id": "acme/model"}, _row("acme/model:tee", 100, 100)]
+
+    upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+
+    assert data["models"]["acme/model"] == known
+    assert data["models"]["acme/model:tee"]["context_window"] == 100
+    assert data["models"]["acme/model:tee"]["max_output"] == 100
+
+
 def test_a_tagged_entry_keeps_what_its_own_row_does_not_state():
     untagged = {"provider": "openrouter", "context_window": 1000, "max_output": 1000}
     tagged = {**untagged, "max_output": 100, "supports_vision": True, "pricing_in": 2.0}
