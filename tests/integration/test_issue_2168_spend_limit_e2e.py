@@ -209,7 +209,7 @@ def test_it_stops_at_the_limit_keeps_a_message_and_goes_on_after_a_raise(chat):
 
     chat.tools = 1
     chat.set_limit(None)
-    wait_for("the last answer", lambda: "Done." in json.dumps(chat.api("GET", f"{chat.chat}/history")))
+    wait_for("the last answer", lambda: chat.api("GET", f"{chat.chat}/history")["history"][-1]["content"] == "Done.")
     assert len(chat.calls) == 6
 
 
