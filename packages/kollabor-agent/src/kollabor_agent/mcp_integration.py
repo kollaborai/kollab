@@ -929,6 +929,18 @@ class MCPIntegration:
         return errors
 
     @staticmethod
+    def _settings_error(config: Dict[str, Any]) -> str:
+        """Why Kollab does not start a server with these settings, for a person. Empty when it does."""
+        command, args = config.get("command"), config.get("args", [])
+        if config.get("type") != "stdio" or not isinstance(command, str) or not command.strip():
+            return _NO_PROGRAM
+        if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
+            return "Its arguments are not a list of texts."
+        if not isinstance(config.get("env", {}), dict):
+            return "Its environment variables are not names with values."
+        return ""
+
+    @staticmethod
     def _command_from_config(config: Dict[str, Any]) -> Optional[str]:
         """Build the command line used to launch a configured MCP server.
 
@@ -1087,11 +1099,10 @@ class MCPIntegration:
                 logger.debug(f"Skipping disabled MCP server: {server_name}")
                 continue
 
-            self.start_errors[server_name] = _NO_PROGRAM
-            if server_config.get("type") == "stdio":
+            self.start_errors[server_name] = self._settings_error(server_config)
+            if not self.start_errors[server_name]:
                 command = self._command_from_config(server_config)
                 if command:
-                    self.start_errors[server_name] = ""
                     tools = await self._connect_and_list_tools(server_name, command)
                     if self._cancel_requested:  # Kollab ended it, whatever it looked like from here
                         self.start_errors[server_name] = _CANCELLED
