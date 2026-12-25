@@ -22,7 +22,7 @@ describe("App session polling (#2055)", () => {
 
   it("reads the sessions in the background poll, less often in the phone app", () => {
     // When it asks is checked in background-poll-2161.test.ts.
-    const polling = between("= startBackgroundPoll(", "// A page served from an older");
+    const polling = between("const every = ", "// A page served from an older");
 
     expect(polling).toContain("await loadSessions(signal)");
     expect(polling).toContain("inPhoneApp(location.pathname) ? 15_000 : 3_000");
