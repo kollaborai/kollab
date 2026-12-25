@@ -1,0 +1,96 @@
+"""Abandoned authorization starts may close only their own connection."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from kollabor_agent import mcp_integration
+
+
+@pytest.fixture
+def integration(monkeypatch, tmp_path):
+    monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
+    integration = mcp_integration.MCPIntegration(workspace=tmp_path)
+    integration.mcp_servers["fixture"] = {"type": "http", "url": "https://example.invalid/mcp"}
+    integration._finish_authorized_server = AsyncMock()
+    return integration
+
+
+class Authorization:
+    def __init__(self, *_args, **_kwargs):
+        self.provider = object()
+
+    async def challenge(self):
+        await asyncio.Event().wait()
+
+    def cancel(self):
+        pass
+
+
+class Connection:
+    def __init__(self, *_args, **_kwargs):
+        self.initialized = True
+        self.close = AsyncMock()
+
+
+async def immediate_connection(integration, monkeypatch):
+    monkeypatch.setattr(mcp_integration, "MCPAuthorization", Authorization)
+    monkeypatch.setattr(mcp_integration, "MCPHttpConnection", Connection)
+
+    async def connect(server, _url, connection_override=None):
+        integration.server_connections[server] = connection_override
+        integration._active_connections.add(connection_override)
+        return []
+
+    integration._connect_and_list_tools = connect
+    result = await integration.begin_mcp_authorization("fixture", "http://127.0.0.1:12345/callback")
+    return result, integration.server_connections["fixture"]
+
+
+@pytest.mark.asyncio
+async def test_abandon_closes_immediate_connection_from_that_attempt(integration, monkeypatch):
+    result, connection = await immediate_connection(integration, monkeypatch)
+    assert result["status"] == "connected"
+    await integration.abandon_mcp_authorization_start("fixture", result["attempt_id"])
+    connection.close.assert_awaited_once()
+    assert "fixture" not in integration.server_connections
+
+
+@pytest.mark.asyncio
+async def test_abandon_does_not_close_a_replacement(integration, monkeypatch):
+    result, original = await immediate_connection(integration, monkeypatch)
+    replacement = Connection()
+    integration.server_connections["fixture"] = replacement
+    await integration.abandon_mcp_authorization_start("fixture", result["attempt_id"])
+    assert integration.server_connections["fixture"] is replacement
+    original.close.assert_not_awaited()
+    replacement.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_abandon_rejects_wrong_server_or_attempt(integration, monkeypatch):
+    result, connection = await immediate_connection(integration, monkeypatch)
+    await integration.abandon_mcp_authorization_start("other", result["attempt_id"])
+    await integration.abandon_mcp_authorization_start("fixture", "wrong-attempt")
+    assert integration.server_connections["fixture"] is connection
+    connection.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_abandon_rpc_targets_the_requested_server_and_attempt():
+    from kollabor.state.handlers import register_state_handlers
+    from kollabor.state.remote import RemoteStateService
+
+    handlers = {}
+    abandon = AsyncMock()
+    register_state_handlers(SimpleNamespace(register=handlers.__setitem__),
+                            SimpleNamespace(abandon_mcp_authorization_start=abandon))
+
+    class Bridge:
+        async def call(self, name, params, timeout=None):
+            return await handlers[name](params)
+
+    await RemoteStateService(Bridge()).abandon_mcp_authorization_start("fixture", "attempt")
+    abandon.assert_awaited_once_with("fixture", "attempt")
