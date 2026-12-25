@@ -1859,7 +1859,7 @@ class EngineSession:
                 else None
             ),
             "approval_mode_warning": self.approval_mode_warning,
-            "spend_limit": None if provider == "acp" else self.spend_limit,
+            "spend_limit": self.spend_limit,
             "persistence_warning": self.persistence_warning,
             "deletion_pending": self.deletion_pending,
             "deletion_warning": self.deletion_warning,

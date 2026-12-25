@@ -101,7 +101,7 @@ async def test_an_adopted_agent_is_asked_too_and_an_older_one_has_no_limit():
 
 
 @pytest.mark.asyncio
-async def test_it_follows_the_agent_and_is_not_shown_for_a_harness():
+async def test_it_follows_the_agent_and_is_shown_for_a_harness():
     session = make_session()
     paused = {**FIVE, "used_usd": 5.1, "paused": True}
     events = [{"type": "spend_limit", "state": paused}, {"type": "daemon_closed"}]
@@ -111,4 +111,4 @@ async def test_it_follows_the_agent_and_is_not_shown_for_a_harness():
     assert session.to_dict()["spend_limit"] == paused
 
     session.profile = SimpleNamespace(name="claude", provider="acp", model="opus", description="Claude Code")
-    assert session.to_dict()["spend_limit"] is None
+    assert session.to_dict()["spend_limit"] == paused
