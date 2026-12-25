@@ -31,6 +31,39 @@ def test_last_activity_tracks_messages_and_tools_but_not_metadata(tmp_path):
     assert _last_activity(path) == epoch(third)
 
 
+def _record(timestamp, content="hello"):
+    return json.dumps({"type": "user", "timestamp": timestamp, "message": {"role": "user", "content": content}}) + "\n"
+
+
+def test_a_time_without_a_zone_is_local_as_the_log_once_wrote_it(tmp_path):
+    path = tmp_path / "old.jsonl"
+    path.write_text(_record("2026-07-01T12:00:00"))
+    assert _last_activity(path) == datetime(2026, 7, 1, 12).timestamp()
+
+
+def test_a_last_message_larger_than_the_first_read_still_counts(tmp_path):
+    path = tmp_path / "large.jsonl"
+    path.write_text(_record("2026-01-01T00:00:00Z") + _record("2026-01-01T00:05:00Z", "x" * 200_000))
+    assert _last_activity(path) == 1767225900
+
+
+def test_reading_the_list_creates_no_folder_and_survives_a_damaged_one(tmp_path, monkeypatch):
+    from kollabor_config import config_utils
+    from kollabor_engine.routes.sessions import _stamp_last_activity
+
+    monkeypatch.setattr(config_utils, "get_config_directory_candidates", lambda: [tmp_path / "state"])
+    rows = [{"workspace": str(tmp_path), "conversation_id": "never"}]
+    _stamp_last_activity(rows)
+    assert rows[0]["last_activity"] is None and not (tmp_path / "state").exists()
+
+    def damaged(*args, **kwargs):
+        raise config_utils.ProjectStateLocationError("not a regular directory")
+
+    monkeypatch.setattr(config_utils, "get_project_data_dir_candidates", damaged)
+    _stamp_last_activity(rows)
+    assert rows[0]["last_activity"] is None
+
+
 async def test_list_sessions_stamps_local_discovered_and_offline(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -50,11 +83,12 @@ async def test_list_sessions_stamps_local_discovered_and_offline(tmp_path, monke
     async def nothing(*args, **kwargs):
         return {}
 
-    monkeypatch.setattr(config_utils, "get_project_data_dir", lambda _: tmp_path)
+    monkeypatch.setattr(config_utils, "get_project_data_dir_candidates", lambda *a, **k: [tmp_path])
     monkeypatch.setattr(sessions, "_reap_dead_sessions", nothing)
     monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
     monkeypatch.setattr(sessions.HubBridge, "discover_sessions", lambda *a, **k: found)
     monkeypatch.setattr(sessions, "get_daemon_pool", lambda: SimpleNamespace(owns=lambda row: False))
+
     def stamp(rows, found):
         for row in rows:
             row["instance"] = row["session_id"]
