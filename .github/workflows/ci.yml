@@ -857,8 +857,10 @@ jobs:
       - name: Install workspace
         run: uv sync --all-packages --extra dev
 
-      - name: Check syntax-critical lint rules
-        run: uv run python -m ruff check --select E9,F63,F7,F82 kollabor packages plugins tests
+      - name: Check lint rules
+        run: |
+          uv run python -m ruff check kollabor packages plugins
+          uv run python -m ruff check --select E9,F63,F7,F82 tests
 
       - name: Compile public entry points
         run: uv run python -m py_compile kollabor/cli.py kollabor_cli_main.py plugins/hub/plugin.py
