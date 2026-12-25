@@ -555,3 +555,11 @@ headers now use native Streamable HTTP; entries requiring headers and older SSE
 still use the existing bridge. Implement secure native headers and decide the
 deprecated transport policy before removing that dependency. Avoid guessing or
 silently narrowing the requested capability set.
+
+The pinned SDK parses authorization metadata issuer URLs into a normalized URL
+object. The current protocol requires comparing the callback `iss` to the
+issuer string as published, without case folding or default-port elision. Retain
+and validate the original issuer string before claiming that compatibility;
+test accepted exact values and rejected normalized alternatives for both
+success and error responses. The current local callback additionally checks the
+issuer on denials, which the SDK's success-only code path does not cover.
