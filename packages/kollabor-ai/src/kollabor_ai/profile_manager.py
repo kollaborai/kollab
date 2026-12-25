@@ -1455,6 +1455,8 @@ class ProfileManager:
         self._local_folder = local_folder
         self._profiles: Dict[str, LLMProfile] = {}
         self._invalid_profile_errors: Dict[str, str] = {}
+        # What a save put into the project's config beside the global one.
+        self._project_copies: Dict[str, dict] = {}
         self._active_profile_name: str = "default"
         # Treat a CLI --llm selection as "explicitly set" so the
         # oauth auto-activation path below won't override it. The actual
@@ -2787,13 +2789,15 @@ class ProfileManager:
                     saved_profiles = config_data["kollabor"]["llm"]["profiles"]
                     if new and location == "global" and profile.name in saved_profiles:
                         raise ValueError(f"'{profile.name}' was saved in the meantime")
-                    saved_profiles[profile.name] = _build_profile_dict(secret_name)
+                    entry = saved_profiles[profile.name] = _build_profile_dict(secret_name)
 
                     write_text_atomic(
                         config_path,
                         json.dumps(config_data, indent=2, ensure_ascii=False),
                     )
 
+                if location == "local":
+                    self._project_copies[profile.name] = entry
                 logger.info(
                     f"Saved profile '{profile.name}' to {location} config: {config_path}"
                 )
@@ -3552,8 +3556,8 @@ class ProfileManager:
 
         Args:
             name: Profile name to delete
-            just_added: Take a new profile back. Saving it put a copy into the
-                project's config too, when that has profiles; both go.
+            just_added: Take a new profile back: also the copy that saving it
+                put into the project's config, unless that was changed since.
 
         Returns:
             True if deleted successfully, False otherwise
@@ -3584,13 +3588,13 @@ class ProfileManager:
         logger.info(f"Deleted profile: {name}")
         return True
 
-    def _delete_profile_from_config(self, name: str, project_too: bool) -> bool:
+    def _delete_profile_from_config(self, name: str, just_added: bool) -> bool:
         """
-        Delete a profile from the global config.json, and from the project's own on request.
+        Delete a profile from the global config.json, and the project's copy of a new one.
 
         Args:
             name: Profile name to delete
-            project_too: Also delete it from the project's config.json
+            just_added: Also delete the copy that saving it put into the project's config.json
 
         Returns:
             True if deleted successfully from config
@@ -3605,11 +3609,9 @@ class ProfileManager:
         )
         try:
             self._remove_saved_profile(global_path, name)
-            if project_too and project_path and project_path.resolve() != global_path.resolve():
-                try:
-                    self._remove_saved_profile(project_path, name)
-                except ValueError as e:  # not JSON: a save skipped it as well
-                    logger.debug(f"Skipping project config: {e}")
+            copy = self._project_copies.pop(name, None)
+            if just_added and copy and project_path:
+                self._remove_saved_profile(project_path, name, copy)
             logger.info(f"Deleted profile from config: {name}")
             return True
 
@@ -3618,22 +3620,22 @@ class ProfileManager:
             return False
 
     @staticmethod
-    def _remove_saved_profile(config_path: Path, name: str) -> None:
-        """Take one profile out of one config.json. Without it there, nothing is written."""
-
-        def read() -> tuple[dict, dict]:
-            data = json.loads(config_path.read_text(encoding="utf-8"))
-            return data, data.get("kollabor", {}).get("llm", {}).get("profiles") or {}
-
-        if not config_path.exists() or name not in read()[1]:
-            return
+    def _remove_saved_profile(
+        config_path: Path, name: str, only: Optional[dict] = None
+    ) -> None:
+        """Take a profile out of one config.json; with ``only``, just that version of it."""
         lock_path = config_path.with_name(f"{config_path.name}.lock")
         with locked_file(lock_path, private=True):
-            data, profiles = read()
-            if profiles.pop(name, None) is not None:
-                write_text_atomic(
-                    config_path, json.dumps(data, indent=2, ensure_ascii=False)
-                )
+            if not config_path.exists():
+                return
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+            profiles = data.get("kollabor", {}).get("llm", {}).get("profiles") or {}
+            if name not in profiles or (only and profiles[name] != only):
+                return
+            del profiles[name]
+            write_text_atomic(
+                config_path, json.dumps(data, indent=2, ensure_ascii=False)
+            )
 
     def is_active(self, name: str) -> bool:
         """
