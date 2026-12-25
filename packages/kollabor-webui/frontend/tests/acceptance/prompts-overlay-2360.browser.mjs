@@ -4,14 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { ownViteServer } from "../vite-bundled.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const output = path.resolve(process.argv[2] ?? path.join(process.env.TMPDIR ?? os.tmpdir(), "prompts-overlay-2360-proof"));
-const vite = await createServer({ root, configFile: path.join(root, "vite.config.ts"), clearScreen: false,
-  cacheDir: path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-prompts-overlay-vite-cache"),
+const vite = await ownViteServer({ root, configFile: path.join(root, "vite.config.ts"), clearScreen: false,
   logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false } });
 let browser;
 try {
