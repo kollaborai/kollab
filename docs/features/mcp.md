@@ -293,6 +293,8 @@ Use `mcp:<server>:<tool>` to identify a tool in agent scopes or on-demand
 loading. Providers receive a safe wire name tied to the server and tool. A raw
 tool name is accepted only when it identifies one registered server; use the
 qualified name if multiple servers advertise the same tool.
+Reserved characters in either component are percent-encoded, for example
+`mcp:reports%3Aarchive:lookup%3Aid`.
 
 ## Multiple Instances
 

@@ -32,7 +32,7 @@ from kollabor_config.config_utils import (
 from kollabor_events.models import EventType
 
 from .mcp_http import MCPHttpConnection
-from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, resolve_mcp_name
+from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
 from .mcp_oauth import MCPAuthorization
 from .mcp_oauth_callback import MCPLoopbackCallback
 from .mcp_oauth_storage import MCPTokenStorage
@@ -1786,7 +1786,7 @@ class MCPIntegration:
                 label = label[:255] + "…"
 
             exposed_name = _mcp_tool_id(server_name, command, tool_name)
-            canonical_name = f"mcp:{server_name}:{tool_name}"
+            canonical_name = make_canonical_mcp_name(server_name, tool_name)
             registered_tool = {
                 **tool,
                 "name": exposed_name,
@@ -1934,7 +1934,7 @@ class MCPIntegration:
             self.tool_registry[alias] = {
                 "server": server,
                 "remote_name": tool_name,
-                "canonical_name": f"mcp:{server}:{tool_name}",
+                "canonical_name": make_canonical_mcp_name(server, tool_name),
                 "display_name": tool_name,
                 "definition": definition,
                 "enabled": True,

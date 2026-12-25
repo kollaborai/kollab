@@ -597,8 +597,10 @@ the same raw tool name must not overwrite one another.
 Recommended wire strategy: keep `mcp:<server>:<tool>` as the canonical display,
 permission, history, and report identity; derive a provider-safe alias such as
 `mcp__<server>__<tool>__<hash>` for providers that reject `:` or impose a
-length limit. The registry owns both mappings and accepts the canonical name,
-wire alias, and legacy raw name only when the raw name resolves uniquely.
+length limit. Percent-encode each canonical-name component before joining it
+so names containing `:` or `%` cannot collide. The registry owns both mappings;
+any raw name, qualified name, or wire alias that identifies more than one
+registered tool is ambiguous and must not grant scope or execute.
 
 ### execution path
 

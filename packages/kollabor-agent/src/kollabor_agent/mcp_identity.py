@@ -2,12 +2,18 @@
 
 from collections.abc import Collection
 from typing import Any
+from urllib.parse import quote
+
+
+def make_canonical_mcp_name(server: str, raw: str) -> str:
+    """Encode each component so separators inside names remain unambiguous."""
+    return f"mcp:{quote(server, safe='')}:{quote(raw, safe='')}"
 
 
 def canonical_mcp_name(alias: str, item: dict[str, Any]) -> str:
     server = str(item.get("server", ""))
     raw = str(item.get("remote_name") or alias)
-    return str(item.get("canonical_name") or f"mcp:{server}:{raw}")
+    return str(item.get("canonical_name") or make_canonical_mcp_name(server, raw))
 
 
 class MCPIdentityIndex:
@@ -17,23 +23,23 @@ class MCPIdentityIndex:
         self.registry = registry
         self._raw: dict[str, list[str]] = {}
         self._canonical: dict[str, list[str]] = {}
+        self._qualified_alias: dict[str, list[str]] = {}
         for alias, item in registry.items():
             raw = str(item.get("remote_name") or alias)
             self._raw.setdefault(raw, []).append(alias)
             self._canonical.setdefault(canonical_mcp_name(alias, item), []).append(alias)
+            qualified = make_canonical_mcp_name(str(item.get("server", "")), alias)
+            self._qualified_alias.setdefault(qualified, []).append(alias)
 
     def resolve(self, name: str) -> tuple[str | None, bool]:
+        matches = set(self._raw.get(name, ()))
+        matches.update(self._canonical.get(name, ()))
+        matches.update(self._qualified_alias.get(name, ()))
         if name in self.registry:
-            if any(alias != name for alias in self._raw.get(name, ())):
-                return None, True
-            return name, False
-        canonical = self._canonical.get(name, ())
-        if len(canonical) == 1:
-            return canonical[0], False
-        raw = self._raw.get(name, ())
-        if len(raw) == 1:
-            return raw[0], False
-        return None, len(canonical) > 1 or len(raw) > 1
+            matches.add(name)
+        if len(matches) == 1:
+            return next(iter(matches)), False
+        return None, len(matches) > 1
 
     def allows(self, scope: Collection[str], name: str) -> bool:
         if any(generic in scope for generic in ("mcp", "mcp-tool", "mcp_tool")):
@@ -46,9 +52,12 @@ class MCPIdentityIndex:
         item = self.registry[alias]
         server = str(item.get("server", ""))
         raw = str(item.get("remote_name") or alias)
-        if alias in scope or canonical_mcp_name(alias, item) in scope or f"mcp:{server}:{alias}" in scope:
+        if alias in scope and self.resolve(alias) == (alias, False):
             return True
-        return raw in scope and len(self._raw.get(raw, ())) == 1
+        for qualified in (canonical_mcp_name(alias, item), make_canonical_mcp_name(server, alias)):
+            if qualified in scope and self.resolve(qualified) == (alias, False):
+                return True
+        return raw in scope and self.resolve(raw) == (alias, False)
 
 
 def resolve_mcp_name(registry: dict[str, dict[str, Any]], name: str) -> tuple[str | None, bool]:

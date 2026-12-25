@@ -21,11 +21,12 @@ import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List, Optional
+from urllib.parse import unquote
 
 from kollabor_events.models import EventType
 
 from .file_operations_executor import FileOperationsExecutor
-from .mcp_identity import canonical_mcp_name, resolve_mcp_name, scope_allows_mcp_tool
+from .mcp_identity import canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name, scope_allows_mcp_tool
 from .mcp_integration import MCPIntegration
 from .runtime import room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
@@ -3316,7 +3317,7 @@ class ToolExecutor:
                 error="Missing tool name",
             )
 
-        logger.debug(f"Executing MCP tool: {tool_name} with args {tool_arguments}")
+        logger.debug("Executing MCP tool: %s", tool_name)
 
         try:
             # MCPIntegration owns call timeout cleanup so it can close and
@@ -3996,7 +3997,15 @@ class ToolExecutor:
                 ),
             )
 
-        _prefix, server, tool_name = parts
+        _prefix, encoded_server, encoded_tool_name = parts
+        server, tool_name = unquote(encoded_server), unquote(encoded_tool_name)
+        if make_canonical_mcp_name(server, tool_name) != full_name:
+            return ToolExecutionResult(
+                tool_id=tool_id,
+                tool_type="tool_load",
+                success=False,
+                error="Invalid MCP tool name encoding; use the name shown by tool-search.",
+            )
 
         if self.mcp_integration is None:
             return ToolExecutionResult(
@@ -4008,6 +4017,14 @@ class ToolExecutor:
 
         # Resolve canonical display names to their provider-safe wire aliases.
         registry = self.mcp_integration.tool_registry
+        _, ambiguous = resolve_mcp_name(registry, full_name)
+        if ambiguous:
+            return ToolExecutionResult(
+                tool_id=tool_id,
+                tool_type="tool_load",
+                success=False,
+                error=f"MCP tool name is ambiguous: {full_name}",
+            )
         matching = [
             (alias, item) for alias, item in registry.items()
             if item.get("server") == server and (alias == tool_name or item.get("remote_name", alias) == tool_name)
