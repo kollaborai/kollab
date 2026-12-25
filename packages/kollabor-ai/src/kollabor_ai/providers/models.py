@@ -38,9 +38,9 @@ class ProviderType(str, Enum):
     GEMINI = "gemini"
 
 
-# What an HTTP header can carry: visible ASCII, a value also spaces and tabs inside (RFC 9110; h11 checks the same).
+# What the HTTP client lets into a header (h11): ASCII without line breaks and zeros, a space or tab only inside.
 _HEADER_NAME = re.compile(r"[-!#$%&'*+.^_`|~0-9a-zA-Z]+")
-_HEADER_VALUE = re.compile(r"([!-~]+([ \t]+[!-~]+)*)?")
+_HEADER_VALUE = re.compile(r"([\x01-\x08\x0e-\x1f!-\x7f]+([ \t]+[\x01-\x08\x0e-\x1f!-\x7f]+)*)?")
 
 
 class ProviderConfig(BaseModel):
@@ -81,7 +81,7 @@ class ProviderConfig(BaseModel):
 
     def _header_values(self) -> List[Optional[str]]:
         """What this provider puts into HTTP headers."""
-        return [self.api_key]
+        return [f"Bearer {self.api_key}"]
 
     @field_validator("model")
     @classmethod
@@ -149,7 +149,7 @@ class OpenAIConfig(ProviderConfig):
     api_key_format: Literal["sk-", "sk-proj-"] = "sk-"
 
     def _header_values(self) -> List[Optional[str]]:
-        return [self.api_key, self.organization]
+        return [f"Bearer {self.api_key}", self.organization]
 
     @model_validator(mode="after")
     def validate_openai_api_key(self) -> "OpenAIConfig":
@@ -192,6 +192,9 @@ class AnthropicConfig(ProviderConfig):
     # Retained for profile compatibility; APICommunicationService owns the
     # actual retry loop so all providers share one bounded policy.
     max_retries: int = Field(default=2, ge=0, le=5)
+
+    def _header_values(self) -> List[Optional[str]]:
+        return [self.api_key]
 
     @field_validator("api_key")
     @classmethod
@@ -272,7 +275,7 @@ class OpenRouterConfig(ProviderConfig):
     x_title: Optional[str] = None  # Site name for OpenRouter rankings
 
     def _header_values(self) -> List[Optional[str]]:
-        return [self.api_key, self.http_referer, self.x_title]
+        return [f"Bearer {self.api_key}", self.http_referer, self.x_title]
 
     @field_validator("base_url")
     @classmethod
@@ -307,6 +310,9 @@ class AzureOpenAIConfig(ProviderConfig):
     azure_endpoint: str = Field(..., min_length=1)
     api_version: str = Field(default="2024-02-15-preview")
     deployment_id: Optional[str] = None
+
+    def _header_values(self) -> List[Optional[str]]:
+        return [self.api_key]
 
     @field_validator("azure_endpoint")
     @classmethod
@@ -392,7 +398,7 @@ class OpenAIResponsesConfig(ProviderConfig):
         return self
 
     def _header_values(self) -> List[Optional[str]]:
-        return [self.api_key, *(self.extra_headers or {}).values()]
+        return [f"Bearer {self.api_key}", *(self.extra_headers or {}).values()]
 
 
 class GeminiConfig(ProviderConfig):
@@ -414,6 +420,9 @@ class GeminiConfig(ProviderConfig):
     model: str = Field(default="gemini-3.6-flash")
     project_id: Optional[str] = None
     location: Optional[str] = None
+
+    def _header_values(self) -> List[Optional[str]]:
+        return [self.api_key]
 
     @field_validator("api_key", "model")
     @classmethod
