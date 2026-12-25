@@ -2059,7 +2059,9 @@ class ACPRunner:
 
     @property
     def supports_steering(self) -> bool:
-        return bool((self.initialize_metadata.get("steering") or {}).get("supported"))
+        return self.protocol_version == 2 and bool(
+            (self.initialize_metadata.get("steering") or {}).get("supported")
+        )
 
     @property
     def busy(self) -> bool:
