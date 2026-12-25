@@ -24,6 +24,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import time
@@ -31,6 +32,7 @@ import urllib.request
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 import aiohttp
 import numpy as np
@@ -68,6 +70,9 @@ SPEECH_SILENT_S = 45.0  # the Engine sends something every 15 s: past this its s
 # How long a pause may be before it ends the user's turn. LiveKit learns it from how this
 # user talks, between these bounds (#3501); its own 0.5 s cuts people off mid-thought.
 ENDPOINTING = {"mode": "dynamic", "min_delay": 0.7, "max_delay": 4.0, "alpha": 0.9}
+# A page's browser cancels the agent's voice once it has heard this much of it. Until then
+# that voice comes back through the microphone.
+ECHO_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -110,6 +115,16 @@ async def rebatch(frames, size: int = STT_BATCH):
 
 async def _single(item):
     yield item
+
+
+def echoes(heard: str, said: str) -> bool:
+    """Whether these words are the agent's own line, come back through the microphone.
+
+    Parakeet mishears some of an echo, and a user who answers has words of their own.
+    """
+    heard, said = (re.findall(r"\w+", text.lower()) for text in (heard, said))
+    same = SequenceMatcher(None, heard, said, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in same) >= 0.7 * len(heard)
 
 
 async def plain(line: str) -> str:
@@ -238,7 +253,8 @@ def turn_handling(turn_detection, endpointing: dict = ENDPOINTING) -> dict:
         # The demo's talk-over (LiveKit's defaults): half a second of speech
         # pauses the voice. Words in it commit a user turn, which cuts the line;
         # no words within 2 s (a cough) and the voice picks up where it left off.
-        "interruption": {"mode": "vad"},
+        # Words said over a line that cannot be cut yet (_guard) are still heard.
+        "interruption": {"mode": "vad", "discard_audio_if_uninterruptible": False},
         # Nothing answers in here: the agent does, in a turn of its own.
         "preemptive_generation": {"enabled": False},
     }
@@ -492,10 +508,7 @@ class Worker:
             config.voice_session_id, config.voice_session_id, config.generation
         )
         self.stopping = asyncio.Event()
-        # Tests shorten these (and the 3 s AEC warm-up in which LiveKit ignores a
-        # talk-over after the agent starts speaking).
-        self.endpointing: dict = ENDPOINTING
-        self.session_options: dict = {}
+        self.endpointing: dict = ENDPOINTING  # tests shorten it
         self.session = self.agent = self.greeting_task = self.pump = None
         self.listener = self.talker = None
         self.outbox: asyncio.Queue = asyncio.Queue()
@@ -506,6 +519,9 @@ class Worker:
         self.kept = ""  # words whose turn is not written down whole (whole_turn)
         self.user_speaking, self.agent_state, self.shown = False, "idle", None
         self.spoke_over = False  # the user started over the agent: their next words are a talk-over
+        self.echoing = True  # the page's browser does not cancel the agent's voice yet
+        self.echo_timer: asyncio.TimerHandle | None = None
+        self.echo = ""  # the line it may have heard at the start of the user's last utterance
         self.listening = asyncio.Event()  # the agent is in voice mode: words may go to it
         self.busy = False  # the agent works
         self.lines: asyncio.Queue[Line] = asyncio.Queue()  # what the agent said, not yet played
@@ -658,7 +674,9 @@ class Worker:
             tts=SpeechTTS(self),
             turn_handling=turn_handling(self.models.turn_detection, self.endpointing),
             tts_text_transforms=[],  # the Engine already speech-formats each sentence
-            **self.session_options,
+            # LiveKit's own guard hands Parakeet silence for 3 s, so words said over the
+            # first line are lost. _guard keeps the line up without that.
+            aec_warmup_duration=None,
         )
         session.on("user_state_changed", self._user_state)
         session.on("agent_state_changed", self._agent_state)
@@ -683,10 +701,13 @@ class Worker:
             self.floor_timer = None
         if self.user_speaking:
             self.floor.clear()
+            self.echo = ""
             if self.agent_state == "speaking":
-                # Also in the AEC warm-up, when LiveKit lets the line play on: a yes
-                # in it never answers what the line asks (it was not heard whole).
+                # Also while the line cannot be cut (_guard): a yes in it never answers
+                # what the line asks (it was not heard whole).
                 self.spoke_over = True
+                if self.echoing and self.unheard:
+                    self.echo = " ".join(self.unheard[-1].sentences)
         elif not self.floor.is_set():
             # Their words give the floor back (user_said). A cough has none.
             self.floor_timer = asyncio.get_running_loop().call_later(
@@ -702,9 +723,33 @@ class Worker:
         self.agent_state = event.new_state
         if self.agent_state == "speaking":
             self.preparing = False
+        self._guard()
         self._show()
 
+    def _guard(self) -> None:
+        """Noise does not cut a line while the agent's voice still comes back; words do."""
+        if self.echoing and self.agent_state == "speaking":
+            self._may_cut(False)
+            if self.echo_timer is None:
+                self.echo_timer = asyncio.get_running_loop().call_later(ECHO_S, self._learned)
+
+    def _learned(self) -> None:
+        self.echoing = False
+        if self.echo_timer is not None:
+            self.echo_timer.cancel()
+            self.echo_timer = None
+        self._may_cut(True)
+
+    def _may_cut(self, value: bool) -> None:
+        """Whether the line being said can be interrupted."""
+        handle = self.unheard[-1].handle if self.unheard else None
+        if handle is not None and not handle.interrupted:
+            handle.allow_interruptions = value
+
     def _joined(self) -> None:
+        self._learned()
+        self.echoing = True  # a new page: its browser has not heard the agent
+        self._guard()
         # A page that comes back (a reload) shows "Connecting" until it hears the
         # room's state, which its joining does not change; the first join's greeting does.
         if self.greeting_task is not None and self.greeting_task.done():
@@ -728,9 +773,12 @@ class Worker:
 
     async def transcribe(self, samples) -> tuple[str, str | None]:
         """One utterance to the single Parakeet owner."""
+        echo, self.echo = self.echo, ""
         async with self.writing:
-            text, language = await self._transcribe(samples)
+            text, language = await self._transcribe(samples, echo)
             self.wrote = bool(text)
+        if text:
+            self._may_cut(True)
         return text, language
 
     async def whole_turn(self, words: str) -> str:
@@ -748,7 +796,7 @@ class Worker:
         words, self.kept = self.kept, ""
         return words
 
-    async def _transcribe(self, samples) -> tuple[str, str | None]:
+    async def _transcribe(self, samples, echo: str = "") -> tuple[str, str | None]:
         if self.stopping.is_set():
             return "", None
         pieces, language, stt_ms = [], None, 0
@@ -756,10 +804,13 @@ class Worker:
         try:
             async for event in self.adapter.transcribe(self.binding, frames):
                 if event.kind == "speaker_rejected":
-                    self.error(
-                        "speaker_rejected", "Speaker Gate left out a line of speech."
-                    )
+                    if not echo:  # else it most likely was the agent's own voice
+                        self.error(
+                            "speaker_rejected", "Speaker Gate left out a line of speech."
+                        )
                 elif event.kind == "transcript" and event.text:
+                    if echo and echoes(event.text, echo):
+                        continue
                     pieces.append(event.text)
                     language = event.language or language
                     stt_ms += event.stt_ms or 0
@@ -813,7 +864,7 @@ class Worker:
         for line in self.unheard:
             line.dropped = True
             if line.handle is not None and not line.handle.done():
-                line.handle.interrupt()
+                line.handle.interrupt(force=True)
             part, rest = line.split()
             heard = heard or part
             missed.append(rest)

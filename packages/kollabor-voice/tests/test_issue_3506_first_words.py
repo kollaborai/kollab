@@ -23,6 +23,7 @@ from test_livekit_worker import (  # noqa: E402
     FakeRoom,
     Rig,
     ScriptedVAD,
+    events,
     run,
     until,
 )
@@ -147,3 +148,52 @@ def test_a_page_that_comes_back_has_not_heard_the_agent_yet(monkeypatch):
     rig = run(scenario())
     assert [body.get("kind") for body in rig.engine.requests] == ["greeting"]
     assert rig.room.output.paused == rig.room.output.cleared == 0
+
+
+def test_the_speaker_check_does_not_report_the_agents_own_voice():
+    async def scenario():
+        async with first_seconds(tts_chunks=30) as rig:
+
+            async def other_voice(binding, frames):
+                rig.adapter.heard.append(len([frame async for frame in frames]))
+                yield SttEvent("speaker_rejected")
+
+            rig.adapter.transcribe = other_voice
+            await speaks(rig, HELLO)
+            await rig.say("")
+            await until(lambda: rig.adapter.heard)
+            await until(lambda: rig.worker.agent_state == "listening")
+            await rig.worker.drain()
+            assert events(rig.poster, "voice.error") == []
+            await rig.say("")  # over nothing: somebody was left out
+            await until(lambda: events(rig.poster, "voice.error"))
+
+    run(scenario())
+
+
+def test_a_cough_pauses_the_line_once_the_first_seconds_are_over(monkeypatch):
+    monkeypatch.setattr(lw, "ECHO_S", 0.05)
+
+    async def scenario():
+        async with first_seconds() as rig:
+            await speaks(rig, HELLO)
+            await until(lambda: not rig.worker.echoing)
+            await rig.say("")  # speech, no words
+            await until(lambda: rig.room.output.paused)
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("heard", "echo"),
+    [
+        ("Hey, what do you want to talk about?", True),
+        ("hey what did you wanna talk about", True),  # Parakeet mishears some of it
+        ("want to talk", True),
+        ("Hey, can you look at the build?", False),
+        ("What do you think of the design?", False),
+        ("Hey, what do you want to talk about? I want to fix the build and the docs.", False),
+    ],
+)
+def test_the_agents_own_words(heard, echo):
+    assert lw.echoes(heard, HELLO) is echo

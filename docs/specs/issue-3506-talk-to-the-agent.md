@@ -104,6 +104,10 @@ Voice mode is a state of the agent, not of a turn.
   the prompt cache holds. An agent CLI gets them in front of its next words (`LLMService._acp_voice_notes`), also when
   the words are steered into a running turn.
 - "Stop" and a goodbye (`kollabor_voice/responder.py`) are matched in code. No model is asked.
+- A browser cancels the agent's voice only once it has heard a few seconds of it. For the first 3 s of that voice on a
+  page, noise does not cut a line (it may be the line itself), and an utterance that repeats the line's words is dropped.
+  Any other words are heard and cut the line. LiveKit's own guard hands the transcriber silence for those 3 s, so it is
+  off (`Worker._guard`).
 
 Replaced parts of older contracts are marked there: `docs/specs/voice-mode/livekit-web/contracts/event-stream.md`,
 `speech-output.md`, `session-routing.md`, and "Talk-over" in `docs/specs/issue-301-livekit-voice-cutover.md`.
@@ -131,6 +135,9 @@ away again.
 - If you ask while the agent runs a tool, then your words reach the model after that tool, the agent answers, and the
   tool is not cancelled.
 - If the agent writes a long result and says one line, then you hear only the line and the chat shows both.
+- If you ask while Kollab's own agent works, then your words show in the queue box at once, with Send Now and Remove,
+  until the next step of the work takes them.
+- If you talk over the greeting, then your words reach the agent like any others.
 - If you cough while it talks, then the line goes on after 2 s and the agent is told nothing.
 - If you talk over a line and two more wait behind it, then none of the three is said later, and the agent is told what
   you missed.
@@ -181,9 +188,14 @@ the old way.
 
 - `tests/unit/test_issue_3506_voice_mode.py`, `test_issue_3506_speak_tool.py`, `test_issue_3506_agent_speaks.py`,
   `test_issue_3506_agent_cli.py`: state, notes, tool and reminders, for native agents and agent CLIs.
-- `packages/kollabor-engine/tests/test_issue_3506_speech_stream.py`: the stream, the lease and who gets the words.
-- `packages/kollabor-voice/tests/test_issue_3506_spoken_lines.py`, `test_issue_3506_stop_and_goodbye.py`: lines, the
-  floor, talk-overs, "stop" and goodbye.
+- `tests/unit/test_issue_3506_waiting_words.py`, `test_issue_3506_quiet_reply.py`,
+  `test_issue_3506_hidden_greeting.py`: words that wait for the agent, replies that stay quiet, and the greeting that
+  nobody else sees.
+- `packages/kollabor-engine/tests/test_issue_3506_speech_stream.py`, `test_issue_3506_running_turns.py`: the stream, the
+  lease, who gets the words, and when the agent counts as working.
+- `packages/kollabor-voice/tests/test_issue_3506_spoken_lines.py`, `test_issue_3506_first_words.py`,
+  `test_issue_3506_stop_and_goodbye.py`: lines, the floor, talk-overs, words said over the first line, "stop" and
+  goodbye.
 - `tests/tmux/specs/voice-agent-answers.json`: `/voice config` without the row.
 - Live: a real model and an agent CLI in a room, with recorded speech.
 
@@ -197,7 +209,7 @@ a question asked while the agent works. The target is one step of the agent plus
 - `docs/features/voice-mode.md`, `docs/features/learn.md`, `docs/reference/agent-guide/`.
 - The Learn topic Voice Mode. Its picture is made again by the screenshot run.
 - kollabor.ai: N/A: it does not name the Quick Model.
-- `changes/3506.changed.md`, `changes/3506.removed.md`.
+- `changes/3506.changed.md`, `changes/3506.fixed.md`, `changes/3506.removed.md`.
 
 ## Open questions
 

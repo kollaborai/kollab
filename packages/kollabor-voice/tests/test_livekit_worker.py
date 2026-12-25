@@ -341,8 +341,7 @@ class Rig:
             models=lw.Models(self.vad, self.detector),
         )
         self.worker.endpointing = {"min_delay": 0.05, "max_delay": 0.5}
-        if not self.echo:  # LiveKit ignores talk-over for 3 s
-            self.worker.session_options = {"aec_warmup_duration": None}
+        self.worker.echoing = self.echo
         self.task = asyncio.create_task(self.worker.run())
         await until(lambda: self.worker.greeting_task and self.worker.listening.is_set())
         return self
@@ -367,7 +366,9 @@ def test_turn_handling_is_the_demos():
     handling = lw.turn_handling(inference.TurnDetector(version="v1-mini"))
     assert isinstance(handling["turn_detection"], inference.TurnDetector)
     # The demo sets only the mode: a talk-over pauses, words cancel, a cough resumes.
-    assert handling["interruption"] == {"mode": "vad"}
+    assert handling["interruption"].pop("mode") == "vad"
+    # Words said over the first line, which cannot be cut at once, are heard too (#3506).
+    assert handling["interruption"] == {"discard_audio_if_uninterruptible": False}
     # Nothing answers in the worker: the agent does.
     assert handling["preemptive_generation"] == {"enabled": False}
 
