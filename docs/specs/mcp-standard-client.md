@@ -294,6 +294,8 @@ interaction, including dynamically discovered tools and resource content.
   streams, preserve sibling sessions and report an unknown outcome where needed.
 - One server disconnects or changes its tools while another is active: update
   only the affected server's registry and permissions; names cannot collide.
+- While Agent Settings → MCP Servers is open, refresh its session status and
+  tool list; a late refresh must not overwrite a newer connection action.
 - Immediately before tool dispatch, recheck the live permission scope, tool
   definition and connection after any awaited hooks or reconnects. A changed
   target or revoked grant must prevent the pending call.

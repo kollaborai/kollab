@@ -62,8 +62,29 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
     await load(id, false);
   }, setError);
 
+  useEffect(() => {
+    if (!sessionId || busy || auth.authorization) return;
+    let running = false;
+    let cancelled = false;
+    const refresh = async () => {
+      if (running || cancelled || document.visibilityState === "hidden") return;
+      running = true;
+      try { await load(sessionId, false); }
+      finally { running = false; }
+    };
+    const timer = window.setInterval(() => void refresh(), 3000);
+    const onVisibility = () => { if (document.visibilityState !== "hidden") void refresh(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [auth.authorization, busy, load, sessionId]);
+
   const toggle = async (name: string, connected: boolean) => {
     const id = sessionId;
+    request.current += 1;
     setBusy(name); setError("");
     try {
       if (connected) await api.disconnectMcp(id, name);
