@@ -1,4 +1,4 @@
-"""Untagged OpenRouter ids keep their own limits; a lower :tee cap gets its own entry (#3281)."""
+"""Each OpenRouter id has the limits that its own row states, with a tag such as :tee and without (#3281)."""
 
 import importlib.util
 import json
@@ -30,7 +30,7 @@ INKLING = "thinkingmachines/inkling-2-small"
 INKLING_TEE = INKLING + ":tee"
 
 # (context_window, max_output) the shipped registry must hold: the documented
-# caps on untagged ids, and the lower caps of tagged ids from the catalog.
+# caps on untagged ids, and the other limits of tagged ids from the catalog.
 SHIPPED_LIMITS = {
     "deepseek/deepseek-v4.1-flash-1017": (1048576, 393216),
     "deepseek/deepseek-v4.1-flash-1017:tee": (1048576, 65536),
@@ -47,6 +47,10 @@ SHIPPED_LIMITS = {
     "~moonshotai/kimi-latest:tee": (1048576, 65535),
     "qwen/qwen3.7-plus": (1000000, 131072),
     "qwen/qwen3.7-plus:batch": (262144, 131072),
+    "nvidia/nemotron-3-ultra-550b-a55b": (262144, 235929),
+    "nvidia/nemotron-3-ultra-550b-a55b:free": (1000000, 65536),
+    "qwen/qwen3.6-27b": (262144, 32768),
+    "qwen/qwen3.6-27b:tee": (262144, 65536),
 }
 
 
@@ -78,6 +82,34 @@ def test_tagged_id_with_a_lower_window_gets_its_own_window():
         assert additions[INKLING]["max_output"] == 943718
         assert additions[INKLING_TEE]["context_window"] == 524288
         assert additions[INKLING_TEE]["max_output"] == 471859
+
+
+def test_tagged_id_with_a_higher_limit_gets_it_too():
+    rows = [_row("acme/model", 1000, 900), _row("acme/model:tee", 2000, 500), _row("acme/model:batch", 1000, 950)]
+
+    for ordered in (rows, list(reversed(rows))):
+        additions, _ = upd.merge_sources({"models": {}}, {}, {"data": ordered})
+
+        limits = {name: (entry["context_window"], entry["max_output"]) for name, entry in additions.items()}
+        assert limits == {"acme/model": (1000, 900), "acme/model:tee": (2000, 500), "acme/model:batch": (1000, 950)}
+
+
+def test_a_tagged_id_with_the_same_limits_needs_no_entry():
+    rows = [_row("acme/model", 1000, 900), _row("acme/model:tee", 1000, 900), _row("acme/model:free", None, None)]
+
+    additions, _ = upd.merge_sources({"models": {}}, {}, {"data": rows})
+
+    assert list(additions) == ["acme/model"]
+
+
+def test_what_a_tagged_row_stated_outlives_a_lower_untagged_limit():
+    data = {"models": {}}
+    for output, tee in ((1000, 900), (50, 900), (1000, None)):
+        rows = [_row("acme/model", 1000, output), _row("acme/model:tee", 1000, tee)]
+        upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+
+        assert data["models"]["acme/model"]["max_output"] == output
+        assert data["models"]["acme/model:tee"]["max_output"] == 900
 
 
 def test_a_later_refresh_keeps_the_entry_of_a_tagged_id_current():
