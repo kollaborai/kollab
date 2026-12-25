@@ -32,8 +32,9 @@ class _Api:
         return self.available
 
     async def reinitialize_provider(self, profile) -> bool:
-        self.keys.append(profile.api_key or "")
-        self.available = bool(profile.api_key and profile.get_model())
+        key = profile.get_api_key(migrate_plaintext=False)
+        self.keys.append(key)
+        self.available = bool(key and profile.get_model())
         self.refused_without_provider = self.refused_without_provider and not self.available
         return self.available
 
@@ -493,18 +494,49 @@ async def test_a_provider_that_works_again_by_itself_is_kept(agent):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", [{"api_key": "held"}, {"api_key_env": "ITS_KEY"}, {"api_key": ""}])
 @pytest.mark.parametrize(("other", "runs_on"), [("key", "other"), ("", "work")])
-async def test_a_provider_that_was_deleted_does_not_come_back_with_its_old_key(agent, other, runs_on):
-    agent.profiles.update_profile("work", api_key="held", save_to_config=False)
+async def test_a_provider_that_was_deleted_does_not_come_back_with_a_key_of_its_own(
+    agent, monkeypatch, key, other, runs_on
+):
+    agent.profiles.update_profile("work", save_to_config=False, **key)
     _save(agent.home, other=other)
 
     await _send(agent)
     assert not agent.api.available
 
+    for variable in ("ITS_KEY", "KOLLAB_WORK_API_KEY"):
+        monkeypatch.setenv(variable, "held")
     await _send(agent)
     assert "held" not in agent.api.keys
     assert agent.api.available == bool(other)
     assert _runs_on(agent)[0] == runs_on
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_sign_in_is_not_used_again(agent):
+    agent.profiles.get_active_profile().auth_type = "oauth"  # its token comes from the sign-in, not from the profile
+    _save(agent.home, other="")
+
+    await _send(agent)
+    await _send(agent)
+
+    assert agent.profiles.get_active_profile().auth_type == ""
+
+
+@pytest.mark.asyncio
+async def test_what_the_session_chose_stays_its_own_when_the_same_was_saved_since(agent):
+    agent.profiles.update_profile("work", temperature=0.1, save_to_config=False)  # beside the model it picked
+    _save(agent.home, model="picked", temperature=0.1, work="key", other="")
+    await _send(agent)
+    assert _runs_on(agent) == ("work", "picked")
+
+    _save(agent.home, model="saved-later", temperature=0.9, work="key", other="")
+    agent.api.available = False
+    await _send(agent)
+
+    assert _runs_on(agent) == ("work", "picked")
+    assert agent.profiles.get_active_profile().temperature == 0.1
 
 
 @pytest.mark.asyncio
@@ -528,17 +560,33 @@ async def test_a_harness_that_was_added_starts_with_the_model_of_its_profile(age
     assert harness.locked
 
 
+class _Lock(asyncio.Lock):
+    """Tells when somebody has to wait for it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.wanted = asyncio.Event()
+
+    async def acquire(self) -> bool:
+        if self.locked():
+            self.wanted.set()
+        return await super().acquire()
+
+
 @pytest.mark.asyncio
 async def test_a_provider_picked_while_the_message_waited_stays(agent):
     """The pick and the message want the same lock; whoever comes second finds a provider that can answer."""
-    lock = asyncio.Lock()
+    lock = _Lock()
     agent.state._llm_service.provider_transition = lambda: lock
     _save(agent.home, work="key", other="key")
 
     async with lock:
-        waiting = asyncio.create_task(_send(agent))
-        await asyncio.sleep(0)
+        message = asyncio.create_task(_send(agent))
+        wanted = asyncio.create_task(lock.wanted.wait())
+        await asyncio.wait({message, wanted}, return_when=asyncio.FIRST_COMPLETED)
+        assert wanted.done() and not message.done()
         await agent.state._set_active_profile_serialized("other")
-    await waiting
+    await message
 
     assert _runs_on(agent)[0] == "other"
+    assert agent.api.keys == ["key"]  # only the pick started a provider
