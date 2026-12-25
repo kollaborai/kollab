@@ -2361,6 +2361,8 @@ async def access_mcp_primitive(session_id: str, server_name: str, body: McpPrimi
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except Exception:
         raise HTTPException(status_code=502, detail="MCP request could not be completed") from None
+    if get_session_registry().get(session_id) is not session:
+        raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
