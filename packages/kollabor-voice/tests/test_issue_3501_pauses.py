@@ -30,7 +30,7 @@ def test_the_session_learns_how_long_this_user_pauses():
 async def two_halves(first, second):
     """`second` is still being written when LiveKit ends the turn after it, as on a busy
     computer. Returns what the Engine was sent."""
-    async with Rig([first, second], [["done"], ["done"]]) as rig:
+    async with Rig([first, second]) as rig:
         ended, written = asyncio.Event(), asyncio.Event()
         transcribe, turn_over = (
             rig.adapter.transcribe,
