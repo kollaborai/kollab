@@ -16,7 +16,7 @@ function previewText(text: string): string {
  * The chat's queued messages (#1451): each input the daemon queued while a turn runs, read from the chat
  * store. Remove cancels one input. Send Now starts the earliest one in the running turn.
  */
-export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
+export function QueuePanel({ canSendNow = true, onEdit }: { canSendNow?: boolean; onEdit?: (text: string) => void }) {
   const chat = useChatStore();
   const queued = useMemo(() => queuedInputs(chat.rows, chat.inputs), [chat.rows, chat.inputs]);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -129,6 +129,7 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
         {queued.map((input, index) => {
           const ordinal = index + 1;
           const removeKey = `remove:${input.id}`;
+          const editKey = `edit:${input.id}`;
           const removing = pendingAction === removeKey;
           const canRemove = pendingAction === null && !stale;
           const preview = previewText(input.text);
@@ -158,17 +159,35 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
                   <p className="text-muted-foreground text-xs leading-5">Queued message</p>
                 )}
               </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 self-center px-1.5 text-muted-foreground text-xs hover:text-foreground"
-                aria-label={`Remove queued message ${ordinal}`}
-                disabled={!canRemove}
-                onClick={() => void perform(removeKey, () => chat.cancel(input.id))}
-              >
-                {removing ? "Removing…" : "Remove"}
-              </Button>
+              <div className="flex items-center">
+                {input.editable && onEdit ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 self-center px-1.5 text-muted-foreground text-xs hover:text-foreground"
+                    aria-label={`Edit queued message ${ordinal}`}
+                    disabled={!canRemove}
+                    onClick={() => void perform(editKey, async () => {
+                      await chat.cancel(input.id);
+                      onEdit(input.text);
+                    })}
+                  >
+                    {pendingAction === editKey ? "Editing…" : "Edit"}
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 self-center px-1.5 text-muted-foreground text-xs hover:text-foreground"
+                  aria-label={`Remove queued message ${ordinal}`}
+                  disabled={!canRemove}
+                  onClick={() => void perform(removeKey, () => chat.cancel(input.id))}
+                >
+                  {removing ? "Removing…" : "Remove"}
+                </Button>
+              </div>
             </li>
           );
         })}

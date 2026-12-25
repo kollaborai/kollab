@@ -652,3 +652,9 @@ Agents can specify a default LLM profile in `agent.json`:
 ```
 
 This profile is used unless overridden via `--llm`.
+
+In the web and phone chat, a message waiting while an agent works has an Edit
+button beside Remove. Edit removes it from the queue and puts its text in the
+message box, below any existing draft. Messages with images cannot be edited
+this way. If the message has already started, the draft stays unchanged and the
+queue shows an error.
