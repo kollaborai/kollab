@@ -102,7 +102,7 @@ try {
 
   const shell = page.locator("#kollab-phone-shell");
   await page.waitForFunction(
-    () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Your computer is offline."),
+    () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Can't reach computer.test."),
     null,
     { timeout: 30000 },
   );
@@ -115,7 +115,7 @@ try {
   await unpair.click();
   await shell.getByText(OFFLINE_COPY, { exact: true }).waitFor();
   await shell.getByRole("button", { name: "Cancel" }).click();
-  await shell.getByText("Your computer is offline.", { exact: false }).first().waitFor();
+  await shell.getByText("Can't reach computer.test.", { exact: false }).first().waitFor();
   assert.ok(await page.evaluate((key) => localStorage.getItem(key), IDENTITY), "Cancel erased the link");
 
   await shell.getByRole("button", { name: "Unpair This Phone" }).click();

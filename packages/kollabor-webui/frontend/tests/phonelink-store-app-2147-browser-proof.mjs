@@ -119,7 +119,7 @@ try {
       let offlineScreenRendered = true;
       try {
         await page.waitForFunction(
-          () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Your computer is offline."),
+          () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Can't reach computer.test."),
           null,
           { timeout: 30000 },
         );
@@ -140,7 +140,7 @@ try {
             text: element.innerText.trim(),
             bounds: element.getBoundingClientRect().toJSON(),
             visible: [...element.querySelectorAll("*")].some((child) => {
-              if (!child.textContent.includes("Your computer is offline.")) return false;
+              if (!child.textContent.includes("Can't reach computer.test.")) return false;
               const bounds = child.getBoundingClientRect();
               for (let current = child; current && current !== element.parentElement; current = current.parentElement) {
                 const style = getComputedStyle(current);

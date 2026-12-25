@@ -19,7 +19,6 @@ import {
 import { erasePhoneData, OFFLINE_UNPAIR_MESSAGE } from "../erase";
 
 const DB = "kollab-phonelink-app";
-const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";
 type Stored = { host: string; manifest: AppManifest & { protocol: string }; files: Record<string, Uint8Array> };
 
 const shell = document.getElementById("kollab-phone-shell")!;
@@ -129,7 +128,21 @@ function confirmOfflineUnpair(back: () => void) {
   shell.replaceChildren(box);
 }
 
+// The app ends where the line starts, whatever height the line wraps to. Its height changes when the app's fonts load or the phone rotates.
+const fit = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(([entry]) => {
+  document.documentElement.style.setProperty("--kollab-phone-line", `${entry.target.getBoundingClientRect().height}px`);
+});
+const fitStyle = document.createElement("style");
+// With the keyboard open iOS scrolls the page up, and the line at its bottom ends right above the keyboard (#3414).
+fitStyle.textContent = `
+  .kollab-phone-line #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-phone-line, 36px) - var(--visual-viewport-offset-top, 0px)); }
+  .kollab-phone-line [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-phone-line, 36px) + 0.5rem); }
+`;
+document.head.append(fitStyle);
+
 function banner(message: string, relink: (() => void) | null = null) {
+  fit?.disconnect();
+  document.documentElement.classList.toggle("kollab-phone-line", Boolean(message));
   if (!message) return shell.replaceChildren();
   const bar = text("div", "", "position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;padding:8px 16px max(8px,env(safe-area-inset-bottom));font-size:13px;background:#5a4300;color:#fff;z-index:2147483647;box-sizing:border-box");
   bar.className = "kollab-phone-banner";
@@ -144,6 +157,15 @@ function banner(message: string, relink: (() => void) | null = null) {
     bar.append(scan);
   }
   shell.replaceChildren(bar);
+  fit?.observe(bar);
+}
+
+/** What has no connection: the phone, the relay or the computer (#2173). */
+function connectionText(transport: PhoneTransport | null) {
+  if (!navigator.onLine) return "No internet on this phone.";
+  if (transport?.trouble === "relay") return `Can't reach ${transport.relayHost}. Trying again…`;
+  if (transport?.trouble === "computer") return "Your computer is offline or asleep.";
+  return "Reconnecting to your computer…"; // it just dropped: the next try tells
 }
 
 function demoPairAction() {
@@ -512,11 +534,24 @@ async function storeMain() {
   const showOffline = () => {
     if (appLoaded) {
       if (root) root.hidden = false;
-      banner(STORE_OFFLINE_MESSAGE);
+      banner(connectionText(transport));
     } else {
       if (root) root.hidden = true;
-      screen(STORE_OFFLINE_MESSAGE, { retry: true, unpair: true });
+      screen(connectionText(transport), { retry: true, unpair: true });
     }
+  };
+  const showConnected = () => {
+    if (root) root.hidden = false;
+    if (connectionState === "temporary")
+      banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+    else banner("");
+  };
+  // The phone's own internet goes and comes back without a word from the transport.
+  const internetChanged = () => {
+    if (failed) return;
+    if (connectionState === "offline" || connectionState === "connecting") showOffline();
+    else if (appLoaded && navigator.onLine) showConnected();
+    else if (appLoaded) showOffline();
   };
   const loadApp = async () => {
     if (appLoading || appLoaded || failed || !transport) return;
@@ -528,10 +563,7 @@ async function storeMain() {
       await loadBundledPhoneApp(root);
       appLoaded = true;
       if (connectionState === "connected" || connectionState === "temporary") {
-        if (root) root.hidden = false;
-        shell.replaceChildren();
-        if (connectionState === "temporary")
-          banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+        showConnected();
       } else {
         showOffline();
       }
@@ -578,7 +610,7 @@ async function storeMain() {
         return;
       }
       if (state === "connecting") {
-        if (appLoaded) showOffline();
+        if (appLoaded || phoneTransport.trouble) showOffline();
         else showConnecting();
         return;
       }
@@ -587,14 +619,8 @@ async function storeMain() {
         return;
       }
       if (state === "connected" || state === "temporary") {
-        if (appLoaded) {
-          if (root) root.hidden = false;
-          shell.replaceChildren();
-          if (state === "temporary")
-            banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
-        } else {
-          void loadApp();
-        }
+        if (appLoaded) showConnected();
+        else void loadApp();
       }
     });
     transport = phoneTransport;
@@ -619,8 +645,12 @@ async function storeMain() {
     window.addEventListener("online", () => {
       phoneTransport.reportDiagnostic("online");
       phoneTransport.wake?.();
+      internetChanged();
     });
-    window.addEventListener("offline", () => phoneTransport.reportDiagnostic("offline"));
+    window.addEventListener("offline", () => {
+      phoneTransport.reportDiagnostic("offline");
+      internetChanged();
+    });
     window.addEventListener("error", () => phoneTransport.reportDiagnostic("runtime_error"));
     window.addEventListener("unhandledrejection", () =>
       phoneTransport.reportDiagnostic("unhandled_rejection"),
@@ -647,10 +677,7 @@ async function demoMain() {
   shell.replaceChildren();
   document.documentElement.classList.add("kollab-phone-demo");
   const layout = document.createElement("style");
-  // With the keyboard open iOS scrolls the page up, and the bar at its bottom ends right above the keyboard (#3414).
   layout.textContent = `
-    .kollab-phone-demo #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-demo-banner, 72px) - var(--visual-viewport-offset-top, 0px)); }
-    .kollab-phone-demo [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-demo-banner, 72px) + 0.5rem); }
     .kollab-phone-demo .kollab-phone-banner { padding-left: 16px; padding-right: 16px; }
     .kollab-phone-demo .kollab-phone-banner-message { max-width: 100%; text-align: center; }
     @media (max-width: 520px) {
@@ -661,18 +688,7 @@ async function demoMain() {
 
   try {
     const { DEMO_BANNER_TEXT, DemoTransport } = await import("../demo/transport");
-    // The app ends where the banner starts, whatever height the banner wraps to.
-    // Its height changes when the app's fonts load or the phone rotates.
-    const fit = new ResizeObserver(([entry]) => {
-      const height = entry.target.getBoundingClientRect().height;
-      document.documentElement.style.setProperty("--kollab-demo-banner", `${height}px`);
-    });
-    const showDemoBanner = () => {
-      banner(DEMO_BANNER_TEXT, demoPairAction);
-      fit.disconnect();
-      const bar = document.querySelector(".kollab-phone-banner");
-      if (bar) fit.observe(bar);
-    };
+    const showDemoBanner = () => banner(DEMO_BANNER_TEXT, demoPairAction);
     const transport = new DemoTransport(location.origin, showDemoBanner);
     transport.install(window);
     showDemoBanner();
