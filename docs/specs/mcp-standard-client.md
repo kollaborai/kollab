@@ -202,6 +202,44 @@ their intended, authenticated or state-bound path. Tokens, authorization codes,
 secret headers and sensitive URLs must not enter logs, model context, unrelated
 API responses, screenshots or exports.
 
+### Remote-device authorization contract
+
+The current implementation deliberately limits browser sign-in to the agent's
+computer. A browser on a phone or another computer cannot use that computer's
+loopback listener: its loopback address points to the browser's own device.
+Complete the remote path before presenting it as supported.
+
+1. Establish a trusted HTTPS callback origin that the user's browser can reach
+   and that the authorization server accepts. Obtain it from trusted deployment
+   configuration and the device-access policy, never from an arbitrary Host,
+   forwarded header, URL parameter, or untrusted server response. Do not assume
+   the existing PhoneLink relay or connection directory has the required privacy
+   or callback behavior until those properties are verified. Hosting or changing
+   a public callback service needs its own deployment authorization.
+2. Bind each short-lived, single-use attempt to the selected agent, server,
+   initiating authenticated device, callback URI, OAuth state, PKCE verifier,
+   and expected issuer. The browser can deliver the callback only to the owning
+   attempt over an authenticated, integrity-protected path. The daemon performs
+   token exchange and protected storage; the model and other sessions receive no
+   codes, tokens, or verifier. A callback for an expired, cancelled, replaced,
+   completed, or different-device attempt fails without connecting a server.
+3. Prevent code disclosure through request logs, analytics, referrers, browser
+   history, screenshots, and error pages. Use a minimal callback response with
+   no third-party content, no-store and no-referrer policy, and remove sensitive
+   URL data promptly. Require actual deployment evidence for any intermediary
+   that can observe the callback; browser-side redaction alone is insufficient.
+4. Show pending, denied, expired, cancelled, disconnected, and retry states on
+   the initiating device. Switching agents, closing the panel, device access
+   revocation, or a dropped relay must not authorize a different session or
+   silently complete a stale attempt. Retain a safe way to reopen an unexpired
+   sign-in page when popup blocking occurs.
+5. Verify with a disposable OAuth issuer, two independently authenticated
+   devices, and the real PhoneLink route: successful consent, wrong device,
+   wrong state or issuer, replay, cancellation, expired callback, stale session,
+   unreachable relay, and device access revocation. Inspect callback and relay
+   logs and network behavior for credential leakage. Separately rerun the
+   same-device loopback flow and an authenticated DSK read on the final head.
+
 The installed Python SDK 2.3.0 loads a stored token and client record without
 reconstructing `token_expiry_time` or discovered authorization-server metadata.
 Its refresh request falls back to the resource origin's `/token` when metadata
