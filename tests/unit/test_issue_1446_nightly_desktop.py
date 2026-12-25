@@ -54,7 +54,7 @@ def nightly_version_tree(root: Path) -> None:
     apple = root / "desktop/src-tauri/gen/apple"
     (apple / "kollab-desktop_iOS").mkdir(parents=True)
     (apple / "project.yml").write_text(
-        "    CFBundleShortVersionString: 0.23.2\n    CFBundleVersion: \"0.23.2\"\n" * 2,
+        "    CFBundleShortVersionString: 0.23.2\n    CFBundleVersion: \"0.23.2\"\n",
         encoding="utf-8",
     )
     (apple / "kollab-desktop_iOS/Info.plist").write_text(
@@ -62,7 +62,3 @@ def nightly_version_tree(root: Path) -> None:
         "<key>CFBundleVersion</key>\n<string>0.23.2</string>\n",
         encoding="utf-8",
     )
-
-    extension = apple / "NotificationService/Info.plist"
-    extension.parent.mkdir(parents=True)
-    extension.write_text((apple / "kollab-desktop_iOS/Info.plist").read_text(), encoding="utf-8")

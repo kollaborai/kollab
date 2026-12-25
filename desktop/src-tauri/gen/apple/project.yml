@@ -117,8 +117,6 @@ targets:
       path: NotificationService/Info.plist
       properties:
         CFBundleDisplayName: Kollab
-        CFBundleShortVersionString: 0.35.0
-        CFBundleVersion: "0.35.0"
         KollabKeychainGroup: "$(AppIdentifierPrefix)ai.kollabor.kollab.shared"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
@@ -134,3 +132,13 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         SKIP_INSTALL: true
+    postBuildScripts:
+      # Tauri writes the app's version and build number right before the build. Apple wants the same two in the extension.
+      - name: Take the App's Version Numbers
+        basedOnDependencyAnalysis: false
+        inputFiles: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"]
+        script: |
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            value=$(/usr/libexec/PlistBuddy -c "Print :$key" "$SRCROOT/kollab-desktop_iOS/Info.plist") || exit 1
+            /usr/libexec/PlistBuddy -c "Set :$key $value" "$TARGET_BUILD_DIR/$INFOPLIST_PATH" || exit 1
+          done

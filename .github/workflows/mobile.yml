@@ -110,6 +110,9 @@ jobs:
       - name: Install Rust iOS target
         run: rustup target add aarch64-apple-ios
 
+      - name: Test the seal of the notifications
+        run: swift test --package-path desktop/src-tauri/plugins/notifications/ios/Seal
+
       # Tauri 2.12.0 reads these IOS_* values, imports the certificate into a
       # temporary keychain, and installs the provisioning profile for signing.
       - name: Build signed App Store IPA

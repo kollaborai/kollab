@@ -116,10 +116,10 @@ def ios_project_version(path: Path, key: str) -> str:
         re.M,
     )
     matches = pattern.findall(text)
-    values = [next(part for part in match if part) for match in matches]
-    if len(values) != 2 or len(set(values)) != 1:
-        raise ValueError(f"{path}: expected matching app and extension {key} properties, found {values}")
-    return values[0]
+    if len(matches) != 1:
+        raise ValueError(f"{path}: expected exactly one {key} property, found {len(matches)}")
+    value = next(part for part in matches[0] if part)
+    return value
 
 
 def ios_info_plist_version(path: Path, key: str) -> str:
@@ -172,10 +172,6 @@ def collect_versions(root: Path) -> dict[str, str]:
         raise FileNotFoundError(f"missing versioned file: {ios_plist}")
     for key in ("CFBundleShortVersionString", "CFBundleVersion"):
         versions[f"desktop iOS Info.plist {key}"] = ios_info_plist_version(ios_plist, key)
-
-    extension_plist = root / "desktop/src-tauri/gen/apple/NotificationService/Info.plist"
-    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
-        versions[f"notification extension Info.plist {key}"] = ios_info_plist_version(extension_plist, key)
 
     return versions
 

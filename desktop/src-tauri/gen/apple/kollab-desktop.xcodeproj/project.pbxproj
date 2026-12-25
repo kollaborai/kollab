@@ -217,6 +217,7 @@
 			buildConfigurationList = 6268FF927EE51CDBD76AD297 /* Build configuration list for PBXNativeTarget "KollabNotifications" */;
 			buildPhases = (
 				6D5625BFD561E3A27A927A79 /* Sources */,
+				C3994869DEC7ED63E5C5192A /* Take the App's Version Numbers */,
 			);
 			buildRules = (
 			);
@@ -297,6 +298,26 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		C3994869DEC7ED63E5C5192A /* Take the App's Version Numbers */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Take the App's Version Numbers";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "for key in CFBundleShortVersionString CFBundleVersion; do\n  value=$(/usr/libexec/PlistBuddy -c \"Print :$key\" \"$SRCROOT/kollab-desktop_iOS/Info.plist\") || exit 1\n  /usr/libexec/PlistBuddy -c \"Set :$key $value\" \"$TARGET_BUILD_DIR/$INFOPLIST_PATH\" || exit 1\ndone\n";
+		};
 		CB71868F447AA5D90B87C47C /* Build Rust Code */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

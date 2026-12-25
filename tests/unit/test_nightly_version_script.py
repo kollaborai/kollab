@@ -58,7 +58,7 @@ def tree(root: Path, release: str = "0.22.1") -> None:
     apple = root / "desktop/src-tauri/gen/apple"
     (apple / "kollab-desktop_iOS").mkdir(parents=True)
     (apple / "project.yml").write_text(
-        f"    CFBundleShortVersionString: {release}\n    CFBundleVersion: \"{release}\"\n" * 2,
+        f"    CFBundleShortVersionString: {release}\n    CFBundleVersion: \"{release}\"\n",
         encoding="utf-8",
     )
     (apple / "kollab-desktop_iOS/Info.plist").write_text(
@@ -66,9 +66,6 @@ def tree(root: Path, release: str = "0.22.1") -> None:
         f"<key>CFBundleVersion</key>\n<string>{release}</string>\n",
         encoding="utf-8",
     )
-    extension = apple / "NotificationService/Info.plist"
-    extension.parent.mkdir(parents=True)
-    extension.write_text((apple / "kollab-desktop_iOS/Info.plist").read_text(), encoding="utf-8")
 
 
 def test_stamping_rewrites_every_version_and_kollabor_constraint(tmp_path):
