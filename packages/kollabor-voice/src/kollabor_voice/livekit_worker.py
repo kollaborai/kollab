@@ -399,7 +399,8 @@ class KollabAgent(Agent):
         self.worker = worker
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
-        await self.worker.user_said((new_message.text_content or "").strip())
+        words = (new_message.text_content or "").strip()
+        await self.worker.user_said(await self.worker.whole_turn(words))
 
     async def tts_node(self, text, model_settings):
         # Each sentence is one utterance. The default node re-splits the text and
@@ -500,6 +501,9 @@ class Worker:
         self.outbox: asyncio.Queue = asyncio.Queue()
         self.stt_ms = self.language = None  # last utterance, joins the next turn
         self.turn: Turn | None = None  # the user's last words
+        self.writing = asyncio.Lock()  # held while Parakeet writes an utterance down
+        self.wrote = False  # that utterance had words
+        self.kept = ""  # words whose turn is not written down whole (whole_turn)
         self.user_speaking, self.agent_state, self.shown = False, "idle", None
         self.spoke_over = False  # the user started over the agent: their next words are a talk-over
         self.listening = asyncio.Event()  # the agent is in voice mode: words may go to it
@@ -724,6 +728,27 @@ class Worker:
 
     async def transcribe(self, samples) -> tuple[str, str | None]:
         """One utterance to the single Parakeet owner."""
+        async with self.writing:
+            text, language = await self._transcribe(samples)
+            self.wrote = bool(text)
+        return text, language
+
+    async def whole_turn(self, words: str) -> str:
+        """The user's turn, once all of it is written down; "" while more of it comes.
+
+        LiveKit ends a turn on the words it has. After a pause the second half can still be
+        with Parakeet (a busy computer): it ends a turn of its own, which takes these words
+        along, so one sentence stays one message (#3501).
+        """
+        self.kept = " ".join(filter(None, (self.kept, words)))
+        if self.writing.locked():
+            async with self.writing:
+                if self.wrote:
+                    return ""
+        words, self.kept = self.kept, ""
+        return words
+
+    async def _transcribe(self, samples) -> tuple[str, str | None]:
         if self.stopping.is_set():
             return "", None
         pieces, language, stt_ms = [], None, 0
