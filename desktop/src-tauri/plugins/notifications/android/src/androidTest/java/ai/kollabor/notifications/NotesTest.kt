@@ -2,11 +2,13 @@ package ai.kollabor.notifications
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.Intent
 import android.os.Build
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.security.SecureRandom
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -58,5 +60,14 @@ class NotesTest {
         assertNull(keys.peek())
         Notes.show(context, seal(key, "Forgotten"))
         assertEquals(0, manager.activeNotifications.size)
+    }
+    @Test fun aTapCountsOnce() {
+        // Android hands the same intent over again when it brings Kollab back from the recent apps.
+        val tap = Intent().putExtra("kollab.session", "chat-1").putExtra("kollab.tap", UUID.randomUUID().toString())
+        assertEquals("chat-1", Notes.tapped(context, tap))
+        assertNull(Notes.tapped(context, Intent(tap)))
+        assertEquals("chat-1", Notes.tapped(context, Intent(tap).putExtra("kollab.tap", UUID.randomUUID().toString())))
+        assertNull(Notes.tapped(context, Intent()))
+        assertNull(Notes.tapped(context, null))
     }
 }
