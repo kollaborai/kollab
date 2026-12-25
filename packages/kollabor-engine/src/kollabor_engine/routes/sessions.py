@@ -2253,6 +2253,10 @@ async def connect_server(session_id: str, server_name: str):
             names.append(server_name)
         session.mcp_server_names = names
 
+        reason = reloaded.get("failed_reasons", {}).get(server_name, "")
+        if reloaded.get("disabled"):
+            reason = "MCP is switched off for this agent. Its switch is in Settings > Plugins > MCP."
+
         updated = await _mcp_snapshot(session)
         server = _find_server(updated, server_name)
 
@@ -2260,7 +2264,7 @@ async def connect_server(session_id: str, server_name: str):
             "ok": True,
             "server_name": server_name,
             "status": "connected" if server and server.connected else "enabled",
-            "error": reloaded.get("failed_reasons", {}).get(server_name, ""),
+            "error": reason,
             "tool_count": server.tool_count if server else 0,
             "tools": server.tools if server else [],
             "session_id": session_id,

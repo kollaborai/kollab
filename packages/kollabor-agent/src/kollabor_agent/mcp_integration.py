@@ -147,6 +147,7 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
 # What a person installs to get a program that MCP servers start with.
 _PART_OF = {"node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "uvx": "uv"}
 _NO_PROGRAM = "Its settings do not name a program that Kollab can start."
+_CANCELLED = "The start was cancelled."
 
 
 class MCPServerConnection:
@@ -1073,6 +1074,8 @@ class MCPIntegration:
                 if command:
                     self.start_errors[server_name] = ""
                     tools = await self._connect_and_list_tools(server_name, command)
+                    if self._cancel_requested:  # Kollab ended it, whatever it looked like from here
+                        self.start_errors[server_name] = _CANCELLED
                     discovered[server_name] = {
                         "name": server_name,
                         "type": "stdio",
@@ -1156,9 +1159,7 @@ class MCPIntegration:
             "reconnected": len(reconnected),
             "failed": len(failed_servers),
             "failed_servers": failed_servers,
-            "failed_reasons": {
-                name: self.start_errors[name] for name in failed_servers if name in self.start_errors
-            },
+            "failed_reasons": {name: self.start_errors.get(name, _CANCELLED) for name in failed_servers},
             "cancelled": cancelled,
         }
 
