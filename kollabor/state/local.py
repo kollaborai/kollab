@@ -24,6 +24,7 @@ import os
 import re
 from contextlib import asynccontextmanager, nullcontext
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Callable, List
 
@@ -1979,10 +1980,14 @@ class LocalStateService(StateService):
             if callable(read_config_again):
                 read_config_again()  # it does so once a second, and this message may be faster
             saved, own = profiles.as_saved(), profiles.active_profile_name
-            if saved.get_profile(own) is None:
-                self._override_profile(own, {"api_key": ""})  # deleted since: it must not come back with a held key
-            elif await self._takes(own):
-                return
+            held = profiles.get_profile(own)
+            if saved.get_profile(own) is not None:
+                if await self._takes(own):
+                    return
+            elif held is not None:
+                # Deleted since: when another one cannot be used, this one must not start with a key of its own.
+                no_key = {"api_key": "", "api_key_env": "", "api_key_invalidated": True, "auth_type": ""}
+                profiles.hold_profile(replace(held, **no_key))
             if not self._waits_for_a_provider():
                 return  # a switch that fails starts the old provider again, and that can work by now
             if not self._llm_service.api_service.refused_without_provider:
@@ -2448,19 +2453,26 @@ class LocalStateService(StateService):
         # before the provider reinitialize below so the next turn uses them,
         # and never written to config -- a launch flag must not rewrite the
         # user's saved profile (spec R3 / invariant I5).
-        own_model = {key: chosen.pop(key) for key in ("model", "effort") if key in chosen}
-        if "model" not in own_model and self._profile_manager.get_profile(name).get_model() != ran_model:
-            own_model = {}  # a level goes with the model it was chosen for
+        picked = {key: chosen.pop(key) for key in ("model", "effort") if key in chosen}
+        if "model" not in picked and self._profile_manager.get_profile(name).get_model() != ran_model:
+            picked = {}  # a level goes with the model it was chosen for
+        own_model = picked
         if model or effort:
             # "" is the model's own default: it clears an earlier pick.
             asked = {"model": model or None, "effort": effort}
-            own_model = {key: value for key, value in asked.items() if value is not None}
+            own_model, picked = {key: value for key, value in asked.items() if value is not None}, {}
         if str(target_provider).lower() != "acp":
             # Two steps: a level that the provider refuses takes its model along, not the other settings.
             self._override_profile(name, own_model)
             if chosen and self._profile_manager.get_profile(name).get_model() != ran_model:
                 chosen.pop("max_tokens", None)  # another model may not take a limit that high
             self._override_profile(name, chosen)
+            chosen.update(picked)
+            if chosen:
+                # What was taken over stays the session's own, also where the same is saved by now.
+                now = self._profile_manager.get_profile(name)
+                kept = {key: value for key, value in chosen.items() if getattr(now, key) == value}
+                now.session_choice = {**kept, **now.session_choice}
 
         profile = self._profile_manager.get_active_profile()
 
