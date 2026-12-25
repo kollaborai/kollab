@@ -1121,6 +1121,11 @@ class MCPIntegration:
             connection = MCPServerConnection(
                 server_name, command, cwd=self.workspace, extra_env=extra_env
             )
+        set_change_handler = getattr(connection, "set_tools_changed_handler", None)
+        if callable(set_change_handler):
+            async def tools_changed() -> None:
+                await self._refresh_changed_mcp_tools(server_name, command, connection)
+            set_change_handler(tools_changed)
         self._active_connections.add(connection)
 
         async def superseded() -> bool:
@@ -1227,6 +1232,72 @@ class MCPIntegration:
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             return []
+
+        return await self._publish_mcp_tools(server_name, command, connection, tools, generation, remote)
+
+    async def _refresh_changed_mcp_tools(self, server_name: str, command: str, connection: Any) -> None:
+        """Retire old tools, then republish discovery on the same connection."""
+        async with self._mcp_reload_lock():
+            async with self._server_connection_lock(server_name):
+                if self.server_connections.get(server_name) is not connection or not connection.initialized:
+                    return
+                generation = getattr(self, "_connection_generation", 0)
+                old_tools = {
+                    name: record for name, record in self.tool_registry.items()
+                    if record.get("server") == server_name
+                }
+                for record in old_tools.values():
+                    record["enabled"] = False
+                await self._refresh_native_tools_after_reload()
+                if not await self._revoke_mcp_session_grants(server_name):
+                    self.server_errors[server_name] = "scope_revoke_pending"
+                    return
+                self.tool_registry = {
+                    name: record for name, record in self.tool_registry.items()
+                    if record.get("server") != server_name
+                }
+                for name in old_tools:
+                    if self.event_bus:
+                        await self.event_bus.emit_with_hooks(
+                            EventType.MCP_TOOL_UNREGISTER,
+                            {"server_name": server_name, "tool_name": name},
+                            source="mcp_integration",
+                        )
+                try:
+                    tools = await connection.list_tools()
+                except Exception:
+                    self.server_errors[server_name] = "discovery_failed"
+                    self.server_connections.pop(server_name, None)
+                    await self._close_mcp_connection(server_name, connection)
+                    await self._refresh_native_tools_after_reload()
+                    return
+                if generation != getattr(self, "_connection_generation", 0):
+                    return
+                remote = self.mcp_servers.get(server_name, {}).get("type") == "http"
+                refreshed = await self._publish_mcp_tools(
+                    server_name, command, connection, tools, generation, remote, refresh=True
+                )
+                if self.server_errors.get(server_name) in {
+                    "identity_check_unavailable", "tool_identity_collision", "server_stop_failed"
+                }:
+                    if self.server_connections.get(server_name) is connection:
+                        self.server_connections.pop(server_name, None)
+                    await self._refresh_native_tools_after_reload()
+                    return
+                await self._finish_connected_server(server_name, refreshed)
+
+    async def _publish_mcp_tools(
+        self, server_name: str, command: str, connection: Any, tools: Any,
+        generation: int, remote: bool, *, refresh: bool = False,
+    ) -> List[Dict[str, Any]]:
+        errors = self.server_errors
+
+        async def superseded() -> bool:
+            if generation == getattr(self, "_connection_generation", 0):
+                return False
+            await self._close_mcp_connection(server_name, connection)
+            self._active_connections.discard(connection)
+            return True
 
         if not isinstance(tools, list):
             logger.warning("MCP server %s returned a non-list tool set", server_name)
@@ -1384,7 +1455,7 @@ class MCPIntegration:
 
         connected_event_started = False
         try:
-            if self.event_bus:
+            if self.event_bus and not refresh:
                 connected_event_started = True
                 await self.event_bus.emit_with_hooks(
                     EventType.MCP_SERVER_CONNECTED,
