@@ -17,6 +17,7 @@ class MCPLoopbackCallback:
         self._callback = callback
         self._server: asyncio.Server | None = None
         self._state: str | None = None
+        self._issuer_validator: Callable[[str | None], None] | None = None
         self._used = False
         self.port = 0
 
@@ -31,6 +32,11 @@ class MCPLoopbackCallback:
         if not state or self._state is not None:
             raise ValueError("Invalid OAuth callback state")
         self._state = state
+
+    def expect_issuer(self, validator: Callable[[str | None], None]) -> None:
+        if not callable(validator) or self._issuer_validator is not None:
+            raise ValueError("Invalid OAuth issuer validator")
+        self._issuer_validator = validator
 
     async def close(self) -> None:
         if self._server:
@@ -111,6 +117,11 @@ class MCPLoopbackCallback:
                     or not secrets.compare_digest(state, self._state)
                 ):
                     raise ValueError
+                if self._issuer_validator is not None:
+                    try:
+                        self._issuer_validator(issuer)
+                    except Exception:
+                        raise ValueError from None
                 self._used = True
                 ok = True
         except ValueError, UnicodeError, TimeoutError, asyncio.LimitOverrunError:

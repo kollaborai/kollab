@@ -15,6 +15,7 @@ from mcp.client.auth.utils import (
     handle_auth_metadata_response,
     handle_protected_resource_response,
     issuers_match,
+    validate_authorization_response_iss,
     validate_metadata_issuer,
 )
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
@@ -193,6 +194,10 @@ class MCPAuthorization:
 
     async def challenge(self, timeout: float = 30) -> str:
         return await asyncio.wait_for(asyncio.shield(self._challenge), timeout)
+
+    def validate_response_issuer(self, issuer: str | None) -> None:
+        """Apply the SDK's issuer rule to success and error callbacks alike."""
+        validate_authorization_response_iss(issuer, self.provider.context.oauth_metadata)
 
     def complete(self, *, code: str, state: str, issuer: str | None = None) -> None:
         if (

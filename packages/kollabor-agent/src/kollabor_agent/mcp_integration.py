@@ -948,7 +948,11 @@ class MCPIntegration:
             if len(state) != 1 or not state[0].isascii():
                 await self.cancel_mcp_authorization(attempt_id)
                 raise ValueError("MCP authorization challenge is invalid")
+            attempt = self._oauth_attempts.get(attempt_id)
+            if attempt is None or attempt[0] != server_name:
+                raise ValueError("MCP authorization expired or was cancelled")
             receiver.expect_state(state[0])
+            receiver.expect_issuer(attempt[1].validate_response_issuer)
             self._oauth_callbacks[attempt_id] = receiver
             return result
         except BaseException:
