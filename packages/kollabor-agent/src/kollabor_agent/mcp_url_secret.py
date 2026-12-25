@@ -32,6 +32,17 @@ def protect_url_query(target: str, previous: dict[str, Any] | None = None) -> tu
     current = urlsplit(target)
     if not current.query:
         return target, None
+    # Re-entering an unchanged query should not leave another unreferenced
+    # credential behind. Reuse is safe only for the exact same endpoint and
+    # after checking the value in protected storage.
+    if isinstance(old_ref, str) and _REF_PATTERN.fullmatch(old_ref) and isinstance(old_url, str):
+        try:
+            if current._replace(query="") == urlsplit(old_url):
+                if profile_manager._keyring_get(old_ref) == current.query:
+                    return old_url, old_ref
+        except Exception:
+            # An explicitly entered query can restore a missing credential.
+            pass
     ref = f"mcp-url-query-{secrets.token_hex(16)}"
     try:
         saved = profile_manager._keyring_set(ref, current.query)

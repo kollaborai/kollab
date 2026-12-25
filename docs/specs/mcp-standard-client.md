@@ -568,7 +568,9 @@ must be verified before choosing its implementation. HTTP URLs can contain
 query parameters. Client transport diagnostics are redacted while an MCP
 request is running, and the configuration API masks saved query values. Queries
 saved through Kollab's settings, Apps, bulk or setup writers use the existing
-credential store and are restored when a server loads. Existing query values
+credential store and are restored when a server loads. Re-entering the same
+query for the same endpoint reuses the stored reference when it can be read;
+a changed or unavailable value requires a new reference. Existing query values
 written directly into a settings file remain there until that entry is edited;
 the store is device-local and a missing credential blocks connection. Replaced
 query credentials are retained until a safe, reference-aware cleanup policy is
