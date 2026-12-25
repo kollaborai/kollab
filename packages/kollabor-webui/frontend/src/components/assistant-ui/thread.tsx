@@ -226,8 +226,6 @@ export type ThreadProps = {
   queuePanel?: ReactNode | undefined;
   /** A notice drawn just above the queue, such as a ringing knock (#3037). */
   composerNotice?: ReactNode | undefined;
-  /** A harness session takes no Send Now: it steers a message into its running turn. */
-  harness?: boolean | undefined;
 };
 
 
@@ -348,9 +346,6 @@ export function resolveSessionSkills(
   };
 }
 
-/** Whether the session takes Send Now. A harness session does not. */
-const SendNowAllowedContext = createContext(true);
-
 /**
  * The new-chat layout (a centered composer and the welcome) shows for an empty chat whose stream
  * is open. While the stream connects the rows are not known yet, so the chat keeps the docked
@@ -379,29 +374,26 @@ export const Thread: FC<ThreadProps> = ({
   draftKey,
   queuePanel,
   composerNotice,
-  harness = false,
 }) => {
   const store = useChatStore();
   const isEmpty = !store.awaitingSnapshot && isNewChatView(store.rows, store.connection);
 
   return (
-    <SendNowAllowedContext.Provider value={!harness}>
-      <ThreadComponentsContext.Provider value={components}>
-        <ThreadRoot
-          isEmpty={isEmpty}
-          agents={agents}
-          commands={commands}
-          commandCatalogStatus={commandCatalogStatus}
-          onRetryCommands={onRetryCommands}
-          onOpenPanel={onOpenPanel}
-          onOpenWelcome={onOpenWelcome}
-          attachmentsEnabled={attachmentsEnabled}
-          draftKey={draftKey}
-          queuePanel={queuePanel}
-          composerNotice={composerNotice}
-        />
-      </ThreadComponentsContext.Provider>
-    </SendNowAllowedContext.Provider>
+    <ThreadComponentsContext.Provider value={components}>
+      <ThreadRoot
+        isEmpty={isEmpty}
+        agents={agents}
+        commands={commands}
+        commandCatalogStatus={commandCatalogStatus}
+        onRetryCommands={onRetryCommands}
+        onOpenPanel={onOpenPanel}
+        onOpenWelcome={onOpenWelcome}
+        attachmentsEnabled={attachmentsEnabled}
+        draftKey={draftKey}
+        queuePanel={queuePanel}
+        composerNotice={composerNotice}
+      />
+    </ThreadComponentsContext.Provider>
   );
 };
 
@@ -686,9 +678,7 @@ const Composer: FC<{
   const permissionStop = usePendingPermissionCancellation();
   const respondToPermission = useContext(PermissionResponseContext);
   const store = useChatStore();
-  const sendNowAllowed = useContext(SendNowAllowedContext);
-  // The store always exposes sendNow; only a harness session turns Send Now off.
-  const sendsNowAvailable = typeof store.sendNow === "function" && sendNowAllowed;
+  const sendsNowAvailable = typeof store.sendNow === "function";
   // The submit under way came from Cmd/Ctrl+Enter: the message goes at once.
   const submitSendsNow = useRef(false);
   const composerEmpty = useAuiState((s) => s.composer.isEmpty);
@@ -1272,7 +1262,7 @@ const Composer: FC<{
     openPanelFromComposer(event);
     if (event.defaultPrevented) return;
     event.preventDefault();
-    void sendThroughStore(submitSendsNow.current && sendNowAllowed);
+    void sendThroughStore(submitSendsNow.current && sendsNowAvailable);
   };
 
   const stopRun = () => {
