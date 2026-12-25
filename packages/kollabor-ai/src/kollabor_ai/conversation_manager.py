@@ -2349,8 +2349,9 @@ class ConversationManager:
             "topics": [],
             "model_used": None,
         }
-        for key in self._session_stats or ():
-            self._session_stats[key] = False if key == "input_tokens_estimated" else 0
+        stats = self._session_stats or {}
+        for key, value in stats.items():
+            stats[key] = type(value)()  # 0, 0.0, False, "" or {}
         logger.info(f"Manager reset for new session: {new_session_id}")
 
     def clear_conversation(self):
