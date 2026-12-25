@@ -7,6 +7,7 @@ See README.md for the rows. Exit 0 only when every row passes.
 
 import json
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ HARNESS = REPO / "tests/docker/kill_switch"
 IMAGE, NET, SUBNET, DOMAIN = "kollab-m5:dev", "m5-net", "10.231.85.0/24", "relay.m5.test"
 IPS = {"relay": 10, "openai": 11, "mac": 21, "server": 22, "third": 23}
 MACHINES = ("mac", "server", "third")
+LIMIT = 4 * 3600  # seconds after which a container stops by itself: SIGKILL and --keep leave it behind
 LIFE, AGE = 600, 300  # W is 60 s; it begins 240 s after a token is made, and the login expires after 300 s
 WORK = Path(tempfile.mkdtemp(prefix="m5.", dir=Path.home()))
 ROWS: list[tuple[str, bool, str]] = []
@@ -123,7 +125,7 @@ def start() -> None:
         variables = [part for item in env for part in ("-e", item)]
         run(
             "docker", "run", "-d", "--init", "--name", f"m5-{name}", "--hostname", name, "--network", NET,
-            "--ip", ip(name), *dns(), *aliases, *variables, *mounts, IMAGE, *args,
+            "--ip", ip(name), *dns(), *aliases, *variables, *mounts, IMAGE, "timeout", str(LIMIT), *args,
         )
 
     container(
@@ -325,7 +327,7 @@ def down() -> None:
     run("docker", "network", "rm", NET, check=False)
 
 
-def main() -> int:
+def prove() -> None:
     try:
         start()
         scenario()
@@ -335,8 +337,29 @@ def main() -> int:
         leaks()
     except Exception as exc:  # noqa: BLE001
         row("no token or code anywhere", False, f"{type(exc).__name__}: {exc}")
-    if "--keep" not in sys.argv:
-        down()
+
+
+def on_signals(handler) -> None:
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, handler)
+
+
+def end(number: int, _frame) -> None:
+    """The first signal ends the proof through its cleanup, and a later one does not cut that short."""
+    on_signals(signal.SIG_IGN)
+    sys.exit(128 + number)
+
+
+def main() -> int:
+    on_signals(end)
+    try:
+        try:
+            prove()
+        finally:
+            on_signals(signal.SIG_IGN)  # a signal that comes before this line still leads to the cleanup below
+    finally:
+        if "--keep" not in sys.argv:
+            down()
     failed = [name for name, passed, _ in ROWS if not passed]
     say(f"{len(ROWS) - len(failed)}/{len(ROWS)} rows pass. Evidence: {WORK}")
     return 1 if failed else 0
