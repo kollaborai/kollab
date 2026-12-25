@@ -15,6 +15,8 @@ PROTOCOL = 1
 LEASE_SECONDS = 3.0
 # While a voiceprint is recorded. A busy computer can freeze a chat for longer than 3 s, and the reading would be lost.
 RECORDING_LEASE_SECONDS = 15.0
+# A LiveKit room never holds this computer's microphone, so a slow one keeps nobody waiting (#3504).
+ROOM_LEASE_SECONDS = 15.0
 MAX_REQUEST = 128 * 1024
 
 
