@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { FaceFrame } from "../src/components/gems/gem-face";
-import { drawKeyHands } from "../src/components/gems/gem-props";
+import { drawKeyHands, handAt } from "../src/components/gems/gem-props";
 import { ROUTINES, ROUTINE_MODES, pickRoutine } from "../src/components/gems/gem-routines";
+import { hand, rimHand } from "../src/components/gems/routines/kit";
 
 /** One frame's filled ellipses for each paint, and whether one of them has a hand's proportions. */
 class Hands {
@@ -110,6 +111,27 @@ describe("gem routines never give a gem four hands (#2326)", () => {
     expect(fill("cup", 4.3)).toBe(4); // neither a hand's proportions nor its paint
     expect(fill("hand", 3.6)).toBe(5);
     expect(fill("hand")).toBe(5);
+  });
+
+  // The counters know a hand by its shape or its paint, so what draws one must fill that one shape and nothing else.
+  it.each<[string, (f: FaceFrame, x: number, y: number) => void]>([
+    ["hand", hand],
+    ["rimHand", rimHand],
+    ["handAt", (f, x, y) => handAt(f.ctx, x, y, f.box.s, "hand")],
+  ])("%s fills one hand and nothing else", (_name, draw) => {
+    const count = new Hands();
+    const f = frame(0.4, count);
+    const others: PropertyKey[] = [];
+    f.ctx = new Proxy(f.ctx, {
+      get: (ctx, key) => {
+        if (/^(fill(Rect|Text)|drawImage|arc|arcTo|rect|roundRect|lineTo|bezierCurveTo|quadraticCurveTo)$/.test(String(key))) others.push(key);
+        return Reflect.get(ctx, key);
+      },
+      set: (ctx, key, value) => Reflect.set(ctx, key, value),
+    });
+    draw(f, 10, 10);
+    expect([...count.paints.values()]).toEqual([{ ellipses: 1, hand: true }]);
+    expect(others).toEqual([]);
   });
 
   it("with its hands full, a gem only picks routines that draw none", () => {
