@@ -182,6 +182,44 @@ async def test_remote_callback_cannot_consume_a_local_attempt(integration):
 
 
 @pytest.mark.asyncio
+async def test_cancelled_remote_completion_abandons_its_attempt(integration):
+    auth = active_attempt(integration)
+    started = asyncio.Event()
+
+    async def complete(_attempt, code, state, issuer):
+        auth.complete(code=code, state=state, issuer=issuer)
+        started.set()
+        await asyncio.Event().wait()
+
+    integration.complete_mcp_authorization = complete
+    integration.abandon_mcp_authorization_start = AsyncMock()
+    task = asyncio.create_task(integration.complete_remote_mcp_authorization(
+        "fixture", "attempt", "fixture-state", "https://issuer.example/auth", "fixture-code", None,
+    ))
+    try:
+        await asyncio.wait_for(started.wait(), 30)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        integration.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", "attempt")
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_failed_remote_completion_abandons_its_attempt(integration):
+    active_attempt(integration)
+    integration.complete_mcp_authorization = AsyncMock(side_effect=RuntimeError("fixture failure"))
+    integration.abandon_mcp_authorization_start = AsyncMock()
+    with pytest.raises(RuntimeError):
+        await integration.complete_remote_mcp_authorization(
+            "fixture", "attempt", "fixture-state", "https://issuer.example/auth", "fixture-code", None,
+        )
+    integration.abandon_mcp_authorization_start.assert_awaited_once_with("fixture", "attempt")
+
+
+@pytest.mark.asyncio
 async def test_remote_callback_rpc_remains_internal_and_preserves_values():
     from kollabor.state.handlers import register_state_handlers
     from kollabor.state.remote import RemoteStateService
