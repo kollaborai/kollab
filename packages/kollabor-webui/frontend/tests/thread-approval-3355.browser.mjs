@@ -23,7 +23,8 @@ try {
     } }],
     created_at: "2026-12-08T00:00:00Z",
   });
-  await page.getByText("Permission required: Run · ./publish").waitFor();
+  await page.locator('[data-permission-card="permission-2176"]')
+    .getByText("Permission required: Run · ./publish").waitFor();
   await page.waitForFunction(() => !document.querySelector('[data-slot="pending-approval-dock"]'));
   await page.screenshot({ path: path.join(outputDir, "approval-card-3355.png"), animations: "disabled" });
   await page.getByRole("textbox", { name: "Message input" }).fill("Please check this after approval.");
