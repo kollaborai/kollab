@@ -71,7 +71,7 @@ export async function applyModelChoice(
   session: Pick<Session, "session_id" | "profile" | "provider" | "model" | "effort">,
   choice: ModelChoice,
   remember = true, // false for a default or a retry: only a user's own pick is kept for the agent (#2312)
-  signal?: AbortSignal, // aborted: nothing more is sent
+  signal?: AbortSignal, // aborted: no model pick follows the switch
 ): Promise<Session> {
   if (choice.provider !== "acp") {
     const next = await switchProfile(
@@ -146,8 +146,10 @@ function agentRefused(reason: unknown): boolean {
  * is not kept as the agent's own model (#3353).
  */
 export async function takeReadyProvider(api: EngineApi, sessionId: string, signal?: AbortSignal): Promise<void> {
+  const before = await api.getSession(sessionId);
+  const { profiles, active, default_loadout } = await api.listProfiles(before.workspace ?? "", before.device ? sessionId : "");
   const session = await api.getSession(sessionId);
-  const { profiles, active, default_loadout } = await api.listProfiles(session.workspace ?? "", session.device ? sessionId : "");
+  if (!sameChoice(session, before)) return; // the person picked one meanwhile
   const own: ModelChoice = {
     profile: session.profile ?? "", provider: session.provider ?? "", model: session.model ?? "", effort: session.effort ?? "",
   };
