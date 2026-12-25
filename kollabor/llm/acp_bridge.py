@@ -1104,6 +1104,7 @@ class ACPRunner:
             )
         self.protocol_version = None
         self.capabilities = {}
+        self.initialize_metadata = {}
         await self._negotiate(command, env, cwd, check_identity)
         self.state = "opening"
         self.config_options = []
@@ -2059,9 +2060,8 @@ class ACPRunner:
 
     @property
     def supports_steering(self) -> bool:
-        return self.protocol_version == 2 and bool(
-            (self.initialize_metadata.get("steering") or {}).get("supported")
-        )
+        # The active connection's own initialize answer decides, on v1 and v2 alike.
+        return bool((self.initialize_metadata.get("steering") or {}).get("supported"))
 
     @property
     def busy(self) -> bool:

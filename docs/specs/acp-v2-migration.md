@@ -18,7 +18,7 @@ Move both ACP endpoints to v2; preserve existing session, permission, cancellati
 
 For each active ACP session expose `ACP protocol: v2` or `ACP protocol: v1 (transition)` in its existing session details/status, using the actual initialize response for that connection. Before initialization or after a failed handshake show `ACP protocol: unknown`, never a guessed version. Discovery probes have their own version and must not overwrite the active session. On an unsupported or malformed peer show `ACP protocol negotiation failed`; on a v2 contract violation show `ACP adapter protocol error` and stop that session. Exact placement must use the existing TUI and web session surfaces and their shared engine state; no new settings or false ready indicator.
 
-Step 3 places that status in the terminal session-ready message and the web Session Panel, backed by the engine's live session status. A session without a known handshake displays `ACP protocol: unknown`. The v2 steering extension is available only when the active v2 initialize response advertises it; v1 metadata never enables the extension.
+Step 3 places that status in the terminal session-ready message and the web Session Panel, backed by the engine's live session status. A session without a known handshake displays `ACP protocol: unknown`. The steering extension is Kollab's own and predates v2: it is available only when the active connection's own initialize response advertises it, on v1 as on v2. An advertisement from another handshake (the refused v2 offer, an earlier process, a discovery probe) never enables it; each start clears it before negotiating.
 
 ## Contract
 
