@@ -34,10 +34,13 @@ it("asks for new lists when a person does something", async () => {
   ]);
 });
 
-it("polls with the background request", () => {
+it("polls with the background request, and refreshes after what a person does", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const poll = app.slice(app.indexOf("const poll = async () => {"), app.indexOf("void poll();"));
 
   expect(poll).toContain("await api.pollAgents(workspacePathRef.current.trim(), controller.signal)");
   expect(poll).not.toMatch(/listAgentPool|listLaunchPool/);
+  const action = app.slice(app.indexOf("const refreshAgentPool = "), app.indexOf("// Another folder lists other free agents"));
+  expect(action).toContain("api.listAgentPool(true)");
+  expect(action).toContain("api.listLaunchPool(workspacePathRef.current.trim())");
 });
