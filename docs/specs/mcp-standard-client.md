@@ -608,8 +608,10 @@ The journal currently refuses Windows; a tested Windows persistence and
 ownership implementation is required before claiming cross-platform recovery.
 Fixtures reject an engine using a different config directory through the state
 RPC. A separate-process fixture accepts the matching directory and rejects a
-different one. An actual in-place daemon replacement remains unverified. A
-fence survives replacement of the MCP
+different one. A Unix-socket fixture also executes a replacement agent image
+in place, retains the PID, and checks that its new image cannot settle the old
+record. The installed daemon's replacement path remains unverified. A fence
+survives replacement of the MCP
 integration in one process, but cleanup through a different integration fails
 closed. Agent and mailbox fence stores remain bounded until their respective
 processes exit; actionable capacity recovery remains open.
