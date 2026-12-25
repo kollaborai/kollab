@@ -44,6 +44,7 @@ from acp.schema import (
     ToolCallProgress,
     ToolCallStart,
     ToolCallUpdate,
+    UsageUpdate,
     UserMessageChunk,
 )
 
@@ -711,10 +712,14 @@ class _ACPServerV2Connection:
                     ),
                 )
             return
+        elif isinstance(update, UsageUpdate):
+            converted = acp_v2.schema.UsageUpdate.model_validate(
+                update.model_dump(mode="json", by_alias=True, exclude_none=True)
+            )
         else:
-            raise RequestError.internal_error({
-                "reason": f"ACP v2 update is not supported: {type(update).__name__}"
-            })
+            # An update v2 has no shape for (a v1 plan, for one) is left out; it must not end the turn.
+            logger.warning("ACP v2 has no update for %s; not sent to the editor", type(update).__name__)
+            return
         await self.connection.session_update(session_id, converted)
 
     @staticmethod
