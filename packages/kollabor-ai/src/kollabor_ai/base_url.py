@@ -25,9 +25,9 @@ def base_url_host(value: str) -> Optional[str]:
         host.encode("idna")  # raises for a name with an empty or overlong part
     except (ValueError, httpx.InvalidURL):
         return None
-    if parts.scheme not in ("http", "https") or not parts.netloc or "\\" in parts.netloc:
+    if parts.scheme not in ("http", "https") or "\\" in parts.netloc:
         return None
-    if parts.netloc.count("@") > 1 or any(c.isspace() for c in parts.netloc):
+    if parts.netloc.count("@") > 1 or any(c.isspace() for c in host):
         return None
     return host.removesuffix(".") or None
 
