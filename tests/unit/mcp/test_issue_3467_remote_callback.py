@@ -1,5 +1,6 @@
 """Internal remote OAuth callbacks validate their configured origin and attempt."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -21,7 +22,8 @@ def integration():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("uri", ["", "http://callback.example/return", "https://user:pass@callback.example/return",
                                  "https://callback.example/return?extra=1", "https://callback.example/return#x",
-                                 "https://callback.example/return\n"])
+                                 "https://callback.example/return\n", "https://callback.example:/return",
+                                 "https://bad^host.example/return", "https://callback%2eexample/return"])
 async def test_remote_start_requires_trusted_clean_https_callback(integration, monkeypatch, uri):
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", uri)
     integration.begin_mcp_authorization = AsyncMock()
@@ -33,7 +35,8 @@ async def test_remote_start_requires_trusted_clean_https_callback(integration, m
 @pytest.mark.asyncio
 async def test_remote_start_uses_daemon_callback_configuration(integration, monkeypatch):
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/mcp/return")
-    integration.begin_mcp_authorization = AsyncMock(return_value={"status": "authorization_required"})
+    active_attempt(integration)
+    integration.begin_mcp_authorization = AsyncMock(return_value={"status": "authorization_required", "attempt_id": "attempt"})
     await integration.begin_remote_mcp_authorization("fixture")
     integration.begin_mcp_authorization.assert_awaited_once_with("fixture", "https://callback.example/mcp/return")
 
@@ -48,6 +51,7 @@ def active_attempt(integration):
     )
     auth._challenge.set_result("https://issuer.example/authorize?state=fixture-state")
     integration._oauth_attempts["attempt"] = ("fixture", auth, None)
+    integration._remote_oauth_attempts = {"attempt"}
     return auth
 
 
@@ -96,6 +100,42 @@ async def test_remote_callback_is_single_use_for_success_and_denial(integration,
         await integration.complete_remote_mcp_authorization(
             "fixture", "attempt", "fixture-state", "https://issuer.example/auth", "fixture-code", None,
         )
+
+
+@pytest.mark.asyncio
+async def test_remote_callback_cannot_replay_while_token_exchange_is_running(integration):
+    auth = active_attempt(integration)
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def complete(_attempt, code, state, issuer):
+        auth.complete(code=code, state=state, issuer=issuer)
+        started.set()
+        await finish.wait()
+        return {"status": "connected"}
+
+    integration.complete_mcp_authorization = complete
+    args = ("fixture", "attempt", "fixture-state", "https://issuer.example/auth", "fixture-code", None)
+    task = asyncio.create_task(integration.complete_remote_mcp_authorization(*args))
+    try:
+        await asyncio.wait_for(started.wait(), 30)
+        with pytest.raises(ValueError):
+            await integration.complete_remote_mcp_authorization(*args)
+        finish.set()
+        assert (await asyncio.wait_for(task, 30))["status"] == "connected"
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_remote_callback_cannot_consume_a_local_attempt(integration):
+    auth = active_attempt(integration)
+    integration._remote_oauth_attempts.clear()
+    with pytest.raises(ValueError):
+        await integration.complete_remote_mcp_authorization(
+            "fixture", "attempt", "fixture-state", "https://issuer.example/auth", "fixture-code", None,
+        )
+    assert not auth._callback.done()
 
 
 @pytest.mark.asyncio
