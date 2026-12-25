@@ -20,8 +20,9 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, status  # type: ignore
 from pydantic import BaseModel
 
-from kollabor_agent.mcp_config_redaction import MASKED_QUERY, redact_url, restore_masked_query
+from kollabor_agent.mcp_config_redaction import MASKED_QUERY, redact_url
 from kollabor_agent.mcp_config_store import mcp_config_lock
+from kollabor_agent.mcp_url_secret import MCPQueryStorageUnavailable, protect_url_query, redact_stored_query
 from kollabor_config.config_utils import get_config_directory
 
 logger = logging.getLogger(__name__)
@@ -105,7 +106,7 @@ _MASKED_SECRET = MASKED_QUERY
 
 
 def _redact_server(server: dict[str, Any]) -> dict[str, Any]:
-    result = dict(server)
+    result = redact_stored_query(server)
     env = result.get("env")
     if isinstance(env, dict):
         result["env"] = {key: _MASKED_SECRET for key in env}
@@ -150,7 +151,11 @@ def _definition(server: AddServerRequest | UpdateServerRequest, old: dict[str, A
     target = server.url if server.type == "http" else server.command
     if server.type == "http":
         try:
-            target = restore_masked_query(target, (old or {}).get("url"))
+            target, ref = protect_url_query(target, old)
+            if ref is not None:
+                result["url_query_secret"] = ref
+        except MCPQueryStorageUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from None
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
     result["url" if server.type == "http" else "command"] = target

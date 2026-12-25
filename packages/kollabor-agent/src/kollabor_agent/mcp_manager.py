@@ -16,9 +16,10 @@ from typing import Any, Dict, List, Optional
 
 from kollabor_config.config_utils import resolve_global_path
 
-from .mcp_config_redaction import redact_url, restore_masked_query
+from .mcp_config_redaction import redact_url
 from .mcp_config_store import mcp_config_lock
 from .mcp_integration import MCPIntegration
+from .mcp_url_secret import protect_url_query, redact_stored_query
 
 logger = logging.getLogger(__name__)
 _UNSPECIFIED = object()
@@ -26,14 +27,29 @@ _UNSPECIFIED = object()
 
 def _masked_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
     """Copy of a server entry with env values masked (an empty value stays empty)."""
-    masked = dict(entry)
+    masked = redact_stored_query(entry)
     if isinstance(entry.get("env"), dict):
         masked["env"] = {key: "***" if value else "" for key, value in entry["env"].items()}
-    if isinstance(entry.get("url"), str):
-        masked["url"], has_userinfo = redact_url(entry["url"])
+    if isinstance(masked.get("url"), str):
+        masked["url"], has_userinfo = redact_url(masked["url"])
         if has_userinfo:
             masked["url_requires_reentry"] = True
     return masked
+
+
+def _protect_entry(entry: Dict[str, Any], previous: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    result = dict(entry)
+    if result.get("type") != "http" or not isinstance(result.get("url"), str):
+        result.pop("url_query_secret", None)
+        return result
+    if (previous and result.get("url_query_secret") == previous.get("url_query_secret")
+            and previous.get("url_query_secret") and result["url"] == previous.get("url")):
+        return result
+    result.pop("url_query_secret", None)
+    result["url"], ref = protect_url_query(result["url"], previous)
+    if ref is not None:
+        result["url_query_secret"] = ref
+    return result
 
 
 class MCPManager:
@@ -115,7 +131,20 @@ class MCPManager:
             current = self._read_settings() if self.config_path.exists() else None
             if expected is not _UNSPECIFIED and current != expected:
                 raise ValueError("MCP settings changed while editing; reload and try again")
-            self._write_settings(config)
+            prepared = dict(config)
+            servers = config.get("servers")
+            if isinstance(servers, dict):
+                old_servers = (current or {}).get("servers", {})
+                if not isinstance(old_servers, dict):
+                    old_servers = {}
+                prepared_servers = {}
+                for name, entry in servers.items():
+                    old_entry = old_servers.get(name)
+                    if isinstance(entry, dict) and entry != old_entry:
+                        entry = _protect_entry(entry, old_entry if isinstance(old_entry, dict) else None)
+                    prepared_servers[name] = entry
+                prepared["servers"] = prepared_servers
+            self._write_settings(prepared)
 
         logger.info(f"MCP configuration saved to {self.config_path}")
 
@@ -164,6 +193,7 @@ class MCPManager:
             config = self._read_settings()
             entry = dict(definition)
             entry.pop("url_requires_reentry", None)
+            entry.pop("url_query_secret", None)
             if only_if_absent and name in config.get("servers", {}):
                 raise ValueError(f"MCP server '{name}' was added elsewhere; reload and try again")
             previous = config.get("servers", {}).get(name, {})
@@ -174,7 +204,9 @@ class MCPManager:
                     for key, value in entry["env"].items()
                 }
             if entry.get("type") == "http":
-                entry["url"] = restore_masked_query(entry["url"], previous.get("url"))
+                entry["url"], ref = protect_url_query(entry["url"], previous)
+                if ref is not None:
+                    entry["url_query_secret"] = ref
             config.setdefault("servers", {})[name] = entry
             self._write_settings(config)
         logger.info(f"MCP server '{name}' saved")
@@ -200,7 +232,7 @@ class MCPManager:
             servers = config.setdefault("servers", {})
             if name in servers:
                 raise ValueError(f"MCP server '{name}' was added elsewhere; reload and try again")
-            servers[name] = dict(definition)
+            servers[name] = _protect_entry(definition)
             self._write_settings(config)
 
     def get_server_status(self, server_name: str, mcp_integration) -> Dict[str, Any]:

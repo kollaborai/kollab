@@ -36,6 +36,7 @@ from .mcp_oauth import MCPAuthorization
 from .mcp_oauth_callback import MCPLoopbackCallback
 from .mcp_oauth_storage import MCPTokenStorage
 from .mcp_stdio_client import MCPServerConnection
+from .mcp_url_secret import MCPQueryStorageUnavailable, resolve_url_query
 from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
 
 if TYPE_CHECKING:
@@ -333,6 +334,15 @@ class MCPIntegration:
                             validation_errors.append("MCP server definition is invalid")
                             logger.warning("MCP server %s has an invalid definition; server skipped", server_name)
                             continue
+                        try:
+                            server_config = resolve_url_query(server_config)
+                        except MCPQueryStorageUnavailable:
+                            self.mcp_servers.pop(server_name, None)
+                            getattr(self, "session_servers", {}).pop(server_name, None)
+                            getattr(self, "server_errors", {})[server_name] = "secure_url_query_unavailable"
+                            validation_errors.append("MCP server secure URL query is unavailable")
+                            logger.warning("MCP server %s secure URL query is unavailable", server_name)
+                            continue
                         errors = self._validate_server_config(
                             server_name, server_config
                         )
@@ -346,6 +356,9 @@ class MCPIntegration:
                             )
                         else:
                             valid_servers[server_name] = server_config
+                            errors_by_server = getattr(self, "server_errors", {})
+                            if errors_by_server.get(server_name) == "secure_url_query_unavailable":
+                                errors_by_server.pop(server_name, None)
 
                     # Only load valid servers
                     self.mcp_servers.update(valid_servers)

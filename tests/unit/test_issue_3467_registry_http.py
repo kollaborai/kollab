@@ -6,6 +6,8 @@ from kollabor.apps import registry
 from kollabor.apps.service import AppsService
 from kollabor.panels.apps import _install_form
 from kollabor_agent.mcp_manager import MCPManager
+from kollabor_agent.mcp_url_secret import resolve_url_query
+from kollabor_ai import profile_manager
 
 
 def _hosted(url):
@@ -17,7 +19,10 @@ def _hosted(url):
     }
 
 
-def test_registry_http_adds_directly_without_a_runner_and_masks_preview(tmp_path):
+def test_registry_http_adds_directly_without_a_runner_and_masks_preview(tmp_path, monkeypatch):
+    secrets = {}
+    monkeypatch.setattr(profile_manager, "_keyring_set", lambda key, value: secrets.__setitem__(key, value) or True)
+    monkeypatch.setattr(profile_manager, "_keyring_get", secrets.get)
     url = "https://example.com/mcp?source=fixture-query-secret"
     app = registry.to_app(_hosted(url), lambda _: False)
     assert app["mcp"]["type"] == "http"
@@ -38,7 +43,8 @@ def test_registry_http_adds_directly_without_a_runner_and_masks_preview(tmp_path
     assert "fixture-query-secret" not in json.dumps(form)
     assert service._add_mcp(app, {})["ok"]
     saved = json.loads(manager.config_path.read_text())["servers"][app["id"]]
-    assert saved["type"] == "http" and saved["url"] == url
+    assert saved["type"] == "http" and resolve_url_query(saved)["url"] == url
+    assert "fixture-query-secret" not in manager.config_path.read_text()
     assert "command" not in saved and "args" not in saved
     changed = registry.to_app(_hosted("https://example.com/mcp?source=different"), lambda _: False)
     assert registry.fingerprint(app) != registry.fingerprint(changed)

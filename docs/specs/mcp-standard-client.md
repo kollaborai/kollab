@@ -393,9 +393,13 @@ supports must be established by executable interoperability tests. The OAuth
 callback route for remote/phone devices and any existing device-access policy
 must be verified before choosing its implementation. HTTP URLs can contain
 query parameters. Client transport diagnostics are redacted while an MCP
-request is running, and the configuration API masks saved query values. Those
-values are still stored in the local settings file; protect secret-bearing query
-values at rest without breaking legitimate server URLs. The HTTP transport pins
+request is running, and the configuration API masks saved query values. Queries
+saved through Kollab's settings, Apps, bulk or setup writers use the existing
+credential store and are restored when a server loads. Existing query values
+written directly into a settings file remain there until that entry is edited;
+the store is device-local and a missing credential blocks connection. Replaced
+query credentials are retained until a safe, reference-aware cleanup policy is
+implemented. The HTTP transport pins
 resolved addresses for its lifetime. The explicitly selected server origin may
 be private; other discovered origins are limited to public, non-reserved
 addresses. TLS uses the original hostname, and configured proxies receive the

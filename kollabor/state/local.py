@@ -1362,7 +1362,8 @@ class LocalStateService(StateService):
             connected_count = 0
             # The chat's own servers (its session overlay) stay listed after a
             # disconnect, so the session panel shows them and Connect finds them.
-            server_names = dict.fromkeys([*session_servers, *connections])
+            query_errors = [name for name, code in server_errors.items() if code == "secure_url_query_unavailable"]
+            server_names = dict.fromkeys([*session_servers, *connections, *query_errors])
             for name in server_names:
                 conn = connections.get(name)
                 config = session_servers.get(name, server_configs.get(name, {}))

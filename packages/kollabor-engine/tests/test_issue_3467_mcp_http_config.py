@@ -6,9 +6,15 @@ import pytest
 from fastapi import HTTPException
 from kollabor_engine.routes import mcp
 
+from kollabor_agent.mcp_url_secret import resolve_url_query
+from kollabor_ai import profile_manager
+
 
 @pytest.fixture
 def isolated_config(monkeypatch, tmp_path):
+    secrets = {}
+    monkeypatch.setattr(profile_manager, "_keyring_set", lambda key, value: secrets.__setitem__(key, value) or True)
+    monkeypatch.setattr(profile_manager, "_keyring_get", secrets.get)
     monkeypatch.setattr(mcp, "GLOBAL_MCP_DIR", tmp_path)
     monkeypatch.setattr(mcp, "GLOBAL_MCP_CONFIG", tmp_path / "mcp_settings.json")
     return tmp_path / "mcp_settings.json"
@@ -65,11 +71,12 @@ async def test_url_query_is_hidden_and_preserved_only_for_same_endpoint(isolated
     assert "fixture-private-query" not in json.dumps(listed)
     assert masked == "https://example.com/mcp?••••••••"
     await mcp.update_server("remote", mcp.UpdateServerRequest(type="http", url=masked, description="edited"))
-    assert json.loads(isolated_config.read_text())["servers"]["remote"]["url"] == original
+    assert resolve_url_query(json.loads(isolated_config.read_text())["servers"]["remote"])["url"] == original
+    assert "fixture-private-query" not in isolated_config.read_text()
     with pytest.raises(HTTPException) as exc:
         await mcp.update_server("remote", mcp.UpdateServerRequest(type="http", url="https://other.example/mcp?••••••••"))
     assert exc.value.status_code == 400
-    assert json.loads(isolated_config.read_text())["servers"]["remote"]["url"] == original
+    assert resolve_url_query(json.loads(isolated_config.read_text())["servers"]["remote"])["url"] == original
 
 
 @pytest.mark.asyncio

@@ -84,15 +84,16 @@ Local overrides global for the same server name.
 In App Settings, select **MCP** to manage servers. Agent Settings → **MCP
 Servers** shows and controls the selected agent's connections.
 
-For a connected HTTP server that advertises resources or prompts, expand
+For a connected server that advertises resources or prompts, expand
 **Browse server content** to list resources, templates, and prompts. Read a
 resource by selecting it or by entering a URI from a template; select a prompt,
 provide its arguments, and choose **Get Prompt**. Content is shown as text for
 you to inspect. **Add to Draft** appends it to the open chat for that agent and
 device; review the draft before sending. It is never sent automatically. Long lists
 show 200 entries at a time. Responses above the display limit are rejected.
-Change notifications, subscriptions, interactive
-input requests, automatic agent use, and stdio resources and prompts remain under
+Tool, resource-list, and prompt-list changes refresh or mark the relevant
+view stale when the server supports notifications. Resource-specific
+subscriptions, interactive input requests, and automatic agent use remain under
 development.
 
 An anonymous remote server can also be configured as:
@@ -111,6 +112,12 @@ An anonymous remote server can also be configured as:
 
 The server name and endpoint contribute to remote tool identities. Changing
 either changes the tool identities presented to the permission system.
+When saved through Kollab, a URL's query is kept in the existing credential
+store and is masked in settings. If credential storage is locked, unlock it or
+re-enter the URL in Settings → MCP. A query typed directly into a configuration
+file remains in that file; remove it through an intentional settings edit if it
+must be protected. The credential store is local to the device and is not copied
+with the settings file.
 
 ```json
 {
