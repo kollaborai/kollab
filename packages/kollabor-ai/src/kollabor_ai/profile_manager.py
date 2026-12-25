@@ -1516,10 +1516,9 @@ class ProfileManager:
         self._load_profile_runtime_state()
         logger.info("Profiles reloaded from config")
 
-    def saved_profile(self, name: str) -> Optional[LLMProfile]:
-        """``name`` as the config has it now. Nothing this manager holds changes."""
-        saved = ProfileManager(self.config, local_folder=self._local_folder)
-        return saved.get_profile(name)
+    def as_saved(self) -> "ProfileManager":
+        """The profiles as the config has them now. Nothing this manager holds changes."""
+        return ProfileManager(self.config, local_folder=self._local_folder)
 
     def hold_profile(self, profile: LLMProfile) -> None:
         """Use this version of a profile from now on, in memory only."""

@@ -1906,6 +1906,8 @@ class LocalStateService(StateService):
         reload_profile: bool = False,
         model: str | None = None,
         effort: str | None = None,
+        loadout: Any = None,
+        remember: bool = True,
     ) -> ProfileSnapshot:
         """Keep ACP profile activation and rollback with one lifecycle owner."""
         bus = getattr(self, "_event_bus", None)
@@ -1927,11 +1929,11 @@ class LocalStateService(StateService):
                 with transition():
                     return await self._set_active_profile_owned(
                         name, persist=persist, persist_local=persist_local,
-                        reload_profile=reload_profile, model=model, effort=effort,
+                        reload_profile=reload_profile, model=model, effort=effort, loadout=loadout, remember=remember,
                     )
         return await self._set_active_profile_owned(
             name, persist=persist, persist_local=persist_local,
-            reload_profile=reload_profile, model=model, effort=effort,
+            reload_profile=reload_profile, model=model, effort=effort, loadout=loadout, remember=remember,
         )
 
     @staticmethod
@@ -1948,6 +1950,47 @@ class LocalStateService(StateService):
         if not callable(available) or available() is not False:
             return False
         return not self._is_acp(self._profile_manager.get_active_profile())
+
+    async def use_ready_provider(self) -> None:
+        """Before a message is handed over: when no turn can run, take a provider that was fixed or added since (#3353).
+
+        The agent's own provider comes first, as it is saved now. When that one still cannot answer, the turn says so,
+        and only from the next message on does the agent take what a new one in its folder starts on: the person was
+        told by then. Nobody picked it, so nothing is saved. When it cannot answer either, the agent stays where it is.
+        """
+        profiles = self._profile_manager
+        transition = getattr(self._llm_service, "provider_transition", None)
+        async with transition() if callable(transition) else nullcontext():
+            told, self._said_no_provider = getattr(self, "_said_no_provider", False), False
+            if profiles is None or not self._waits_for_a_provider():
+                return
+            own = profiles.active_profile_name
+            if await self._takes(own) or not self._waits_for_a_provider():
+                return  # a switch that fails starts the old provider again, and that can work by now
+            self._said_no_provider = True
+            if not told:
+                return
+            from kollabor_ai.jobs import resolve
+
+            saved = profiles.as_saved()
+            loadout = resolve(profiles.config, saved, "default")
+            name = loadout.provider_profile if loadout is not None else saved.active_profile_name
+            added = saved.get_profile(name)
+            if name == own or added is None:
+                return
+            if profiles.get_profile(name) is None:
+                profiles.hold_profile(added)
+            if await self._takes(name, loadout) and loadout is not None:
+                profiles.active_loadout_name = loadout.name
+
+    async def _takes(self, name: str, loadout: Any = None) -> bool:
+        """Switch to a provider, unless it cannot be used. The agent keeps what it ran then."""
+        try:
+            await self._set_active_profile_serialized(name, loadout=loadout, remember=False)
+        except Exception as exc:
+            logger.info("provider %r cannot be used yet (%s)", name, type(exc).__name__)
+            return False
+        return True
 
     def _override_profile(self, name: str, overrides: dict[str, Any]) -> None:
         """Change a profile for this session only. What cannot be applied is logged, and the profile stays."""
@@ -1968,6 +2011,8 @@ class LocalStateService(StateService):
         reload_profile: bool = False,
         model: str | None = None,
         effort: str | None = None,
+        loadout: Any = None,
+        remember: bool = True,
     ) -> ProfileSnapshot:
         """Switch the active LLM profile and trigger a provider reinitialize.
 
@@ -1987,20 +2032,29 @@ class LocalStateService(StateService):
             model: Optional model id from `--model`, applied to the profile
                 before activation.
             effort: Optional reasoning effort from `--effort`, same.
+            loadout: The preset to run on ``name``, when the caller has it. Else
+                ``name`` itself may be the name of one.
+            remember: Whether the next start runs on ``name`` too, as after a
+                person's pick.
 
         Raises ValueError if the profile name is not registered.
         Returns a ProfileSnapshot of the new active profile on success.
         """
         if self._profile_manager is None:
             raise ValueError("profile manager not available")
+
+        def select(profile_name: str) -> Any:
+            options = {} if remember else {"persist": False}
+            return self._profile_manager.set_active_profile(profile_name, **options)
+
         # Without a usable provider the target is read again below. What was
         # chosen for this session only outlives that (#3353).
         chosen: dict[str, Any] = {}
         ran_model = None
-        if not reload_profile and self._waits_for_a_provider():
+        if loadout is None and not reload_profile and self._waits_for_a_provider():
             held = self._profile_manager.get_profile(name)
             chosen = dict(getattr(held, "session_choice", {}))
-            ran_model = getattr(held, "model", None)
+            ran_model = held.get_model() if chosen else None  # the environment can name another one
         # A client may have created or edited this profile in config while the
         # daemon's registry was already running. Reload before activation when
         # the caller explicitly asks for a hot reload (setup/model updates).
@@ -2040,16 +2094,12 @@ class LocalStateService(StateService):
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
             target_profile = self._profile_manager.get_profile(name)
-        loadout = None
         if target_profile is None:
             # ``--llm`` may name a loadout (a preset of provider profile +
             # model + params) rather than a profile. Resolve it here, before
             # any orchestrator teardown: an unresolvable name must fail with
             # its own error while a running ACP harness stays untouched.
-            from kollabor_ai.loadout_manager import (
-                LoadoutManager,
-                acp_loadout_model,
-            )
+            from kollabor_ai.loadout_manager import LoadoutManager
 
             loadout, _suggestions = LoadoutManager(
                 self._profile_manager
@@ -2075,7 +2125,7 @@ class LocalStateService(StateService):
         # or fails has to leave that alone.
         held_profile = None
         if not reloaded and self._waits_for_a_provider():
-            saved_profile = self._profile_manager.saved_profile(name)
+            saved_profile = self._profile_manager.as_saved().get_profile(name)
             if saved_profile is not None:
                 held_profile, target_profile = target_profile, saved_profile
         target_provider = (
@@ -2147,9 +2197,7 @@ class LocalStateService(StateService):
                     return False
                 if held_profile is not None:
                     self._profile_manager.hold_profile(held_profile)
-                restored_active = self._profile_manager.set_active_profile(
-                    previous_profile_name
-                )
+                restored_active = select(previous_profile_name)
                 if restored_active is False:
                     return False
                 # The restoration now owns the selected profile too.
@@ -2218,6 +2266,8 @@ class LocalStateService(StateService):
                 raise ValueError("ACP profile owns model settings")
             if orchestrator is None:
                 raise ValueError("ACP profile unavailable: orchestrator is not running")
+            from kollabor_ai.loadout_manager import acp_loadout_model
+
             loadout_model = (
                 acp_loadout_model(loadout, target_profile)
                 if loadout is not None else None
@@ -2340,12 +2390,12 @@ class LocalStateService(StateService):
                         raise
                 if held_profile is not None:  # the harness runs, so nothing refuses it anymore
                     self._profile_manager.hold_profile(target_profile)
-                ok = bool(self._profile_manager.set_active_profile(name))
+                ok = bool(select(name))
         else:
             if str(current_provider).lower() == "acp" and orchestrator is not None:
                 await orchestrator.close()
                 closed_harness = orchestrator
-            ok = bool(self._profile_manager.set_active_profile(name))
+            ok = bool(select(name))
         if not ok and hasattr(self._profile_manager, "reload"):
             # OAuth login stores tokens before it asks the daemon to activate
             # ``openai-oauth``.  In attach mode the daemon's ProfileManager
@@ -2356,7 +2406,7 @@ class LocalStateService(StateService):
             try:
                 if not reloaded:
                     self._profile_manager.reload()
-                ok = bool(self._profile_manager.set_active_profile(name))
+                ok = bool(select(name))
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
         if not ok:
@@ -2388,7 +2438,7 @@ class LocalStateService(StateService):
         if str(target_provider).lower() != "acp":
             # Two steps: a level that the provider refuses takes its model along, not the other settings.
             self._override_profile(name, own_model)
-            if chosen and getattr(self._profile_manager.get_profile(name), "model", None) != ran_model:
+            if chosen and self._profile_manager.get_profile(name).get_model() != ran_model:
                 chosen.pop("max_tokens", None)  # another model may not take a limit that high
             self._override_profile(name, chosen)
 
