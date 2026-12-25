@@ -410,6 +410,14 @@ def _keyring_get(key_name: str) -> Optional[str]:
 _KEYRING_MIGRATION_TRIED: set[tuple[str, str]] = set()
 
 
+def _stored_key(entry: dict) -> Optional[str]:
+    """The API key of a saved profile, also when its entry only names one in the keyring or the vault."""
+    key = entry.get("api_key") or ""
+    if key.startswith(KEYRING_SENTINEL_PREFIX):
+        return _keyring_get(key[len(KEYRING_SENTINEL_PREFIX) :])
+    return key
+
+
 def _keyring_set(key_name: str, value: str) -> bool:
     """Store a value in OS keyring, else the encrypted vault (sync, graceful fallback).
 
@@ -1324,8 +1332,8 @@ class ProfileManager:
     """
 
     # What the last save of each profile put into the global and the project's
-    # config. A save replaces this dict, it never changes it in place.
-    _written: Dict[str, Dict[str, dict]] = {}
+    # config, each with its key. A save replaces this dict, it never changes it in place.
+    _written: Dict[str, Dict[str, tuple]] = {}
 
     # Standard provider env vars -> auto-profile defaults
     # Order matters: first match wins when multiple keys are set
@@ -2798,7 +2806,7 @@ class ProfileManager:
                         json.dumps(config_data, indent=2, ensure_ascii=False),
                     )
 
-                self._written[profile.name][location] = entry
+                self._written[profile.name][location] = (entry, _stored_key(entry))
                 logger.info(
                     f"Saved profile '{profile.name}' to {location} config: {config_path}"
                 )
@@ -3628,9 +3636,9 @@ class ProfileManager:
 
     @staticmethod
     def _remove_saved_profile(
-        config_path: Path, name: str, only: Optional[dict] = None
+        config_path: Path, name: str, only: Optional[tuple] = None
     ) -> bool:
-        """Take a profile out of one config.json. False: it is not ``only`` anymore, and stays."""
+        """Take a profile out of one config.json. False: its entry and key are not ``only`` anymore, and it stays."""
         lock_path = config_path.with_name(f"{config_path.name}.lock")
         with locked_file(lock_path, private=True):
             if not config_path.exists():
@@ -3639,7 +3647,7 @@ class ProfileManager:
             profiles = data.get("kollabor", {}).get("llm", {}).get("profiles") or {}
             if name not in profiles:
                 return True
-            if only and profiles[name] != only:
+            if only and (profiles[name], _stored_key(profiles[name])) != only:
                 return False
             del profiles[name]
             write_text_atomic(
