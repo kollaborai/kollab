@@ -242,8 +242,8 @@ class HubBridge:
     def get_agent(
         self, agent_id: str, use_cache: bool = True
     ) -> Optional[Dict[str, Any]]:
-        """Return a single agent's presence data."""
-        for agent in self.get_agents(use_cache=use_cache):
+        """Return a single agent's presence data. An empty cached list answers only a list, not a lookup."""
+        for agent in self.get_agents(use_cache=use_cache and bool(self._cache)):
             if agent.get("agent_id") == agent_id:
                 return agent
         return None
@@ -319,7 +319,7 @@ class HubBridge:
         ``project`` to match only the agent running in that folder.
         """
         folder = os.path.realpath(project) if project else None
-        for agent in self.get_agents(use_cache=use_cache):
+        for agent in self.get_agents(use_cache=use_cache and bool(self._cache)):
             if agent.get("identity") != identity:
                 continue
             if folder and os.path.realpath(str(agent.get("project") or "")) != folder:
