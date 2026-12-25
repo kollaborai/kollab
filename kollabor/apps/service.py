@@ -701,7 +701,8 @@ class AppsService:
         server = await registry.fetch_server(name, self.registry_get)
         app = registry.to_app(server, self._on_path)
         row = self._registry_row(app, (self.mcp_manager.load_config() or {}).get("servers", {}), {})
-        return {**app, "id": row["server"]}, row
+        first = "" if all(map(self.which, app["requires"])) else row["preview"]  # what Add installs before it
+        return {**app, "id": row["server"], "first": first}, row
 
     async def form_target(self, row_id: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """A row and the entry behind it: catalog, MCP Registry, or None (a library skill)."""
@@ -1147,6 +1148,10 @@ class AppsService:
             if not result["ok"]:
                 return installed, result
             installed.append(result["message"])
+        missing = [exe for exe in app.get("requires", []) if not self.which(exe)]
+        if missing:
+            again = f"Kollab does not find {' and '.join(missing)} yet. Restart Kollab, then try again."
+            return installed, _result(False, " ".join([*installed, again]))
         return installed, None
 
     def _install_method(self, cli: dict[str, Any]) -> dict[str, Any] | None:
@@ -1216,7 +1221,7 @@ class AppsService:
         if not confirm:
             return _result(False, f"{row['label']} needs its confirm step: /mcp add {row['id']} shows the command.")
         if confirm != registry.fingerprint(app):
-            return _result(False, "This server changed in the MCP Registry. Check the command again, then Add.")
+            return _result(False, "What Add runs for this server has changed. Check the command again, then Add.")
         extra = {"registry": name, "title": app["name"], "homepage": app["homepage"], "version": app["version"]}
         return await self._add_mcp(app, values, extra)
 

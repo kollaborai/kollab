@@ -658,7 +658,7 @@ def test_install_form_refuses_when_the_registry_entry_changed(panel_service):
     }
     result = asyncio.run(apps_panel.AppsInstallPanel().act(None, "install", payload))
 
-    assert result["ok"] is False and "changed in the MCP Registry" in result["message"]
+    assert result["ok"] is False and "has changed" in result["message"]
     assert _servers(panel_service) == {}
 
 
@@ -770,7 +770,7 @@ def test_add_saves_only_the_command_the_confirm_step_showed(tmp_path):
     registry.clear_cache()
 
     refused = asyncio.run(svc.add("registry:io.github.x/tool", None, shown))
-    assert refused["ok"] is False and "changed in the MCP Registry" in refused["message"]
+    assert refused["ok"] is False and "has changed" in refused["message"]
     no_code = asyncio.run(svc.add("registry:io.github.x/tool"))
     assert no_code["ok"] is False and "/mcp add registry:io.github.x/tool shows the command" in no_code["message"]
     assert _servers(svc) == {}

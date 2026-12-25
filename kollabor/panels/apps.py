@@ -246,7 +246,7 @@ class AppsInstallPanel:
         confirm = str(context.get("fingerprint") or "") or None
         if _from_registry(row) and confirm != form["context"]["fingerprint"]:
             return error_result(
-                "This server changed in the MCP Registry. Check the command again, then Add.", panel=form
+                "What Add runs for this server has changed. Check the command again, then Add.", panel=form
             )
         inputs = _inputs(row, app)
         names = {inp["name"] for inp in inputs}

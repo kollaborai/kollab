@@ -655,10 +655,11 @@ def to_app(server: dict[str, Any], on_path: Callable[[str], bool]) -> dict[str, 
 
 
 def fingerprint(app: dict[str, Any]) -> str:
-    """A code for exactly what Add would save. The confirm step shows the command and carries the code;
-    Add refuses when the server it loads again has a different one."""
+    """A code for exactly what Add would save, and install before it. The confirm step shows the commands and
+    carries the code; Add refuses when the server it loads again has a different one."""
     mcp = app["mcp"]
-    blob = json.dumps([app["registry"], mcp["command"], mcp["args"], mcp["inputs"]], sort_keys=True)
+    saved = [app["registry"], mcp["command"], mcp["args"], mcp["inputs"], app.get("first", "")]
+    blob = json.dumps(saved, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
