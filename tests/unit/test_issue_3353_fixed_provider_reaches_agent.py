@@ -293,6 +293,21 @@ async def test_a_switch_that_fails_leaves_the_agent_on_what_it_ran(agent, name):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["work", "other"])
+async def test_a_saved_value_of_a_wrong_kind_leaves_the_agent_on_what_it_ran(agent, name):
+    path = agent.home / ".kollab" / "config.json"
+    saved = json.loads(path.read_text())
+    saved["kollabor"]["llm"]["profiles"][name]["context_window"] = {"bad": 1}  # somebody's edit of the file
+    path.write_text(json.dumps(saved))
+    agent.profiles.update_profile(name, temperature=0.1, save_to_config=False)
+
+    with pytest.raises(ProfileActivationError):
+        await agent.state.set_active_profile(name)
+
+    assert _runs_on(agent) == ("work", "picked")
+
+
+@pytest.mark.asyncio
 async def test_a_provider_saved_as_a_harness_since_does_not_replace_a_refused_one(agent):
     path = agent.home / ".kollab" / "config.json"
     saved = json.loads(path.read_text())
