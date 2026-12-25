@@ -1,7 +1,7 @@
 # Agent spend limit
 
 - Issue: #2168
-- Status: Draft
+- Status: Built
 - Owner: agent runtime
 - Priority score: 4.29 | Blocks go-live: no
 
@@ -33,7 +33,7 @@ until the owner ranks it against other work.
 
 Session Controls displays Spend Limit beneath approval mode. Off, $1, $5, $20
 and Other… select a limit; the latter accepts whole dollars 1–1000. Used cost
-has two decimal places. An unknown price disables choices. A paused chat shows
+has two decimal places. Without a known price only Off can be chosen. A paused chat shows
 an actionable notice above the composer, below any knock notice. An optimistic
 selection reverts on failure and shows an error. Controls must work by keyboard,
 expose labels to screen readers and have phone-sized touch targets. State arrives
@@ -61,8 +61,8 @@ Turn Off Limit. Request failures say `Couldn't change the limit. Try again.`
 and returns the state. Session data has `spend_limit` containing `limit_usd`,
 `used_usd`, `price_known` and `paused`; older agents and ACP sessions return null.
 A paused turn ends with reason `spend_limit` and a non-error outcome. Queued
-messages wait. When a cutoff follows a tool result, a hidden continuation nudge
-precedes queued messages after resumption. Check every provider call, including
+messages wait. A turn that was cut after a tool result goes on with its next call,
+and the queued messages go into it. Check every provider call, including
 retry and truncation continuation paths, and keep tool calls paired with results.
 
 ## Configuration
@@ -88,7 +88,8 @@ introduced. Existing remote-session authorization applies to the new route.
 - If a price becomes unknown while a limit is set, pause before calling the model.
 - If a limit is raised or turned off and the price is usable, resume the queue.
 - If no limit is set, unknown prices do not pause the agent.
-- If a chat is restarted, its cost resets while its agent's limit remains.
+- New Chat resets the cost and keeps the agent's limit.
+- A restarted agent keeps its limit, the cost of its chat and the pause.
 
 ## Failure modes
 
@@ -116,8 +117,9 @@ outer turn boundary alone does not cover every call.
 Start with failing issue-specific tests. Exercise tools, messages from peers,
 unknown prices, restart, New Chat, resumption, estimates, retries, invalid route
 values, older agents and phone authorization. Verify both notices and the controls
-in Chromium at 390 and 1440 px. Repeat changed Python test files 20 times. Real
-model and phone checks are manual after merge.
+in Chromium at 390, 820 and 1440 px. Repeat changed Python test files 20 times.
+`tests/integration/test_issue_2168_spend_limit_e2e.py` runs a real engine and a real
+agent against a small priced model. Real model and phone checks are manual after merge.
 
 ## Measuring success
 
