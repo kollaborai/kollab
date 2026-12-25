@@ -93,3 +93,24 @@ async def test_cut_only_the_same_active_turn_after_grace(harness, monkeypatch):
     await acp._cut_after_spend_grace(runner, 1, 7)
     assert llm.session_stats["cut_by_spend_limit"] == 1
     cancel.assert_called_once_with(session_id="session", generation=1)
+
+
+@pytest.mark.asyncio
+async def test_cut_continuation_precedes_full_waiting_queue(harness):
+    from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
+
+    acp, llm = harness
+    runner = ACPRunner(ACPProfile("fake", ("fake",)))
+    runner.session_id = "fake"
+    runner._connection = object()
+    runner._queue._maxsize = 2
+    runner.admit("first", request_id="one", source="user")
+    runner.admit("second", request_id="two", source="user")
+    acp._runner = runner
+    llm.session_stats["cut_by_spend_limit"] = 1
+    acp.admit = lambda text, **kw: runner.admit(text, request_id=kw["request_id"], source=kw["source"])
+    await acp._wait_for_limit()
+    assert [item.text for item in runner._queue._queue] == [
+        "Continue where you stopped.", "first", "second"
+    ]
+    assert "cut_by_spend_limit" not in llm.session_stats
