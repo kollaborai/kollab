@@ -13,6 +13,7 @@ from kollabor.panels import setup
 from kollabor.panels.base import PanelError
 from kollabor.state.local import LocalStateService
 from kollabor.state.remote import RemoteStateService
+from kollabor_ai import profile_manager
 from kollabor_ai.oauth.openai_oauth import OAuthTokens, openai_default_model
 from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 
@@ -140,6 +141,36 @@ async def test_the_model_chosen_at_the_chatgpt_sign_in_is_the_one_in_use(busy_ag
 
     assert result["ok"] is True, result
     assert (manager.get_active_profile().name, manager.get_active_profile().model) == ("openai-oauth", model)
+
+
+@pytest.mark.asyncio
+async def test_an_older_model_that_the_project_keeps_is_not_called_the_chosen_one(busy_agent, tmp_path, monkeypatch):
+    """A project's own copy of the provider comes first, and it cannot always be written."""
+    project = tmp_path / "project"
+    (project / ".kollab").mkdir(parents=True)
+    copy = {"provider": "openai_responses", "model": "gpt-older", "auth_type": "oauth"}
+    settings = project / ".kollab" / "config.json"
+    settings.write_text(json.dumps({"kollabor": {"llm": {"profiles": {"openai-oauth": copy}}}}))
+    monkeypatch.chdir(project)
+    manager = ProfileManager()
+    assert manager.get_profile("openai-oauth").model == "gpt-older"
+    write = profile_manager.write_text_atomic
+
+    def read_only_project(path, *args, **kwargs):
+        if project in path.parents:
+            raise PermissionError(path)
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(profile_manager, "write_text_atomic", read_only_project)
+
+    _, result = await _finish_chatgpt(LocalStateService(None, manager), "gpt-picked")
+
+    assert manager.get_active_profile().model == "gpt-older"
+    assert result["ok"] is True
+    assert result["message"] == (
+        "Provider 'openai-oauth' is saved. The agent did not confirm the switch to it: it runs on gpt-older. "
+        "Check which model is shown before you send a message."
+    )
 
 
 @pytest.mark.asyncio
