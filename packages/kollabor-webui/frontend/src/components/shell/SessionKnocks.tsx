@@ -262,6 +262,7 @@ export function KnocksCardBody({
   view,
   busy,
   message,
+  messageError = false,
   surface,
   copied,
   onView,
@@ -275,6 +276,7 @@ export function KnocksCardBody({
   view: KnocksView;
   busy: string;
   message: string;
+  messageError?: boolean;
   surface: "panel" | "sheet" | "peek";
   copied: boolean;
   onView: (view: KnocksView) => void;
@@ -298,7 +300,7 @@ export function KnocksCardBody({
       </Button>
     </div>
   );
-  const status = message ? <p role="status" className="text-muted-foreground m-0 text-[11px] leading-relaxed">{message}</p> : null;
+  const status = message ? <p role={messageError ? "alert" : "status"} className={`${messageError ? "text-destructive" : "text-muted-foreground"} m-0 text-[11px] leading-relaxed break-words`}>{message}</p> : null;
   let body: ReactNode;
 
   if (!data) {
@@ -363,8 +365,8 @@ export function KnocksCardBody({
               </Button>
             </MenuHoverCard>
           </div>
-          <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. {data.agent ? `Let In Once lets it message ${data.agent} for one hour without adding it. ` : ""}Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
           {status}
+          <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. {data.agent ? `Let In Once lets it message ${data.agent} for one hour without adding it. ` : ""}Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
         </>
       );
     } else {
@@ -378,11 +380,11 @@ export function KnocksCardBody({
           </div>
           <Label>Step 2 of 2 · Which of your agents may {device} message?</Label>
           {contact ? <AgentRows contact={contact} busy={busy} onAct={onAct} /> : <Note>Waiting for {device} to show up…</Note>}
+          {status}
           <Note>Nothing is allowed until you choose. Their own tool permissions still apply, and you can change this later from the Knock List.</Note>
           <Button type="button" size="xs" className="w-full pointer-coarse:min-h-11" onClick={() => onView({ name: "list" })}>
             Done
           </Button>
-          {status}
         </>
       );
     }
@@ -494,6 +496,7 @@ export function KnocksCardBody({
     body = (
       <>
         {head(data.online ? null : "Offline")}
+        {status}
         {data.online ? null : <Note>This device is offline: knocks cannot reach it.</Note>}
         <HeldRows
           rows={data.contacts.flatMap((item) => (item.held ?? []).map((row) => ({ device: item.device, ...row }))).sort((a, b) => b.at - a.at)}
@@ -517,7 +520,6 @@ export function KnocksCardBody({
             </Button>
           </MenuHoverCard>
         </form>
-        {status}
         {data.calls.map((call) => (
           <CallRow key={call.route} call={call} name={data.contacts.find((row) => row.route === call.route)?.device || call.target} busy={busy} onAct={onAct} />
         ))}
@@ -724,6 +726,7 @@ export function SessionKnocks({
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [messageError, setMessageError] = useState(false);
   const [copied, setCopied] = useState(false);
   // A Recent row's full text, asked for once when its cut preview is hovered or tapped (#3074).
   const [full, setFull] = useState<Record<string, string | null>>({});
@@ -807,6 +810,7 @@ export function SessionKnocks({
     const requested = sessionId;
     const ringDevice = view.name === "ring" ? data?.ringing.find((row) => row.id === view.id)?.device : undefined;
     setBusy(action);
+    setMessageError(false);
     setMessage("");
     generation.current++; // a poll already in flight must not overwrite what this action returns
     void api
@@ -817,6 +821,7 @@ export function SessionKnocks({
         const fresh = (result.panel as { knocks?: KnocksCardData } | null | undefined)?.knocks;
         if (fresh) take(fresh);
         if (!result.ok) {
+          setMessageError(true);
           setMessage(result.message || Object.values(result.errors ?? {})[0] || "That did not work. Try again.");
           return;
         }
@@ -839,7 +844,10 @@ export function SessionKnocks({
         setMessage(callCovers(fresh, line) ? "" : line);
       })
       .catch((error: unknown) => {
-        if (current.current === requested) setMessage(error instanceof Error ? error.message : "That did not work. Try again.");
+        if (current.current === requested) {
+          setMessageError(true);
+          setMessage(error instanceof Error ? error.message : "That did not work. Try again.");
+        }
       })
       .finally(() => {
         if (current.current === requested) setBusy("");
@@ -893,6 +901,7 @@ export function SessionKnocks({
         view={view}
         busy={busy}
         message={message}
+        messageError={messageError}
         surface={cardSurface}
         copied={copied}
         onView={(next) => {

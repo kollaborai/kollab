@@ -20,7 +20,7 @@ class _Manager(ProfileManager):
         self._active_profile_name = "default"
         self._invalid_profile_errors = {}
 
-    def save_profile_values_to_config(self, _profile):
+    def save_profile_values_to_config(self, _profile, **_kwargs):
         return True
 
 
