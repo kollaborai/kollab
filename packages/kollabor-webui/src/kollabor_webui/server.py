@@ -181,6 +181,7 @@ def create_app(
             base_url=engine_url,
             transport=transport,
             timeout=httpx.Timeout(10.0, read=None),
+            trust_env=False,  # the engine is on this computer, where a proxy does not lead (#3575)
         )
         try:
             yield
