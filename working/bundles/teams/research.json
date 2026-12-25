@@ -1,0 +1,29 @@
+{
+  "name": "research",
+  "description": "Research desk: research director, desk researcher, market and competitive analyst, fact checker and report writer. Produces sourced briefs and reports with every claim traceable; marks anything unverified.",
+  "roster": "research-crew",
+  "lead": "research-director",
+  "members": [
+    {
+      "persona": "research-director",
+      "agent": "team-lead",
+      "reports_to": null
+    },
+    {
+      "persona": "desk-researcher",
+      "reports_to": "research-director"
+    },
+    {
+      "persona": "market-competitive-analyst",
+      "reports_to": "research-director"
+    },
+    {
+      "persona": "fact-checker",
+      "reports_to": "research-director"
+    },
+    {
+      "persona": "report-writer",
+      "reports_to": "research-director"
+    }
+  ]
+}
