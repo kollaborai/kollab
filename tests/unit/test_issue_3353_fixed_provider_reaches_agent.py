@@ -309,20 +309,28 @@ async def test_a_default_profile_with_a_value_of_a_wrong_kind_gives_way(agent, w
 
 
 @pytest.mark.asyncio
-async def test_a_default_profile_whose_provider_has_a_broken_model_gives_way(agent):
+@pytest.mark.parametrize(
+    ("wrong", "default", "runs_on"),
+    [
+        ({"provider": {"bad": 1}}, "broken", ("other", "saved")),
+        ({"model": {"bad": 1}}, "broken", ("broken", SONNET)),  # the Profile names another model
+        ({"model": {"bad": 1}}, "other", ("other", SONNET)),
+    ],
+)
+async def test_a_broken_provider_keeps_the_agent_from_no_other_one(agent, wrong, default, runs_on):
     _save(agent.home, work="", other="key")
     path = agent.home / ".kollab" / "config.json"
     saved = json.loads(path.read_text())
-    saved["kollabor"]["llm"]["profiles"]["broken"] = {"provider": "anthropic", "api_key": "key", "model": {"bad": 1}}
+    saved["kollabor"]["llm"]["profiles"]["broken"] = {"provider": "anthropic", "api_key": "key", "model": OPUS, **wrong}
     path.write_text(json.dumps(saved))
-    _save_default(agent.home, "broken", SONNET)
+    _save_default(agent.home, default, SONNET)
     agent.profiles.config = _Config(agent.home)
 
     await _send(agent)
     with contextlib.suppress(Exception):  # the message goes out all the same
         await _send(agent)
 
-    assert _runs_on(agent)[0] == "other"
+    assert _runs_on(agent) == runs_on
 
 
 @pytest.mark.asyncio
