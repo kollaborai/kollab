@@ -36,3 +36,41 @@ it("shows a settings button after permission is denied", async () => {
   await act(async () => root.unmount());
   host.remove();
 });
+
+it("consumes a notification received before the listener is ready only once", async () => {
+  (window as unknown as { __KOLLAB_APP__: unknown }).__KOLLAB_APP__ = { notifications: "ios" };
+  const { addPluginListener } = await import("@tauri-apps/api/core");
+  let signal: (() => void) | undefined;
+  vi.mocked(addPluginListener).mockImplementation(async (_plugin, _event, callback) => {
+    signal = callback as () => void;
+    return { unregister: vi.fn() };
+  });
+  invoke.mockReset().mockResolvedValueOnce({ session: "sess_1" }).mockResolvedValue({ session: null });
+  const opened = vi.fn();
+  const stop = await nativeNotifications()!.onOpen!(opened);
+  signal!();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  expect(opened).toHaveBeenCalledExactlyOnceWith("sess_1");
+  stop();
+});
+
+it("continues erasing when forgetting the native key fails", async () => {
+  const forget = vi.fn().mockRejectedValue(new Error("keychain unavailable"));
+  const relink = vi.fn();
+  window.__KOLLAB_NOTIFICATIONS__ = { platform: "ios", enable: vi.fn(), forget };
+  const shell = await import("@/phonelink/loader/app-shell");
+  const relinkSpy = vi.spyOn(shell, "appRelink").mockReturnValue(relink);
+  const bridgeSpy = vi.spyOn(shell, "phoneAppLinkBridge").mockReturnValue(null);
+  vi.stubGlobal("indexedDB", undefined);
+  try {
+    const { erasePhoneData } = await import("@/phonelink/erase");
+    await erasePhoneData(false);
+    expect(forget).toHaveBeenCalledOnce();
+    expect(relink).toHaveBeenCalledOnce();
+  } finally {
+    delete window.__KOLLAB_NOTIFICATIONS__;
+    relinkSpy.mockRestore();
+    bridgeSpy.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
