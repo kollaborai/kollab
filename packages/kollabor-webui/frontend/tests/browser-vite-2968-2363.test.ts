@@ -6,6 +6,7 @@ import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { startChatStoreVite } from "./acceptance/chat-store-browser.mjs";
 import { openVite } from "./learn-browser-acceptance.mjs";
+import { viteBundled } from "./vite-bundled.mjs";
 
 it("two servers at once share no cache folder, and each removes its own", async () => {
   const servers = await Promise.all([openVite(), openVite()]);
@@ -43,4 +44,20 @@ it("the chat store page finds every dependency bundled and its script transforme
   expect(Object.keys(discovered)).toEqual([]);
   expect(script?.transformResult?.code).toBeTruthy();
   expect(existsSync(folder)).toBe(false);
+});
+
+it("waits for a dependency that is found while an earlier one is bundled", async () => {
+  const [first, late] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const depInfoList = [{ processing: first.promise }];
+  const settled = () => new Promise((resolve) => setImmediate(resolve)); // everything that could go on by now did
+  let ready = false;
+  const wait = viteBundled({ environments: { client: { depsOptimizer: { metadata: { depInfoList } } } } }).then(() => { ready = true; });
+  await settled();
+  depInfoList.push({ processing: late.promise });
+  first.resolve();
+  await settled();
+
+  expect(ready).toBe(false);
+  late.resolve();
+  await wait;
 });
