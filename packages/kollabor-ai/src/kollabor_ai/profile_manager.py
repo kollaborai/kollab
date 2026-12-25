@@ -2421,6 +2421,9 @@ class ProfileManager:
             KOLLAB_{NAME}_SUPPORTS_TOOLS - Enable tool calling (true/false)
             KOLLAB_{NAME}_DESCRIPTION    - Human-readable description
             KOLLAB_{NAME}_EXTRA_HEADERS  - JSON object of extra headers
+            KOLLAB_{NAME}_AZURE_ENDPOINT - Azure OpenAI resource URL
+            KOLLAB_{NAME}_API_VERSION    - Azure OpenAI or Anthropic API version
+            KOLLAB_{NAME}_DEPLOYMENT_ID  - Azure OpenAI deployment name
 
         Args:
             name: Profile name to create
@@ -2457,6 +2460,10 @@ class ProfileManager:
         description = os.environ.get(f"{prefix}DESCRIPTION", "").strip()
         if description:
             set_fields["description"] = description
+        for field_name in ("azure_endpoint", "api_version", "deployment_id"):
+            value = os.environ.get(f"{prefix}{field_name.upper()}", "").strip()
+            if value:
+                set_fields[field_name] = value
 
         # Parse numeric fields
         max_tokens = None
@@ -2555,6 +2562,9 @@ class ProfileManager:
             supports_tools=supports_tools,
             description=description or "Created from env vars",
             extra_headers=extra_headers,
+            azure_endpoint=set_fields.get("azure_endpoint"),
+            api_version=set_fields.get("api_version"),
+            deployment_id=set_fields.get("deployment_id"),
         )
 
         self._profiles[name] = profile
