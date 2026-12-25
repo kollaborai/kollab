@@ -460,6 +460,8 @@ async def _activate(
                     raise RuntimeError(
                         "The agent has not confirmed the switch to it yet"
                     ) from None
+            elif isinstance(exc, ValueError):  # its own no, such as a change that is still going on
+                raise RuntimeError(f"The agent did not take it: {reason}") from None
         if activated:
             # Keep this process's manager aligned without writing config twice.
             try:
