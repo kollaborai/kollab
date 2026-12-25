@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ApiError, DEFAULT_SLASH_COMMANDS, type EngineApi, type SlashCommand } from "@/api";
 import type { ConnectionState } from "@/chat-store";
@@ -19,9 +19,13 @@ export function useCommandCatalog(api: Pick<EngineApi, "listCommands">, sessionI
   const [catalog, setCatalog] = useState<CommandCatalog>({ sessionId: "", status: "loading", commands: [], connects: 0 });
   const [retries, setRetries] = useState(0);
   const [connects, setConnects] = useState(0);
+  const previousConnection = useRef(connection);
 
   useEffect(() => {
-    if (connection === "live") setConnects((count) => count + 1);
+    if (connection === "live" && previousConnection.current !== "live") {
+      setConnects((count) => count + 1);
+    }
+    previousConnection.current = connection;
   }, [connection]);
 
   useEffect(() => {
