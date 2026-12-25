@@ -4,7 +4,8 @@ import { REDACTED_ROOT_ERROR_OPTIONS } from "@/plugins/plugin-errors";
 import "../styles.css";
 import { GemAvatar } from "@/components/gems/GemAvatar";
 import { GEM_MOTIONS, gemEngine, type GemMotion } from "@/components/gems/gem-engine";
-import { ACTIVITY_OF, ROUTINES, ROUTINE_MODES, type RoutineMode } from "@/components/gems/gem-routines";
+import { DANCE } from "@/components/gems/gem-animation";
+import { ACTIVITY_OF, ROTATE, ROUTINES, ROUTINE_MODES, type RoutineMode } from "@/components/gems/gem-routines";
 import { GEM_CUTS, type GemCut } from "@/components/gems/gem-specs";
 import {
   EYE_STYLES,
@@ -37,8 +38,11 @@ const SHOWCASE = ["diamond", "sapphire", "ruby", "peridot", "lapis", "amethyst"]
 // ?only=lapis,ruby narrows the pool, so a motion trace runs at full speed.
 const ONLY = new URLSearchParams(location.search).get("only")?.split(",");
 const SHOWN = ONLY ? POOL.filter(([name]) => ONLY.includes(name)) : POOL;
-// The engine, for motion traces from the console or a test script.
-Object.assign(window, { gemEngine });
+// For motion traces from the console or a test script: the engine, and every routine with the least seconds it runs.
+const gemRoutines = ROUTINE_MODES.flatMap((mode) => ROUTINES[mode].map((r) => ({
+  id: `${mode}/${r.id}`, hands: Boolean(r.hands), least: Math.max(mode === "done" ? DANCE : ROTATE[mode][0], r.span ?? 0),
+})));
+Object.assign(window, { gemEngine, gemRoutines });
 const ACTIVITIES: Activity[] = [
   "idle", "thinking", "typing", "reading", "speaking", "searching", "messaging",
   "tasking", "error", "waiting", "dreaming", "dance", "booting", "offline",
