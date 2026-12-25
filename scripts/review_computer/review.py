@@ -10,6 +10,7 @@ compose.yml runs it. Commands:
 """
 
 import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -140,11 +141,16 @@ def start_computer() -> tuple[subprocess.Popen, str]:
     demo_model.answer = answer
     model = demo_model.ThreadingHTTPServer(("127.0.0.1", 8765), demo_model.Handler)
     threading.Thread(target=model.serve_forever, daemon=True).start()
-    process = subprocess.Popen([sys.executable, "-m", "kollabor_engine", "serve", "--port", "7433"])
-    wait_for("The engine", lambda: engine("/health"))
-    # A phone opens the newest chat that the engine started, so the reviewer lands in this one.
-    chat = {"identity": "koordinator", "profile": "review-demo", "workspace": str(PROJECT)}
-    return process, engine("/sessions", chat, timeout=120)["session_id"]
+    # A phone opens the newest chat that the engine started, so the reviewer lands in this one. The engine lets no phone
+    # in while somebody else holds this lock: a phone that waits for the computer would come before its chat (#3581).
+    (STATE / "phonelink").mkdir(exist_ok=True)
+    with open(STATE / "phonelink" / "owner.lock", "a") as door:
+        fcntl.flock(door, fcntl.LOCK_EX)
+        process = subprocess.Popen([sys.executable, "-m", "kollabor_engine", "serve", "--port", "7433"])
+        wait_for("The engine", lambda: engine("/health"))
+        chat = {"identity": "koordinator", "profile": "review-demo", "workspace": str(PROJECT)}
+        session = engine("/sessions", chat, timeout=120)["session_id"]
+    return process, session
 
 
 def stop_everything(process: subprocess.Popen) -> None:
