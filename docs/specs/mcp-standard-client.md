@@ -562,8 +562,10 @@ against the selected advertised issuer, and compares callback `iss` without
 case folding, default-port elision, trailing-slash changes, or percent-encoding
 normalization. It adapts the already-validated value for the SDK afterward.
 Offline fixtures cover initial authorization, scope step-up, refresh, exact
-spelling variants, and success and denial callbacks. Real-provider behavior
-remains unverified.
+spelling variants, success and denial callbacks, and cached metadata across
+reauthentication. A cached issuer missing its original spelling or disagreeing
+with the current advertised issuer stops the sign-in attempt. Real-provider
+behavior remains unverified.
 
 The current authorization code uses dynamic client registration. The current
 standard recommends Client ID Metadata Documents and also describes static
