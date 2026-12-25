@@ -122,14 +122,19 @@ def test_a_tag_that_starts_like_another_one_does_not_get_its_limits(monkeypatch,
             assert plugin._resolve_context_window() == window, model
 
 
-def test_an_unknown_cap_is_not_taken_from_an_entry_with_a_shorter_name():
+@pytest.mark.parametrize("shorter", [None, {}, {"max_output": 50}])
+def test_an_unknown_cap_is_not_taken_from_an_entry_with_a_shorter_name(monkeypatch, shorter):
+    # The shorter one is new in this refresh, gets its cap in it, or had it before.
     known = {"provider": "openrouter", "context_window": 1000}
-    data = {"models": {"acme/model": {**known, "max_output": 50}, "acme/model-2": dict(known)}}
-    rows = [_row("acme/model-2", 1000, None), _row("acme/model-2:tee", 1000, None)]
+    data = {"models": {} if shorter is None else {"acme/model": {**known, **shorter}, "acme/model-2": dict(known)}}
+    rows = [_row("acme/model", 1000, 50), _row("acme/model-2", 1000, None), _row("acme/model-2:tee", 1000, None)]
+    monkeypatch.setattr(model_registry, "get_model_registry", lambda: data)
 
-    upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+    for ordered in (rows, list(reversed(rows))):
+        upd.apply_merge(data, {}, {"data": ordered}, "2026-12-25")
 
-    assert "max_output" not in data["models"]["acme/model-2:tee"]
+        caps = [model_registry._lookup_field(row["id"], "max_output") for row in rows]
+        assert caps == [50, None, None]
 
 
 def test_what_a_tagged_row_stated_outlives_a_lower_untagged_limit():
