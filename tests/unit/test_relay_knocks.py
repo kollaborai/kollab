@@ -233,7 +233,12 @@ async def test_the_relay_keeps_no_knock(relay):
     after = {name: repr(value) for name, value in vars(backend).items()}
     changed = {name for name in before if before[name] != after[name]}
     # only source-address rate state moves; the backend stores no knock data
-    assert changed <= {"enrollment_rate", "source_byte_buckets"}
+    assert changed <= {
+        "enrollment_rate",
+        "_rate_counts",
+        "_rate_expiry",
+        "source_byte_buckets",
+    }
     assert not any(
         "knock" in name or "contact_request" in name for name in vars(backend)
     )

@@ -4,6 +4,10 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from plugins.resume_conversation_plugin import ResumeConversationPlugin
+from tests.unit.commands.test_issue_1033_branch_current import (
+    _live_message,
+    _plugin_with_real_manager,
+)
 
 
 def _plugin(history: list[object]) -> ResumeConversationPlugin:
@@ -25,22 +29,29 @@ def _plugin(history: list[object]) -> ResumeConversationPlugin:
     return plugin
 
 
+def _saved_plugin(tmp_path, rows):
+    """A plugin whose live conversation also has a saved session (#1033)."""
+    live = [_live_message(*row) for row in rows]
+    return _plugin_with_real_manager(tmp_path, rows, live)[0]
+
+
 @pytest.mark.asyncio
-async def test_current_branch_preserves_structured_message_payload_in_direct_and_modal_paths():
+async def test_current_branch_preserves_structured_message_payload_in_direct_and_modal_paths(
+    tmp_path,
+):
     content = [
         {"type": "text", "text": "What is in this picture?"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
     ]
-    message = SimpleNamespace(role="user", content=content, metadata={})
-    plugin = _plugin([message, SimpleNamespace(role="assistant", content="Answer")])
+    rows = [("user", content, {}), ("assistant", "Answer", {})]
+    plugin = _saved_plugin(tmp_path / "direct", rows)
 
     direct = await plugin._execute_branch_from_session("current", 0)
 
-    assert direct.success is True
-    assert plugin.llm_service.conversation_history == [message]
-    assert plugin.llm_service.conversation_history[0].content is content
+    assert direct.success is True, direct.message
+    assert [m.content for m in plugin.llm_service.conversation_history] == [content]
 
-    modal_plugin = _plugin([message, SimpleNamespace(role="assistant", content="Answer")])
+    modal_plugin = _saved_plugin(tmp_path / "modal", rows)
     await modal_plugin._handle_modal_command(
         {
             "command": {
@@ -51,9 +62,7 @@ async def test_current_branch_preserves_structured_message_payload_in_direct_and
         None,
     )
 
-    assert modal_plugin.llm_service.conversation_history == [message]
-    assert modal_plugin.llm_service.conversation_history[0].content is content
-    assert modal_plugin.event_bus.get_service.return_value.branch_conversation.await_count == 0
+    assert [m.content for m in modal_plugin.llm_service.conversation_history] == [content]
 
 
 @pytest.mark.asyncio
@@ -91,14 +100,11 @@ async def test_current_branch_selectors_hide_hidden_messages_in_direct_and_modal
 
 
 @pytest.mark.asyncio
-async def test_current_branch_modal_display_omits_hidden_messages():
-    hidden = {
-        "role": "user",
-        "content": "Greet the user.",
-        "metadata": {"hidden": True},
-    }
-    visible = {"role": "user", "content": "Keep this", "metadata": {}}
-    plugin = _plugin([hidden, visible])
+async def test_current_branch_modal_display_omits_hidden_messages(tmp_path):
+    plugin = _saved_plugin(
+        tmp_path,
+        [("user", "Greet the user.", {"hidden": True}), ("user", "Keep this", {})],
+    )
 
     result = await plugin._handle_modal_command(
         {

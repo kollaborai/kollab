@@ -396,6 +396,8 @@ export type FaceFrame = {
   leave?: number;
   /** Which side the laptop is on, 1 right .. -1 left, and how far a second laptop is out on the other side (0..1). */
   deskSide?: number;
+  /** The side of the laptop that is there without Super Mode, whichever way the gem faces. */
+  laptopSide?: number;
   dual?: number;
   /** False when a routine draws its own hands at the laptop. */
   keyHands?: boolean;
