@@ -300,6 +300,19 @@ Images expire when the session store is cleared; the stored textual history
 does not restore image bytes. The current proof uses offline provider fixtures;
 an actual model and the installed runtime still need verification.
 
+For audio, the [Responses API tool-output contract](https://developers.openai.com/api/reference/resources/responses/subresources/input_items/methods/list)
+accepts an `input_audio` part with exactly one data URL or file ID, and supports
+container audio as well as explicitly described raw PCM. The
+[audio input contract](https://developers.openai.com/api/reference/resources/responses/methods/create?translationFallback=es-419)
+limits a clip to 20 minutes and the data URL to 50 MiB; raw PCM also requires a
+declared sample rate and format. Model support must be verified separately:
+[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+advertises audio input, but an image-capable model must not be assumed to accept
+audio. Extend the bounded ephemeral store and diagnostic redaction before
+passing audio through. Reject unsupported formats, clips whose duration cannot
+be safely checked, over-limit input, and unavailable provider capabilities
+with a clear notice rather than sending malformed data.
+
 Verify mixed text/image order, embedded text and binary resources, invalid
 base64, resource limits, unsupported providers, model capability failures,
 history reload, cancellation and the absence of raw bytes in logs. Use a
