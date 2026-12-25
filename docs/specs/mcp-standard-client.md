@@ -398,12 +398,15 @@ authorization from granting tools belonging to a replacement connection.
 Cleanup is best effort if the daemon cannot be reached; compatibility with an
 older daemon lacking the cleanup method still needs installed-runtime testing.
 
-The draft also has an internal daemon callback path using the explicitly
-configured `KOLLAB_MCP_REMOTE_CALLBACK_URI`. It requires a clean HTTPS URI,
-normalizes it consistently with the SDK, binds the challenge to that callback,
-and validates the original state and issuer before accepting a single success or
-denial. The daemon RPC methods accept only a locally verified operator; they do
-not establish a phone's identity. An experimental engine broker and HTTP routes
+The daemon callback path accepts the engine's selected public callback URI on
+each attempt over the local operator-authenticated RPC channel. The engine picks
+that URI from its trusted callback configuration, never from the phone request;
+the daemon requires a clean HTTPS URI, normalizes it consistently with the SDK,
+binds the challenge to that callback, and validates the original state and issuer
+before accepting a single success or denial. The daemon RPC methods accept only
+a locally verified operator; they do not establish a phone's identity. A local
+operator is trusted to select a callback, so this is not isolation between
+processes running as the same OS user. An experimental engine broker and HTTP routes
 bind attempts to the server-owned PhoneLink context and live agent session;
 they require both the configured callback URI and
 `KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL=1`. Offline fixtures cover registration,
@@ -483,9 +486,14 @@ callback, and a scoped credential reference in protected storage. The protected
 record binds its service credential to the exact normalized callback URI; a
 different configured endpoint cannot use that credential. There is no
 user-facing setup for that service credential, and the service is not deployed.
-The agent daemon independently reads the callback URI from its own environment;
-an already-running daemon may not have the engine's setting. Startup and
-configuration propagation need an installed-runtime solution and test.
+Passing the selected URI over authenticated local RPC lets an already-running
+compatible daemon use the engine's current callback without inheriting a new
+environment. A separate-process fixture exercises the real Unix socket peer
+check and daemon RPC dispatch with a synthetic connection; it does not prove a
+full installed agent, Windows IPC, or an off-computer daemon. Daemons without
+this RPC contract must fail closed: even an immediate connected result must
+confirm the selected callback, or the broker abandons the marked attempt.
+Installed-runtime update and reconnect behavior still needs verification.
 The engine's internal reference is `KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF` and
 must use the `mcp-callback-service-` namespace followed by 32 lowercase hex
 digits. The protected record holds only `callback_uri` and `secret`. The runner

@@ -950,8 +950,10 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return result
 
-    async def begin_remote_mcp_authorization(self, name: str) -> dict[str, Any]:
-        result = await self._rpc.call("state.begin_remote_mcp_authorization", {"name": name}, timeout=45)
+    async def begin_remote_mcp_authorization(self, name: str, callback_uri: str) -> dict[str, Any]:
+        result = await self._rpc.call(
+            "state.begin_remote_mcp_authorization", {"name": name, "callback_uri": callback_uri}, timeout=45
+        )
         if not isinstance(result, dict):
             raise TypeError("Invalid MCP authorization response")
         if result.get("error"):

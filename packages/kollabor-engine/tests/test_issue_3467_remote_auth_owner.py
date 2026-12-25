@@ -200,7 +200,7 @@ async def test_revocation_during_start_never_delivers_challenge(setup):
     started, release = asyncio.Event(), asyncio.Event()
     result = state.begin_remote_mcp_authorization.return_value
 
-    async def beginning(_server):
+    async def beginning(_server, _callback_uri):
         started.set()
         await release.wait()
         return result
@@ -226,7 +226,7 @@ async def test_request_cancellation_does_not_interrupt_stale_start_cleanup(setup
     starting, release_start, cleaning, release_cleanup, cleaned, stopped = (asyncio.Event() for _ in range(6))
     result = state.begin_remote_mcp_authorization.return_value
 
-    async def beginning(_server):
+    async def beginning(_server, _callback_uri):
         starting.set()
         await release_start.wait()
         return result
@@ -275,7 +275,7 @@ async def test_cancelled_start_cleans_up_a_late_challenge(setup):
     starting, release, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
     result = state.begin_remote_mcp_authorization.return_value
 
-    async def beginning(_server):
+    async def beginning(_server, _callback_uri):
         starting.set()
         await release.wait()
         return result
@@ -309,7 +309,7 @@ async def test_shutdown_waits_for_inflight_start_cleanup(setup):
     starting, release, closed, tick = (asyncio.Event() for _ in range(4))
     result = state.begin_remote_mcp_authorization.return_value
 
-    async def beginning(_server):
+    async def beginning(_server, _callback_uri):
         starting.set()
         await release.wait()
         return result

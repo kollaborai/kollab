@@ -655,8 +655,8 @@ class StateService(Protocol):
         """Begin a same-host loopback MCP authorization attempt."""
         ...
 
-    async def begin_remote_mcp_authorization(self, name: str) -> dict[str, Any]:
-        """Start remote authorization using the daemon's configured callback."""
+    async def begin_remote_mcp_authorization(self, name: str, callback_uri: str) -> dict[str, Any]:
+        """Start remote authorization using the local operator's callback."""
         ...
 
     async def complete_remote_mcp_authorization(

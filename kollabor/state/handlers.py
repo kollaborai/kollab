@@ -21,7 +21,7 @@ import secrets
 import time
 from typing import Any
 
-from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
+from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback, validate_remote_callback_uri
 from kollabor_rpc import current_rpc_caller_context
 
 from .chat_stream import register_chat_stream_handlers
@@ -615,7 +615,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         if not isinstance(name, str) or not name or len(name) > 64:
             return {"error": "Invalid MCP server name"}
         try:
-            return await state_service.begin_remote_mcp_authorization(name)
+            callback_uri = validate_remote_callback_uri(params.get("callback_uri"))
+            return await state_service.begin_remote_mcp_authorization(name, callback_uri)
         except Exception:
             return {"error": "Remote MCP authorization could not start"}
 

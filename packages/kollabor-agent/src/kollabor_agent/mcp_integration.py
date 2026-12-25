@@ -1097,9 +1097,8 @@ class MCPIntegration:
             await receiver.close()
             raise
 
-    async def begin_remote_mcp_authorization(self, server_name: str) -> Dict[str, Any]:
-        """Start an internal remote flow using only the daemon's callback configuration."""
-        callback_uri = os.environ.get("KOLLAB_MCP_REMOTE_CALLBACK_URI", "")
+    async def begin_remote_mcp_authorization(self, server_name: str, callback_uri: str) -> Dict[str, Any]:
+        """Start an internal remote flow using a validated local operator callback."""
         callback_uri = validate_remote_callback_uri(callback_uri)
         result = await self.begin_mcp_authorization(server_name, callback_uri)
         if result.get("status") == "authorization_required":
@@ -1122,6 +1121,8 @@ class MCPIntegration:
             if remote_attempts is None:
                 remote_attempts = self._remote_oauth_attempts = set()
             remote_attempts.add(attempt_id)
+            return {**result, "callback_uri": callback_uri}
+        if result.get("status") == "connected":
             return {**result, "callback_uri": callback_uri}
         return result
 

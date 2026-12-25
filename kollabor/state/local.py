@@ -3654,11 +3654,11 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         return await integration.begin_local_mcp_authorization(name)
 
-    async def begin_remote_mcp_authorization(self, name: str) -> dict[str, Any]:
+    async def begin_remote_mcp_authorization(self, name: str, callback_uri: str) -> dict[str, Any]:
         integration = getattr(self._llm_service, "mcp_integration", None)
         if integration is None:
             raise ValueError("MCP integration is not available")
-        return await integration.begin_remote_mcp_authorization(name)
+        return await integration.begin_remote_mcp_authorization(name, callback_uri)
 
     async def complete_remote_mcp_authorization(
         self, name: str, attempt_id: str, state: str, issuer: str | None,

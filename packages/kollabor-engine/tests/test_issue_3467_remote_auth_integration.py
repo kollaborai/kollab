@@ -26,7 +26,7 @@ async def test_owned_callback_crosses_state_rpc_without_leaking_values(monkeypat
         "https://issuer.example/authorize?state=fixture-private-state&"
         "redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn"
     )
-    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", callback)
+    monkeypatch.delenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", raising=False)
     monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
     original_authorization = mcp_integration.MCPAuthorization
     authorizations = []

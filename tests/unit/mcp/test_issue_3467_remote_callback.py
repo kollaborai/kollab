@@ -24,22 +24,20 @@ def integration():
                                  "https://callback.example/return?extra=1", "https://callback.example/return#x",
                                  "https://callback.example/return\n", "https://callback.example:/return",
                                  "https://bad^host.example/return", "https://callback%2eexample/return"])
-async def test_remote_start_requires_trusted_clean_https_callback(integration, monkeypatch, uri):
-    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", uri)
+async def test_remote_start_requires_trusted_clean_https_callback(integration, uri):
     integration.begin_mcp_authorization = AsyncMock()
     with pytest.raises(ValueError):
-        await integration.begin_remote_mcp_authorization("fixture")
+        await integration.begin_remote_mcp_authorization("fixture", uri)
     integration.begin_mcp_authorization.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_remote_start_uses_daemon_callback_configuration(integration, monkeypatch):
-    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/mcp/return")
+async def test_remote_start_uses_selected_callback(integration):
     auth = active_attempt(integration)
     integration.begin_mcp_authorization = AsyncMock(return_value={
         "status": "authorization_required", "attempt_id": "attempt", "authorization_url": auth._challenge.result(),
     })
-    result = await integration.begin_remote_mcp_authorization("fixture")
+    result = await integration.begin_remote_mcp_authorization("fixture", "https://callback.example/mcp/return")
     integration.begin_mcp_authorization.assert_awaited_once_with("fixture", "https://callback.example/mcp/return")
     assert result["callback_uri"] == "https://callback.example/mcp/return"
 
@@ -50,10 +48,9 @@ async def test_remote_start_uses_daemon_callback_configuration(integration, monk
     ("https://[::1]:8443/return", "https://[::1]:8443/return"),
     ("https://CALLBACK.example:443/return", "https://callback.example/return"),
 ])
-async def test_remote_start_accepts_valid_https_origins(integration, monkeypatch, uri, expected):
-    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", uri)
+async def test_remote_start_accepts_valid_https_origins(integration, uri, expected):
     integration.begin_mcp_authorization = AsyncMock(return_value={"status": "connected"})
-    assert (await integration.begin_remote_mcp_authorization("fixture"))["status"] == "connected"
+    assert (await integration.begin_remote_mcp_authorization("fixture", uri))["status"] == "connected"
     integration.begin_mcp_authorization.assert_awaited_once_with("fixture", expected)
 
 
@@ -78,8 +75,7 @@ def active_attempt(integration):
     "state=fixture-state", "state=fixture-state&state=other&redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn",
     "state=fixture-state&redirect_uri=https%3A%2F%2Fwrong.example%2Freturn",
 ])
-async def test_invalid_authorization_challenge_is_cancelled(integration, monkeypatch, query):
-    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/mcp/return")
+async def test_invalid_authorization_challenge_is_cancelled(integration, query):
     auth = active_attempt(integration)
     auth._challenge = asyncio.get_running_loop().create_future()
     auth._challenge.set_result("https://issuer.example/authorize?" + query)
@@ -88,7 +84,7 @@ async def test_invalid_authorization_challenge_is_cancelled(integration, monkeyp
     })
     integration.cancel_mcp_authorization = AsyncMock()
     with pytest.raises(ValueError):
-        await integration.begin_remote_mcp_authorization("fixture")
+        await integration.begin_remote_mcp_authorization("fixture", "https://callback.example/mcp/return")
     integration.cancel_mcp_authorization.assert_awaited_once_with("attempt")
 
 
@@ -279,9 +275,11 @@ async def test_remote_callback_rpc_remains_internal_and_preserves_values():
             return response["result"]
 
     remote = RemoteStateService(Bridge())
-    await remote.begin_remote_mcp_authorization("fixture")
-    await remote.complete_remote_mcp_authorization("fixture", "attempt", "state", "https://issuer.example", "code", None)
-    begin.assert_awaited_once_with("fixture")
+    await remote.begin_remote_mcp_authorization("fixture", "https://callback.example/mcp/return")
+    await remote.complete_remote_mcp_authorization(
+        "fixture", "attempt", "state", "https://issuer.example", "code", None
+    )
+    begin.assert_awaited_once_with("fixture", "https://callback.example/mcp/return")
     complete.assert_awaited_once_with("fixture", "attempt", "state", "https://issuer.example", "code", None)
 
 

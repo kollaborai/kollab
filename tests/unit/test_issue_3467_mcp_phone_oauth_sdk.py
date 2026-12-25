@@ -40,7 +40,7 @@ async def test_phone_callback_completes_sdk_exchange_and_tool_call(setup_link, m
     oauth_dir = config / "oauth"
     oauth_dir.mkdir(parents=True)
     monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(config))
-    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", callback)
+    monkeypatch.delenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", raising=False)
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: oauth_dir)
     saved = {}
     monkeypatch.setattr(storage_module, "_keyring_get", saved.get)

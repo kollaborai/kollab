@@ -193,7 +193,9 @@ class RemoteMCPAuthorizationBroker:
             try:
                 async with asyncio.timeout(45):
                     async with session._mcp_lock:
-                        task = asyncio.create_task(session.state.begin_remote_mcp_authorization(server))
+                        task = asyncio.create_task(
+                            session.state.begin_remote_mcp_authorization(server, self.callback_uri)
+                        )
                         try:
                             result = await asyncio.shield(task)
                         except asyncio.CancelledError:
@@ -210,6 +212,9 @@ class RemoteMCPAuthorizationBroker:
                 await self._abandon_result_safely(session, server, result)
                 raise ValueError("Remote MCP authorization is unavailable")
             if isinstance(result, dict) and result.get("status") == "connected":
+                if result.get("callback_uri") != self.callback_uri:
+                    await self._abandon_result_safely(session, server, result)
+                    raise ValueError("Invalid remote MCP authorization")
                 return {"status": "connected"}
             try:
                 attempt_id, url, state = self._challenge(result, self.callback_uri)

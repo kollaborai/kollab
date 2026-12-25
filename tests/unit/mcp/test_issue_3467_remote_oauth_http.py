@@ -33,7 +33,7 @@ async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypat
     token_calls = []
     callback_uri = "https://callback.example/mcp/return"
     issuer = "https://fixture.test/api/auth"
-    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://CALLBACK.example:443/mcp/return")
+    monkeypatch.delenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", raising=False)
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
     monkeypatch.setattr(storage_module, "_keyring_get", lambda key: saved.get(key))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: saved.__setitem__(key, value) or True)
@@ -105,7 +105,7 @@ async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypat
     remote = RemoteStateService(Bridge())
     async with manager.run():
         try:
-            result = await remote.begin_remote_mcp_authorization("fixture")
+            result = await remote.begin_remote_mcp_authorization("fixture", "https://CALLBACK.example:443/mcp/return")
             assert result["status"] == "authorization_required"
             assert result["callback_uri"] == callback_uri
             query = parse_qs(urlsplit(result["authorization_url"]).query)
@@ -133,6 +133,8 @@ async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypat
             verifier = token_calls[0]["code_verifier"][0]
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
             assert query["code_challenge"] == [challenge]
-            assert all(value not in caplog.text for value in ("fixture-code", "fixture-token", verifier, query["state"][0]))
+            assert all(
+                value not in caplog.text for value in ("fixture-code", "fixture-token", verifier, query["state"][0])
+            )
         finally:
             await integration.shutdown()
