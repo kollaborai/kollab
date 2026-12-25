@@ -1017,7 +1017,7 @@ class RelayClient:
 
     async def _connection(self):
         context = ssl.create_default_context(cafile=self._ca or None)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
         connector = aiohttp.TCPConnector(
             resolver=(
                 _PublicResolver(self._resolver, self._private_cidrs)
