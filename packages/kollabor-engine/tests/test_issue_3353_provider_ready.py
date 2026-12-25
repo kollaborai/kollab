@@ -167,7 +167,7 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
             id="an own server with a password in its address and a key",
         ),
         pytest.param(
-            {"provider": "custom", "base_url": "http://user:pass@127.0.0.1:9000/v1"},
+            {"provider": "custom", "base_url": "http://user:pass@127.0.0.1:9000/v1", "api_key": ""},
             True,
             id="an own server with a password in its address",
         ),
