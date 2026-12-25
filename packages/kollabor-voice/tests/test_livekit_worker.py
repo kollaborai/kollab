@@ -321,12 +321,13 @@ class FakeRoom:
 class Rig:
     """A running Worker: real AgentSession, real AgentClient, everything else fake."""
 
-    def __init__(self, utterances=(), scripts=(), tts_chunks=100, detector="vad"):
+    def __init__(self, utterances=(), scripts=(), tts_chunks=100, detector="vad", echo=False):
         self.engine, self.adapter = FakeEngine(scripts), FakeAdapter(
             utterances, tts_chunks=tts_chunks
         )
         self.vad, self.room, self.poster = ScriptedVAD(), FakeRoom(), Recorder()
         self.detector = detector
+        self.echo = echo  # the agent's voice may still come back through the microphone
         self.room.order = self.adapter.order
 
     async def __aenter__(self):
@@ -340,9 +341,8 @@ class Rig:
             models=lw.Models(self.vad, self.detector),
         )
         self.worker.endpointing = {"min_delay": 0.05, "max_delay": 0.5}
-        self.worker.session_options = {
-            "aec_warmup_duration": None
-        }  # LiveKit ignores talk-over for 3 s
+        if not self.echo:  # LiveKit ignores talk-over for 3 s
+            self.worker.session_options = {"aec_warmup_duration": None}
         self.task = asyncio.create_task(self.worker.run())
         await until(lambda: self.worker.greeting_task and self.worker.listening.is_set())
         return self
