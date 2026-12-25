@@ -22,7 +22,7 @@ import json
 import logging
 import os
 import re
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 from copy import deepcopy
 from datetime import datetime
 from typing import Any, Callable, List
@@ -1986,10 +1986,18 @@ class LocalStateService(StateService):
             if not self._llm_service.api_service.refused_without_provider:
                 return  # nobody was told yet, or somebody picked one meanwhile
             from kollabor_ai.jobs import resolve
+            from kollabor_config.provisioned_state import ProvisionedStateError, ProvisionedStateFile
 
+            try:
+                ProvisionedStateFile().read()
+            except ProvisionedStateError:
+                return  # the agent's own provider can be in there, when it came with a network
             default = resolve(profiles.config, saved, "default")
             for loadout in [None] if default is None else [default, None]:
-                if loadout is not None and not self._apply_loadout(profiles.as_saved(), loadout):
+                applied = loadout is None
+                with suppress(Exception):  # what is saved can be of a wrong kind
+                    applied = applied or self._apply_loadout(profiles.as_saved(), loadout)
+                if not applied:
                     continue
                 name = loadout.provider_profile if loadout is not None else saved.active_profile_name
                 added = saved.get_profile(name)
