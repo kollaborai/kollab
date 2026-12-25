@@ -16,7 +16,7 @@ TOOLS = {
     "sleep": "exit 0",
     # Root reads what the updater's own user cannot.
     "sudo": '[ ! -e "$STATE/no-sudo" ] || exit 1; [ "$1" = -n ] && shift; '
-    '[ "$1" != bash ] || chmod u+r "$STATE"/proc/41/*; exec "$@"',
+    '[ "$1" != "$PYTHON" ] || chmod u+r "$STATE"/proc/41/*; exec "$@"',
     "systemctl": "exit 0",
     "systemd-analyze": '[ ! -e "$STATE/no-unit-paths" ] || exit 1; '
     'if [ "$1" = --user ]; then echo "$STATE/user"; else echo "$STATE/missing"; echo "$STATE/system"; fi',
@@ -40,13 +40,12 @@ class Relay:
         self.dropin = self.state / "system/kollab-relay.service.d/source-v2.conf"
         for folder in (self.releases, self.tools):
             folder.mkdir(parents=True)
-        for name in ("system/kollab-relay.service.d", "user", "proc/1", "proc/41/fd"):
+        for name in ("system/kollab-relay.service.d", "user", "proc/41/fd", "proc/42"):
             (self.state / name).mkdir(parents=True)
         for name, body in TOOLS.items():
             (self.tools / name).write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
             (self.tools / name).chmod(0o755)
         (self.state / "stuck").write_text("no release", encoding="utf-8")
-        (self.state / "proc/1/exe").symlink_to("/usr/lib/systemd/systemd")
         (self.state / "system/gone.service").symlink_to(self.state / "nowhere")  # every host has some of these
         (self.state / "system/masked.service").symlink_to("/dev/null")
         for name in RELEASES:
@@ -107,6 +106,7 @@ def test_prune_keeps_the_newest_three_and_names_what_it_removed(relay):
         "state/proc/41/cmdline",
         "state/proc/41/environ",
         "state/proc/41/maps",
+        "state/proc/41/mountinfo",
         "relay/dropin-backup-20260106-120000",
         "relay/rollback-20260105-abc1234.x1/dropin.conf",
         "relay/rollback-20260106-abc1234.x2/dropin.conf",
@@ -136,21 +136,50 @@ def test_root_looks_at_the_processes_of_other_users(relay):
     assert relay.left() == [OLD[0], *NEWEST]
 
 
-@pytest.mark.parametrize("way", ["a linked unit", "a unit inside the release", "a unit that names a link", "a process"])
-def test_prune_follows_links_to_a_release(relay, tmp_path, way):
-    old, unit, elsewhere = relay.releases / OLD[0], relay.state / "system/linked.service", tmp_path / "elsewhere"
-    if way == "a linked unit":
-        elsewhere.write_text(relay.names(OLD[0]), encoding="utf-8")
-        unit.symlink_to(elsewhere)
-    elif way == "a unit inside the release":
-        (old / ".venv/linked.service").write_text("[Service]\nExecStart=/bin/true\n", encoding="utf-8")
-        unit.symlink_to(old / ".venv/linked.service")
-    else:
-        elsewhere.symlink_to(old)
-        said_by = unit if way == "a unit that names a link" else relay.state / "proc/41/cmdline"
-        said_by.write_text(f"[Service]\nExecStart=-{elsewhere}/.venv/bin/kollab relay run\n", encoding="utf-8")
+def test_prune_reads_a_unit_that_is_only_linked(relay, tmp_path):
+    (tmp_path / "linked.service").write_text(relay.names(OLD[0]), encoding="utf-8")
+    (relay.state / "system/linked.service").symlink_to(tmp_path / "linked.service")
+    (relay.state / "system/loop.wants").symlink_to(relay.state / "system")
     assert relay.run("--prune").returncode == 0
     assert relay.left() == [OLD[0], *NEWEST]
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_prune_keeps_an_old_release_that_a_unit_is_linked_to(relay, there):
+    unit = relay.releases / OLD[0] / ".venv/linked.service"
+    if there:
+        unit.write_text("[Service]\nExecStart=/bin/true\n", encoding="utf-8")
+    (relay.state / "system/linked.service").symlink_to(unit)
+    assert relay.run("--prune").returncode == 0
+    assert relay.left() == [OLD[0], *NEWEST]
+
+
+@pytest.mark.parametrize(
+    ("file", "says"),
+    [
+        ("system/x.service", "ExecStart=-{link}/.venv/bin/kollab relay run\n"),
+        ("system/x.service", 'ExecStart=/bin/env "{link}/.venv/bin/kollab" relay run\n'),
+        ("system/x.service", "WorkingDirectory={link}\n"),
+        ("system/x.service", "ExecStart={escaped}/.venv/bin/kollab relay run\n"),
+        ("user/x.service", "ExecStart=%h/my current relay/.venv/bin/kollab relay run\n"),
+        ("proc/41/cmdline", "python\0{link}/.venv/bin/kollab\0relay\0run\0"),
+        ("proc/41/environ", "A=b\0PATH=/usr/bin:{link}/.venv/bin:/bin\0"),
+    ],
+)
+def test_prune_follows_a_link_that_a_unit_or_a_process_names(relay, tmp_path, file, says):
+    link = tmp_path / "my current relay"
+    link.symlink_to(relay.releases / OLD[0])
+    text = says.format(link=link, escaped=str(link).replace(" ", "\\x20"))
+    (relay.state / file).write_text(text, encoding="utf-8")
+    assert relay.run("--prune").returncode == 0
+    assert relay.left() == [OLD[0], *NEWEST]
+
+
+def test_a_process_that_has_ended_meanwhile_names_nothing(relay):
+    # The one of the fixture has no file at all, as a process of the kernel has no program.
+    (relay.state / "proc/43").symlink_to(relay.state / "nowhere")
+    assert relay.run("--prune").returncode == 0
+    assert relay.left() == NEWEST
 
 
 def test_only_the_last_backup_of_an_update_counts(relay):
@@ -183,23 +212,30 @@ def test_prune_leaves_what_the_script_did_not_make(relay, tmp_path):
     assert (elsewhere / "data").is_dir()
 
 
-@pytest.mark.parametrize("unknown", ["unit paths", "a unit", "the rollback", "processes", "anything as root"])
-def test_prune_removes_nothing_when_it_cannot_look_everywhere(relay, unknown):
-    if unknown == "unit paths":
-        (relay.state / "no-unit-paths").touch()
-    elif unknown == "a unit":
-        if os.geteuid() == 0:
-            pytest.skip("root can read every file")
-        relay.dropin.chmod(0)
-    elif unknown == "the rollback":
-        (relay.home / "dropin-backup-20260106-120000").symlink_to(relay.state / "nowhere")
-    elif unknown == "processes":
-        (relay.state / "proc/1/exe").unlink()
-    else:
-        (relay.state / "no-sudo").touch()
+def _unreadable(path):
+    if os.geteuid() == 0:
+        pytest.skip("root can read every file")
+    path.touch()
+    path.chmod(0)
+
+
+@pytest.mark.parametrize(
+    ("unknown", "make"),
+    [
+        ("unit folders", lambda relay: (relay.state / "no-unit-paths").touch()),
+        ("root", lambda relay: (relay.state / "no-sudo").touch()),
+        ("source-v2.conf", lambda relay: _unreadable(relay.dropin)),
+        ("42/environ", lambda relay: _unreadable(relay.state / "proc/42/environ")),
+        ("processes", lambda relay: shutil.rmtree(relay.state / "proc")),
+        ("dropin-backup-9", lambda relay: (relay.home / "dropin-backup-9").symlink_to(relay.state / "nowhere")),
+        ("rollback-9/dropin.conf", lambda relay: (relay.home / "rollback-9").mkdir()),
+    ],
+)
+def test_prune_removes_nothing_when_it_cannot_look_everywhere(relay, unknown, make):
+    make(relay)
     done = relay.run("--prune")
     assert done.returncode == 1 and relay.left() == RELEASES
-    assert "nothing removed" in done.stdout
+    assert unknown in done.stdout and "nothing removed" in done.stdout
 
 
 def test_a_release_that_cannot_be_removed_fails_the_prune(relay):
