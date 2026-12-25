@@ -450,6 +450,18 @@ def test_a_provider_the_agent_refuses_stays_saved_and_the_form_is_done(tmp_path,
     window_service.switch_profile.assert_not_awaited()
 
 
+def test_adding_a_provider_keeps_what_this_session_changed(tmp_path, monkeypatch):
+    # A model picked for this session and a profile added for it live in the profile manager only, not in the file.
+    view, profiles, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED)
+    profiles.get_profile("default").model = "picked-for-this-session"
+    profiles.add_profile(LLMProfile(name="this-session-only", provider="custom", model="m"))
+
+    asyncio.run(view._save())
+    assert view.result_saved
+    assert profiles.get_profile("default").model == "picked-for-this-session"
+    assert profiles.get_profile("this-session-only") is not None
+
+
 def test_two_windows_that_add_the_same_provider_keep_both(tmp_path, monkeypatch):
     first, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED, port=1001)
     second, *_ = _add_provider(tmp_path, monkeypatch, SWITCHED, port=1002)
