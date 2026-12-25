@@ -457,9 +457,10 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
             result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
-    # A harness brings its own sign-in, so only a check that found none speaks against it.
+    # A harness brings its own sign-in, so only a check that found none speaks against it. It starts by the rule
+    # of ACPOrchestrator.start: saved as one, with a command. The environment alone does not make it one.
     result["ready"] = result.get("sign_in_status") != "not_signed_in" and (
-        harness or _can_start(result)
+        profile.provider == "acp" and bool(profile.command) if harness else _can_start(result)
     )
     for key in (
         "api_key",
