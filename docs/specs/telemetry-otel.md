@@ -74,7 +74,7 @@ cost counters in `QueueProcessor.session_stats`, and a JSONL hub delivery trace
 This spec adds an opt-in, feature-flagged OpenTelemetry (OTel) integration that
 emits:
 
-* traces for the agent loop, every model call (main loop, Quick Model, voice,
+* traces for the agent loop, every model call (main loop, voice,
   compaction, dreaming), every tool call (native, XML, MCP, terminal, file,
   web, hub), and inter-agent handoffs, using the OTel GenAI semantic
   conventions;
@@ -254,10 +254,8 @@ symbols are the anchor.
   `TransientHTTPError`, `EmptyResponseError`.
 * Model calls that bypass `APICommunicationService` (and so bypass its usage
   accounting today):
-  * Quick Model voice asides: `kollabor/llm/voice_aside.py` calls
-    `provider.call(...)` directly.
   * Voice turns: `kollabor/llm/voice_turn.py` swaps `api_service._provider`
-    to `with_model(previous_provider, quick.model)` and goes through
+    to the voice Profile's provider and goes through
     `call_llm`.
   * Compaction summaries: `plugins/context_compaction_plugin.py` calls
     `provider.call(messages=messages)` with its own transient-error retry.
@@ -514,10 +512,9 @@ symbols are the anchor.
   `session_stats` is restored from the saved session on load and resume
   (`conversation_manager.py: _restore_session_stats`, around 169 and 938).
 * Known cost bugs at 460d2e3, fixed by W0b before telemetry relies on them
-  (15.3): (a) voice turns swap only `api_service._provider` to a copy on the
-  Quick Model (`kollabor/llm/voice_turn.py` around 105 to 142,
-  `fast_model.with_model`), while `api_service.model` stays the profile's
-  model, so Quick Model tokens are priced, and would be attributed, as the
+  (15.3): (a) voice turns swap only `api_service._provider` to the voice
+  Profile's (`kollabor/llm/voice_turn.py`), while `api_service.model` stays the
+  chat Profile's model, so those tokens are priced, and would be attributed, as the
   main model; (b) cost is computed only inside `if token_usage:` (around
   1554), so a round whose continuations had authoritative usage but whose
   final call returned no usage records no cost at all; (c)
@@ -1500,15 +1497,13 @@ recorded. Goal-triggered chains have `kollab.turn.trigger=goal`.
 ### 9.6 Voice
 
 * Voice turns (`kollabor/llm/voice_turn.py`) set `kollab.turn.trigger=voice`
-  and `kollab.voice.quick_model=true|false`. The voice turn swaps only
+  and `kollab.voice.own_profile=true|false`. The voice turn swaps only
   `api_service._provider` (4.7), so the chat span's `gen_ai.request.model`
   and the round's pricing come from `api_service.effective_model` (the
   model of the provider actually called, 10.2), never from
   `api_service.model`. W0b adds that property and fixes the status bar the
   same way (15.3); a W4 test runs a voice turn with a swapped provider and
-  asserts the span model and the cost model are the Quick Model.
-* Voice asides (`voice_aside.py`) produce a `chat` span with
-  `kollab.llm.purpose=voice_aside` parented to the running chain.
+  asserts the span model and the cost model are the voice Profile's.
 * The voice runtime (`kollabor-voice`) runs in its own interpreter without
   OTel. It already reports results over its IPC (`kollabor_voice/client.py`,
   `audio_ipc.py`). Work item W9d adds optional timing fields (STT duration,
@@ -1573,7 +1568,7 @@ automatic retries. So:
 | --- | --- |
 | `gen_ai.operation.name` | `chat` (all current providers are chat style; OpenAI Responses also `chat`; Gemini `generate_content` in latest mode) |
 | `gen_ai.provider.name` | provider type mapping table in `semconv.py` |
-| `gen_ai.request.model` | `self.effective_model`: a new W0b property on `APICommunicationService` returning the model of the provider actually called (`self._provider.config.model`, falling back to `self.model`), so voice turns that swap `_provider` report the Quick Model (9.6). Reduced: on spans, in every identity mode including `plain`, a path-like id (contains `/` or a backslash and ends in a file extension such as `.gguf`, or starts with `/`, `~` or a drive letter) is replaced by its basename without directories; on metrics, see section 19 (registry models plain, others `custom` outside `plain` mode) |
+| `gen_ai.request.model` | `self.effective_model`: a new W0b property on `APICommunicationService` returning the model of the provider actually called (`self._provider.config.model`, falling back to `self.model`), so voice turns that swap `_provider` report the voice Profile's model (9.6). Reduced: on spans, in every identity mode including `plain`, a path-like id (contains `/` or a backslash and ends in a file extension such as `.gguf`, or starts with `/`, `~` or a drive letter) is replaced by its basename without directories; on metrics, see section 19 (registry models plain, others `custom` outside `plain` mode) |
 | `gen_ai.response.model` | from the provider response when present |
 | `gen_ai.response.id` | provider response id when present (span only, never metrics) |
 | `gen_ai.request.max_tokens`, `temperature`, `top_p` | from the profile (`LLMProfile`) |
@@ -1587,7 +1582,7 @@ automatic retries. So:
 | `gen_ai.usage.reasoning.output_tokens` (`kollab.` in baseline) | new optional `UsageInfo.reasoning_tokens` (work item W4), absent when the provider does not report it. `UsageInfo` is a Pydantic model, so the field is declared `Field(default=None, exclude=True)`: `model_dump()` and `model_dump_json()` output, raw provider logs (`_log_raw_interaction`) and RPC state stay byte-identical (X8). A W4 test dumps a `UsageInfo` with and without the field set and compares to the 460d2e3 output |
 | `kollab.usage.estimated` | `last_token_usage_is_estimated` |
 | `server.address`, `server.port` | provider base URL host (no path, no query). Plain only for known provider hosts (the default base URLs in the provider classes and `bundles/data/models.json`, plus `localhost`, `127.0.0.1`, `::1`); any other host (custom endpoints, tailnet names, internal hostnames) is pseudonymized outside `plain` mode. Never on metrics |
-| `kollab.llm.purpose` | `main`, `continuation`, `voice`, `voice_aside`, `voice_rewrite`, `compaction`, `dreaming`, `health_check`, `profile_test`, `session_naming`, `other` (section 10.4) |
+| `kollab.llm.purpose` | `main`, `continuation`, `voice`, `voice_rewrite`, `compaction`, `dreaming`, `health_check`, `profile_test`, `session_naming`, `other` (section 10.4) |
 | `kollab.llm.attempts` | number of attempts made |
 | `kollab.stream.chunks` | chunk count |
 | `kollab.stream.emitted_before_error` | the `stream_has_emitted` guard value when a stream fails |
@@ -1630,7 +1625,6 @@ asserts one `chat` span with two retry events.
 | --- | --- | --- | --- | --- |
 | Main loop | `QueueProcessor` via `StreamingHandler.call_llm` and `APICommunicationService.call_llm` | instrumented in `call_llm` (10.1) | `main`, `continuation` | yes |
 | Voice turns | `voice_turn.py` swaps the provider, then `call_llm` | instrumented in `call_llm` | `voice` | yes |
-| Voice asides | `kollabor/llm/voice_aside.py` bare `provider.call` | `instrumented_call` | `voice_aside` | no |
 | Voice speech rewrite | `plugins/voice_plugin.py` `self._speech_api.call_llm` (its own `APICommunicationService`) | instrumented in `call_llm` (same class) | `voice_rewrite` | no |
 | Compaction summaries | `plugins/context_compaction_plugin.py` retry helper | the retry helper is wrapped (one `chat` span around all attempts, each attempt a `kollab.provider.retry` event), not the inner `provider.call` | `compaction` | no |
 | Hub dreaming | `plugins/hub/plugin.py: _provider_call_with_retry` | the helper is wrapped as a whole, same as compaction | `dreaming` | no |
@@ -2354,10 +2348,10 @@ alone:
    `(effective_provider_type, effective_model)` key across the round's calls
    (continuations included) and sets `turn_cost` to the sum of
    `calculate_cost` per key. For the usual single-model round this is the
-   same call with the same arguments as today; for a voice turn on the
-   Quick Model it prices the Quick Model's tokens at the Quick Model's
-   price. Test: a voice turn with a swapped provider prices and labels the
-   Quick Model; a normal round's `turn_cost` is bit-identical to 460d2e3.
+   same call with the same arguments as today; for a voice turn on a
+   Profile of its own it prices the tokens at that model's price. Test: a
+   voice turn with a swapped provider prices and labels the model it ran
+   on; a normal round's `turn_cost` is bit-identical to 460d2e3.
 2. Price authoritative usage even when the final call returned none. Today
    cost is computed only inside `if token_usage:` (around 1554), so a round
    whose continuations had authoritative usage but whose last call returned
@@ -2400,7 +2394,7 @@ and is not used for parity. So:
   computed with `calculate_cost` on that request's usage alone, never added
   to any metric (per request rounding and tier thresholds differ from the
   per round sum).
-* Calls the status bar does not count (10.4: voice asides, voice rewrite,
+* Calls the status bar does not count (10.4: voice rewrite,
   compaction, dreaming, health checks, profile tests) record their own cost
   on their `chat` span and on `kollab.gen_ai.client.cost` with
   `kollab.cost.in_status_bar=false`, when the call uses a metered profile.
@@ -3853,7 +3847,7 @@ exporter; gRPC is pip only.
    including a session resumed with restored `session_stats`; for every
    model in `bundles/data/models.json` and `default_pricing.json`, a
    table-driven test asserts the round `kollab.cost.usd` equals
-   `calculate_cost(...)` exactly; a voice turn is priced at the Quick Model
+   `calculate_cost(...)` exactly; a voice turn is priced at the voice Profile's model
    (W0b); unpriced models produce `kollab.cost.status=unpriced` and no cost;
    estimated usage produces no cost; OAuth rounds appear only on the
    list-equivalent metric with the round's `turn_cost`; bypass calls leave
@@ -4016,7 +4010,7 @@ Phase 5  W10 packaging (W2)   W11 UI (W2b, W9c)   W12 e2e, dashboards, docs (all
 | ID | Size | Depends on | Work item | Main files | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
 | W0 | M | none | Structural contract harness | `tests/integration/test_telemetry_default_off.py`, fake provider and no-op stub facade in `tests/fixtures/` | Harness captures the twelve items of 6.1 with the normalizers listed there, with a temp `HOME` and `USERPROFILE`; run B uses the pure no-op stub (6.1); two runs on current main compare equal after normalization, clean and with user trace and OTLP variables set; it fails when a test-only patch adds an `otel` key to a socket line, a variable to a child env, or a thread; runs in under 60 s in CI |
-| W0b | S | none | Cost fixes before parity (15.3) | `api_communication_service.py` (`effective_model`, `effective_provider_type`), `queue_processor.py` (per-model accumulation, pricing without final usage), `CHANGELOG.md` | Voice turn on a swapped provider is priced and labeled as the Quick Model in `session_stats` and the status bar; a round whose final call returned no usage is priced from its continuations' authoritative usage; a normal single-model round's `turn_cost` is bit-identical to 460d2e3; OAuth rounds unchanged; CHANGELOG names the visible change (X7) |
+| W0b | S | none | Cost fixes before parity (15.3) | `api_communication_service.py` (`effective_model`, `effective_provider_type`), `queue_processor.py` (per-model accumulation, pricing without final usage), `CHANGELOG.md` | Voice turn on a swapped provider is priced and labeled as the model it ran on in `session_stats` and the status bar; a round whose final call returned no usage is priced from its continuations' authoritative usage; a normal single-model round's `turn_cost` is bit-identical to 460d2e3; OAuth rounds unchanged; CHANGELOG names the visible change (X7) |
 | W1 | M | W0 | Package skeleton, facade, telemetry settings file, semconv pin, perf gates | `packages/kollabor-telemetry/` (including `config.py`, `settings.py`, `statefile.py`), every importing package's `pyproject.toml`, root `pyproject.toml`, `uv.lock`, `scripts/telemetry/gen_semconv.py`, `check_version_parity.py`, `publish.py`, `tests/perf/` | Facade importable with stdlib only on 3.14; import boundary and no-env-mutation tests pass; attribute-guard and attach/detach lints (5.2, 5.3) in place; config source tests (`telemetry.json` only; keys in any `config.json` inert, with no log line when off and one WARNING when on; kill switch file; `KOLLAB_TELEMETRY` values) pass; the 16.1 write tests pass (hostile local config plus a global save, stale daemon save after a panel "off", panel write from a directory with a local config, concurrent writers); `TelemetrySettings` writer API for settings and the content and identity acknowledgements, and the 6.2 import action, tested here (UI in W11); `statefile.py` multiprocess test (4 processes, 1000 updates each, no lost update); env naming guard passes; generated `semconv.py` matches both pinned registries (GenAI and MCP) and records the manifest blob SHA, and the 7.3 rows are checked against it; a synced telemetry key never reaches `telemetry.json` (16.1); per-package dependency test passes; lock pins per 23.1 (exact OTel pins) with the soak rule met; D1a and D3 blocking in `ci/telemetry`, D2 recorded; W0 pre-feature baseline retained and the normalized default-off contract rerun against the real facade; default-off contract unchanged |
 | W1b | M | W1 | Attribute registry and redaction | `attributes.py` (keys, classification, signals, enums such as `kollab.outcome` and `kollab.link.type`), `redact.py`, `docs/telemetry/schema/1.yaml` (Weaver registry for `kollab.*`) | Every key and enum used anywhere in this spec is declared, with its per-signal subset (8.3); facade drops undeclared keys and disallowed enum values; redaction pipeline unit tests with seeded values for every kind in 17.3; the Weaver registry validates with `weaver registry check` |
 | W2 | L | W1b | SDK bootstrap, Kollab-owned exporters, filtering, exit | `kollabor_telemetry/_otel/*` (exporters, filtering, processors, sampler, idgen, debugfile, shutdown, selftest), `application.py`, engine `__main__.py`, `daemon.py`, `cli.py` (`may_fork`, `--telemetry` passed to a newly started daemon), `plugins/hub/plugin.py` (`hub_exit`), `halt_runtime.py`, `system.py` restart | Spans, metrics, logs reach an in-memory exporter and OTLP/HTTP and gRPC test receivers on the standard per-signal paths (16.1 endpoint rule); the ambient environment test (16.2) passes for HTTP and gRPC; retries and the shutdown deadline tested against 503 with `Retry-After` and a black hole; missing extra gives one warning and NOOP; filtering exporter drops undeclared keys; `record_exception=False` test; `KollabSampler` tests (18, including `always_off` emits nothing); `KollabIdGenerator` test; at-fork test (5.4); every exit path in 21.2 calls the hook (test per row, driven per 21.2); `kollab stop` tests on the graceful and SIGTERM paths deliver a final synthetic facade span with the collector up (W3 repeats them with `invoke_agent`) and never reach SIGKILL with a black hole; existing cleanup runs before the hook; no signal handler installed in any mode; no `meter_provider=` passed in `_otel/` and no `otel.sdk.*` metric exported with `OTEL_PYTHON_SDK_INTERNAL_METRICS_ENABLED=true`; private OTel API contract test (23.1); export requests split under `otlp.max_request_bytes` and queues bounded by `queue_max_bytes` (21.1); init refuses with `may_fork`; only the allowed components configured, debug file included when on; View cardinality limit confirmed in the locked version or documented; `--telemetry-selftest` passes locally on macOS and Linux; a run without a tty and with an empty HOME exports one span, one metric and one log |
@@ -4031,7 +4025,7 @@ Phase 5  W10 packaging (W2)   W11 UI (W2b, W9c)   W12 e2e, dashboards, docs (all
 | W9a | M | W2, W1b | Logs and events | `_otel/logs.py`, `kollabor/logging/setup.py` (`register_post_configure`), engine `__main__.py` | Handler survives `setup_from_config` twice and the engine's configure; only allowlisted loggers export; default level WARNING; bodies exported only with content on or `kollab_safe_message`, `kollab.log.message_id` stable per build (14.1); seeded-exception test per allowlisted logger (14.1); `exc_info` dropped by default; GenAI events only with event content modes; `kollab.chain.started` event |
 | W9b | M | W1b, W4, W6 | Content capture | `_otel/filtering.py`, content builders in the inference and tool seams | Redaction test (25.1 layer 8) passes with content on and off; delta history resets at chain start and after compaction, and per span budget tests (17.2); voice and phone input never captured (9.6); content acknowledgement tests (17.8, using W1's writer), including the debug file acknowledgement, the persistent "otel: content" indicator, and the reconfirm prompt after an outside change; undeclared attribute drop at facade and exporter |
 | W9c | M | W2 | Engine, RPC and PhoneLink, including the remote write lockout | engine routes middleware, `kollabor_engine/origin.py`, `routes/panels.py`, config write routes, `sse.py`, `routes/hub_ws.py`, `remote_attach.py`, `phone_link.py` (`kollab.origin` scope key), `packages/kollabor-webui/src/kollabor_webui/server.py` (`engine_proxy` header and refusal), `kollabor_rpc` client and server spans | Engine SERVER spans use route templates, no IPs, and never extract incoming context (8.3); engine-to-daemon RPC CLIENT and SERVER spans; no connection spans for SSE and WebSocket, per-message spans instead; `kollab.client.kind` derivation tests including Tauri origin; the 17.8 lockout tests (PhoneLink, non-loopback client, remote attach, hub WebSocket refused with 403 and `telemetry.json` unchanged; local loopback allowed); the web UI proxy test: the real `engine_proxy` driven from a non-loopback client address returns 403 with `telemetry.json` unchanged, the engine also refuses on the header alone, and a client-supplied `x-kollab-origin` is replaced; lifecycle export only when enabled |
-| W9d | S | W4 | Voice | `voice_turn.py`, `voice_aside.py`, `voice_plugin.py`, voice IPC timing fields | Voice timing fields requested only when enabled (IPC bytes unchanged when off); voice purposes on spans; no audio in any signal and transcripts only as redacted markers (9.6) |
+| W9d | S | W4 | Voice | `voice_turn.py`, `voice_plugin.py`, voice IPC timing fields | Voice timing fields requested only when enabled (IPC bytes unchanged when off); voice purposes on spans; no audio in any signal and transcripts only as redacted markers (9.6) |
 | W9e | M | W2b | Identity key sync | `plugins/hub/config_sync.py` (`SYNC_ITEMS`), `config_sync_service.py`, `identity.py` | Per 17.5: key syncs only between owned devices that both opted in; `kollabor.telemetry.*` leaves still never sync; an old secondary ignores the item with nothing else affected (mixed-version test); no silent overwrite of a different key; security review section in the PR |
 | W9f | S | W2 | Self-hosted relay service metrics | `plugins/hub/relay_service.py`, `scripts/relay/build_service.py` (adds the `telemetry` extra to the relay service build) | Relay metrics per 12.6 reach a test receiver; relay never traces message content or room ids; the relay service package builds with the extra and runs NOOP without it |
 | W10 | M | W2 | Packaging | `pyproject.toml` files, `uv.lock`, `scripts/build_binary.py` (requirements exported from `uv.lock`), `scripts/desktop_release.py`, `scripts/check_desktop_package*.py`, `binaries.yml`, `ci.yml` (`ci/binary-smoke`) | `pip install 'kollab[telemetry]'` and `[telemetry-grpc]` work on 3.14; the binary is built from `uv export` pins through the separate hash verify step (`pip download --require-hashes`, then `pex --no-pypi --find-links wheelhouse`, 23.2), a test with one tampered wheel hash fails the build, and a check proves every third-party version inside the scie equals `uv.lock`; the two-build size delta is within +6 MB on the four macOS and Linux targets (recorded in the PR), Windows measured on a dispatch run; `ci/binary-smoke` runs the selftest on every PR; selftest green on the four macOS and Linux targets and inside `almalinux:8`; no new Keychain prompt on macOS (manual check recorded) |

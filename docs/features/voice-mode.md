@@ -16,13 +16,22 @@ controls, status or decisions.
 ## In the web UI
 
 The mic in the message box starts voice in the browser, with the browser's
-microphone. The agent greets you, hears you through Parakeet, and speaks its
-answer sentence by sentence with the selected speech engine (Kokoro or VibeVoice)
-while the rest is still being written. Talk over it to stop it: the voice pauses as you start, and once your words come through its turn is cancelled and your words become the next turn. A cough or a short noise only pauses it; after 2 s it carries on.
-The assistant transcript updates while it speaks, then the final text replaces that
-partial line. Responses before and after tool calls remain separate transcript lines.
+microphone. The agent greets you and hears you through Parakeet. You talk to the agent
+itself: it knows that you listen, and it says out loud, with the selected speech engine
+(Kokoro or VibeVoice), only what it chooses to say. The chat shows what it said and
+everything else it writes.
+
+Talk to it while it works. Your words reach it after the step it is on, and the work goes
+on. Before long work it says a short line, and when you have heard nothing for 20 seconds
+it is asked to say one, unless it told you that it will be quiet until it is done.
+
+Talk over it and it stops talking, not working. It is told what you heard of its line and
+what you did not. A cough or a short noise only pauses it; after 2 s it carries on. Say
+"stop" to end the work, and "bye" to end voice. When a line was not for it, such as the
+TV, it stays silent and nothing shows up in the chat.
+
 The strip above the message box shows what voice is doing (Listening, Hearing,
-Thinking, Speaking, Interrupted), model downloads and how long each step took
+Thinking, Speaking), model downloads and how long each step took
 (Hear, Think, Speak, Total). Use **Mute microphone** to pause local microphone
 input while keeping the voice session active; the control changes to **Unmute
 microphone** and shows **Microphone muted** until input resumes. The pulsing
@@ -361,13 +370,12 @@ directories and custom voice prompts are user-owned files and are preserved.
 
 ## Voice Prompt settings
 
-Settings → Voice → Voice Prompt in the web UI, or `/voice config` in the terminal, holds three settings. They change
-spoken replies only; typed messages never see them.
+Settings → Voice → Voice Prompt in the web UI, or `/voice config` in the terminal, holds three settings. The agent
+gets them while you listen to it, and never otherwise.
 
-- **Instructions**: text added to the instructions of every spoken reply, up to 32 KiB. Clear it to go back to the
-  default: "You are speaking out loud. Answer in short natural sentences, no markdown, no lists, no code blocks. Say
-  what you did, not how you did it." It is saved as `~/.kollab/prompt-overrides/voice/default.md`, the file the
-  engine's `PUT /voice/settings/prompt` writes.
+- **Instructions**: how the agent should talk, up to 32 KiB. Clear it to go back to the default: "Say what you did, not
+  how you did it." It is saved as `~/.kollab/prompt-overrides/voice/default.md`, the file the engine's
+  `PUT /voice/settings/prompt` writes. How to use the speak tool is not part of it: Kollab tells the agent that itself.
 - **Personality**: Max Gen Z (the default), Neutral or Professional. Saved as `voice.livekit.personality` in
   `~/.kollab/config.json`.
 - **Reasoning**: Off (the default, and the fastest) or Low. Saved as `voice.livekit.reasoning` in
