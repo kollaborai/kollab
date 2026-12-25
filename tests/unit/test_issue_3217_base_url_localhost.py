@@ -166,6 +166,7 @@ def test_profile_base_url_prompt_still_accepts_local_and_remote(value):
         "http://foo..localhost/v1",
         "http://localhost../v1",
         "https://.example.com/v1",
+        f"http://{'a' * 64}.localhost/v1",
     ],
 )
 def test_all_url_consumers_refuse_invalid_addresses(value):
@@ -177,5 +178,6 @@ def test_all_url_consumers_refuse_invalid_addresses(value):
         _provider_config(value)
 
 
-def test_setup_accepts_localhost_subdomain():
-    assert valid_base_url("http://ollama.localhost:8080")
+@pytest.mark.parametrize("host", ["ollama.localhost:8080", "a" * 63 + ".localhost", "localhost."])
+def test_setup_accepts_a_name_of_this_computer(host):
+    assert valid_base_url(f"http://{host}/v1")
