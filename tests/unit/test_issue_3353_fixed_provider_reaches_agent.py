@@ -21,10 +21,11 @@ from kollabor_events.dict_utils import safe_get
 
 
 class _Api:
-    """The request side: a provider needs a key."""
+    """The request side: a provider needs a key and a model."""
 
     def __init__(self, available: bool) -> None:
         self.available = available
+        self.refused_without_provider = False
         self.keys: list[str] = []
 
     def is_provider_available(self) -> bool:
@@ -32,7 +33,8 @@ class _Api:
 
     async def reinitialize_provider(self, profile) -> bool:
         self.keys.append(profile.api_key or "")
-        self.available = bool(profile.api_key)
+        self.available = bool(profile.api_key and profile.get_model())
+        self.refused_without_provider = self.refused_without_provider and not self.available
         return self.available
 
 
@@ -309,6 +311,13 @@ class _Config:
         return safe_get(self.copy, key, default)
 
 
+async def _send(agent) -> None:
+    """A message from the queue: the agent looks for a provider, and without one the chat says so."""
+    await agent.state.use_ready_provider()
+    if not agent.api.available:
+        agent.api.refused_without_provider = True
+
+
 def _save_default(home, provider_profile, model, **settings):
     """The Default Profile, as Add Provider makes one for the first provider."""
     path = home / ".kollab" / "config.json"
@@ -323,7 +332,7 @@ def _save_default(home, provider_profile, model, **settings):
 async def test_a_waiting_message_finds_the_fixed_provider(agent):
     _save(agent.home, work="saved-since", other="")
 
-    await agent.state.use_ready_provider()
+    await _send(agent)
 
     assert agent.api.available
     assert agent.api.keys == ["saved-since"]
@@ -335,7 +344,7 @@ async def test_an_agent_that_can_answer_is_left_alone(agent):
     agent.api.available = True
     _save(agent.home, work="saved-since", other="saved-since")
 
-    await agent.state.use_ready_provider()
+    await _send(agent)
 
     assert agent.api.keys == []
 
@@ -347,11 +356,11 @@ async def test_another_provider_is_taken_only_after_the_chat_said_that_none_is_r
     agent.profiles.config = _Config(agent.home)
     _save_default(agent.home, "added", SONNET, temperature=0.1)
 
-    await agent.state.use_ready_provider()
+    await _send(agent)
     assert not agent.api.available
     assert _runs_on(agent) == ("work", "picked")
 
-    await agent.state.use_ready_provider()
+    await _send(agent)
     assert agent.api.available
     assert _runs_on(agent) == ("added", SONNET)
     assert agent.profiles.get_active_profile().temperature == 0.1
@@ -367,7 +376,7 @@ async def test_a_sign_in_that_still_fails_changes_nothing_the_session_runs_on(ag
     agent.profiles.set_active_profile(name, persist=False)
     agent.profiles.update_profile(name, model=PICKED, save_to_config=False)
 
-    await agent.state.use_ready_provider()
+    await _send(agent)
 
     assert _runs_on(agent) == (name, PICKED)
     assert agent.profiles.get_profile("work").model == "picked"
@@ -381,17 +390,44 @@ async def test_a_model_that_was_saved_is_no_longer_only_the_sessions(agent):
 
     _save(agent.home, model=SONNET, work="key", other="")  # changed in Settings since
     agent.api.available = False
-    await agent.state.use_ready_provider()
+    await _send(agent)
 
     assert _runs_on(agent) == ("work", SONNET)
+
+
+@pytest.mark.asyncio
+async def test_the_default_profile_brings_the_model_that_its_provider_lacks(agent):
+    _save(agent.home, model="", work="", other="")
+    agent.profiles.hold_profile(agent.profiles.as_saved().get_profile("work"))  # nobody picked a model for it either
+    agent.profiles.config = _Config(agent.home)
+    await _send(agent)
+
+    _save(agent.home, model="", work="key", other="")
+    _save_default(agent.home, "work", SONNET)
+    await _send(agent)
+
+    assert agent.api.available
+    assert _runs_on(agent) == ("work", SONNET)
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_was_removed_while_the_agent_looked_does_not_count(agent):
+    _save(agent.home, work="", other="key")
+
+    await agent.state.use_ready_provider()  # it never went out, so the chat has said nothing yet
+    await _send(agent)
+    assert _runs_on(agent) == ("work", "picked")
+
+    await _send(agent)
+    assert _runs_on(agent)[0] == "other"
 
 
 @pytest.mark.asyncio
 async def test_without_a_default_profile_the_saved_provider_is_taken(agent):
     _save(agent.home, model=SONNET, work="", other="key")
 
-    await agent.state.use_ready_provider()
-    await agent.state.use_ready_provider()
+    await _send(agent)
+    await _send(agent)
 
     assert _runs_on(agent) == ("other", SONNET)
 
@@ -402,7 +438,7 @@ async def test_the_chat_says_it_again_when_no_provider_is_ready_yet(agent):
     _save_default(agent.home, "other", SONNET)
 
     for _message in range(3):
-        await agent.state.use_ready_provider()
+        await _send(agent)
 
         assert not agent.api.available
         assert _runs_on(agent) == ("work", "picked")
@@ -411,19 +447,19 @@ async def test_the_chat_says_it_again_when_no_provider_is_ready_yet(agent):
 @pytest.mark.asyncio
 async def test_each_time_a_provider_is_lost_the_chat_says_so_first(agent):
     _save(agent.home, work="", other="key")
-    await agent.state.use_ready_provider()
-    await agent.state.use_ready_provider()
+    await _send(agent)
+    await _send(agent)
     assert _runs_on(agent)[0] == "other"
-    await agent.state.use_ready_provider()  # a message in between that was answered
+    await _send(agent)  # a message in between that was answered
 
     _save(agent.home, work="key", other="")
     path = agent.home / ".kollab" / "config.json"
     path.write_text(path.read_text().replace('"active_profile": "other"', '"active_profile": "work"'))
     agent.profiles.update_profile("other", api_key="", save_to_config=False)
     agent.api.available = False
-    await agent.state.use_ready_provider()
+    await _send(agent)
     assert _runs_on(agent)[0] == "other"
-    await agent.state.use_ready_provider()
+    await _send(agent)
     assert _runs_on(agent)[0] == "work"
 
 
@@ -432,9 +468,9 @@ async def test_a_provider_that_works_again_by_itself_is_kept(agent):
     agent.profiles.update_profile("work", api_key="held", save_to_config=False)
     _save(agent.home, work="", other="key")
 
-    await agent.state.use_ready_provider()
+    await _send(agent)
     agent.api.available = False
-    await agent.state.use_ready_provider()
+    await _send(agent)
 
     assert agent.api.available
     assert _runs_on(agent) == ("work", "picked")
@@ -453,8 +489,8 @@ async def test_a_harness_that_was_added_starts_with_the_model_of_its_profile(age
     harness.advertised_config_options = lambda: options
     agent.state._event_bus = SimpleNamespace(get_service={"acp_orchestrator": harness}.get)
 
-    await agent.state.use_ready_provider()
-    await agent.state.use_ready_provider()
+    await _send(agent)
+    await _send(agent)
 
     assert agent.profiles.get_active_profile().name == "added"
     assert harness.options == {"loadout": ("fast", "high")}
@@ -469,7 +505,7 @@ async def test_a_provider_picked_while_the_message_waited_stays(agent):
     _save(agent.home, work="key", other="key")
 
     async with lock:
-        waiting = asyncio.create_task(agent.state.use_ready_provider())
+        waiting = asyncio.create_task(_send(agent))
         await asyncio.sleep(0)
         await agent.state._set_active_profile_serialized("other")
     await waiting

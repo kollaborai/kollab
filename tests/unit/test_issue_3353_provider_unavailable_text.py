@@ -5,9 +5,14 @@ The web UI replaces it with its own words and a button, and finds it by this exa
 text (packages/kollabor-webui/frontend/src/provider-readiness.ts). Change both together.
 """
 
+import asyncio
 import types
 
+import pytest
+
 from kollabor_ai.api_communication_service import APICommunicationService
+from kollabor_ai.profile_manager import LLMProfile
+from kollabor_ai.providers import ProviderError
 
 
 def _error(name: str):
@@ -28,3 +33,25 @@ def test_provider_unavailable_text_is_the_one_the_web_ui_replaces():
 
 def test_a_name_with_an_apostrophe_is_double_quoted():
     assert 'Provider for profile "what\'s new" is unavailable. ' in str(_error("what's new"))
+
+
+def test_a_refused_request_is_remembered_until_a_provider_works(tmp_path):
+    """An agent moves a chat to another provider only after the chat has shown this text."""
+    config = types.SimpleNamespace(get=lambda _key, default=None: default)
+    broken, fixed = (
+        LLMProfile.from_dict("work", {"provider": "custom", "model": "echo", "base_url": url})
+        for url in ("", "http://127.0.0.1:9/v1")
+    )
+    seen = []
+
+    async def run() -> None:
+        service = APICommunicationService(config, tmp_path, broken)
+        for profile, asks in ((broken, False), (broken, True), (broken, False), (fixed, False)):
+            works = await service.reinitialize_provider(profile)
+            if asks:
+                with pytest.raises(ProviderError):
+                    await service.call_llm([{"role": "user", "content": "hello"}])
+            seen.append((works, service.refused_without_provider))
+
+    asyncio.run(run())
+    assert seen == [(False, False), (False, True), (False, True), (True, False)]
