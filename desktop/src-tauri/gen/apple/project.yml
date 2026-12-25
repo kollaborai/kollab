@@ -116,6 +116,7 @@ targets:
     info:
       path: NotificationService/Info.plist
       properties:
+        CFBundleDisplayName: Kollab
         CFBundleShortVersionString: 0.35.0
         CFBundleVersion: "0.35.0"
         KollabKeychainGroup: "$(AppIdentifierPrefix)ai.kollabor.kollab.shared"

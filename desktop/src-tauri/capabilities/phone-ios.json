@@ -7,6 +7,8 @@
     "kollab-notifications:allow-enable",
     "kollab-notifications:allow-open-settings",
     "kollab-notifications:allow-take-opened",
-    "kollab-notifications:allow-forget"
+    "kollab-notifications:allow-forget",
+    "kollab-notifications:allow-register-listener",
+    "kollab-notifications:allow-remove-listener"
   ]
 }

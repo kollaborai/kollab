@@ -12,6 +12,7 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     private var waiting: [Invoke] = []
     private var opened: String?
     private var generation = 0
+    private var appDelegate: UIApplicationDelegate?
     private let service = "ai.kollabor.kollab.notifications"
     private let account = "seal-key"
 
@@ -41,9 +42,11 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     }
 
     override func load(webview: WKWebView) {
-        if !UserDefaults.standard.bool(forKey: "kollab.notifications.installed") {
-            SecItemDelete(query as CFDictionary)
-            UserDefaults.standard.set(true, forKey: "kollab.notifications.installed")
+        // The keychain outlives the app. A key from before this install is deleted, at the next start when it fails now.
+        let installed = "kollab.notifications.installed"
+        if !UserDefaults.standard.bool(forKey: installed) {
+            let status = SecItemDelete(query as CFDictionary)
+            UserDefaults.standard.set(status == errSecSuccess || status == errSecItemNotFound, forKey: installed)
         }
         UNUserNotificationCenter.current().delegate = self
         guard let delegate = UIApplication.shared.delegate else { return }
@@ -62,6 +65,9 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
             }
             class_addMethod(cls, failure, imp_implementationWithBlock(block), "v@:@@")
         }
+        // UIKit remembers which methods a delegate has, so it has to be set again. UIKit also lets go of the delegate it
+        // made at that moment, so the plugin holds on to it; without that the app crashes at its first event.
+        appDelegate = delegate
         UIApplication.shared.delegate = nil
         UIApplication.shared.delegate = delegate
     }
@@ -104,7 +110,8 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
         let calls = waiting; waiting.removeAll(); generation += 1
         calls.forEach { $0.resolve() }
     }
-    @objc func open_settings(_ invoke: Invoke) {
+    // Tauri asks for the commands `open_settings` and `take_opened` by these names.
+    @objc func openSettings(_ invoke: Invoke) {
         DispatchQueue.main.async {
             guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { invoke.reject("Settings unavailable."); return }
             UIApplication.shared.open(url) { ok in if ok { invoke.resolve() } else { invoke.reject("Settings unavailable.") } }
@@ -120,7 +127,7 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
             else { invoke.reject("Could not erase notification key.") }
         }
     }
-    @objc func take_opened(_ invoke: Invoke) {
+    @objc func takeOpened(_ invoke: Invoke) {
         DispatchQueue.main.async {
             let session = self.opened; self.opened = nil
             invoke.resolve(Opened(session: session))
