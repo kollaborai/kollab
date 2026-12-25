@@ -1444,6 +1444,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const folder = workspacePath.trim();
     if (busy || folder === startedFor) return;
     let stale = false;
+    providerReads.current.last = providerReads.current.asked + 1; // an answer to an earlier visit does not count
     readProviders(folder).catch((reason) => {
       if (!stale) setFolderError(errorText(reason));
     });

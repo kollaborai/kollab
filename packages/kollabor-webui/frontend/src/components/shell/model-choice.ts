@@ -68,7 +68,7 @@ async function switchProfile(api: EngineApi, ...args: Parameters<EngineApi["setS
  */
 export async function applyModelChoice(
   api: EngineApi,
-  session: Pick<Session, "session_id" | "profile" | "model" | "effort">,
+  session: Pick<Session, "session_id" | "profile" | "provider" | "model" | "effort">,
   choice: ModelChoice,
   remember = true, // false for a default or a retry: only a user's own pick is kept for the agent (#2312)
 ): Promise<Session> {
@@ -103,7 +103,8 @@ export async function applyModelChoice(
     return next;
   }
   let result_warning: string | undefined; // set by a harness pick that applied but could not be kept
-  const switched = session.profile !== choice.profile;
+  // The profile the session runs may have been saved as a harness since: under the same name, but not running yet.
+  const switched = session.profile !== choice.profile || (session.provider || "acp") !== "acp";
   // The profile switch records the harness's model only through the pick below. With nothing to pick it is the
   // whole choice, so it alone is kept, and only for a user's own pick: a default or a retry never writes (#2312).
   const keepSwitch = remember && !(choice.model || choice.effort);
