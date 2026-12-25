@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -789,6 +790,7 @@ class MCPIntegration:
             agent_manager: Optional agent manager for bundle-scoped built-in tools
         """
         self.mcp_servers: Dict[str, Dict[str, Any]] = {}
+        # What this session decided, on top of the configuration: a server is on or off, or a client brought it.
         self.session_servers: Dict[str, Dict[str, Any]] = {}
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
         self.server_connections: Dict[str, MCPServerConnection] = {}
@@ -846,6 +848,23 @@ class MCPIntegration:
             self._load_config_from_dir(mcp_dir, "local")
 
         logger.info(f"Loaded {len(self.mcp_servers)} total MCP server configurations")
+
+    def configured_server(self, name: str) -> Optional[Dict[str, Any]]:
+        """A server as the configuration files hold it now.
+
+        One that _load_mcp_config leaves out counts too, so that its start can say what is wrong.
+        """
+        server = None
+        for mcp_dir in [*self.global_mcp_dirs, *self.local_mcp_dirs]:  # the project's own comes last and wins
+            with suppress(OSError, ValueError, AttributeError):
+                found = json.loads((mcp_dir / "mcp_settings.json").read_text()).get("servers", {}).get(name)
+                server = found if isinstance(found, dict) else server
+        return server
+
+    def apply_session_servers(self) -> None:
+        """Put what this session decided on top of the configuration."""
+        for name, own in self.session_servers.items():
+            self.mcp_servers[name] = {**(self.mcp_servers.get(name) or self.configured_server(name) or {}), **own}
 
     def _validate_server_config(
         self, server_name: str, config: Dict[str, Any]
@@ -1126,7 +1145,7 @@ class MCPIntegration:
         self.start_errors = {}
         self.mcp_servers.clear()
         self._load_mcp_config()
-        self.mcp_servers.update(self.session_servers)
+        self.apply_session_servers()
         try:
             discovered = await self.discover_mcp_servers()
         finally:
@@ -1165,8 +1184,7 @@ class MCPIntegration:
 
     async def disconnect_mcp_server(self, server_name: str) -> None:
         """Disconnect one server for this integration without changing config."""
-        server_config = self.mcp_servers.get(server_name)
-        if not isinstance(server_config, dict):
+        if not isinstance(self.mcp_servers.get(server_name), dict):
             raise ValueError(f"MCP server {server_name!r} is not configured")
 
         connection = self.server_connections.pop(server_name, None)
@@ -1184,10 +1202,7 @@ class MCPIntegration:
             finally:
                 if connection is not None:
                     self._active_connections.discard(connection)
-                self.session_servers[server_name] = {
-                    **server_config,
-                    "enabled": False,
-                }
+                self.session_servers[server_name] = {**self.session_servers.get(server_name, {}), "enabled": False}
                 self.tool_registry = {
                     tool_name: tool
                     for tool_name, tool in self.tool_registry.items()

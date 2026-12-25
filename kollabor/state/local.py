@@ -3403,14 +3403,12 @@ class LocalStateService(StateService):
                 raise ValueError(err)
         else:
             integration = getattr(self._llm_service, "mcp_integration", None)
-            server = getattr(integration, "mcp_servers", {}).get(name)
-            if integration is not None and server is None:
-                # The agent left it out when it read its servers: its program was
-                # missing, or it was added since. Starting it says what is wrong.
-                server = ((self._mcp_manager().load_config() or {}).get("servers") or {}).get(name)
-            if not isinstance(server, dict):
+            # The agent can have left it out when it read its servers: its program was
+            # missing, or it was added since. Starting it says what is wrong.
+            if integration is None or not (name in integration.mcp_servers or integration.configured_server(name)):
                 raise ValueError(f"MCP server {name!r} is not configured")
-            integration.session_servers[name] = {**server, "enabled": True}
+            # Only that it is on: what it runs is read again at each start, since it can be edited meanwhile.
+            integration.session_servers[name] = {**integration.session_servers.get(name, {}), "enabled": True}
         logger.info("MCP server %r enabled via state_service (persist=%s)", name, persist)
         return await self.get_mcp_state()
 
@@ -3908,7 +3906,7 @@ class LocalStateService(StateService):
                 env = {item["name"]: item["value"] for item in env}
             integration.session_servers[name] = {"type": "stdio", "command": command,
                 "args": list(server.get("args") or []), "env": dict(env), "enabled": True}
-        integration.mcp_servers.update(integration.session_servers)
+        integration.apply_session_servers()
         config = getattr(self._event_bus, "config", None)
         if isinstance(config, dict):
             config.setdefault("plugins", {}).setdefault("mcp", {})["enabled"] = True
