@@ -113,6 +113,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                     {server?.error_code === "tool_identity_collision" ? <p role="alert" className="text-destructive">The server returned conflicting tool identities. Contact its owner before retrying.</p> : null}
                     {server?.error_code === "identity_check_unavailable" ? <p role="alert" className="text-destructive">Kollab could not check tool identities. Restart the agent and retry.</p> : null}
                     {server?.error_code === "server_stop_failed" ? <p role="alert" className="text-destructive">The server did not stop. Check its process before retrying.</p> : null}
+                    {server?.error_code === "change_notifications_unavailable" ? <p role="alert" className="text-destructive">Kollab could not monitor tool changes. Reconnect or contact the server owner.</p> : null}
                     {connected && available.length && !readOnly ? <McpPrimitiveBrowser key={JSON.stringify([device, sessionId, name])} api={api} sessionId={sessionId} device={device} server={name} capabilities={available} /> : null}
                     {connected && tools.length ? <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">View available tools</summary><ul className="mt-1 max-h-40 list-inside list-disc overflow-y-auto break-words text-muted-foreground">{tools.map((tool) => <li key={tool.name}>{tool.display_name}</li>)}</ul></details> : null}
                   </div>

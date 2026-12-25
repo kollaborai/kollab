@@ -5,6 +5,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from mcp.client.subscriptions import ToolsListChanged
 from mcp.types import ToolListChangedNotification
 
 logger = logging.getLogger(__name__)
@@ -16,13 +17,68 @@ class MCPToolChangeNotifier:
         self._tools_changed_task: asyncio.Task | None = None
         self._tools_changed_pending = False
         self._tools_changed_closed = False
+        self._tools_subscription_task: asyncio.Task | None = None
+        self._tools_subscription_lost_handler: Callable[[], Awaitable[None]] | None = None
+        self._tools_subscription_lost_task: asyncio.Task | None = None
+        self.change_notifications_available: bool | None = None
 
     def set_tools_changed_handler(self, handler: Callable[[], Awaitable[None]]) -> None:
         self._tools_changed_handler = handler
 
+    def set_tools_subscription_lost_handler(self, handler: Callable[[], Awaitable[None]]) -> None:
+        self._tools_subscription_lost_handler = handler
+
     async def _mcp_message_handler(self, message: Any) -> None:
-        if isinstance(message, ToolListChangedNotification):
+        if isinstance(message, ToolListChangedNotification) and self.protocol_version != "2026-07-28":
             self._queue_tools_changed()
+
+    async def _start_tools_subscription(self, client: Any, timeout: float) -> None:
+        capabilities = client.session.server_capabilities
+        tools = getattr(capabilities, "tools", None)
+        if (
+            self._tools_changed_handler is None
+            or client.session.protocol_version != "2026-07-28"
+            or not getattr(tools, "list_changed", False)
+        ):
+            return
+        ready = asyncio.get_running_loop().create_future()
+        self._tools_subscription_task = asyncio.create_task(self._listen_for_tool_changes(client, ready))
+        try:
+            async with asyncio.timeout(timeout):
+                acknowledged = await asyncio.shield(ready)
+                self.change_notifications_available = acknowledged and not self._tools_subscription_task.done()
+        except TimeoutError:
+            self.change_notifications_available = False
+            self._tools_subscription_task.cancel()
+            await asyncio.gather(self._tools_subscription_task, return_exceptions=True)
+            logger.warning("MCP tool change subscription could not start")
+
+    async def _listen_for_tool_changes(self, client: Any, ready: asyncio.Future) -> None:
+        try:
+            async with client.listen(tools_list_changed=True) as subscription:
+                honored = bool(subscription.honored.tools_list_changed)
+                if not ready.done():
+                    ready.set_result(honored)
+                if not honored:
+                    return
+                async for event in subscription:
+                    if isinstance(event, ToolsListChanged):
+                        self._queue_tools_changed()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if not self._tools_changed_closed:
+                self.change_notifications_available = False
+                logger.warning("MCP tool change subscription ended")
+        finally:
+            if not ready.done():
+                ready.set_result(False)
+            elif not self._tools_changed_closed:
+                self.change_notifications_available = False
+                if self._tools_subscription_lost_handler is not None:
+                    self._tools_subscription_lost_task = asyncio.create_task(
+                        self._tools_subscription_lost_handler()
+                    )
 
     def _queue_tools_changed(self) -> None:
         if self._tools_changed_closed or self._tools_changed_handler is None:
@@ -48,3 +104,6 @@ class MCPToolChangeNotifier:
         task = self._tools_changed_task
         if task is not None and not task.done() and task is not asyncio.current_task():
             task.cancel()
+        subscription = self._tools_subscription_task
+        if subscription is not None and not subscription.done() and subscription is not asyncio.current_task():
+            subscription.cancel()

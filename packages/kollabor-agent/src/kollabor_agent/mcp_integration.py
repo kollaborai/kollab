@@ -1126,6 +1126,11 @@ class MCPIntegration:
             async def tools_changed() -> None:
                 await self._refresh_changed_mcp_tools(server_name, command, connection)
             set_change_handler(tools_changed)
+        set_lost_handler = getattr(connection, "set_tools_subscription_lost_handler", None)
+        if callable(set_lost_handler):
+            async def subscription_lost() -> None:
+                await self._mcp_subscription_lost(server_name, connection)
+            set_lost_handler(subscription_lost)
         self._active_connections.add(connection)
 
         async def superseded() -> bool:
@@ -1208,6 +1213,12 @@ class MCPIntegration:
                 )
             return []
 
+        if getattr(connection, "change_notifications_available", None) is False:
+            errors[server_name] = "change_notifications_unavailable"
+            await self._close_mcp_connection(server_name, connection)
+            self._active_connections.discard(connection)
+            return []
+
         # List tools
         try:
             tools = await connection.list_tools()
@@ -1235,6 +1246,33 @@ class MCPIntegration:
 
         return await self._publish_mcp_tools(server_name, command, connection, tools, generation, remote)
 
+    async def _mcp_subscription_lost(self, server_name: str, connection: Any) -> None:
+        async with self._mcp_reload_lock():
+            async with self._server_connection_lock(server_name):
+                if self.server_connections.get(server_name) is not connection:
+                    return
+                self.server_connections.pop(server_name, None)
+                for record in self.tool_registry.values():
+                    if record.get("server") == server_name:
+                        record["enabled"] = False
+                await self._revoke_mcp_session_grants(server_name)
+                self.tool_registry = {
+                    name: record for name, record in self.tool_registry.items()
+                    if record.get("server") != server_name
+                }
+                self.server_errors[server_name] = "change_notifications_unavailable"
+                await self._close_mcp_connection(server_name, connection)
+                await self._refresh_native_tools_after_reload()
+                if self.event_bus:
+                    try:
+                        await self.event_bus.emit_with_hooks(
+                            EventType.MCP_SERVER_ERROR,
+                            {"server_name": server_name, "error": "MCP tool change monitoring stopped"},
+                            source="mcp_integration",
+                        )
+                    except Exception:
+                        logger.warning("Could not publish an MCP connection error")
+
     async def _refresh_changed_mcp_tools(self, server_name: str, command: str, connection: Any) -> None:
         """Retire old tools, then republish discovery on the same connection."""
         async with self._mcp_reload_lock():
@@ -1252,6 +1290,7 @@ class MCPIntegration:
                 if not await self._revoke_mcp_session_grants(server_name):
                     self.server_errors[server_name] = "scope_revoke_pending"
                     return
+                self.server_errors.pop(server_name, None)
                 self.tool_registry = {
                     name: record for name, record in self.tool_registry.items()
                     if record.get("server") != server_name
@@ -1271,7 +1310,10 @@ class MCPIntegration:
                     await self._close_mcp_connection(server_name, connection)
                     await self._refresh_native_tools_after_reload()
                     return
-                if generation != getattr(self, "_connection_generation", 0):
+                if (
+                    generation != getattr(self, "_connection_generation", 0)
+                    or getattr(connection, "change_notifications_available", None) is False
+                ):
                     return
                 remote = self.mcp_servers.get(server_name, {}).get("type") == "http"
                 refreshed = await self._publish_mcp_tools(
@@ -1467,6 +1509,13 @@ class MCPIntegration:
                 if connected_event_started:
                     await notify_disconnect()
                 return []
+            if getattr(connection, "change_notifications_available", None) is False:
+                rollback()
+                errors[server_name] = "change_notifications_unavailable"
+                await self._close_mcp_connection(server_name, connection)
+                if connected_event_started:
+                    await notify_disconnect()
+                return []
             error_code = identity_error()
             if any(
                 alias in self.tool_registry or pending.get(alias, (None,))[0] is not connection
@@ -1484,6 +1533,13 @@ class MCPIntegration:
             if staged:
                 logger.info("Registered %s MCP tools", len(staged))
             for event in events:
+                if getattr(connection, "change_notifications_available", None) is False:
+                    rollback()
+                    errors[server_name] = "change_notifications_unavailable"
+                    await self._close_mcp_connection(server_name, connection)
+                    if connected_event_started:
+                        await notify_disconnect()
+                    return []
                 if self.event_bus:
                     await self.event_bus.emit_with_hooks(
                         EventType.MCP_TOOL_REGISTER, event, source="mcp_integration"
@@ -1737,6 +1793,7 @@ class MCPIntegration:
             or tool_info != tool_snapshot
             or self.server_connections.get(server_name) is not connection
             or not tool_info.get("enabled", False)
+            or getattr(connection, "change_notifications_available", None) is False
             or not self._mcp_tool_allowed_now(tool_name)
         ):
             return {"error": f"Tool '{tool_name}' is no longer available"}

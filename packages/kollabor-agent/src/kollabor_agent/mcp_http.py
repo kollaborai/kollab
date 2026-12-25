@@ -116,6 +116,7 @@ class MCPHttpConnection(MCPToolChangeNotifier):
                         if capabilities is not None and getattr(capabilities, name, None) is not None
                     ]
                     self.protocol_version = client.session.protocol_version
+                    await self._start_tools_subscription(client, self._startup_timeout)
                     self.initialized = True
                     if not self._ready.done():
                         self._ready.set_result(True)
