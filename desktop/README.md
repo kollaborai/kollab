@@ -220,7 +220,7 @@ xcrun simctl launch booted ai.kollabor.kollab
 ```
 
 `gen/apple/` is the generated Xcode project and is committed. To regenerate it,
-move it away and run `cargo tauri ios init --ci`: the iOS minimum (15.0) comes
+move it away and run `cargo tauri ios init --ci`: the iOS minimum (17.0) comes
 from `bundle.iOS.minimumSystemVersion` in `tauri.conf.json`, the camera and
 microphone texts from `src-tauri/Info.ios.plist`.
 
