@@ -742,8 +742,10 @@ class LLMService:
             )
         if batch_lease is not None:
             return {"status": "rejected", "reason": "invalid_queue_batch"}
-        if self._can_steer_plain_queue_input(message, queue_handoff):
-            steered = await self._submit_plain_queue_steering_input(
+        if self._can_handle_plain_queue_input_during_active_turn(
+            message, queue_handoff
+        ):
+            steered = await self._submit_plain_queue_input_during_active_turn(
                 message, queue_handoff
             )
             if steered is not None:
@@ -764,10 +766,10 @@ class LLMService:
                 force_next_turn=queue_handoff.force_send,
             )
 
-    def _can_steer_plain_queue_input(
+    def _can_handle_plain_queue_input_during_active_turn(
         self, message: MessageContent, queue_handoff: Any
     ) -> bool:
-        """Limit default queue steering to direct WebUI text/image inputs."""
+        """Limit active-turn handoffs to direct WebUI text/image inputs."""
         from .queue_handoff import QueueHandoffContext
 
         if not isinstance(queue_handoff, QueueHandoffContext) or queue_handoff.force_send:
@@ -778,28 +780,39 @@ class LLMService:
             return False
         if message_text.lstrip().startswith("/"):
             return False
-        return self.can_steer_active_turn()
+        return self.can_handle_plain_queue_input_during_active_turn()
+
+    def can_handle_plain_queue_input_during_active_turn(self) -> bool:
+        """Whether an active ACP turn can steer or stop for a plain queue input."""
+        runner = self._plain_queue_input_runner()
+        return runner is not None
 
     def can_steer_active_turn(self) -> bool:
         """Whether a harness turn runs now that takes messages while it works."""
+        runner = self._plain_queue_input_runner()
+        return bool(runner is not None and getattr(runner, "supports_steering", False))
+
+    def _plain_queue_input_runner(self):
+        """Return the live ACP runner if no earlier plain queue input blocks it."""
         acp = self._active_acp()
         runner = getattr(acp, "_runner", None)
-        return bool(
+        if not (
             acp is not None
             and getattr(acp, "active", False) is True
-            and getattr(runner, "supports_steering", False)
             and getattr(runner, "_active_context", None) is not None
-            # A message the harness refused waits here; nothing typed later may pass it.
-            and not any(
-                getattr(queued, "source", None) == UserInputSource.STATE_RPC.value
-                for queued in tuple(runner._queue._queue)
-            )
-        )
+        ):
+            return None
+        if any(
+            getattr(queued, "source", None) == UserInputSource.STATE_RPC.value
+            for queued in tuple(runner._queue._queue)
+        ):
+            return None
+        return runner
 
-    async def _submit_plain_queue_steering_input(
+    async def _submit_plain_queue_input_during_active_turn(
         self, message: MessageContent, queue_handoff: Any
     ) -> Dict[str, Any] | None:
-        """Try the held ACP steering path, preserving FIFO on refusal."""
+        """Steer when supported, or stop the active turn before admitting."""
         lease = await self.begin_queue_handoff_batch(
             conversation_uid=queue_handoff.conversation_uid,
             conversation_revision=queue_handoff.conversation_revision,
