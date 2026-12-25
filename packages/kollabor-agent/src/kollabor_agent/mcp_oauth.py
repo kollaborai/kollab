@@ -175,6 +175,9 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                 self.raw_metadata_issuer = None
                 if not client or not client.issuer:
                     raise RuntimeError("Stored MCP authorization needs a new sign-in")
+                bound_issuer = await self._stored.bound_issuer()
+                if not bound_issuer:
+                    raise RuntimeError("Stored MCP authorization needs a new sign-in")
                 resource_metadata = None
                 for url in build_protected_resource_metadata_discovery_urls(
                     None, self.context.server_url
@@ -191,6 +194,8 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                         break
                 if resource_metadata:
                     await self._validate_resource_match(resource_metadata)
+                    if self.raw_advertised_issuer != bound_issuer:
+                        raise RuntimeError("MCP authorization issuer changed; sign in again")
                     issuer = str(resource_metadata.authorization_servers[0])
                     if not issuers_match(issuer, client.issuer):
                         raise RuntimeError(
@@ -217,6 +222,8 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                         break
                 if not metadata or not metadata.token_endpoint:
                     raise RuntimeError("MCP authorization metadata is unavailable")
+                if self.raw_metadata_issuer != bound_issuer:
+                    raise RuntimeError("MCP authorization issuer changed; sign in again")
                 _validate_auth_url(
                     str(metadata.token_endpoint), self.context.server_url
                 )
@@ -249,6 +256,9 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                             }
                         if outgoing.url in resource_urls:
                             await self._capture_issuer(response, resource=True)
+                            if self.context.client_info is not None and self.raw_advertised_issuer is not None:
+                                if await self._stored.bound_issuer() != self.raw_advertised_issuer:
+                                    raise OAuthFlowError("MCP authorization issuer changed; sign in again")
                         auth_urls = {
                             httpx2.URL(url) for url in build_oauth_authorization_server_metadata_discovery_urls(
                                 self.context.auth_server_url, self.context.server_url
@@ -256,6 +266,9 @@ class _StoredOAuthClientProvider(OAuthClientProvider):
                         }
                         if outgoing.url in auth_urls:
                             await self._capture_issuer(response, resource=False)
+                            if self.context.client_info is not None and self.raw_metadata_issuer is not None:
+                                if await self._stored.bound_issuer() != self.raw_metadata_issuer:
+                                    raise OAuthFlowError("MCP authorization issuer changed; sign in again")
                         outgoing = await inner.asend(response)
                 except StopAsyncIteration:
                     pass

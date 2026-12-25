@@ -267,6 +267,21 @@ class MCPTokenStorage:
         raw = await self._get(f"{prefix}-client") if prefix else None
         return OAuthClientInformationFull.model_validate_json(raw) if raw else None
 
+    async def bound_issuer(self) -> str | None:
+        """Return the issuer spelling recorded with the active credentials."""
+        if await self._current_prefix() is None:
+            return None
+        raw = await self._get(f"{self._prefix}-active")
+        if raw is None:
+            raise RuntimeError("MCP credential storage is unavailable")
+        try:
+            issuer = json.loads(raw)["issuer"]
+            if not isinstance(issuer, str) or not issuer or len(issuer) > 8192:
+                raise ValueError
+            return issuer
+        except (ValueError, TypeError, KeyError):
+            raise RuntimeError("MCP credential storage is unavailable") from None
+
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
         client_issuer = client_info.issuer
         if not isinstance(client_issuer, str) or not client_issuer or len(client_issuer) > 8192:

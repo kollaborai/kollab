@@ -30,10 +30,14 @@ async def test_refresh_rejects_a_differently_spelled_issuer_before_token_exchang
     flow = auth.provider.async_auth_flow(httpx2.Request("POST", "https://resource.example/mcp"))
     try:
         request = await flow.__anext__()
-        response = httpx2.Response(200, request=request, json={
-            "resource": "https://resource.example/mcp",
-            "authorization_servers": [normalized if changed else original],
-        })
+        response = httpx2.Response(
+            200,
+            request=request,
+            json={
+                "resource": "https://resource.example/mcp",
+                "authorization_servers": [normalized if changed else original],
+            },
+        )
         if changed:
             with pytest.raises(RuntimeError, match="issuer"):
                 await flow.asend(response)

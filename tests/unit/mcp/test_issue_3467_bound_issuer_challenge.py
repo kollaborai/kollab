@@ -29,10 +29,14 @@ async def test_challenge_checks_stored_original_issuer_before_rediscovery(monkey
         request = await flow.__anext__()
         assert request.headers.get("authorization") == "Bearer fixture-token"
         discovery = await flow.asend(httpx2.Response(401, request=request, headers={"WWW-Authenticate": "Bearer"}))
-        response = httpx2.Response(200, request=discovery, json={
-            "resource": "https://resource.example/mcp",
-            "authorization_servers": [normalized if changed else original],
-        })
+        response = httpx2.Response(
+            200,
+            request=discovery,
+            json={
+                "resource": "https://resource.example/mcp",
+                "authorization_servers": [normalized if changed else original],
+            },
+        )
         if changed:
             with pytest.raises(OAuthFlowError, match="issuer"):
                 await flow.asend(response)

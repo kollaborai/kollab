@@ -634,9 +634,10 @@ written. It copies older issuer-bound records without deleting them; records
 without an issuer are withheld for a new sign-in. Offline tests cover issuer
 switches and interrupted copies. The SDK normalizes the issuer before assigning
 it to client information; the draft retains its separately validated original
-metadata spelling when writing a new record. Older stored records do not
-necessarily preserve that spelling. Verify their migration and exact issuer
-changes on reconnect and refresh, account changes, and concurrent refresh before
+metadata spelling when writing a new record. Offline checks reject a changed
+original issuer before refresh or reuse on a new challenge. Older stored records
+do not necessarily preserve that spelling and may require a new sign-in. Verify
+their migration and recovery, account changes, and concurrent refresh before
 calling the OAuth implementation complete.
 
 Credential generations are reserved in a protected inventory before any new
