@@ -1,5 +1,7 @@
 """Example plugin showing context service extensibility.
 
+A file whose name starts with an underscore is not loaded: copy it under a name that ends in _plugin.py.
+
 This plugin demonstrates how to:
 1. Register custom trigger keywords
 2. Register custom context loaders

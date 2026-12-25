@@ -177,6 +177,9 @@ uppercased. Examples:
 | `STREAMING` | bool | Enable streaming (`true`/`false`) |
 | `SUPPORTS_TOOLS` | bool | Enable tool calling (`true`/`false`) |
 | `DESCRIPTION` | string | Human-readable description |
+| `AZURE_ENDPOINT` | string | Azure OpenAI resource URL. Unset = `BASE_URL`; `azure_openai` needs one of the two |
+| `API_VERSION` | string | API version for `azure_openai` or `anthropic`. Unset = the provider's default |
+| `DEPLOYMENT_ID` | string | Azure OpenAI deployment name. Unset = the model name |
 
 ### Examples
 
@@ -185,9 +188,9 @@ uppercased. Examples:
 KOLLAB_MODEL=gpt-5.6-terra kollab
 
 # Profile-specific: create a "fast" profile from env
-KOLLAB_FAST_MODEL=claude-haiku-4-5 \
-KOLLAB_FAST_PROVIDER=anthropic \
-KOLLAB_FAST_API_KEY="<your-anthropic-api-key>" \
+export KOLLAB_FAST_PROVIDER=anthropic
+export KOLLAB_FAST_MODEL=claude-haiku-4-5
+export KOLLAB_FAST_API_KEY="<your-anthropic-api-key>"
 kollab --llm fast
 
 # Persist the auto-created profile to config
@@ -303,7 +306,7 @@ Extend the built-in API host allowlist with additional hosts. Comma-
 separated. This is an **addition** to the default list, not a replacement.
 
 ```bash
-KOLLAB_ALLOWED_API_HOSTS="my-proxy.example.com,internal-llm.corp"
+KOLLAB_ALLOWED_API_HOSTS="my-proxy.example.com,internal-llm.corp" kollab
 ```
 
 Use when routing API calls through a corporate proxy or running a
