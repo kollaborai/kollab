@@ -79,6 +79,28 @@ try {
     await dialog.getByRole("button", { name: "Open Settings" }).click();
     assert.equal(await page.evaluate(() => window.__openedSettings), true);
     console.log(`PASS: notifications on Android at ${viewport.width} px: pending hidden, a no and settings; overflow ${overflow}`);
+    const unavailable = await context.newPage();
+    unavailable.setDefaultTimeout(60_000);
+    await unavailable.addInitScript(() => {
+      window.__KOLLAB_NOTIFICATIONS__ = {
+        platform: "android", available: async () => { window.__checked = true; return false; }, enable: async () => null,
+      };
+    });
+    await unavailable.goto(`http://127.0.0.1:${server.address().port}/index.html?demo=1`);
+    await unavailable.getByRole("textbox", { name: "Message input" }).waitFor();
+    await unavailable.evaluate(() => {
+      history.replaceState(null, "", "/index.html");
+      document.documentElement.classList.remove("kollab-phone-demo");
+      document.querySelector(".kollab-phone-banner").remove();
+    });
+    const otherSettings = unavailable.getByRole("button", { name: "Settings", exact: true }).first();
+    if (!(await otherSettings.isVisible())) await unavailable.getByRole("button", { name: "Toggle Sidebar" }).first().click();
+    await otherSettings.click();
+    await unavailable.waitForFunction(() => window.__checked === true);
+    const otherDialog = unavailable.getByRole("dialog", { name: "Settings" });
+    await otherDialog.getByRole("navigation").getByRole("button", { name: "Security", exact: true }).waitFor();
+    assert.equal(await otherDialog.getByRole("navigation").getByRole("button", { name: "Notifications", exact: true }).count(), 0, "row hidden when unavailable");
+    console.log(`PASS: unavailable Android notifications hidden at ${viewport.width} px`);
     await context.close();
   }
 } finally {
