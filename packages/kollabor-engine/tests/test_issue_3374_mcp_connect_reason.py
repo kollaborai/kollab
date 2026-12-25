@@ -25,7 +25,8 @@ async def test_the_answer_carries_the_reason(monkeypatch, summary, connected, st
         connected = False
 
         async def get_mcp_state(self):
-            return McpSnapshot(total_servers=1, servers=[McpServerInfo(name="memory", enabled=True, connected=self.connected)])
+            server = McpServerInfo(name="memory", enabled=True, connected=self.connected)
+            return McpSnapshot(total_servers=1, servers=[server])
 
         async def enable_mcp_server(self, name, *, persist=True):
             assert persist is False

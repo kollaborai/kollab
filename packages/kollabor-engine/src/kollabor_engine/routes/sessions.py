@@ -2245,7 +2245,7 @@ async def connect_server(session_id: str, server_name: str):
             )
 
         await session.state.enable_mcp_server(server_name, persist=False)
-        await session.state.reload_mcp_servers()
+        reloaded = await session.state.reload_mcp_servers() or {}
         names = list(session.mcp_server_names or [])
         if server_name not in names:
             names.append(server_name)
@@ -2258,6 +2258,7 @@ async def connect_server(session_id: str, server_name: str):
             "ok": True,
             "server_name": server_name,
             "status": "connected" if server and server.connected else "enabled",
+            "error": reloaded.get("failed_reasons", {}).get(server_name, ""),
             "tool_count": server.tool_count if server else 0,
             "tools": server.tools if server else [],
             "session_id": session_id,

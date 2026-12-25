@@ -52,7 +52,8 @@ def test_a_missing_program_is_named(start, command, reason):
 
 def test_a_script_whose_program_is_missing_says_so(start, tmp_path):
     # `npx` can be there while the Node.js it runs on is gone: the shell's answer is 127.
-    assert start(_python(tmp_path, "raise SystemExit(127)\n")) == "A program it needs is not installed on this computer."
+    reason = start(_python(tmp_path, "raise SystemExit(127)\n"))
+    assert reason == "A program it needs is not installed on this computer."
 
 
 def test_a_server_that_stops_names_the_exit_code_and_no_output(start, tmp_path):

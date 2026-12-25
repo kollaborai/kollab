@@ -38,6 +38,8 @@ const show = (session_id: string) => act(async () => {
   );
 });
 
+const openWindow = () => act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent?.includes("MCP Servers"))!.click());
+
 beforeEach(async () => {
   window.matchMedia = ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   for (const mock of [onStatus, connectMcp, disconnectMcp]) mock.mockReset();
@@ -46,7 +48,7 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
   await show("s1");
-  await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent?.includes("MCP Servers"))!.click());
+  await openWindow();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -96,6 +98,15 @@ it("names what it does while a server is disconnected", async () => {
   await act(async () => done());
   expect(onStatus).toHaveBeenLastCalledWith("memory: disconnected");
   expect(failure()).toBeUndefined();
+});
+
+it("shows no old line when the window is opened again", async () => {
+  connectMcp.mockResolvedValueOnce({ ok: true, status: "enabled", error: "It did not answer within 15 seconds." });
+  await act(async () => button("Connect")!.click());
+  running = true; // started from another window since
+  await openWindow();
+  expect(failure()).toBeUndefined();
+  expect(window_().textContent).toContain("Connected");
 });
 
 it("keeps the line with the chat it belongs to", async () => {

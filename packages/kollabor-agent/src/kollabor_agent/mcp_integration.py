@@ -144,6 +144,18 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
     return schema
 
 
+# The programs most MCP servers run on, by the name people know them by.
+_PROGRAM_NAMES = {
+    "node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "bun": "Bun",
+    "python": "Python", "python3": "Python", "docker": "Docker",
+}
+
+
+def _missing_program(program: str) -> str:
+    name = Path(program).name
+    return f"{_PROGRAM_NAMES.get(name, f'The program {name}')} is not installed on this computer."
+
+
 class MCPServerConnection:
     """Manages a connection to an MCP server via stdio."""
 
@@ -168,6 +180,9 @@ class MCPServerConnection:
         self.startup_timeout = startup_timeout
         self.process: Optional[asyncio.subprocess.Process] = None
         self.initialized = False
+        # Why the server did not start, for a person: no output or message of the
+        # server, which can hold a secret.
+        self.start_error = ""
         self._closing = False
         self._read_buffer = b""
         self._pending_requests: Dict[str, asyncio.Future] = {}
@@ -180,6 +195,7 @@ class MCPServerConnection:
 
     async def connect(self) -> bool:
         """Start the MCP server process."""
+        self.start_error = "Its program could not be started."
         try:
             command_parts = split_command(self.command)
             env = {**os.environ, **self.extra_env}
@@ -200,8 +216,11 @@ class MCPServerConnection:
                     name=f"mcp_stderr:{self.server_name}",
                 )
             self._ensure_reader_task()
+            self.start_error = ""
             return True
         except Exception as e:
+            if isinstance(e, FileNotFoundError) and e.filename != str(self.cwd):
+                self.start_error = _missing_program(command_parts[0])
             logger.error(f"Failed to start MCP server {self.server_name}: {e}")
             return False
 
@@ -229,6 +248,7 @@ class MCPServerConnection:
             response = None
 
         if response is None:
+            self.start_error = f"It did not answer within {self.startup_timeout:g} seconds."
             logger.warning(
                 f"MCP server {self.server_name} initialization failed: "
                 f"No response (timeout, connection lost, or process crashed)"
@@ -247,6 +267,11 @@ class MCPServerConnection:
                     pass
             # Check if process is still running
             if self.process and self.process.returncode is not None:
+                self.start_error = (
+                    "A program it needs is not installed on this computer."
+                    if self.process.returncode == 127
+                    else f"It stopped while it was starting (exit code {self.process.returncode})."
+                )
                 logger.error(
                     f"MCP server {self.server_name} process exited with code {self.process.returncode}. "
                     f"Check if the server command is correct and the MCP server binary exists."
@@ -272,6 +297,7 @@ class MCPServerConnection:
             error_info = response["error"]
             error_msg = error_info.get("message", "Unknown error")
             error_code = error_info.get("code", "unknown")
+            self.start_error = "It answered the start with an error."
             logger.error(
                 f"MCP server {self.server_name} returned error response: "
                 f"[{error_code}] {error_msg}"
@@ -289,6 +315,7 @@ class MCPServerConnection:
             return True
 
         # Unexpected response format
+        self.start_error = "It gave an answer that Kollab cannot read."
         logger.warning(
             f"MCP server {self.server_name} initialization failed: "
             f"Unexpected response format (no 'result' or 'error' key): {response!r}"
@@ -753,6 +780,7 @@ class MCPIntegration:
         self.session_servers: Dict[str, Dict[str, Any]] = {}
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
         self.server_connections: Dict[str, MCPServerConnection] = {}
+        self.start_errors: Dict[str, str] = {}  # by server, from its last start
         # Connections are tracked while they are being established as well as
         # after they are registered.  ESC cancellation must be able to close a
         # server that is still blocked in initialize/tools-list.
@@ -1079,6 +1107,7 @@ class MCPIntegration:
             }
 
         await self.shutdown()
+        self.start_errors = {}
         self.mcp_servers.clear()
         self._load_mcp_config()
         self.mcp_servers.update(self.session_servers)
@@ -1114,6 +1143,9 @@ class MCPIntegration:
             "reconnected": len(reconnected),
             "failed": len(failed_servers),
             "failed_servers": failed_servers,
+            "failed_reasons": {
+                name: self.start_errors[name] for name in failed_servers if name in self.start_errors
+            },
             "cancelled": cancelled,
         }
 
@@ -1360,6 +1392,7 @@ class MCPIntegration:
             ]
 
         if not await connection.connect():
+            self.start_errors[server_name] = connection.start_error
             self._active_connections.discard(connection)
             logger.warning(f"Failed to connect to MCP server: {server_name}")
             if self.event_bus:
@@ -1374,6 +1407,7 @@ class MCPIntegration:
             return []
 
         if not await connection.initialize():
+            self.start_errors[server_name] = connection.start_error
             logger.warning(f"Failed to initialize MCP server: {server_name}")
             await connection.close()
             self._active_connections.discard(connection)
@@ -1400,6 +1434,7 @@ class MCPIntegration:
         # connection has already been closed and must not be registered as
         # successfully reconnected just because it returned an empty list.
         if not connection.initialized:
+            self.start_errors[server_name] = "It did not list its tools in time."
             await connection.close()
             self._active_connections.discard(connection)
             return []

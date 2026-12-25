@@ -325,7 +325,10 @@ export function SessionPanel({
   const latestMcpLoad = useRef(0);
   const activeSessionId = useRef(session.session_id);
   activeSessionId.current = session.session_id;
-  const [mcpBusy, setMcpBusy] = useState<string | null>(null);
+  const [mcpBusy, setMcpBusy] = useState<{ name: string; label: string } | null>(null);
+  // Why the last Connect or Disconnect of a chat's server failed, by chat and server.
+  const [mcpFailures, setMcpFailures] = useState<Record<string, string>>({});
+  const mcpKey = (serverName: string) => `${session.session_id} ${serverName}`;
   const [mcpOpen, setMcpOpen] = useState(false);
   const [pendingMcpDelete, setPendingMcpDelete] = useState<string | null>(null);
   const [mcpDraft, setMcpDraft] = useState<{
@@ -409,14 +412,22 @@ export function SessionPanel({
   };
 
   const toggleMcp = async (serverName: string, connected: boolean) => {
-    setMcpBusy(serverName);
+    const failed = (reason: string) => setMcpFailures((all) => ({ ...all, [mcpKey(serverName)]: reason }));
+    failed("");
+    setMcpBusy({ name: serverName, label: connected ? "Disconnecting…" : "Connecting…" });
     try {
+      let reason = "";
       if (connected) await api.disconnectMcp(session.session_id, serverName);
-      else await api.connectMcp(session.session_id, serverName);
+      else {
+        const answer = await api.connectMcp(session.session_id, serverName);
+        // The engine answers without an error, too, when the server did not start.
+        if (answer.status !== "connected") reason = `Did not start. ${answer.error ?? ""}`.trim();
+      }
+      failed(reason);
       await loadMcp();
-      onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
+      if (!reason) onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
     } catch (error) {
-      fail(error);
+      failed(errorText(error));
     } finally {
       setMcpBusy(null);
     }
@@ -473,7 +484,7 @@ export function SessionPanel({
 
   const deleteServer = async (serverName: string) => {
     if (!activeMcpLoad || definitionsLoad !== "success") return;
-    setMcpBusy(serverName);
+    setMcpBusy({ name: serverName, label: "…" });
     try {
       await api.deleteMcpServer(serverName);
       await loadMcp();
@@ -691,7 +702,7 @@ export function SessionPanel({
       <Separator />
       <div className="flex flex-col gap-0.5">
         <MenuHoverCard card={MENU_CARDS.mcp}>
-          <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setMcpOpen(true); void loadMcp(); })}>
+          <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setMcpOpen(true); setMcpFailures({}); void loadMcp(); })}>
             <ElectricityFilled className="size-3.5" /><span>MCP Servers</span>
             <span className="text-muted-foreground ml-auto tabular-nums" title={mcpSummary}>
               {connectedCount === null ? "?" : connectedCount}/{allServerNames.length}
@@ -850,10 +861,11 @@ export function SessionPanel({
                   ]
                     .filter(Boolean)
                     .join(", ");
+                  const failure = mcpFailures[mcpKey(name)];
                   const toolSummary = [
                     `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`,
                     toolNameList,
-                    info?.error,
+                    failure ? "" : info?.error,
                   ]
                     .filter(Boolean)
                     .join(" · ");
@@ -908,6 +920,7 @@ export function SessionPanel({
                           ? "Session tools unavailable"
                           : toolSummary}
                       </p>
+                      {failure ? <p role="alert" className="text-destructive text-xs break-words">{failure}</p> : null}
                       <div className="flex items-center justify-end gap-1">
                         {editable || !canEstablishOwnership ? (
                           <>
@@ -916,7 +929,7 @@ export function SessionPanel({
                               size="sm"
                               variant="ghost"
                               aria-label={`Edit ${name}`}
-                              disabled={!canEstablishOwnership || !editable || mcpBusy === name}
+                              disabled={!canEstablishOwnership || !editable || mcpBusy?.name === name}
                               onClick={() => startEditServer(name, definition)}
                             >
                               <Edit2Filled className="size-4" />
@@ -926,7 +939,7 @@ export function SessionPanel({
                               size="sm"
                               variant="ghost"
                               aria-label={`Delete ${name}`}
-                              disabled={!canEstablishOwnership || !editable || mcpBusy === name}
+                              disabled={!canEstablishOwnership || !editable || mcpBusy?.name === name}
                               onClick={() => setPendingMcpDelete(name)}
                             >
                               <TrashFilled className="size-4" />
@@ -937,11 +950,11 @@ export function SessionPanel({
                           type="button"
                           size="sm"
                           variant={connected ? "outline" : "default"}
-                          disabled={mcpBusy === name || visibleSessionMcpLoad !== "success"}
+                          disabled={mcpBusy?.name === name || visibleSessionMcpLoad !== "success"}
                           onClick={() => void toggleMcp(name, connected)}
                         >
-                          {mcpBusy === name
-                            ? "…"
+                          {mcpBusy?.name === name
+                            ? mcpBusy.label
                             : connected
                               ? "Disconnect"
                               : "Connect"}
