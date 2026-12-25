@@ -84,9 +84,9 @@ approval remains the vendor's setting and cannot be undone by Kollab.
 ## Send a message while the agent works
 
 In the web UI, a message you send during a job goes to the agent at once when its harness takes messages mid-job
-(Codex and Claude Code say they do). The job goes on. If the harness refuses the message, Kollab stops the job and starts
-your message next. A harness that takes no messages mid-job keeps yours waiting until the job ends; **Send Now** stops
-the job and starts your message. Slash commands always wait for the job to end.
+(Codex and Claude Code say they do). The job goes on. If the harness refuses the message or cannot take messages mid-job,
+Kollab stops the job and starts your message next. **Send Now** also stops the job and starts your message. Slash commands
+always wait for the job to end.
 
 ## Use Kollab from an ACP client
 
