@@ -158,6 +158,26 @@ def test_two_servers_that_need_the_same_program_install_it_once(env, node_lock):
     assert set(_service(env, available, catalog=catalog).mcp_manager.load_config()["servers"]) == {"web", "mail"}
 
 
+def test_the_same_program_added_twice_says_twice_what_is_next(env, node_lock):  # noqa: F811
+    """The second Add waits for the first. Its person has to sign in, too."""
+    available = {"brew"}
+    tool = _cli("node", "brew", "node", post_install="node login")
+    catalog = {**_with_node(), "apps": [tool]}
+
+    async def install(_argv):
+        await node_lock.wanted.wait()
+        available.add("node")
+        return 0, ""
+
+    async def both():
+        return await asyncio.gather(*(_service(env, available, install, catalog=catalog).add("cli:node") for _ in "12"))
+
+    first, second = asyncio.run(both())
+
+    assert first["message"] == "Installed Node. Next, run `node login` in your terminal."
+    assert second == first
+
+
 def test_a_server_that_was_set_up_during_the_install_stays_as_it_is(env):  # noqa: F811
     """An install takes minutes, and another window can save a server with the same name in that time."""
     available = {"brew"}
