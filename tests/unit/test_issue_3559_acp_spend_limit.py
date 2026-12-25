@@ -176,8 +176,9 @@ async def test_fake_adapter_queues_two_prompts_until_limit_is_raised(harness, mo
     entered, release = asyncio.Event(), asyncio.Event()
     prompts = []
 
-    async def poll(_seconds):
-        entered.set()
+    async def poll(seconds):
+        if seconds == 1:
+            entered.set()
         await release.wait()
 
     async def fake_prompt(admission, _generation):
