@@ -3441,12 +3441,33 @@ class ToolExecutor:
                 parts = []
                 for block in content:
                     if isinstance(block, dict):
-                        if block.get("type") == "text":
-                            parts.append(block.get("text", ""))
+                        kind = block.get("type")
+                        if kind == "text":
+                            value = block.get("text", "")
+                            parts.append(value if isinstance(value, str) else "")
+                        elif kind in ("image", "audio"):
+                            media_type = block.get("mimeType", "")
+                            if not isinstance(media_type, str) or not re.fullmatch(
+                                r"[A-Za-z0-9.+-]{1,64}/[A-Za-z0-9.+-]{1,64}", media_type
+                            ):
+                                media_type = "unknown format"
+                            parts.append(f"[MCP {kind} ({media_type}); binary content is not available to the model.]")
+                        elif kind == "resource" and isinstance(block.get("resource"), dict):
+                            resource = block["resource"]
+                            text = resource.get("text")
+                            if isinstance(text, str):
+                                parts.append(text)
+                            else:
+                                parts.append("[MCP resource contains binary content unavailable to the model.]")
+                        elif kind == "resource_link":
+                            name, uri = block.get("name"), block.get("uri")
+                            parts.append("MCP resource: " + " ".join(
+                                item for item in (name, uri) if isinstance(item, str)
+                            ))
                         else:
-                            parts.append(str(block))
+                            parts.append("[Unsupported MCP content block.]")
                     else:
-                        parts.append(str(block))
+                        parts.append(str(block) if isinstance(block, (str, int, float, bool)) else "")
                 return "\n".join(parts)
             else:
                 return str(content)
