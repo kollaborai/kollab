@@ -35,13 +35,12 @@ def test_a_name_with_an_apostrophe_is_double_quoted():
     assert 'Provider for profile "what\'s new" is unavailable. ' in str(_error("what's new"))
 
 
-def test_a_refused_request_is_remembered_until_a_provider_works(tmp_path):
+def test_a_refused_request_is_remembered_until_a_provider_works(tmp_path, monkeypatch):
     """An agent moves a chat to another provider only after the chat has shown this text."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     config = types.SimpleNamespace(get=lambda _key, default=None: default)
-    broken, fixed = (
-        LLMProfile.from_dict("work", {"provider": "custom", "model": "echo", "base_url": url})
-        for url in ("", "http://127.0.0.1:9/v1")
-    )
+    broken = LLMProfile.from_dict("work", {"provider": "anthropic", "model": "claude-opus-5-5"})  # no key
+    fixed = LLMProfile.from_dict("work", {"provider": "custom", "model": "echo", "base_url": "http://127.0.0.1:9/v1"})
     seen = []
 
     async def run() -> None:
