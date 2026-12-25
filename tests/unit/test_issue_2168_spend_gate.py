@@ -201,11 +201,21 @@ def test_after_a_restart_the_cut_turn_still_goes_on(agent):
 
     after = agent("done")
     after.history.extend(before.history)
-    after.fixture.session_stats["total_cost_usd"] = 1
+    after.fixture.session_stats.update(before.fixture.session_stats)  # saved with the chat
     assert after.queue.spend_paused
     after.limit.set(5)
     after.run(after.go_on())
     assert after.rows()[-1] == ("assistant", "done")
+
+
+def test_a_turn_that_a_person_stopped_stays_stopped(agent):
+    lapis = agent()
+    lapis.say("tool", "cancelled")
+    lapis.fixture.session_stats["total_cost_usd"] = 1
+    lapis.limit.set(1)
+    lapis.limit.set(5)
+    lapis.run(lapis.go_on())
+    assert lapis.calls == []
 
 
 def test_a_model_without_a_price_pauses_only_with_a_limit(agent):
@@ -244,7 +254,9 @@ def test_a_cut_off_reply_is_not_continued_over_the_limit(tmp_path):
         api.get_last_tool_calls.return_value = []
         api.last_thinking_content = None
         fixture.streaming_handler.call_llm = AsyncMock(return_value="a part")
-        fixture.response_parser.parse_response.return_value = {"content": "a part", "components": {}, "turn_completed": True}
+        fixture.response_parser.parse_response.return_value = {
+            "content": "a part", "components": {}, "turn_completed": True,
+        }
         fixture.response_parser.get_all_tools.return_value = []
         fixture.tool_executor.is_cancelled.return_value = False
         fixture.tool_executor.take_executed_count.return_value = 0
