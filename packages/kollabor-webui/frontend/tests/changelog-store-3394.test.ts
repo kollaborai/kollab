@@ -46,6 +46,24 @@ it("leaves out a heading that names another phone platform, with its entries", (
   expect(store).toBe(storeChangelog(CHANGELOG));
 });
 
+it.each([
+  ["with a wider gap", "- A build for Google  Play starts again.\n"],
+  ["with one half in code", "- A build for Google `Play` starts again.\n"],
+  ["over two lines", "- A build for Google\n  Play starts again.\n"],
+  ["in the entry of nested ones", "- Android setup:\n  - Tap the button.\n    Then wait.\n"],
+  ["in a nested entry", "- On a phone:\n  - Tap the button.\n  - On Android, tap twice.\n"],
+])("leaves out the whole entry that names one %s", (_where, entry) => {
+  const extended = CHANGELOG.replace("- A build for Google Play starts again.\n", `${entry}- The last fix.\n`);
+  const [release] = parseChangelog(storeChangelog(extended));
+  expect(release.groups.at(-1)).toEqual({ category: "Fixed", items: ["The last fix."] });
+});
+
+it("keeps nested entries that name none", () => {
+  const nested = CHANGELOG.replace("- A build for Google Play starts again.\n", "- On a phone:\n  - Tap the button.\n");
+  const [release] = parseChangelog(storeChangelog(nested));
+  expect(release.groups.at(-1)?.items).toEqual(["On a phone:", "Tap the button."]);
+});
+
 it.each(["## [Android preview] - 2026-12-24", "## [0.37.0] - Google Play"])("leaves out a release that is named after one: %s", (heading) => {
   const store = storeChangelog(CHANGELOG.replace("## [0.36.0]", `${heading}\n\n### Added\n\n- Faster startup.\n\n## [0.36.0]`));
   expect(store).toBe(storeChangelog(CHANGELOG));

@@ -32,7 +32,7 @@ def test_connect_says_which_program_is_missing(agent):
         return await service.reload_mcp_servers()
 
     assert asyncio.run(connect())["failed_reasons"] == {
-        "notes": "The program no-such-program-3374 is not installed on this computer."
+        "notes": "This computer is missing no-such-program-3374 or a program that it needs."
     }
 
 

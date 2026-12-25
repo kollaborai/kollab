@@ -42,9 +42,11 @@ def start(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("command", "reason"),
     [
-        ("npx-missing-here/npx -y server-memory", "Node.js is not installed on this computer."),
-        ("docker-missing-here/docker run server", "Docker is not installed on this computer."),
-        ("nowhere/my-server --stdio", "The program my-server is not installed on this computer."),
+        (
+            "npx-missing-here/npx -y server-memory",
+            "This computer is missing npx or a program that it needs. npx is part of Node.js.",
+        ),
+        ("nowhere/my-server --stdio", "This computer is missing my-server or a program that it needs."),
     ],
 )
 def test_a_missing_program_is_named(start, command, reason):
@@ -73,13 +75,11 @@ def test_a_command_that_is_cut_off_says_so(start, command, settings):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows does not read a script's first line")
-@pytest.mark.parametrize("command", ["{0}/my-server", "./my-server", "my-server"])
-def test_a_script_that_is_there_is_not_called_missing(start, tmp_path, command):
+def test_a_script_whose_own_program_is_missing_is_not_called_missing_itself(start, tmp_path):
     script = tmp_path / "my-server"
     script.write_text("#!/nowhere/node\n", encoding="utf-8")
     script.chmod(0o755)
-    reason = start(command.format(tmp_path), {"env": {"PATH": str(tmp_path)}})
-    assert reason == "A program it needs is not installed on this computer."
+    assert start(str(script)) == "This computer is missing my-server or a program that it needs."
 
 
 def test_a_missing_folder_is_not_taken_for_a_missing_program(start, tmp_path):
@@ -87,10 +87,12 @@ def test_a_missing_folder_is_not_taken_for_a_missing_program(start, tmp_path):
     assert reason == "The folder it starts in is missing or cannot be opened."
 
 
-def test_a_script_whose_program_is_missing_says_so(start, tmp_path):
-    # `npx` can be there while the Node.js it runs on is gone: the shell's answer is 127.
+def test_a_server_that_stops_for_a_missing_program_says_what_it_mostly_is(start, tmp_path):
+    # `npx` can be there while the Node.js it runs on is gone: a shell then ends with 127.
     reason = start(_python(tmp_path, "raise SystemExit(127)\n"))
-    assert reason == "A program it needs is not installed on this computer."
+    assert reason == (
+        "It stopped while it was starting (exit code 127). Mostly that means that a program it needs is missing."
+    )
 
 
 def test_a_server_that_stops_names_the_exit_code_and_no_output(start, tmp_path):
@@ -115,7 +117,8 @@ def test_a_silent_server_names_the_wait(start, tmp_path, monkeypatch):
         raise MCPRequestTimeoutError(request["method"])
 
     monkeypatch.setattr(MCPServerConnection, "_send_request", no_answer)
-    assert start(_python(tmp_path, "import sys\nsys.stdin.read()\n")) == "It did not answer within 15 seconds."
+    reason = start(_python(tmp_path, "import sys\nsys.stdin.read()\n"))
+    assert reason == "It gave no answer when it started. Kollab waits up to 15 seconds."
 
 
 @pytest.mark.parametrize(

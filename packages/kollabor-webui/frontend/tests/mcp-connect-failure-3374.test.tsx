@@ -68,8 +68,8 @@ it("shows that it is working, then why the server did not start (#3374)", async 
   await act(async () => button("Connect")!.click());
   expect(button("Connecting…")!.disabled).toBe(true);
 
-  await act(async () => answer({ ok: true, status: "enabled", error: "Node.js is not installed on this computer." }));
-  expect(failure()).toBe("Did not start. Node.js is not installed on this computer.");
+  await act(async () => answer({ ok: true, status: "enabled", error: "This computer is missing npx or a program that it needs. npx is part of Node.js." }));
+  expect(failure()).toBe("Did not start. This computer is missing npx or a program that it needs. npx is part of Node.js.");
   expect(window_().textContent).toContain("Offline");
   expect(window_().textContent).not.toContain("Connection not attempted or failed"); // the reason says more
   expect(onStatus).not.toHaveBeenCalledWith(expect.stringMatching(/: connected/));
@@ -120,7 +120,7 @@ it("names what it does while a server is disconnected", async () => {
 });
 
 it("shows no old line when the window is opened again", async () => {
-  connectMcp.mockResolvedValueOnce({ ok: true, status: "enabled", error: "It did not answer within 15 seconds." });
+  connectMcp.mockResolvedValueOnce({ ok: true, status: "enabled", error: "It gave no answer when it started. Kollab waits up to 15 seconds." });
   await act(async () => button("Connect")!.click());
   running = true; // started from another window since
   await openWindow();
@@ -129,9 +129,9 @@ it("shows no old line when the window is opened again", async () => {
 });
 
 it("keeps the line with the chat it belongs to", async () => {
-  connectMcp.mockResolvedValueOnce({ ok: true, status: "enabled", error: "It did not answer within 15 seconds." });
+  connectMcp.mockResolvedValueOnce({ ok: true, status: "enabled", error: "It gave no answer when it started. Kollab waits up to 15 seconds." });
   await act(async () => button("Connect")!.click());
-  expect(failure()).toContain("It did not answer");
+  expect(failure()).toContain("It gave no answer");
   await show("s2");
   expect(failure()).toBeUndefined();
 });

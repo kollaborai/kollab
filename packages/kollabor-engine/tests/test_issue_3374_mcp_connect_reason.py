@@ -13,11 +13,11 @@ from kollabor.state.snapshots import McpServerInfo, McpSnapshot
 @pytest.mark.parametrize(
     ("summary", "connected", "status", "error"),
     [
-        ({"failed_reasons": {"memory": "Node.js is not installed on this computer."}}, False, "enabled",
-         "Node.js is not installed on this computer."),
+        ({"failed_reasons": {"memory": "This computer is missing npx or a program that it needs."}}, False, "enabled",
+         "This computer is missing npx or a program that it needs."),
         ({}, False, "enabled", ""),  # an agent that does not say
         (None, False, "enabled", ""),
-        ({"failed_reasons": {"other": "It did not answer within 15 seconds."}}, True, "connected", ""),
+        ({"failed_reasons": {"other": "It gave no answer when it started."}}, True, "connected", ""),
     ],
 )
 async def test_the_answer_carries_the_reason(monkeypatch, summary, connected, status, error):
