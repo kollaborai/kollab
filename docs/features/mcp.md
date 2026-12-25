@@ -13,6 +13,8 @@ interact with filesystems, databases, APIs, and more.
 Remote HTTP supports anonymous servers and local-device OAuth sign-in. Remote
 and phone sign-in are still under development. The remaining protocol work is
 tracked in [the client specification](../specs/mcp-standard-client.md).
+If a remote tool call is interrupted, it may already have changed the server;
+check the server's state before retrying.
 
 ## Overview
 
