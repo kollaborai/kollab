@@ -618,6 +618,25 @@ def test_a_refused_provider_takes_only_its_own_copy_out_of_the_project(tmp_path,
     assert _names(project) == ["local", "team"]
 
 
+def test_a_refused_provider_that_was_edited_meanwhile_stays(tmp_path, monkeypatch):
+    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
+    shared = tmp_path / ".kollab" / "config.json"
+    answer = _Daemon.call
+
+    async def edited_meanwhile(self, method, params, timeout=None):
+        if method != "state.get_active_profile":
+            data = json.loads(shared.read_text())
+            data["kollabor"]["llm"]["profiles"]["local"]["base_url"] = "http://127.0.0.1:2/v1"
+            shared.write_text(json.dumps(data))
+        return await answer(self, method, params, timeout)
+
+    monkeypatch.setattr(_Daemon, "call", edited_meanwhile)
+    asyncio.run(view._save())
+    assert _saved_addresses(tmp_path) == {"local": "http://127.0.0.1:2/v1"}
+    assert view.result_saved
+    assert "the address is wrong" in view.result_summary
+
+
 def test_a_refused_provider_that_stays_in_the_project_is_called_saved(tmp_path, monkeypatch):
     view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
     project = _project_config(tmp_path)
