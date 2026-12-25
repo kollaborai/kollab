@@ -754,14 +754,19 @@ class VoiceControl:
         )
         running = set(session.running_turns())
         busy = None
+        clock = asyncio.get_running_loop().time
+        alive_at = clock()
         try:
             while True:
                 if bool(running) != busy:
                     busy = bool(running)
                     yield {"busy": busy}
                 try:
-                    event = await asyncio.wait_for(queue.get(), SPEECH_KEEPALIVE_S)
+                    # An agent at work has events all the time, and most are not for the room.
+                    left = alive_at + SPEECH_KEEPALIVE_S - clock()
+                    event = await asyncio.wait_for(queue.get(), max(left, 0))
                 except TimeoutError:
+                    alive_at = clock()
                     yield {}
                     continue
                 kind, turn_id = event.get("type"), str(event.get("turn_id") or "")
