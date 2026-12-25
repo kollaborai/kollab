@@ -14,6 +14,8 @@ Keep chosen agents close, find the rest by identity or folder, and speak to two
 running sessions together. Preserve their looks, prompts, permissions, and order.
 The primary star is a navigation preference. It grants no coordinator powers.
 
+The phone app keeps shared pins first, then orders agents in each project by their most recent conversation activity. It captures that order when the list opens (or the tablet returns to the foreground), while idle rows show the elapsed time; the computer retains its saved drag order.
+
 ## Value and priority
 Value 5 for two recipients, reach 4 for frequent switching, confidence 3 from
 direct user reports, effort 3 for UI and persistence, upkeep 1 for stream changes.

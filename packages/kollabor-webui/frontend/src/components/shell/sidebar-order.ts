@@ -215,3 +215,8 @@ export function reorderWithinFolder<T extends OrderRow>(
   const shownKeys = new Set(shown);
   return [...shown, ...saved.filter((savedKey) => !shownKeys.has(savedKey))];
 }
+
+/** Each folder with its newest row first. Rows without a time come last, in the order they had. */
+export function newestFirst<T extends OrderRow>(groups: FolderGroup<T>[], time: (row: T) => number | null | undefined): FolderGroup<T>[] {
+  return groups.map((group) => ({ ...group, rows: [...group.rows].sort((a, b) => (time(b) ?? 0) - (time(a) ?? 0)) }));
+}
