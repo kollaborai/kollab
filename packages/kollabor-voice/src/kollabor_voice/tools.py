@@ -67,6 +67,9 @@ def ensure_tool(name: str, root: Path, wanted: Callable[[], bool] = lambda: True
 
 
 def _install(name: str, build: dict, staging: Path, wanted: Callable[[], bool]) -> None:
+    if not wanted():
+        raise InterruptedError("Voice setup stopped.")
+
     def step(_done: int, _total: int) -> None:
         if not wanted():
             raise InterruptedError("Voice setup stopped.")
