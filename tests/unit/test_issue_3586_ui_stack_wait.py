@@ -112,7 +112,7 @@ def test_programs_that_never_answer_are_stopped_at_the_limit(boot, capsys):
 
 
 def test_readiness_after_the_limit_is_rejected(monkeypatch):
-    now = [299.0]
+    now = [0.0]
 
     class Process:
         returncode = None
