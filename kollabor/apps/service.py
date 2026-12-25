@@ -49,6 +49,7 @@ COMES_WITH = {"npm": "node", "npx": "node", "uvx": "uv"}  # a program that is pa
 PROGRAM_NAMES = {"brew": "Homebrew", "docker": "Docker", "node": "Node.js"}  # the catalog names its own tools
 # Programs whose makers have an installer for every system.
 DOWNLOADS = {"docker": "https://docs.docker.com/get-docker/", "node": "https://nodejs.org/en/download"}
+_installs: dict[str, asyncio.Lock] = {}  # ponytail: per process; two agents that install one program at once can clash
 
 
 def _result(ok: bool, message: str, mcp_changed: bool = False, skills_changed: bool = False) -> dict[str, Any]:
@@ -737,7 +738,7 @@ class AppsService:
         if app["kind"] == "mcp":
             return await self._add_mcp(app, values or {})
         if app["kind"] == "cli":
-            return await self._add_cli(app)
+            return await self._install(app)
         if app["kind"] == "mascot":
             return await asyncio.to_thread(self._add_mascot, app)
         installed, failed = await self._install_tools(app)
@@ -1142,7 +1143,7 @@ class AppsService:
         """Install the tools ``app`` needs first: what to say about them, and the result of the one that failed."""
         installed: list[str] = []
         for tool in self._tools_first(app)[0]:
-            result = await self._add_cli(tool)
+            result = await self._install(tool)
             if not result["ok"]:
                 return installed, result
             installed.append(result["message"])
@@ -1218,6 +1219,13 @@ class AppsService:
             return _result(False, "This server changed in the MCP Registry. Check the command again, then Add.")
         extra = {"registry": name, "title": app["name"], "homepage": app["homepage"], "version": app["version"]}
         return await self._add_mcp(app, values, extra)
+
+    async def _install(self, app: dict[str, Any]) -> dict[str, Any]:
+        """Add a CLI tool, one install of it at a time: Homebrew refuses a second one while the first runs."""
+        async with _installs.setdefault(app["cli"]["bin"], asyncio.Lock()):
+            if self.which(app["cli"]["bin"]):  # by another Add, meanwhile
+                return _result(True, f"Installed {app['name']}.")
+            return await self._add_cli(app)
 
     async def _add_cli(self, app: dict[str, Any]) -> dict[str, Any]:
         cli = app["cli"]
