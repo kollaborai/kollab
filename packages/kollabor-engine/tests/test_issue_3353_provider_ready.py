@@ -218,6 +218,16 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
             False,
             id="a line break in the deployment",
         ),
+        pytest.param(
+            {"provider": "azure_openai", "azure_endpoint": AZURE, "model": "gpt\u200b5.4"},
+            True,
+            id="a letter in the model that Azure's address holds in code",
+        ),
+        pytest.param(
+            {"provider": "azure_openai", "azure_endpoint": AZURE, "api_version": "\ud800"},
+            False,
+            id="an API version that is no text",
+        ),
     ],
 )
 def test_ready_is_what_a_real_start_finds(tmp_path, fields, starts):
