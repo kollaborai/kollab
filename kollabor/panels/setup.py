@@ -908,7 +908,6 @@ class SetupPanel:
             from kollabor_ai.oauth.profile import save_openai_oauth_profile
 
             tokens = flow["tokens"]
-            await OAuthTokenStorage().store_tokens("openai", tokens)
             values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
             if not str(values.get("oauth_model") or values.get("model") or "").strip():
                 # Nothing chosen: use the newest model this account serves, as
@@ -922,6 +921,7 @@ class SetupPanel:
                 save_openai_oauth_profile(ctx._profile_manager, tokens, model)
             except RuntimeError as exc:
                 return error_result(str(exc))
+            await OAuthTokenStorage().store_tokens("openai", tokens)
             message = f"Provider ready: profile '{name}' (openai_responses), model {model}, active now."
             try:
                 if hasattr(ctx, "set_active_profile"):
