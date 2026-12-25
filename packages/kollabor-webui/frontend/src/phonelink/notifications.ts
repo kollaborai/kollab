@@ -4,6 +4,7 @@ import type { EngineApi } from "@/api";
 export type NativeNotifications = {
   platform: "ios" | "android";
   /** Where this phone gets notifications and the key that opens them. The first call asks the person; null is a no. */
+  available?(): Promise<boolean>;
   enable(): Promise<{ token: string; key: string } | null>;
   openSettings?(): Promise<void>;
   forget?(): Promise<void>;
@@ -21,9 +22,10 @@ declare global {
 export function nativeNotifications(): NativeNotifications | null {
   if (window.__KOLLAB_NOTIFICATIONS__) return window.__KOLLAB_NOTIFICATIONS__;
   const app = (window as unknown as { __KOLLAB_APP__?: { notifications?: string } }).__KOLLAB_APP__;
-  if (app?.notifications !== "ios") return null;
+  if (app?.notifications !== "ios" && app?.notifications !== "android") return null;
   return {
-    platform: "ios",
+    platform: app.notifications,
+    ...(app.notifications === "android" ? { async available() { const { invoke } = await import("@tauri-apps/api/core"); return (await invoke<{ available: boolean }>("plugin:kollab-notifications|available")).available; } } : {}),
     async enable() { const { invoke } = await import("@tauri-apps/api/core"); return invoke("plugin:kollab-notifications|enable"); },
     async openSettings() { const { invoke } = await import("@tauri-apps/api/core"); await invoke("plugin:kollab-notifications|open_settings"); },
     async forget() { const { invoke } = await import("@tauri-apps/api/core"); await invoke("plugin:kollab-notifications|forget"); },
