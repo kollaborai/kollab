@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!-- The hand-drawn menu that opens the story: a photo of a paper on a wooden table. -->
+<style>
+  body { margin: 0; width: 1200px; height: 900px; overflow: hidden;
+    background: repeating-linear-gradient(92deg, #0000 0 118px, #0002 118px 121px), linear-gradient(120deg, #9a744d, #60422a); }
+  svg { position: absolute; left: 140px; top: 26px; width: 920px; height: 900px; background: #fbf7ec; transform: rotate(-3deg);
+    box-shadow: 0 24px 60px #000a; }
+  g { fill: none; stroke: #23303f; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+  text { font: 700 44px "Bradley Hand", cursive; fill: #23303f; stroke: none; text-anchor: middle; }
+  .food { stroke: #c8742b; }
+  .berry { fill: #d6336c; }
+</style>
+<svg viewBox="0 0 920 900">
+  <filter id="hand"><feTurbulence type="fractalNoise" baseFrequency=".018" numOctaves="2" seed="4" /><feDisplacementMap in="SourceGraphic" scale="9" /></filter>
+  <g filter="url(#hand)">
+    <text x="460" y="126" style="font-size: 104px">Today's Menu</text>
+    <path d="M180 154 C360 164 560 144 744 156" />
+    <text x="460" y="222" class="berry" style="font-size: 54px">open 7 to 3</text>
+    <rect x="80" y="262" width="232" height="180" rx="16" /><rect x="344" y="262" width="232" height="180" rx="16" /><rect x="608" y="262" width="232" height="180" rx="16" />
+    <rect x="80" y="540" width="232" height="180" rx="16" /><rect x="344" y="540" width="232" height="180" rx="16" /><rect x="608" y="540" width="232" height="180" rx="16" />
+    <g class="food">
+      <path d="M122 400 C130 300 262 300 270 400 C240 366 152 366 122 400 M166 336 l10 36 M196 326 v36 M226 336 l-10 36" />
+      <path d="M460 352 m-60 0 a60 60 0 1 0 120 0 a60 60 0 1 0 -120 0 M460 352 m-34 0 a34 34 0 1 1 52 28 M460 352 h2" />
+      <path d="M652 352 h144 l-20 56 h-104 z M666 348 a20 20 0 0 1 38 -6 a20 20 0 0 1 40 0 a20 20 0 0 1 38 6" />
+      <path d="M134 600 h124 v66 h-124 z M165 600 v66 M196 600 v66 M227 600 v66 M134 633 h124" />
+      <path d="M396 662 a64 64 0 0 1 128 0 z M460 662 v-60 M460 662 l-42 -44 M460 662 l42 -44" />
+      <path d="M664 666 C700 560 748 700 784 590 M664 590 C700 700 748 560 784 666" />
+    </g>
+    <text x="196" y="496">croissant</text><text x="460" y="496">cinnamon</text><text x="724" y="496">berry tart</text>
+    <text x="196" y="774">chocolate</text><text x="460" y="774">lemon</text><text x="724" y="774">almond</text>
+    <text x="640" y="856" class="berry" style="font-size: 50px">prices in pink!</text>
+  </g>
+</svg>

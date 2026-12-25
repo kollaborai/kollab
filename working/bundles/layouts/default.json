@@ -1,0 +1,49 @@
+{
+    "version": 1,
+    "description": "Default status layout for Kollab",
+    "rows": [
+        {
+            "id": 1,
+            "visible": true,
+            "widgets": [
+                {"id": "cwd", "width": {"type": "auto"}, "color": "none", "effect": "none"},
+                {"id": "git-branch", "width": {"type": "auto"}, "color": "none", "effect": "none"},
+                {"id": "git-status", "width": {"type": "auto"}, "color": "none", "effect": "none"},
+                {"id": "context-compaction", "width": {"type": "auto"}, "color": "none", "effect": "none"}
+            ]
+        },
+        {
+            "id": 2,
+            "visible": true,
+            "widgets": [
+                {"id": "profile", "width": {"type": "auto"}, "color": "none", "effect": "none"},
+                {"id": "model", "width": {"type": "auto"}, "color": "none", "effect": "none"},
+                {"id": "status", "width": {"type": "auto"}, "color": "none", "effect": "none"}
+            ]
+        },
+        {
+            "id": 3,
+            "visible": true,
+            "widgets": [
+                {"id": "stats", "width": {"type": "auto"}, "color": "none", "effect": "none"}
+            ]
+        },
+        {
+            "id": 4,
+            "visible": true,
+            "widgets": [
+                {"id": "agent", "width": {"type": "auto"}, "color": "none", "effect": "none"},
+                {"id": "skills", "width": {"type": "auto"}, "color": "none", "effect": "none"},
+                {"id": "session", "width": {"type": "auto"}, "color": "none", "effect": "none"}
+            ]
+        }, 
+        {
+            "id": 6,
+            "visible": true,
+            "widgets": [
+                {"id": "hub", "width": {"type": "auto"}, "color": "none", "effect": "none"},
+                {"id": "mcp", "width": {"type": "auto"}, "color": "none", "effect": "none"}
+            ]
+        }
+    ]
+}
