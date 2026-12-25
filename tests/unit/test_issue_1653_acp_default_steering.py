@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 import acp
 
-from kollabor.llm.acp_bridge import ACPProfile, ACPResult, ACPRunner
+from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPResult, ACPRunner
 from kollabor.state.web_message_attachments import (
     AttachmentScopeBinding,
     WebMessageAttachmentRegistry,
@@ -425,7 +425,8 @@ async def test_refused_plain_web_message_stops_turn_and_is_admitted(tmp_path):
         queued = runner._queue._queue[0]
         assert queued.request_id == request_id
         finish_active.set()
-        await active.future
+        with pytest.raises(ACPError, match="cancelled"):
+            await active.future
         await asyncio.wait_for(queued.future, timeout=5)
         assert started == ["active", request_id]
         assert runner._queue.empty()
