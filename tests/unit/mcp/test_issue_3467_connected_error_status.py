@@ -3,9 +3,9 @@
 from types import SimpleNamespace
 
 import pytest
+from kollabor_engine.routes import sessions
 
 from kollabor.state.local import LocalStateService
-from kollabor_engine.routes import sessions
 
 
 @pytest.mark.asyncio
