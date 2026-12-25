@@ -265,9 +265,14 @@ not automatically replay the original call. The user must decide whether to
 retry after finishing the external step. Legacy completion notifications,
 session-switch isolation and installed-device browser handoff still need
 end-to-end proof. The older specification's optional string `pattern` is
-checked using a bounded matcher; compatibility with every ECMAScript pattern
-still needs investigation, and unsupported patterns must fail closed. No
-capability should ship until these remaining paths are handled.
+checked using a bounded Python matcher, which is not ECMAScript-compatible.
+For example, offline comparisons show that `^.$` accepts carriage return,
+`^\S$` accepts a non-breaking space, and `\Z` accepts an empty string in the
+current matcher, while ECMAScript rejects those respective matches. These are
+incorrect acceptances, not just unsupported syntax. Implement bounded
+ECMAScript-compatible validation, or an explicitly defined safe subset that
+rejects incompatible patterns before presenting the form, and verify it against
+an ECMAScript oracle. No capability should ship until these paths are handled.
 
 ### Typed tool results
 
