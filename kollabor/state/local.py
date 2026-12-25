@@ -5061,6 +5061,8 @@ class LocalStateService(StateService):
             raise ValueError("branch_index must be an integer")
         if branch_index < 0:
             raise ValueError("branch_index must be non-negative")
+        if bool(getattr(self._llm_service, "is_processing", False)):
+            raise ValueError("Cannot branch while a conversation turn is running.")
 
         async with self._conversation_ownership("branch") as (
             acp,
