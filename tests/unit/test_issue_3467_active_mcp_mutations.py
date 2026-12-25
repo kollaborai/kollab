@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from kollabor_engine.routes import mcp
 
 from kollabor_agent.mcp_connection_lease import MCPConnectionRegistry
+from kollabor_agent.mcp_manager import MCPManager
 from kollabor_config.managed_config import ManagedConfig
 from plugins.hub import config_sync as cs
 
@@ -24,7 +25,8 @@ async def test_engine_preserves_server_while_other_session_is_live(monkeypatch, 
     app.include_router(mcp.router)
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", endpoint)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
-        assert (await client.post("/mcp/servers", json={"name": "fixture", "type": "http", "url": endpoint})).status_code == 201
+        added = await client.post("/mcp/servers", json={"name": "fixture", "type": "http", "url": endpoint})
+        assert added.status_code == 201
         async with registry.connection():
             result = (await client.delete("/mcp/servers/fixture") if operation == "delete" else
                       await client.put("/mcp/servers/fixture", json={"type": "http", "url": "https://other.example/mcp"}))
@@ -51,3 +53,21 @@ async def test_sync_preserves_server_while_other_session_is_live(tmp_path, opera
                                          record, "a" * 64, "primary", 1, "b" * 64)
     assert json.loads(settings.read_text())["servers"]["fixture"] == original
     assert result.local_credentials_mcp == ("fixture",)
+
+
+@pytest.mark.asyncio
+async def test_command_writers_preserve_server_while_other_session_is_live(tmp_path):
+    manager = MCPManager(mcp_dir=tmp_path / "mcp")
+    endpoint = "https://server.example/mcp"
+    manager.upsert_server("fixture", {"type": "http", "url": endpoint, "enabled": True})
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", endpoint)
+    async with registry.connection():
+        with pytest.raises(ValueError):
+            manager.remove_server("fixture")
+        with pytest.raises(ValueError):
+            manager.upsert_server("fixture", {"type": "http", "url": "https://other.example/mcp"})
+        with pytest.raises(ValueError):
+            manager.save_config({"servers": {}})
+        with pytest.raises(ValueError):
+            manager.save_config({"servers": {"fixture": {"type": "http", "url": "https://other.example/mcp"}}})
+    assert manager.load_config()["servers"]["fixture"]["url"] == endpoint
