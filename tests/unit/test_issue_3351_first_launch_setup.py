@@ -637,6 +637,30 @@ def test_a_refused_provider_that_was_edited_meanwhile_stays(tmp_path, monkeypatc
     assert "the address is wrong" in view.result_summary
 
 
+def test_a_refused_provider_whose_key_was_replaced_meanwhile_stays(tmp_path, monkeypatch):
+    # The config only names the stored key, so another window's new key leaves the entry as it was.
+    keys = {}
+    monkeypatch.setattr(profile_manager, "_keyring_get", keys.get)
+    monkeypatch.setattr(profile_manager, "_keyring_set", lambda name, key: not keys.update({name: key}))
+    view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the key is wrong"}, {"error": "the key is wrong"})
+    view._values["api_key"] = "first"
+    asyncio.run(view._save())
+    assert _saved_addresses(tmp_path) == {}
+    answer = _Daemon.call
+
+    async def new_key_meanwhile(self, method, params, timeout=None):
+        if method != "state.get_active_profile":
+            assert keys["local"] == "first"
+            keys["local"] = "second"
+        return await answer(self, method, params, timeout)
+
+    monkeypatch.setattr(_Daemon, "call", new_key_meanwhile)
+    asyncio.run(view._save())
+    assert list(_saved_addresses(tmp_path)) == ["local"]
+    assert view.result_saved
+    assert "the key is wrong" in view.result_summary
+
+
 def test_a_refused_provider_that_stays_in_the_project_is_called_saved(tmp_path, monkeypatch):
     view, *_ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
     project = _project_config(tmp_path)
