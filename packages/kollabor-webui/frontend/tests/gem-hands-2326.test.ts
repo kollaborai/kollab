@@ -3,13 +3,19 @@ import type { FaceFrame } from "../src/components/gems/gem-face";
 import { drawKeyHands } from "../src/components/gems/gem-props";
 import { ROUTINES, ROUTINE_MODES, pickRoutine } from "../src/components/gems/gem-routines";
 
-/**
- * A canvas that draws nothing and counts the hands, a routine's and the laptop's: filled ellipses with a hand's
- * proportions, and every other one in the paint that such a hand was filled with.
- */
-function countingCanvas(count: { hands: number }) {
+/** One frame's filled ellipses for each paint, and whether one of them has a hand's proportions. */
+class Hands {
+  readonly paints = new Map<unknown, { ellipses: number; hand: boolean }>();
+
+  /** The ellipses in a hand's paint, whatever their own proportions and in whatever order they were drawn. */
+  get hands() {
+    return [...this.paints.values()].reduce((sum, paint) => sum + (paint.hand ? paint.ellipses : 0), 0);
+  }
+}
+
+/** A canvas that draws nothing and writes down the filled ellipses: a routine's hands and the laptop's are among them. */
+function countingCanvas(count: Hands) {
   const stub = { addColorStop() {}, width: 10 };
-  const paints = new Set<unknown>();
   let shapes: boolean[] = []; // one for each ellipse of the path: does it have a hand's proportions?
   const state: Record<string | symbol, unknown> = {
     globalAlpha: 1,
@@ -18,8 +24,8 @@ function countingCanvas(count: { hands: number }) {
     beginPath: () => void (shapes = []),
     ellipse: (_x: number, _y: number, rx: number, ry: number) => void shapes.push(ry > 0 && Math.abs(rx / ry - 0.042 / 0.027) < 1e-6),
     fill: () => {
-      if (shapes.includes(true)) paints.add(state.fillStyle);
-      if (paints.has(state.fillStyle)) count.hands += shapes.length;
+      const { ellipses, hand } = count.paints.get(state.fillStyle) ?? { ellipses: 0, hand: false };
+      count.paints.set(state.fillStyle, { ellipses: ellipses + shapes.length, hand: hand || shapes.includes(true) });
     },
   };
   return new Proxy(state, {
@@ -28,7 +34,7 @@ function countingCanvas(count: { hands: number }) {
   }) as unknown as CanvasRenderingContext2D;
 }
 
-function frame(seed: number, count: { hands: number }, keyHands?: boolean) {
+function frame(seed: number, count: Hands, keyHands?: boolean) {
   return {
     ctx: countingCanvas(count),
     t: 0,
@@ -66,7 +72,7 @@ function drawsHands(mode: (typeof ROUTINE_MODES)[number], index: number) {
   for (const seed of [0.4, 2.1, 4.7]) {
     for (let u = 0; u <= 20; u += 0.05) {
       const c = { u, t: 100 + u, seed, desk: 1 };
-      const count = { hands: 0 };
+      const count = new Hands();
       const f = frame(seed, count, r.keyHands);
       r.held?.(f, c);
       r.fx?.(f, c);
@@ -90,7 +96,7 @@ describe("gem routines never give a gem four hands (#2326)", () => {
   });
 
   it("counts every hand of a path, also one with other proportions in a hand's paint", () => {
-    const count = { hands: 0 };
+    const count = new Hands();
     const ctx = countingCanvas(count);
     const fill = (paint: string, ...widths: number[]) => {
       ctx.fillStyle = paint;

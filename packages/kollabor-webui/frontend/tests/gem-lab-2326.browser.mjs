@@ -51,24 +51,24 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/gem-lab.html`;
 
 // A hand is a filled ellipse with the 0.042 x 0.027 proportions of routines/kit.ts hand() and
-// gem-props.ts handAt(), and every other one in the paint that such a hand was filled with on that
-// canvas. The engine clears a gem's whole 2D canvas before each frame, so one clear closes one
+// gem-props.ts handAt(), and every other one that the frame filled in the same paint, before it or
+// after it. The engine clears a gem's whole 2D canvas before each frame, so one clear closes one
 // frame's count, and also counts the frame for the waits below.
 const HAND_PROBE = `(() => {
   const P = CanvasRenderingContext2D.prototype, ratio = 0.042 / 0.027, stats = new Map(), frames = new Map();
   window.__frameCount = (c) => frames.get(c) ?? 0;
   window.__inView = (c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
   const oB = P.beginPath, oE = P.ellipse, oF = P.fill, oC = P.clearRect;
-  const flush = (s) => { s.max = Math.max(s.max, s.cur); s.cur = 0; };
+  const flush = (s) => { let n = 0; for (const [ellipses, hand] of s.paints.values()) if (hand) n += ellipses; s.max = Math.max(s.max, n); s.paints.clear(); };
   window.__handsMax = () => { let m = 0; for (const s of stats.values()) { flush(s); m = Math.max(m, s.max); } return m; };
   P.beginPath = function (...a) { this.__shapes = []; return oB.apply(this, a); };
   P.ellipse = function (x, y, rx, ry, ...a) { this.__shapes?.push(ry > 0 && rx > 0.3 && Math.abs(rx / ry - ratio) < 1e-6); return oE.call(this, x, y, rx, ry, ...a); };
   P.fill = function (...a) {
     if (this.__shapes?.length) {
       let s = stats.get(this.canvas);
-      if (!s) stats.set(this.canvas, (s = { cur: 0, max: 0, paints: new Set() }));
-      if (this.__shapes.includes(true)) s.paints.add(this.fillStyle);
-      if (s.paints.has(this.fillStyle)) s.cur += this.__shapes.length;
+      if (!s) stats.set(this.canvas, (s = { max: 0, paints: new Map() }));
+      const [ellipses, hand] = s.paints.get(this.fillStyle) ?? [0, false];
+      s.paints.set(this.fillStyle, [ellipses + this.__shapes.length, hand || this.__shapes.includes(true)]);
     }
     return oF.apply(this, a);
   };
