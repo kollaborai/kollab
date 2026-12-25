@@ -1202,7 +1202,7 @@ class AppsService:
             **(extra or {}),
         }
         try:
-            self.mcp_manager.upsert_server(app["id"], entry)
+            self.mcp_manager.upsert_server(app["id"], entry, new=True)
         except (ValueError, OSError) as exc:
             return _result(False, " ".join([*installed, str(exc)]))
         added = f"Added {app['name']}."
