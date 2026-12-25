@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from acp._transport import memory_transport_pair
 from acp.exceptions import RequestError
 from acp.experimental import v2 as acp_v2
@@ -55,6 +56,16 @@ def engine_factory(monkeypatch):
     return Engine
 
 
+@pytest_asyncio.fixture
+async def agent(engine_factory, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    server_agent = KollabACPAgent()
+    try:
+        yield server_agent
+    finally:
+        await server_agent.shutdown()
+
+
 def _router(agent):
     router = acp_server._create_protocol_router(agent)
     assert isinstance(router, AgentProtocolRouter)
@@ -78,9 +89,7 @@ def _initialize_params(version):
 
 
 @pytest.mark.asyncio
-async def test_server_uses_v2_router_and_refuses_v1(engine_factory, monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    agent = KollabACPAgent()
+async def test_server_uses_v2_router_and_refuses_v1(agent, engine_factory, tmp_path):
     editor, client, server = _editor_pair(_router(agent))
     try:
         with pytest.raises(RequestError) as failure:
@@ -90,13 +99,10 @@ async def test_server_uses_v2_router_and_refuses_v1(engine_factory, monkeypatch,
     finally:
         await client.close()
         await server.close()
-        await agent.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_server_normalizes_future_version_to_v2(engine_factory, monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    agent = KollabACPAgent()
+async def test_server_normalizes_future_version_to_v2(agent, engine_factory, tmp_path):
     _editor, client, server = _editor_pair(_router(agent))
     try:
         response = await client._conn.send_request("initialize", _initialize_params(3))
@@ -104,13 +110,10 @@ async def test_server_normalizes_future_version_to_v2(engine_factory, monkeypatc
     finally:
         await client.close()
         await server.close()
-        await agent.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_v2_new_session_prompt_and_turn_state(engine_factory, monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    agent = KollabACPAgent()
+async def test_v2_new_session_prompt_and_turn_state(agent, engine_factory, tmp_path):
     editor, client, server = _editor_pair(_router(agent))
     try:
         initialized = await client.initialize(
@@ -156,4 +159,3 @@ async def test_v2_new_session_prompt_and_turn_state(engine_factory, monkeypatch,
     finally:
         await client.close()
         await server.close()
-        await agent.shutdown()
