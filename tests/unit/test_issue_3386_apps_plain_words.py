@@ -5,9 +5,13 @@ import shutil
 
 import pytest
 
+import kollabor.apps.service as service_module
 import kollabor.commands.mcp_apps as apps_command
 from kollabor.apps.catalog import load_catalog
 from kollabor.apps.registry import NOT_REVIEWED, clear_cache, fingerprint
+from kollabor_agent import MCPManager
+from kollabor_tui.key_parser import KeyPress
+from plugins.altview.mcp_wizard_altview import McpWizardAltView
 from tests.unit import test_apps_registry as registry_case
 from tests.unit.test_apps_service import (  # noqa: F401
     PY,
@@ -158,3 +162,21 @@ def test_a_registry_server_says_which_program_is_missing(tmp_path):
     assert (row["state"], row["note"], row["get"]) == (
         "unavailable", "Node.js is not installed on this computer.", GET_NODE,
     )
+
+
+@pytest.mark.asyncio
+async def test_the_terminal_screen_starts_no_install(env, monkeypatch):  # noqa: F811
+    """It draws nothing while a key is handled, and an install takes minutes."""
+    run = FakeRun()
+    monkeypatch.setattr(service_module, "_run_argv", run)
+    monkeypatch.setattr(shutil, "which", lambda name, **_: "/bin/brew" if name == "brew" else None)
+    manager = MCPManager(mcp_dir=env["home"] / ".kollab" / "mcp")
+    view = McpWizardAltView()
+    view.set_context(mcp_manager=manager)
+    await view.on_enter(renderer=None)
+    view._selected_index = view._entry_index("context7")
+
+    await view.handle_input(KeyPress(name="a", code="a", char="a"))
+
+    assert view._status_message == "Installs Node.js first, which can take minutes: run /mcp add context7"
+    assert run.calls == [] and "context7" not in (manager.load_config() or {}).get("servers", {})
