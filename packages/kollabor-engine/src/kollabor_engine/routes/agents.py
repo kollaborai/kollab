@@ -51,9 +51,7 @@ logger = logging.getLogger(__name__)
 def _agent_name(name: str) -> str:
     """Reject agent names that could escape a tier directory."""
     if (
-        not name
-        or name in {".", ".."}
-        or ".." in name
+        not name.strip(". ")  # ".", "..", and what Windows shortens to one of them
         or any(char in name for char in ("/", "\\", "\0"))
     ):
         raise HTTPException(status_code=400, detail="Invalid agent name")
