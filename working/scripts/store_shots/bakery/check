@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Check the pages of the website."""
+import pathlib
+import re
+import sys
+import time
+
+GREEN, DIM, BOLD, END = "\033[32m", "\033[2m", "\033[1m", "\033[0m"
+start = time.time()
+menu = pathlib.Path("site/menu.html").read_text()
+css = pathlib.Path("site/styles.css").read_text()
+pastries = re.findall(r'<li class="pastry">(.*?)</li>', menu, re.S)
+checks = {
+    "Six pastries on the menu": len(pastries) == 6,
+    "Every pastry has a photo": all("<img" in one for one in pastries),
+    "Every photo has a description": all('alt="' in one for one in pastries),
+    "Every pastry has a price": all('class="price"' in one for one in pastries),
+    "Opening hours are on top": 0 < menu.find("Open") < menu.find("<ul"),
+    "The page has a title": "<title>" in menu,
+    "Prices stand out": ".price" in css,
+    "Photos keep their shape": "aspect-ratio" in css,
+    "Fits on a phone": "max-width: 480px" in css,
+    "Fits on a laptop": "min-width: 900px" in css,
+    "Text is easy to read": "color: #3b2314" in css,
+    "Works in dark mode": "prefers-color-scheme: dark" in css,
+}
+print(f"\n  {BOLD}Checking the menu page{END}\n")
+for name, good in checks.items():
+    time.sleep(0.03)
+    print(f"  {GREEN}✓{END} {name}" if good else f"  ✗ {name}")
+passed = sum(checks.values())
+print(f"\n  {GREEN}{BOLD}{passed} passed{END} {DIM}in {time.time() - start:.1f}s{END}\n")
+sys.exit(passed != len(checks))
