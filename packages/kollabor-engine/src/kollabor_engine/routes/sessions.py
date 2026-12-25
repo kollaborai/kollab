@@ -2345,6 +2345,53 @@ class McpPrimitiveRequest(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
 
 
+class McpElicitationResponse(BaseModel):
+    action: Literal["accept", "decline", "cancel"]
+    content: dict[str, Any] | None = None
+
+
+@router.get("/{session_id}/mcp/interactions")
+async def get_mcp_elicitations(session_id: str):
+    """Return pending interactions only for this live session."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        requests = await session.state.get_mcp_elicitations()
+    except Exception:
+        raise HTTPException(status_code=502, detail="MCP interactions are unavailable") from None
+    if get_session_registry().get(session_id) is not session:
+        raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
+    return JSONResponse({"requests": requests}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{session_id}/mcp/{server_name}/interactions/{request_id}")
+async def respond_mcp_elicitation(
+    session_id: str, server_name: str, request_id: str, body: McpElicitationResponse,
+):
+    """Answer an unexpired request without returning or logging its content."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not server_name or len(server_name) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", request_id):
+        raise HTTPException(status_code=400, detail="Invalid MCP interaction")
+    try:
+        encoded = json.dumps(body.content, ensure_ascii=True, allow_nan=False).encode()
+    except (TypeError, ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="Invalid MCP interaction response") from None
+    if len(encoded) > 65536:
+        raise HTTPException(status_code=413, detail="MCP interaction response is too large")
+    try:
+        accepted = await session.state.respond_mcp_elicitation(server_name, request_id, body.action, body.content)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="MCP interaction response is invalid") from None
+    except Exception:
+        raise HTTPException(status_code=502, detail="MCP interaction response could not be sent") from None
+    if not accepted or get_session_registry().get(session_id) is not session:
+        raise HTTPException(status_code=409, detail="MCP interaction is no longer pending")
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/{session_id}/mcp/{server_name}/access")
 async def access_mcp_primitive(session_id: str, server_name: str, body: McpPrimitiveRequest):
     """Access a resource or prompt only after a person selects an operation."""
