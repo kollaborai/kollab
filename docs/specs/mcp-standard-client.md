@@ -307,6 +307,8 @@ interactive input requests, and full binary handling still need implementation
 and end-to-end verification. Resource responses are bounded after receipt and
 before crossing the state boundary; a streaming transport-level size limit is
 still needed to bound memory while receiving an oversized response.
+Structured tool results reach the agent as JSON text alongside any text content;
+native typed multimodal result propagation still needs implementation and proof.
 
 The current provider alias binds the server name, command or URL, and raw tool
 name. Local environment changes do not rotate that alias; permission persistence

@@ -3370,6 +3370,19 @@ class ToolExecutor:
         Returns:
             Formatted output string
         """
+        if mcp_result.get("structuredContent") is not None:
+            import json
+
+            structured = json.dumps(mcp_result["structuredContent"], ensure_ascii=False)
+            content_only = {
+                key: value for key, value in mcp_result.items()
+                if key != "structuredContent" and not (key == "content" and value == [])
+            }
+            if any(key in content_only for key in ("content", "output", "result")):
+                text = self._format_mcp_output(content_only)
+                return f"{text}\nStructured content: {structured}"
+            return structured
+
         # Handle different MCP result formats
         if "content" in mcp_result:
             # Standard MCP content format
