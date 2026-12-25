@@ -280,6 +280,12 @@ served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
 
+### The Android back button
+
+One press closes one thing: a menu or dialog, the sidebar, **Settings** (first back to its list of areas), then the
+terminal, editor, Git or gallery, which leads to the chat. On the first screens it goes one screen back. With nothing
+open, or on the lock screen, the app goes to the background and keeps its connection (#3401).
+
 ### Consent before the first pairing
 
 Before the scan and paste screen, the store app says where messages go: to the
