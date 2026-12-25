@@ -43,6 +43,8 @@ it("polls with the background request, and refreshes after what a person does", 
 
   expect(poll).toContain("await api.pollAgents(workspacePathRef.current.trim(), signal, fresh)");
   expect(poll).not.toMatch(/listAgentPool|listLaunchPool/);
+  // A list of chats that cannot be read does not keep the agents back.
+  expect(poll).toMatch(/await loadSessions\(signal\);[^]*\} finally \{[^}]*await api\.pollAgents/);
   const action = app.slice(app.indexOf("const refreshAgentPool = "), app.indexOf("// Another folder lists other free agents"));
   expect(action).toContain("api.listAgentPool(true)");
   expect(action).toContain("api.listLaunchPool(workspacePathRef.current.trim())");
