@@ -202,7 +202,7 @@ try {
         }
       }
       // Every routine with hands that the app has, not only those that a gem here happened to play.
-      const withHands = await page.evaluate(() => Object.entries(window.gemRoutines).flatMap(([mode, all]) => all.filter((r) => r.hands).map((r) => `${mode}/${r.id}`)));
+      const withHands = await page.evaluate(() => window.gemRoutines.filter((r) => r.hands).map((r) => r.id));
       const came = await page.evaluate(() => window.__withHandsWhenItCame);
       const before = failures.length;
       for (const tool of TOOLS) {
@@ -219,12 +219,12 @@ try {
         await drawn(page, 2);
         await wakeAll(page, 2, played);
         if (played && name.startsWith("routines-")) {
-          const mode = name.slice("routines-".length);
-          const ids = await page.evaluate((shown) => window.gemRoutines[shown].map((r) => r.id), mode);
-          const missed = ids.filter((id) => !played.has(`${mode}/${id}`));
-          if (missed.length || !ids.length) failures.push(`${name}: not drawn to the end: ${missed.join(", ") || "no routine at all"}`);
+          // By the seconds that each routine's own definition asks for, not by the end that the engine set.
+          const all = await page.evaluate((mode) => window.gemRoutines.filter((r) => r.id.startsWith(`${mode}/`)), name.slice("routines-".length));
+          const missed = all.filter((r) => !(played.get(r.id) > r.least - 0.01)).map((r) => `${r.id} (${(played.get(r.id) ?? 0).toFixed(1)} of ${r.least} s)`);
+          if (missed.length || !all.length) failures.push(`${name}: not drawn to the end: ${missed.join(", ") || "no routine at all"}`);
           const [longest, seconds] = [...played].sort((a, b) => b[1] - a[1])[0];
-          console.log(`${name}: ${ids.length} routines drawn to the end, the longest ${longest} for ${seconds.toFixed(1)} s`);
+          console.log(`${name}: ${all.length - missed.length} of ${all.length} routines drawn to the end, the longest ${longest} for ${seconds.toFixed(1)} s`);
         }
         played = null;
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
