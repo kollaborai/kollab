@@ -66,9 +66,20 @@ def test_a_program_that_cannot_run_says_why(start, tmp_path, mode, reason):
     assert start(str(program)) == reason
 
 
+@pytest.mark.parametrize("settings", [{}, {"args": ["one"]}])
 @pytest.mark.parametrize("command", ["my-server '--name", "my-server --name\\"])
-def test_a_command_that_is_cut_off_says_so(start, command):
-    assert start(command) == "Its command is cut off: a quote is not closed, or it ends with a backslash."
+def test_a_command_that_is_cut_off_says_so(start, command, settings):
+    assert start(command, settings) == "Its command is cut off: a quote is not closed, or it ends with a backslash."
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not read a script's first line")
+@pytest.mark.parametrize("command", ["{0}/my-server", "./my-server", "my-server"])
+def test_a_script_that_is_there_is_not_called_missing(start, tmp_path, command):
+    script = tmp_path / "my-server"
+    script.write_text("#!/nowhere/node\n", encoding="utf-8")
+    script.chmod(0o755)
+    reason = start(command.format(tmp_path), {"env": {"PATH": str(tmp_path)}})
+    assert reason == "A program it needs is not installed on this computer."
 
 
 def test_a_missing_folder_is_not_taken_for_a_missing_program(start, tmp_path):

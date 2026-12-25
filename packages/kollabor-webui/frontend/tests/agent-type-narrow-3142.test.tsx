@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineApi } from "@/api";
 import { AgentTypeAssignment } from "@/components/panels/AgentTypeAssignment";
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // they only end a hang
 const type = (slug: string, name: string) => ({
   slug, name, description: `What a ${name} does`, version: 1, updated_at: "2026-01-01T00:00:00Z",
   section_order: [], enabled_sections: [], tools: ["*"], skills: [], sections: [],

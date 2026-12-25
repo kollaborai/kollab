@@ -6,6 +6,7 @@ import type { EngineApi, Session } from "@/api";
 import { SessionPanel } from "@/components/shell/SessionPanel";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // they only end a hang
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;

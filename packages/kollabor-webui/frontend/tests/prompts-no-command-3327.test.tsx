@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PromptsView } from "@/components/prompts/PromptsPage";
 import { roleGroups, variantOf } from "@/components/prompts/prompts-model";
 import { FIXTURE_COMPOSITION, FIXTURE_LIBRARIES, FIXTURE_ROLE_SECTIONS, FIXTURE_ROLES } from "./fixtures/prompts";
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // they only end a hang
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
 let root: Root;

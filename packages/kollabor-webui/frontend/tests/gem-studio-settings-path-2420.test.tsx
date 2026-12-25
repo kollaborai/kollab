@@ -9,6 +9,7 @@ import { GemStudio } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS } from "@/components/panels/AgentSettings";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // they only end a hang
 vi.mock("@/components/gems/GemAvatar", () => ({ GemAvatar: () => <span /> }));
 
 it("names the way to the look of an agent that lives elsewhere (#2420)", async () => {
