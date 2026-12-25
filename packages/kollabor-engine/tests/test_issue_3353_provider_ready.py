@@ -10,7 +10,7 @@ import pytest
 from kollabor_engine.routes import profiles as routes
 
 from kollabor.llm import acp_discovery
-from kollabor.llm.acp_bridge import ACPError, ACPProfile
+from kollabor.llm.acp_bridge import ACPError
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor_ai import LLMProfile
 from kollabor_ai.api_communication_service import APICommunicationService
@@ -211,61 +211,62 @@ def _file(path, text="#!/bin/sh\n", mode=0o755):
     return path
 
 
-NODE_SCRIPT = "#!/usr/bin/env node\n"
-OLD_PATH = "elsewhere/codex-acp"
+PROGRAM, NODE_SCRIPT = "#!/bin/sh\n", "#!/usr/bin/env node\n"
+ON_PATH, EARLIER, IN_SHELL, FULL = "bin/codex-acp", "elsewhere/codex-acp", "shell/codex-acp", "own/harness"
 MANAGED = ".local/share/kollab/acp-adapters/codex-{}/node_modules/.bin/codex-acp"
+NEW, OLD = MANAGED.format("2.5.0"), MANAGED.format("2.1.1")
 
 
 @pytest.mark.parametrize(
-    ("files", "fields", "node", "ready", "shell_runs"),
+    ("files", "fields", "node", "ready"),
     [
-        pytest.param(["bin/codex-acp"], {}, "", True, 0, id="on the PATH"),
-        pytest.param([MANAGED.format("2.5.0")], {}, "", True, 0, id="installed by Kollab"),
-        pytest.param([MANAGED.format("2.1.1")], {}, "", True, 0, id="installed by an older Kollab"),
-        pytest.param([OLD_PATH], {}, "", True, 0, id="where an earlier start found it"),
-        pytest.param(["shell/codex-acp"], {}, "", True, 1, id="only the login shell knows it"),
-        pytest.param([], {}, "", False, 3, id="nowhere"),
-        pytest.param(["bin/own"], {"command": ("{home}/bin/own",)}, "", True, 0, id="a full path"),
-        pytest.param([], {"command": ("{home}/bin/own",)}, "", False, 3, id="a full path with nothing there"),
-        pytest.param(["bin/codex-acp"], {"cwd": "{home}/bin"}, "", True, 0, id="a folder that is there"),
-        pytest.param(["bin/codex-acp"], {"cwd": "{home}/gone"}, "", False, 0, id="a folder that is gone"),
-        pytest.param(["bin/codex-acp"], {"workspace": "{home}/gone"}, "", False, 0, id="a workspace that is gone"),
-        pytest.param(["bin/codex-acp", "bin/node"], {}, NODE_SCRIPT, True, 0, id="a Node program with Node"),
-        pytest.param(["bin/codex-acp"], {}, NODE_SCRIPT, False, 3, id="a Node program without Node"),
+        *(pytest.param({place: PROGRAM}, {}, "", True, id=f"a program at {place}")
+          for place in (ON_PATH, EARLIER, IN_SHELL, NEW, OLD)),
+        *(pytest.param({place: NODE_SCRIPT}, {}, node, bool(node), id=f"a script at {place}, Node: {node or 'none'}")
+          for place in (ON_PATH, EARLIER, IN_SHELL, NEW, OLD) for node in ("", "found", "shell", "function")),
+        # Without Node it matters which of two the start takes: the one of an earlier start comes first.
+        pytest.param({EARLIER: NODE_SCRIPT, ON_PATH: PROGRAM}, {}, "", False, id="the first of two needs Node"),
+        pytest.param({EARLIER: PROGRAM, ON_PATH: NODE_SCRIPT}, {}, "", True, id="the second of two needs Node"),
+        pytest.param({IN_SHELL: NODE_SCRIPT, NEW: PROGRAM}, {}, "", False, id="the login shell comes before our own"),
+        pytest.param({}, {}, "found", False, id="nowhere"),
+        pytest.param({FULL: PROGRAM}, {"command": ("{home}/own/harness",)}, "", True, id="a full path"),
+        pytest.param({}, {"command": ("{home}/own/harness",)}, "", False, id="a full path with nothing there"),
+        pytest.param({ON_PATH: PROGRAM}, {"cwd": "{home}/bin"}, "", True, id="a folder that is there"),
+        pytest.param({ON_PATH: PROGRAM}, {"cwd": "{home}/gone"}, "", False, id="a folder that is gone"),
+        pytest.param({ON_PATH: PROGRAM}, {"workspace": "{home}/gone"}, "", False, id="a workspace that is gone"),
     ],
 )
-def test_a_harness_is_ready_when_its_start_finds_the_program(
-    monkeypatch, tmp_path, files, fields, node, ready, shell_runs
-):
-    for name in files:
-        _file(tmp_path / name, node or "#!/bin/sh\n")
-    asked = tmp_path / "asked"
-    known = tmp_path / "shell/codex-acp"
-    shell = _file(
-        tmp_path / "login-shell",
-        f'#!/bin/sh\necho "$2" >> {asked}\n[ "$2" = "command -v codex-acp" ] && [ -x {known} ] && echo {known}\n',
-    )
+def test_a_harness_is_ready_when_its_start_finds_the_program(monkeypatch, tmp_path, files, fields, node, ready):
+    for name, text in files.items():
+        _file(tmp_path / name, text)
+    asked, known, real = tmp_path / "asked", tmp_path / IN_SHELL, _file(tmp_path / "node/node")
+    # nvm can make `node` a function that loads it later: a login shell then answers with the bare name.
+    node_line = {"shell": f"echo {real}", "function": "echo node"}.get(node, "")
+    shell = _file(tmp_path / "login-shell", (
+        f'#!/bin/sh\necho "$2" >> {asked}\ncase "$2" in\n'
+        f'"command -v codex-acp") [ -x {known} ] && echo {known} ;;\n"command -v node") {node_line} ;;\nesac\nexit 0\n'
+    ))
     _file(
         tmp_path / ".kollab/acp/resolved.json",
-        json.dumps({"p": {"command": "codex-acp", "path": str(tmp_path / OLD_PATH)}}),
+        json.dumps({"p": {"command": "codex-acp", "path": str(tmp_path / EARLIER)}}),
         0o600,
     )
     for name, value in {"HOME": tmp_path, "PATH": tmp_path / "bin", "SHELL": shell}.items():
         monkeypatch.setenv(name, str(value))
     monkeypatch.delenv("KOLLAB_CONFIG_DIR", raising=False)
-    monkeypatch.setattr(ACPProfile, "_shell_found", {}, raising=False)
-    here = str(tmp_path / "bin/node") if "bin/node" in files else ""
-    monkeypatch.setattr("kollabor.llm.acp_bridge.find_node", lambda: here)
+    monkeypatch.setattr(
+        "kollabor.llm.acp_bridge.find_node", lambda: str(real) if node in ("found", "function") else ""
+    )
 
     def filled(value):
         return tuple(map(filled, value)) if isinstance(value, tuple) else value.format(home=tmp_path)
 
     settings = {"command": ("codex-acp",), **fields}
     profile = LLMProfile(name="p", provider="acp", **{key: filled(value) for key, value in settings.items()})
-    answers = [routes._redacted_profile_dict(profile)["ready"] for _ in range(3)]
-    assert answers == [ready] * 3
-    # A login shell can take seconds: it is asked only when the program is in no other place.
-    assert len(asked.read_text().splitlines() if asked.exists() else []) == shell_runs
+    assert routes._redacted_profile_dict(profile)["ready"] is ready
+    # A login shell can take seconds, and every list asks: with Node here, only a program in no other place needs it.
+    if node in ("found", "function") and files and IN_SHELL not in files:
+        assert not asked.exists()
 
     try:
         acp_discovery._configured_profile(profile).resolve(persist_cache=False)
