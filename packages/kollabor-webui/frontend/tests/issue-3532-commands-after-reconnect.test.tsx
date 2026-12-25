@@ -56,6 +56,21 @@ describe("the command list comes back with the connection (#3532)", () => {
     expect(microphone()).toBe(true);
   });
 
+  it("does not mistake the first live connection for a reconnect", async () => {
+    listCommands.mockImplementationOnce(down).mockResolvedValue(voice);
+    await connect("connecting");
+    await connect("live");
+    expect(listCommands).toHaveBeenCalledTimes(1);
+    expect(seen.status).toBe("unavailable");
+    expect(microphone()).toBe(false);
+
+    await connect("reconnecting");
+    await connect("live");
+    expect(listCommands).toHaveBeenCalledTimes(2);
+    expect(seen.status).toBe("ready");
+    expect(microphone()).toBe(true);
+  });
+
   it("loads it again when the failure arrives after the connection is back", async () => {
     let fail: (error: Error) => void = () => {};
     listCommands.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject))).mockResolvedValue(voice);
