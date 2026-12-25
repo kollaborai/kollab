@@ -1,6 +1,7 @@
 """Open a computer-local web address after a phone user's request."""
 
 import ipaddress
+import socket
 import webbrowser
 from urllib.parse import urlsplit
 
@@ -26,7 +27,15 @@ def open_on_computer(address: OpenAddress):
         if parsed.scheme not in ("http", "https") or parsed.username is not None or parsed.password is not None:
             raise ValueError("Not a local web address")
         if host != "localhost" and not host.endswith(".localhost"):
-            ip = ipaddress.ip_address(host)
+            try:
+                ip = ipaddress.ip_address(host)
+            except ValueError:
+                # Browsers accept legacy IPv4 forms such as 127.1 and open
+                # them as loopback, while ipaddress requires four octets.
+                try:
+                    ip = ipaddress.IPv4Address(socket.inet_aton(host))
+                except OSError:
+                    raise ValueError("Not a local address") from None
             local_ips = (ipaddress.ip_address("0.0.0.0"), ipaddress.ip_address("::"), ipaddress.ip_address("::1"))
             if ip not in ipaddress.ip_network("127.0.0.0/8") and ip not in local_ips:
                 raise ValueError("Not a local address")
