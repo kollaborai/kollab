@@ -57,7 +57,11 @@ def hubs(tmp_path):
     roster = [SimpleNamespace(identity=name, tags={}) for name in ("lead", "worker")]
     for hub in (lead, worker):
         hub.sent = []
-        hub._deliver_to_agent = AsyncMock(side_effect=lambda agent, message, hub=hub: hub.sent.append(message))
+        async def route(message, hub=hub):
+            hub.sent.append(message)
+            return []
+
+        hub._route_message = AsyncMock(side_effect=route)
         hub._supervisor_kick = AsyncMock()
     lead._task_ledger.create(assigner="lead", assignee="worker", directive="check it", report_to="lead", card_id="t-1")
     return lead, worker, roster
