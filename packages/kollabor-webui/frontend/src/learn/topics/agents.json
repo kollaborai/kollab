@@ -62,14 +62,14 @@
         },
         {
           "action": "Check Second Agent, enter a Room Name and select Create Room.",
-          "expect": "The room appears in the sidebar. Creating it sends nothing."
+          "expect": "The room appears on this computer and on phones linked to it. Creating it sends nothing."
         },
         {
           "action": "Ask both agents to suggest a test for the change. Select Send and keep the room open. Use the round stop button in the composer to prevent more follow-ups.",
           "expect": "Each agent decides whether to post, answer you privately or stay quiet. Room posts go directly to the other agent’s prompt without Hub messaging."
         },
         {
-          "action": "Open the room’s three-dot menu to rename it or remove it. Confirm Removal leaves both chats intact."
+          "action": "Open the room’s three-dot menu to rename or remove it on all linked devices. Confirm Removal leaves both chats intact."
         }
       ],
       "success": "Your message appears once, followed by each agent’s answer under its own name.",
@@ -79,7 +79,7 @@
           "action": "Reconnect both agents, then choose Retry. Only the unconfirmed recipients receive the retry."
         }
       ],
-      "note": "Open App Settings → Sidebar Settings to preview agent names, activity, provider icons, model names and dock motion. Choose Save to keep this display on your device."
+      "note": "Your pins, primary agent, custom rows and rooms follow you to a linked phone. Folded folders stay on each device. In App Settings → Sidebar Settings, preview agent names, activity, provider icons, model names and dock motion. Choose Save to keep this display on your device."
     },
     {
       "id": "launch-a-team",

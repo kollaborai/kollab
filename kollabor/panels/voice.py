@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,6 +28,7 @@ from .base import (
     display_path,
     error_result,
     make_field,
+    make_poll,
     ok_result,
     unknown_action,
 )
@@ -42,6 +44,12 @@ PERSONALITY_LABELS = {
     "professional": "Professional",
 }
 REASONING_LABELS = {"off": "Off (Fastest)", "low": "Low"}
+VOICEPRINT_ACTIONS = (
+    "record_voiceprint",
+    "voiceprint_progress",
+    "cancel_voiceprint",
+    "delete_voiceprint",
+)
 # No config service (a bare test bus): show the defaults, never open the real file.
 _DEFAULTS_ONLY = SimpleNamespace(get=lambda key, default=None: default)
 
@@ -180,9 +188,9 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Status",
                     value=setup_status(),
                     help=(
-                        "Voice sets itself up the first time you turn it on: the microphone "
-                        "button in a chat, or /voice on. That first start installs voice "
-                        "support and downloads the selected models, which takes a few minutes."
+                        "Voice sets itself up the first time you turn it on with the microphone "
+                        "button in a chat. That first start installs voice support and downloads "
+                        "the selected models, which takes a few minutes."
                     ),
                 ),
             ],
@@ -445,8 +453,9 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Speaker Gate",
                     value=preferences["speaker_gate"],
                     help=(
-                        "Only your voice reaches the agent. Other voices stay in "
-                        "the transcript as context. Needs a voiceprint: /voice enroll."
+                        "Only your voice reaches the agent. Needs a voiceprint: "
+                        "record one below. Lines left out of a voice conversation "
+                        "are reported on screen."
                     ),
                 ),
                 make_field(
@@ -462,25 +471,81 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "keeps out more of the TV and more of you."
                     ),
                 ),
-                make_field(
-                    "voiceprint",
-                    "label",
-                    "Voiceprint",
-                    value=voiceprint_text(state.get("speaker") or {}),
-                    help=(
-                        "Made by /voice enroll from 30 seconds of your speech; no audio "
-                        "is kept. /voice enroll forget deletes it."
-                    ),
-                ),
+                _voiceprint_field(plugin, state, preferences["speaker_gate"]),
             ],
         },
     ]
 
 
+def _voiceprint_field(plugin, state: dict, gate_on: bool) -> dict:
+    """The Voiceprint row and its buttons: Record, Record Again, Delete and Cancel (#3165)."""
+    from plugins.voice_plugin import ENROLL_PASSAGE
+
+    speaker = state.get("speaker") or {}
+    enrollment = speaker.get("enrollment")
+    text = voiceprint_text(speaker)
+    cancel = [{"id": "cancel_voiceprint", "label": "Cancel"}]
+    if enrollment and speaker.get("state") != "preparing":
+        return make_field(
+            "voiceprint",
+            "label",
+            "Voiceprint",
+            value=text + (" · hearing you" if state.get("speech_active") else ""),
+            progress=min(1.0, enrollment["seconds"] / enrollment["target"]),
+            body=ENROLL_PASSAGE,
+            help=(
+                "Read this aloud, alone in a quiet room. It stops by itself. "
+                "Nothing you read reaches the agent."
+            ),
+            actions=cancel,
+        )
+    if enrollment or getattr(plugin, "recording", False):
+        # Voice is starting, or the speaker model downloads. An error here is retried.
+        waiting = speaker.get("detail") if enrollment else state.get("error")
+        if not waiting and not state.get("ready"):
+            waiting = state.get("detail")
+        return make_field(
+            "voiceprint",
+            "label",
+            "Voiceprint",
+            value=waiting or "Getting the microphone ready",
+            help="The text to read aloud appears here when the recording starts.",
+            actions=cancel,
+        )
+    saved = text != "None yet"
+    help_text = (
+        "Made from 30 seconds of you reading aloud. Only the voiceprint is kept, "
+        "never the audio."
+    )
+    if setup_status() != "Installed":
+        help_text += (
+            " Voice is not installed yet: recording sets it up first, which takes a "
+            "few minutes."
+        )
+    elif not getattr(plugin, "requested", False) and not state.get("owner"):
+        help_text += " Voice is off: recording turns it on, and off again when it ends."
+    actions = [
+        {
+            "id": "record_voiceprint",
+            "label": "Record Again" if saved else "Record Voiceprint",
+        }
+    ]
+    if saved:
+        question = "This cannot be undone."
+        if gate_on:
+            question += " Speaker Gate lets every voice through until you record again."
+        actions.append(
+            {"id": "delete_voiceprint", "label": "Delete", "confirm": question}
+        )
+    return make_field(
+        "voiceprint", "label", "Voiceprint", value=text, help=help_text, actions=actions
+    )
+
+
 def voiceprint_text(speaker: dict) -> str:
     enrollment, saved = speaker.get("enrollment"), speaker.get("voiceprint")
     if enrollment:
-        return f"Enrolling: {enrollment['seconds']:.0f} of {enrollment['target']:.0f} seconds"
+        return f"Recording: {enrollment['seconds']:.0f} of {enrollment['target']:.0f} seconds"
     if saved:
         return f"Saved from {saved['seconds']:.0f} seconds of speech"
     if "voiceprint" not in speaker and (service_root() / "voiceprint.json").exists():
@@ -495,26 +560,52 @@ class VoicePanel:
     async def describe(self, ctx: Any, params: dict[str, Any]) -> dict:
         from kollabor_voice.client import VoiceClient
 
-        live = None
+        plugin, live = voice_plugin(ctx), None
         try:
             live = await VoiceClient().call("status")
         except OSError, TimeoutError, ValueError, RuntimeError:
             pass
+        recording = getattr(plugin, "recording", False)
+        if recording:
+            plugin.recording_seen = time.monotonic()  # a screen is still looking at it
+        poll = {}
+        if recording or ((live or {}).get("speaker") or {}).get("enrollment"):
+            poll = {"poll": make_poll("voiceprint_progress", every_s=1)}
         return {
             "panel": self.name,
             "kind": self.kind,
             "title": TITLE,
             "scope_note": "Saved for every chat on the device running Kollab. Saving does not enable the microphone.",
-            "sections": voice_sections(voice_plugin(ctx), live, ctx),
+            "sections": voice_sections(plugin, live, ctx),
             "actions": [
                 {"id": "save", "label": "Save for This Device", "targets": ["device"]}
             ],
             "save_targets": {
                 "device": display_path(service_root() / "preferences.json")
             },
+            **poll,
         }
 
+    async def _voiceprint(self, ctx: Any, action: str) -> dict:
+        plugin, message = voice_plugin(ctx), ""
+        try:
+            if action == "record_voiceprint":
+                await plugin.record_voiceprint()
+            elif action == "cancel_voiceprint":
+                message = await plugin.cancel_voiceprint()
+            elif action == "delete_voiceprint":
+                message = await plugin.forget_voiceprint()
+            else:  # voiceprint_progress: the open screen asks again while it records
+                message = plugin.recording_outcome()
+                if message and not load_preferences()["speaker_gate"]:
+                    message += " Turn on Speaker Gate to use it."
+        except (OSError, RuntimeError, ValueError) as exc:
+            return error_result(str(exc), panel=await self.describe(ctx, {}))
+        return ok_result(message, panel=await self.describe(ctx, {}))
+
     async def act(self, ctx: Any, action: str, payload: dict[str, Any]) -> dict:
+        if action in VOICEPRINT_ACTIONS:
+            return await self._voiceprint(ctx, action)
         if action != "save":
             raise unknown_action(self.name, action)
         if payload.get("target") != "device":

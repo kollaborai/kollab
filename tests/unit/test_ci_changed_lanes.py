@@ -129,13 +129,14 @@ def test_support_job_pick_step_uses_fail_closed_shell():
     )
 
 
-def test_python_only_pull_request_runs_fourteen_ci_jobs():
+def test_python_only_pull_request_runs_thirteen_ci_jobs():
     workflow = yaml.safe_load(
         (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
     )
     jobs = workflow["jobs"]
     lanes = ci_changed_lanes.lanes_for(["tests/unit/test_agent_manager.py"])
     stack_lane = ci_changed_lanes.ui_stack_needed(["tests/unit/test_agent_manager.py"])
+    mac_lane = ci_changed_lanes.mac_sandbox_needed(["tests/unit/test_agent_manager.py"])
     active_jobs = sum(
         (
             1
@@ -150,20 +151,21 @@ def test_python_only_pull_request_runs_fourteen_ci_jobs():
         if not (name == "support_voice_tests" and not lanes["voice"])
         and not (name == "support_webui_tests" and not lanes["webui"])
         and not (name == "ui_stack" and not stack_lane)
+        and not (name == "agent_shell_sandbox_macos" and not mac_lane)
     )
 
-    # Ten lanes from #1413, two platform sandbox jobs from #1920, the 20-run
+    # Ten lanes from #1413, the Linux sandbox job from #1920, the 20-run
     # repeat of changed tests, and the non-blocking quarantine job from #1471. The UI review stack job
-    # from #3160 counts only when its paths change.
-    assert active_jobs == 14
+    # from #3160 and the Mac sandbox job from #3294 count only when their paths change.
+    assert active_jobs == 13
 
 
 def test_main_prints_one_line_per_lane(monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO("packages/kollabor-webui/a.ts\n"))
     assert ci_changed_lanes.main([]) == 0
     out = capsys.readouterr().out
-    assert out == "webui=true\nvoice=false\nui_stack=true\n"
-    assert len(out.splitlines()) == 3
+    assert out == "webui=true\nvoice=false\nui_stack=true\nmac_sandbox=false\n"
+    assert len(out.splitlines()) == 4
 
 
 def test_all_flag_prints_every_lane_without_reading_stdin(monkeypatch, capsys):
@@ -173,4 +175,7 @@ def test_all_flag_prints_every_lane_without_reading_stdin(monkeypatch, capsys):
 
     monkeypatch.setattr(sys, "stdin", ExplodingStdin())
     assert ci_changed_lanes.main(["--all"]) == 0
-    assert capsys.readouterr().out == "webui=true\nvoice=true\nui_stack=true\n"
+    assert (
+        capsys.readouterr().out
+        == "webui=true\nvoice=true\nui_stack=true\nmac_sandbox=true\n"
+    )

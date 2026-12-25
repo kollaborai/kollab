@@ -187,6 +187,25 @@
       "limitation": "Real keyring, provider and provisioned-profile failure cases are not exercised."
     },
     {
+      "name": "First provider and its Profile",
+      "controls": [
+        "Add Provider steps for a custom endpoint",
+        "Check Connection"
+      ],
+      "states": [
+        "only the built-in provider listed and no Profile",
+        "first Profile created and set as Default"
+      ],
+      "status": "partial",
+      "suites": [
+        "first-profile-3352"
+      ],
+      "coverage": [
+        "tests/first-profile-seeded-provider-3352.browser.mjs"
+      ],
+      "limitation": "The engine is mocked: a real server, sign-in and harness providers are not exercised."
+    },
+    {
       "name": "Plugin controls",
       "controls": [
         "installed and built-in plugin rows",
@@ -2253,6 +2272,7 @@
       "src/components/panels/FieldRenderer.tsx:Button:2",
       "src/components/panels/FieldRenderer.tsx:Button:3",
       "src/components/panels/FieldRenderer.tsx:Button:4",
+      "src/components/panels/FieldRenderer.tsx:Button:5",
       "src/components/panels/FieldRenderer.tsx:FieldShell:1",
       "src/components/panels/FieldRenderer.tsx:FieldShell:2",
       "src/components/panels/FieldRenderer.tsx:FieldShell:3",
@@ -2265,6 +2285,7 @@
       "src/components/panels/FieldRenderer.tsx:Input:2",
       "src/components/panels/FieldRenderer.tsx:Input:3",
       "src/components/panels/FieldRenderer.tsx:Input:4",
+      "src/components/panels/FieldRenderer.tsx:LabelRow:1",
       "src/components/panels/FieldRenderer.tsx:NumberInput:1",
       "src/components/panels/FieldRenderer.tsx:ProviderMark:1",
       "src/components/panels/FieldRenderer.tsx:SearchableOptions:1",
@@ -2275,7 +2296,9 @@
       "src/components/panels/FieldRenderer.tsx:div:1",
       "src/components/panels/FieldRenderer.tsx:div:2",
       "src/components/panels/FieldRenderer.tsx:div:3",
+      "src/components/panels/FieldRenderer.tsx:div:4",
       "src/components/panels/FieldRenderer.tsx:p:1",
+      "src/components/panels/FieldRenderer.tsx:p:2",
       "src/components/panels/FieldRenderer.tsx:span:1",
       "src/components/panels/FieldRenderer.tsx:textarea:1",
       "src/components/panels/FormPanel.tsx:ArrowRight2Filled:1",
@@ -2782,6 +2805,8 @@
       "src/components/shell/AppSidebar.tsx:DropdownMenuContent:1",
       "src/components/shell/AppSidebar.tsx:DropdownMenuItem:1",
       "src/components/shell/AppSidebar.tsx:DropdownMenuItem:2",
+      "src/components/shell/AppSidebar.tsx:DropdownMenuItem:3",
+      "src/components/shell/AppSidebar.tsx:DropdownMenuItem:4",
       "src/components/shell/AppSidebar.tsx:DropdownMenuTrigger:1",
       "src/components/shell/AppSidebar.tsx:EyeFilled:1",
       "src/components/shell/AppSidebar.tsx:EyeSlashFilled:1",
@@ -2799,6 +2824,7 @@
       "src/components/shell/AppSidebar.tsx:Label:2",
       "src/components/shell/AppSidebar.tsx:Label:3",
       "src/components/shell/AppSidebar.tsx:Label:4",
+      "src/components/shell/AppSidebar.tsx:LifebuoyFilled:1",
       "src/components/shell/AppSidebar.tsx:MagicStarFilled:1",
       "src/components/shell/AppSidebar.tsx:MascotAvatar:1",
       "src/components/shell/AppSidebar.tsx:MascotAvatar:2",
@@ -2830,6 +2856,7 @@
       "src/components/shell/AppSidebar.tsx:SelectTrigger:1",
       "src/components/shell/AppSidebar.tsx:SelectValue:1",
       "src/components/shell/AppSidebar.tsx:Setting2Filled:1",
+      "src/components/shell/AppSidebar.tsx:ShieldTickFilled:1",
       "src/components/shell/AppSidebar.tsx:Sidebar:1",
       "src/components/shell/AppSidebar.tsx:SidebarContent:1",
       "src/components/shell/AppSidebar.tsx:SidebarFooter:1",
@@ -2849,6 +2876,8 @@
       "src/components/shell/AppSidebar.tsx:Suspense:2",
       "src/components/shell/AppSidebar.tsx:UserAddFilled:1",
       "src/components/shell/AppSidebar.tsx:WorkspacePicker:1",
+      "src/components/shell/AppSidebar.tsx:a:1",
+      "src/components/shell/AppSidebar.tsx:a:2",
       "src/components/shell/AppSidebar.tsx:div:1",
       "src/components/shell/AppSidebar.tsx:input:1",
       "src/components/shell/AppSidebar.tsx:p:1",
@@ -2856,6 +2885,7 @@
       "src/components/shell/AppSidebar.tsx:p:3",
       "src/components/shell/AppSidebar.tsx:p:4",
       "src/components/shell/AppSidebar.tsx:p:5",
+      "src/components/shell/AppSidebar.tsx:p:6",
       "src/components/shell/AppSidebar.tsx:span:1",
       "src/components/shell/ClampText.tsx:HoverCardPrimitive.Content:1",
       "src/components/shell/ClampText.tsx:HoverCardPrimitive.Portal:1",

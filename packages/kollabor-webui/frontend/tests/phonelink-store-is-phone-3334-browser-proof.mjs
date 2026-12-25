@@ -118,6 +118,7 @@ try {
     await check(context, `${width}: a paired phone can be unpaired from Settings`, async (page) => {
       // The loader sets this bridge when it pairs. The demo has no computer, so stand in for it.
       await page.evaluate(() => {
+        history.replaceState(null, "", "/index.html"); // the demo has no Computers page (#3362)
         window.__KOLLAB_APP__ = {
           ...window.__KOLLAB_APP__,
           phoneLink: {

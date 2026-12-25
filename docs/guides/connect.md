@@ -16,7 +16,7 @@ You do this once per machine. Call the machine that is already connected A, and 
 
 1. On A, run `/connect`. The Connect screen opens with a code, eight characters shown as `XXXX-XXXX`, counting down. It works for one device, for five minutes. On a small terminal, `/connect code` shows just the code. A first device with no network opens the code form instead: leave the code empty and press Enter to start a network on kollabor.ai, named after this device (`laptop-kollab-net` for a device called `laptop-kollab`), then run `/connect` again.
 2. On B, run `/connect` with nothing after it. Type the code into the private form and press Enter. Upper or lower case, with or without the dash. As soon as the relay has the request, the form says `request sent to kollabor.ai; waiting for approval on another device` and keeps watching. When A decides, it turns into `joined laptop-kollab-net as home-server. trust: open` (or `join request rejected`). `Esc` closes the form and the request keeps waiting; `/connect status` shows where it stands. B joins as `<hostname>-<folder>`, or `<hostname>-<parent>-<folder>` when another workspace on that computer already has the name (two checkouts of one repo); rename it any time with `/connect name <name>`.
-3. Within a couple of seconds A's screen shows `home-server wants to join   device ID abcd…ef01   [a]ccept [r]eject`. Press `a` to accept (with several requests, Up and Down pick one first), or run `/connect accept home-server`. The screen then prints `accepted home-server. it is now a trusted device on laptop-kollab-net.` and lists it under `online`.
+3. Within a couple of seconds A's screen shows `home-server wants to join   device ID abcd…ef01   [a]ccept [s]hare login [r]eject`. Press `a` to accept, or `s` to accept and [share your ChatGPT login](#share-your-chatgpt-login) (with several requests, Up and Down pick one first), or run `/connect accept home-server`. The screen then prints `accepted home-server. it is now a trusted device on laptop-kollab-net.` and lists it under `online`.
 4. Every device on the network is listed on that screen and in `/connect status`, with its agents as `agent@device`.
 
 A code works for one device. Once you accept or reject a request, the line reads `used   press c for a new code`; after five minutes unused it reads `expired   press c for a new code`. Press `c` for a new one. The screen closes with `Esc`. In the default launch (a daemon plus an attached window) the screen is the same: it reads the daemon's requests and roster, and your `a` and `r` go to the daemon. A second window in the same workspace, with no daemon, can read the network but not act on it: its screen shows the network and this device, says `another window in this workspace runs the network; use /connect there`, and offers no code or keys; so does an attached window whose daemon lost the workspace to such a window. A long device name shows whole and is cut with `…` only when its row is wider than the terminal.
@@ -25,9 +25,22 @@ Codes go only in that private form. If you type a code into a command or into ch
 
 **What accepting copies.** A's settings follow A onto every device it accepts by code, sealed so only that device can open them: the overrides in `~/.kollab/config.json` (loadouts, models, API keys), MCP servers, `agents/` and `skills/`. They go out when you accept, again within about ten seconds of any change on A (switch your loadout with `/llm` and B follows), and when B reconnects. A wins: on B each synced setting is read-only in `/config`, marked `managed by A`, and an API key shows only as `set`.
 
-Not copied: ChatGPT sign-ins (two machines sharing one refresh token would sign each other out, so B runs its own `/login`), project `.kollab/` folders, vaults, conversations, and the settings that describe one machine (`kollabor.updates`, `kollabor.permissions`, `plugins.hub`, `plugins.voice`). A stranger you accept from a knock gets none of it.
+Not copied: a ChatGPT sign-in, unless you share it (next section), project `.kollab/` folders, vaults, conversations, and the settings that describe one machine (`kollabor.updates`, `kollabor.permissions`, `plugins.hub`, `plugins.voice`). A stranger you accept from a knock gets none of it.
 
 `/connect leave` on B keeps the values it received as its own. `/connect revoke B` on A, or revoking A on B, stops the updates. Joining also copies A's active API-key profile once, as a private profile named `kollab-…`, so B can list that loadout next to the synced ones.
+
+## Share your ChatGPT login
+
+Press `s` instead of `a` on a join request, and B can use your ChatGPT plan without signing in. For a device that already joined, run `/connect share <device>`, or open Settings > Network > Access in the web app, pick the device under **Share ChatGPT Login** and select **Apply**.
+
+- One device keeps the login fresh and the others take its result, so they do not sign each other out. `/login status` names that device. If two devices could not reach each other for a day and both refreshed, one is signed out; sign in once on any of them.
+- A device whose trust level is not `open` takes its first login only from the device that accepted it.
+- Sign in again on any device that shares it and the others follow.
+- `/login logout` on B removes the login there and keeps it out until you sign in there again. `/connect leave` on B drops its copy too.
+- `/connect revoke B` stops sending, but B still holds the login it has. Sign in again on A to move everyone else to a new one. If B was lost or stolen, first log out of all devices at chatgpt.com.
+- To keep one computer out of it, turn off **ChatGPT Login Sharing** under Hub in `/config` there.
+
+A device you share with can use your ChatGPT account until you do that. Share only with devices you would hand your laptop to. The rules are in [the shared login](../specs/agent-network-simple-flow.md#the-shared-login-milestone-5).
 
 ## Message an agent on another machine
 
@@ -134,8 +147,8 @@ Enter sets it up now; Esc for later (/connect any time).
 - **Enter, on a computer that shares a network with another computer.** Opens the Connect screen, with a join code and the same "On your other computer" steps.
 - **Esc.** Leaves it for later; `/connect` does the same thing at any time.
 - **After a join.** One line says settings arrive sealed from the computer that
-  issued the code, and that a ChatGPT login does not travel: run `/login` on this
-  computer.
+  issued the code, and that a ChatGPT login comes along only when a person there
+  shares it.
 
 The notice is asked once per machine. Enter and Esc both count as an answer and
 write one marker file, `~/.kollab/connect-guide-seen`; quitting without answering

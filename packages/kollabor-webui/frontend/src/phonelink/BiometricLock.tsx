@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { KollabLogo } from "@/components/icons/kollab-logo";
+import { inStoreDemo } from "@/utils/page-route";
 import {
   createPhoneAppLockController,
   readBiometricSettings,
@@ -10,7 +11,8 @@ import {
 } from "./biometric";
 
 export function PhoneAppSecurityBoundary({ children }: { children: ReactNode }) {
-  if (!__KOLLAB_STORE_BUILD__) return children;
+  // The demo is sample data. Locking it would also lock a computer that is paired right after it (#3396).
+  if (!__KOLLAB_STORE_BUILD__ || inStoreDemo(window.location.search)) return children;
   return <PhoneAppSecurityBoundaryContent>{children}</PhoneAppSecurityBoundaryContent>;
 }
 

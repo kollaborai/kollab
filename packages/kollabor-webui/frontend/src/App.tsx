@@ -135,6 +135,7 @@ import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
+import { useSharedDock } from "@/hooks/use-shared-dock";
 import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
@@ -709,7 +710,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     }
   }, [pageOpen]);
 
-  const rooms = useRooms(api);
+  const { sync: syncDock, dock: sharedDock } = useSharedDock(api);
+  const rooms = useRooms(api, sharedDock);
   const { setId: selectRoomId } = rooms;
   const returnToChat = useCallback(() => {
     selectRoomId(undefined);
@@ -830,13 +832,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setNetwork((current) => reuseIfEqual(current, network));
     setOffline((current) => reuseIfEqual(current, offline));
     syncHidden(hiddenStamp, result.hidden);
+    void syncDock(result.dock_revision);
     syncOrder(orderStamp, {
       order: result.order ?? [],
       revision: result.order_revision ?? 0,
       warning: result.order_warning ?? null,
     });
     return next;
-  }, [stampHidden, syncHidden, stampOrder, syncOrder, sessionGate]);
+  }, [stampHidden, syncHidden, stampOrder, syncOrder, syncDock, sessionGate]);
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -1387,7 +1390,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
       setStartedFor(folder);
       // Restore this engine's newest chat unless the person has opened one.
-      const first = chatToRestore(result, openedRef.current);
+      const first = chatToRestore(result, openedRef.current, inPhoneApp(window.location.pathname));
       if (first) {
         setBusyMessage("Restoring session…");
         openedRef.current = true;
@@ -1899,6 +1902,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
+          sharedDock={sharedDock}
           bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined, type: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}

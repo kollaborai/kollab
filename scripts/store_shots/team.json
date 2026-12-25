@@ -1,0 +1,8 @@
+{
+  "koordinator": { "cut": "sphere", "color": [120, 190, 33], "face": "disney", "hat": "hardhat" },
+  "lapis": { "cut": "brilliant", "color": [35, 98, 235], "face": "kawaii", "hat": "headphones" },
+  "ruby": { "cut": "pear", "color": [225, 38, 60], "face": "heart", "hat": "wizard" },
+  "citrine": { "cut": "cushion", "color": [250, 200, 40], "face": "kawaii", "hat": "crown", "fur": "plush", "furColor": "gem" },
+  "amethyst": { "cut": "cushion", "color": [150, 84, 224], "face": "shades", "hat": "none" },
+  "coral": { "cut": "egg", "color": [255, 122, 92], "face": "gleam", "hat": "beret" }
+}

@@ -154,7 +154,7 @@ export const MENU_CARDS = {
   },
   help: {
     title: "Help",
-    description: "Learn: short guides to Kollab, with the commands to run. What’s New: release notes for every version, newest first.",
+    description: "Learn: short guides to Kollab, with the commands to run. What’s New: release notes for every version, newest first. Support and Privacy Policy open kollabor.ai in your browser.",
     icon: MessageQuestionFilled,
     color: MENU_COLORS.view,
   },
