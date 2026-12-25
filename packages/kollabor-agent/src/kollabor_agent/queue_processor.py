@@ -3256,6 +3256,12 @@ class QueueProcessor:
                 bucket[0] += usage.get("prompt_tokens", 0)
                 bucket[1] += usage.get("completion_tokens", 0)
                 bucket[2] += usage.get("cache_read_tokens", 0)
+                total_key = "total_estimated_cost_usd" if estimated else "total_cost_usd"
+                call_cost = calculate_cost(
+                    key[0], key[1], usage.get("prompt_tokens", 0),
+                    usage.get("completion_tokens", 0), usage.get("cache_read_tokens", 0),
+                )
+                self.session_stats[total_key] = self.session_stats.get(total_key, 0.0) + call_cost
 
             usage_fields_known = {"prompt_tokens": True, "completion_tokens": True}
 
@@ -3500,22 +3506,9 @@ class QueueProcessor:
                     self.session_stats["last_cost_model"] = (
                         priced_models[0] if len(priced_models) == 1 else "mixed"
                     )
-                    self.session_stats["total_cost_usd"] = (
-                        self.session_stats.get("total_cost_usd", 0.0) + turn_cost
-                    )
                 else:
                     self.session_stats["cost_usd"] = 0.0
                     self.session_stats["last_cost_model"] = ""
-
-                estimated_cost = sum(
-                    calculate_cost(provider, model, prompt, completion, cached)
-                    for (provider, model), (prompt, completion, cached)
-                    in accumulated_tokens["estimated_cost_by_model"].items()
-                )
-                self.session_stats["total_estimated_cost_usd"] = (
-                    self.session_stats.get("total_estimated_cost_usd", 0.0)
-                    + estimated_cost
-                )
 
                 logger.debug(
                     f"Token usage{' (estimated)' if usage_is_estimated else ''}: "
