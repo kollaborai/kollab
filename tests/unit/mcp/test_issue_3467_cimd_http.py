@@ -19,10 +19,12 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("supports_cimd", [False, True])
-async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkeypatch, tmp_path, caplog, supports_cimd):
+@pytest.mark.parametrize(("supports_cimd", "valid_document"), [(False, True), (True, True), (True, False)])
+async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(
+    monkeypatch, tmp_path, caplog, supports_cimd, valid_document,
+):
     caplog.set_level(logging.DEBUG)
-    vault, registered, exchanges = {}, [], []
+    vault, registered, exchanges, fetched = {}, [], [], []
     issuer = "https://fixture.test/auth"
     metadata_url = "https://client.example/mcp/client.json?version=fixture-private-query"
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
@@ -57,12 +59,21 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkey
         exchanges.append(parse_qs((await request.body()).decode()))
         return JSONResponse({"access_token": "fixture-token", "token_type": "Bearer"})
 
+    async def client_document(request):
+        fetched.append(request.headers.get("authorization"))
+        return JSONResponse({
+            "client_id": metadata_url if valid_document else "https://client.example/wrong",
+            "client_name": "Kollab", "redirect_uris": ["http://127.0.0.1/callback"],
+            "token_endpoint_auth_method": "none",
+        })
+
     app = Starlette(
         routes=[
             Route("/.well-known/oauth-protected-resource/mcp", resource),
             Route("/.well-known/oauth-authorization-server/auth", metadata),
             Route("/auth/register", register, methods=["POST"]),
             Route("/auth/token", token, methods=["POST"]),
+            Route("/mcp/client.json", client_document),
         ]
     )
     manager = StreamableHTTPSessionManager(app=Server("fixture", version="1"), stateless=True, json_response=True)
@@ -89,11 +100,19 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkey
     )
     async with manager.run():
         task = asyncio.create_task(connection.connect())
+        challenge_task = asyncio.create_task(auth.challenge())
         try:
-            challenge = parse_qs(urlsplit(await auth.challenge()).query)
+            done, _ = await asyncio.wait((task, challenge_task), timeout=30, return_when=asyncio.FIRST_COMPLETED)
+            if supports_cimd and not valid_document:
+                assert task in done and not await task
+                assert fetched == [None] and not registered and not exchanges
+                return
+            assert challenge_task in done
+            challenge = parse_qs(urlsplit(await challenge_task).query)
             expected = metadata_url if supports_cimd else "dynamic-client"
             assert challenge["client_id"] == [expected]
             assert registered == ([] if supports_cimd else [True])
+            assert fetched == ([None] if supports_cimd else [])
             auth.complete(code="fixture-code", state=challenge["state"][0])
             assert await asyncio.wait_for(task, 30)
             assert exchanges[0]["client_id"] == [expected]
@@ -101,7 +120,7 @@ async def test_sdk_selects_advertised_client_metadata_or_dynamic_fallback(monkey
         finally:
             auth.cancel()
             await connection.close()
-            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(task, challenge_task, return_exceptions=True)
 
 
 @pytest.mark.asyncio
