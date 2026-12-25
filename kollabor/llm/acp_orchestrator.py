@@ -635,6 +635,11 @@ class ACPOrchestrator:
                 "hub_agents to collaborate, and task_checkpoint and task_complete for Hub tasks given to you. "
                 "A thread handle may be used only after you received or started it."
             )
+            identity_lines = getattr(self.hub_plugin, "_identity_lines", None)
+            if callable(identity_lines):
+                lines = identity_lines()
+                if lines:
+                    self._runner._preface += "\n\n" + "\n".join(lines)
             self._binding_conversation_id = self._conversation_id()
             self._resume_requested = binding is not None
             await self._runner.start(binding=binding)
