@@ -50,14 +50,33 @@ look() {
   sudo -n "$PYTHON" -I - "$RELAY_HOME" "$PROC" "$HOME" "$@" <<'PY'
 import os, re, sys
 from bisect import bisect
-from errno import EINVAL, ENOENT, ESRCH
+from errno import EINVAL, ELOOP, ENAMETOOLONG, ENOENT, ENOTDIR, ESRCH
 from functools import cache
 from pathlib import Path
+from stat import S_IFDIR, S_IFMT, S_IFREG
 
 relay, proc = Path(sys.argv[1]), Path(sys.argv[2])
 home, name_of_a_release, unit_folders = sys.argv[3:]
-is_dir, real = cache(os.path.isdir), cache(os.path.realpath)
 used, looked = set(), set()
+
+def ask(question, path, nothing=""):
+    """The answer, or nothing when nothing is there: a path can lead nowhere or name no link, a process can end meanwhile,
+    and one of the kernel has no program. EINVAL also comes from one that ended while its parent did not ask yet. Every
+    other error ends the look."""
+    try:
+        return question(path)
+    except OSError as error:
+        if error.errno not in (EINVAL, ELOOP, ENAMETOOLONG, ENOENT, ENOTDIR, ESRCH):
+            raise
+        return nothing
+
+@cache
+def kind(path):
+    return ask(lambda path: S_IFMT(os.stat(path).st_mode), path)
+
+@cache
+def real(path):
+    return ask(lambda path: os.path.realpath(path, strict=True), path) or os.path.realpath(path)
 
 def note(text):
     """Every release whose name is in the text."""
@@ -71,7 +90,7 @@ def follow(line):
     ends = [found.start() for found in re.finditer(r"[\s\"'=:;,]|$", line)]
     for begin in (found.start() for found in re.finditer("/", line)):
         for path in (line[begin:end] for end in ends[bisect(ends, begin):]):
-            if not is_dir(os.path.dirname(path)):
+            if kind(os.path.dirname(path)) != S_IFDIR:
                 break
             note(real(path) + "/")
 
@@ -94,26 +113,18 @@ def follow_unit(file):
             follow(re.sub("[\"']", "", text))
 
 def units(path):
-    if path.is_symlink():
-        note(os.readlink(path))
+    target = ask(os.readlink, path)
+    if target:
+        note(target)
         note(real(path))
     if real(path) in looked:
         return
     looked.add(real(path))
-    if path.is_dir():
+    if kind(path) == S_IFDIR:
         for name in os.listdir(path):
             units(path / name)
-    elif path.is_file():
+    elif kind(path) == S_IFREG:
         follow_unit(path)
-
-def unless_ended(read, path, nothing=""):
-    """A process can end meanwhile, and one of the kernel has no program. EINVAL: ended, but its parent did not ask yet."""
-    try:
-        return read(path)
-    except OSError as error:
-        if error.errno not in (EINVAL, ENOENT, ESRCH):
-            raise
-        return nothing
 
 try:
     for folder in unit_folders.splitlines():
@@ -128,13 +139,13 @@ try:
         sys.exit(f"no processes in {proc}")
     for process in processes:
         for name in ("cmdline", "environ"):
-            for word in os.fsdecode(unless_ended(Path.read_bytes, process / name)).split("\0"):
+            for word in os.fsdecode(ask(Path.read_bytes, process / name, b"")).split("\0"):
                 follow(word)
         for name in ("maps", "mountinfo"):  # the kernel writes real paths
-            note(os.fsdecode(unless_ended(Path.read_bytes, process / name)))
-        opened = [process / "fd" / name for name in unless_ended(os.listdir, process / "fd", [])]
+            note(os.fsdecode(ask(Path.read_bytes, process / name, b"")))
+        opened = [process / "fd" / name for name in ask(os.listdir, process / "fd", [])]
         for link in (process / "cwd", process / "exe", *opened):
-            note(unless_ended(os.readlink, link))
+            note(ask(os.readlink, link))
 except OSError as error:
     sys.exit(f"cannot read {error.filename}: {error.strerror}")
 print(*used, sep="\n")
@@ -143,23 +154,28 @@ PY
 
 # Remove the releases that this script made, except the newest three and each one that look finds.
 prune() (
-  made='[0-9]{8}-[0-9]{6}-pypi-[0-9]+\.[0-9]+\.[0-9]+'
+  pattern='[0-9]{8}-[0-9]{6}-pypi-[0-9]+\.[0-9]+\.[0-9]+'
   cd "$RELAY_HOME/releases" || exit 1
-  old=$(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||' | { grep -xE "$made" || true; } \
-    | LC_ALL=C sort -r | tail -n +4)
-  [ -n "$old" ] || exit 0
-
-  units=$(systemd-analyze unit-paths && systemd-analyze --user unit-paths) \
-    || { echo "cannot tell the unit folders; nothing removed"; exit 1; }
-  used=$(look "$made" "$units" 2>&1) || { echo "${used:-cannot look as root}; nothing removed"; exit 1; }
-
-  failed=0
+  made=
   while IFS= read -r name; do
     # Python writes the command that made a venv into it, so a folder that somebody made or copied does not count.
     if [[ "$(grep -s '^command = ' "$name/.venv/pyvenv.cfg")" != *" -m venv $PWD/$name/.venv" ]] \
       || [ -n "$(ls -A "$name" | grep -vxE '\.venv|pip\.err')" ]; then
       echo "kept release $name: not everything in it is from this script"
-    elif [[ "$used" = *"$name"* ]]; then
+    else
+      made+=$name$'\n'
+    fi
+  done < <(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||' | grep -xE "$pattern" | LC_ALL=C sort -r)
+  old=$(printf '%s' "$made" | tail -n +4)
+  [ -n "$old" ] || exit 0
+
+  units=$(systemd-analyze unit-paths && systemd-analyze --user unit-paths) \
+    || { echo "cannot tell the unit folders; nothing removed"; exit 1; }
+  used=$(look "$pattern" "$units" 2>&1) || { echo "${used:-cannot look as root}; nothing removed"; exit 1; }
+
+  failed=0
+  while IFS= read -r name; do
+    if [[ "$used" = *"$name"* ]]; then
       echo "kept release $name: in use"
     elif rm -r -- "./$name"; then
       echo "removed release $name"
