@@ -817,6 +817,26 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setContextCompactionStatus(null);
   }, [activeId]);
 
+  // Startup, another folder and a change in Settings each read the providers, and those reads can overlap: an answer
+  // for a folder that is no longer chosen, or older than the one shown, does not count (#3353).
+  const providerReads = useRef({ asked: 0, shown: 0 });
+  const readProviders = useCallback(async (folder: string) => {
+    const read = ++providerReads.current.asked;
+    const result = await api.listProfiles(folder);
+    if (folder !== workspacePathRef.current.trim() || read < providerReads.current.shown) return;
+    providerReads.current.shown = read;
+    setProfiles((current) => reuseIfEqual(current, result.profiles || []));
+    setProfilesLoaded(true);
+    // New Session starts on the default loadout when there is one, else the active profile's own model. A model picked
+    // by hand stays (#957, #2743).
+    if (!pickedByHandRef.current) {
+      const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
+      setSelectedProfile(start.profile);
+      setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
+    }
+    setStartedFor(folder);
+  }, []);
+
   const { stamp: stampHidden, sync: syncHidden } = hiddenAgents;
   const { stamp: stampOrder, sync: syncOrder } = sidebarOrder;
   const [sessionGate] = useState(createSessionRefreshGate);
@@ -843,28 +863,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [stampHidden, syncHidden, stampOrder, syncOrder, syncDock, sessionGate]);
 
   const loadProfiles = useCallback(async () => {
-    try {
-      const folder = workspacePathRef.current.trim();
-      const p = await api.listProfiles(folder);
-      setProfiles((current) => reuseIfEqual(current, p.profiles || []));
-      setProfilesLoaded(true);
-      // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
-      if (!pickedByHandRef.current) {
-        const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
-        setSelectedProfile(start.profile);
-        setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-      }
-      setStartedFor(folder);
-    } catch {
-      // Keep last known profiles if unavailable.
-    }
+    // Keep last known profiles if unavailable.
+    await readProviders(workspacePathRef.current.trim()).catch(() => {});
     try {
       const result = await api.listLoadouts();
       setLoadouts((current) => reuseIfEqual(current, result.loadouts || []));
     } catch {
       // Keep last known loadouts if unavailable.
     }
-  }, []);
+  }, [readProviders]);
 
   const applyLaunchPool = useCallback((next: AgentPoolEntry[]) => {
     setLaunchPool((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
@@ -1371,25 +1378,17 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setBusy(true);
       setBusyMessage("Connecting to kollab…");
       await api.loadConfig();
-      const folder = workspacePathRef.current.trim();
-      const [result, profileResult, loadoutResult, agentResult] = await Promise.all([
+      const [result, , loadoutResult, agentResult] = await Promise.all([
         loadSessions(),
-        api.listProfiles(folder).catch(() => null),
+        readProviders(workspacePathRef.current.trim()).catch(() => {}), // the effect below asks again and shows why
         api.listLoadouts().catch(() => ({ loadouts: [], count: 0 })),
         refreshAgentPool(false),
       ]);
       if (!mounted || operation !== operationRef.current) return;
-      const nextProfiles = profileResult?.profiles || [];
-      setProfiles(nextProfiles);
       setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
-      // New Session starts on the default loadout when there is one, else the active profile's own model.
-      const start = startingChoice(nextProfiles, profileResult?.active, profileResult?.default_loadout);
-      setSelectedProfile(start.profile);
-      setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-      setStartedFor(profileResult ? folder : null);
       // Restore this engine's newest chat unless the person has opened one.
       const first = chatToRestore(result, openedRef.current, inPhoneApp(window.location.pathname));
       if (first) {
@@ -1428,35 +1427,23 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     return () => {
       mounted = false;
     };
-  }, [firstRun, loadSessions, refreshAgentPool]);
+  }, [firstRun, loadSessions, readProviders, refreshAgentPool]);
 
   // The providers and the default loadout belong to the folder a session starts in: that folder's own project and
   // local config can set them. An idle page without an answer for that folder asks: the Workspace field changed, or
-  // startup got none. A model picked by hand stays (#957, #3353).
+  // startup got none (#957, #3353).
   useEffect(() => {
     const folder = workspacePath.trim();
     if (busy || folder === startedFor) return;
     let stale = false;
-    api
-      .listProfiles(folder)
-      .then((result) => {
-        if (stale) return;
-        setProfiles((current) => reuseIfEqual(current, result.profiles || []));
-        if (!pickedByHandRef.current) {
-          const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
-          setSelectedProfile(start.profile);
-          setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-        }
-        setStartedFor(folder);
-      })
-      .catch((reason) => {
-        if (!stale) setFolderError(errorText(reason));
-      });
+    readProviders(folder).catch((reason) => {
+      if (!stale) setFolderError(errorText(reason));
+    });
     return () => {
       stale = true;
       setFolderError(null);
     };
-  }, [workspacePath, startedFor, busy]);
+  }, [workspacePath, startedFor, busy, readProviders]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
   const startChoiceFor = (folder: string, forOfflineAgent = false): Promise<ModelChoice> =>
