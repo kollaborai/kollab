@@ -306,3 +306,40 @@ async def test_multiple_reports_do_not_erase_the_reserved_spend_cut(harness, mon
     assert acp._spend_cut_turn == (runner, 7)
     assert llm.session_stats["cut_by_spend_limit"] == 1
     acp.schedule_cancel.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spend_cut", [False, True])
+async def test_turn_completion_distinguishes_human_stop_from_spend_cut(harness, monkeypatch, spend_cut):
+    from unittest.mock import AsyncMock
+
+    from kollabor.llm import acp_orchestrator as module
+    from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPRunner
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    llm.session_stats["total_cost_usd"] = 2
+    runner = ACPRunner(ACPProfile("fake", ("fake",)))
+    runner.session_id = "fake"
+    runner._connection = object()
+    acp._runner = runner
+    admission = runner.admit("hello", request_id="request", source="user")
+    if spend_cut:
+        acp._spend_cut_turn = (runner, admission.turn_id)
+    admission.future.set_exception(ACPError("ACP turn cancelled"))
+    acp._persist_chat_stream_outcome = AsyncMock()
+    acp._notify_hub_completion = AsyncMock()
+    acp._requeue_observations = Mock()
+    acp._flush_observations = Mock()
+    events = []
+    monkeypatch.setattr(module, "publish_semantic", lambda _bus, name, **kw: events.append((name, kw)))
+
+    result = await acp._complete(admission)
+    reason = "spend_limit" if spend_cut else "cancelled"
+    assert result["stop_reason"] == reason
+    assert result["end_frame"]["stopReason"] == reason
+    assert acp._persist_chat_stream_outcome.await_args.args[1] == ("completed" if spend_cut else "cancelled")
+    turn = next(event for name, event in events if name == "turn_complete")
+    assert turn["stop_reason"] == reason
+    if spend_cut:
+        assert turn["error"] == llm.spend_limit.pause_text
