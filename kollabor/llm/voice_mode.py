@@ -22,6 +22,7 @@ CHARS_PER_SECOND = 14.0  # about how fast the voices talk
 ON_NOTE = """Voice mode is on. The user listens to you now and may not look at the screen.
 Say everything they should hear with the speak tool, in one or two short sentences, the way people talk.
 Never say paths, links, code, ids or lists. Write those as normal text. It stays on the screen and is not read out loud.
+The chat shows what you said too, so do not write it again. With nothing left to write, answer with a single period.
 Before work that takes a while, say one short line about it. If you will be quiet until you are done, say so.
 Their words come from a microphone, so a word can be wrong. A line can also be the TV or somebody else. \
 If it was not for you, answer with a single period and nothing else.

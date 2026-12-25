@@ -51,7 +51,7 @@ After:
    on.
 4. You talk while it talks. It stops at once. It knows what you heard of its line and what you did not.
 5. You say "stop". The work stops. You say "bye". Voice ends.
-6. The chat keeps everything the agent wrote. What it said out loud is there too, as its own line.
+6. The chat keeps everything the agent wrote. What it said out loud is there too, and reads as its reply.
 
 While the agent works, the strip above the message box shows Thinking, also in the moment before a line is heard.
 Remote budget: nothing new. The page gets the same events as before; the lines come as audio.
@@ -73,14 +73,16 @@ Remote budget: nothing new. The page gets the same events as before; the lines c
 No new labels. What the agent reads is in `kollabor/llm/voice_mode.py`:
 
 - when voice goes on: that the user listens, to say what they should hear with the speak tool in one or two short
-  sentences, never paths, links, code, ids or lists, to say a line before long work, that a line can be misheard or come
-  from the TV, and to answer with a single period when it was not for it;
+  sentences, never paths, links, code, ids or lists, that the chat shows those words too, to say a line before long
+  work, that a line can be misheard or come from the TV, and to answer with a single period when it was not for it or
+  when nothing is left to write;
 - when voice goes off: that the user reads again;
 - once, when you talked over it: what you heard of its line and what you did not;
 - once, after 20 seconds of silence while it works: to say a line, or to say it will be quiet until it is done;
 - once, when the turn ends with only a written answer to spoken words: to say it.
 
-A reply that is only a period never shows up in the chat, live or after a reload.
+A reply that is only a period never shows up in the chat, live or after a reload. Its row has no parts. A reply that the
+model left empty has a blank text part, and the page still says so.
 
 ## Contract
 
@@ -94,7 +96,8 @@ Voice mode is a state of the agent, not of a turn.
   to agent CLIs.
 - `GET /voice/sessions/{id}/speech` is one NDJSON stream for as long as the room lives: `{"busy": true}` when the agent
   starts or stops working, `{"say": [sentence, ...]}` for a line, `{}` as a sign of life. Opening it turns voice mode
-  on; closing it turns voice mode off. The engine makes each line speakable (`spoken_sentences`) before it sends it.
+  on. Voice mode goes off when the room stops, or when the stream broke and no new one came for 15 s. The engine makes
+  each line speakable (`spoken_sentences`) before it sends it.
 - `POST /voice/sessions/{id}/turns` hands over the user's words and answers `{"accepted": true}`. `talk_over`, `heard`
   and `missed` say what they talked over.
 - The notes ride on the newest message of a request (`QueueProcessor._attach_context`), never in the system prompt, so
@@ -140,8 +143,9 @@ away again.
 
 1. The engine dies or the page's computer sleeps: voice mode ends by itself after 60 s, and the next message tells the
    agent.
-2. The stream between worker and engine breaks: the worker opens it again after a second. Words said meanwhile wait up to
-   5 s for it, then the page shows that the agent is not running.
+2. The stream between worker and engine breaks: the worker opens it again after a second, and voice mode stays on for
+   15 s. The new stream gets the lines the agent said meanwhile. Your words wait up to 5 s for it, then the page shows
+   that the agent is not running.
 3. The agent was started by an older Kollab and has no voice mode: the microphone shows a message that names the agent
    and says to restart it, before anything is downloaded.
 4. The agent forgets to speak: it is asked once at the end of the turn, and once after 20 s of silence.
