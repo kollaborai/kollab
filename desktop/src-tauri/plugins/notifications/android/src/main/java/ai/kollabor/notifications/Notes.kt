@@ -43,7 +43,6 @@ object Notes {
         val builder = NotificationCompat.Builder(context, "agents").setSmallIcon(R.drawable.notification_mark)
             .setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true).setContentIntent(pending).setPriority(NotificationCompat.PRIORITY_DEFAULT)
-        if (session != null) builder.setGroup(session)
         try { manager.notify(session, 0, builder.build()) } catch (_: SecurityException) { }
     }
 }

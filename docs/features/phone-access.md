@@ -308,9 +308,9 @@ continues to work.
 
 **Settings > Notifications** in the phone app asks the paired computer to tell
 this phone what its agents do while Kollab is closed (#3534). Only an app version
-that can receive notifications shows the page: the iPhone app (#3536) and Android
-app with Google services and configured messaging (#3537). The relay must be able to reach Apple or Google (#3535);
-with any other relay the page says so.
+that can receive notifications shows the page: the iPhone app (#3536) and the
+Android app on a phone with Google's services (#3537). The relay must be able to
+reach Apple or Google (#3535); with any other relay the page says so.
 
 Switching it on brings up the phone's own question. After a no, the page says so
 and has a button to the phone's settings. A tap on a notification opens its chat,
@@ -323,11 +323,11 @@ extension can read it. When the extension cannot open the seal, the notification
 says `An agent has news for you.` **Unpair This Phone** deletes the key, and so
 does the first start after the app was deleted and installed again.
 
-On Android, Firebase Cloud Messaging delivers a data message to the app's service.
-The service opens the seal with a key kept in encrypted app storage, protected by
-Android Keystore. Unpairing or erasing the app's data deletes the key. The phone
-shows notifications in the **Agents** channel. Firebase messaging is enabled only
-when notifications are used; analytics is not included.
+On Android the sealed text arrives through Firebase Cloud Messaging, and the app
+itself opens it and shows the notification, in the channel **Agents**. The key is
+in the app's own storage, encrypted with a key of the Android Keystore. The app
+talks to Firebase only after a person switched notifications on, and it has none
+of Firebase's analytics.
 
 A notification comes in two cases:
 

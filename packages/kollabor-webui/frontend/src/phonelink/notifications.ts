@@ -3,8 +3,9 @@ import type { EngineApi } from "@/api";
 /** What the native phone app puts on the page (#3536, #3537). An app without it cannot get a notification. */
 export type NativeNotifications = {
   platform: "ios" | "android";
-  /** Where this phone gets notifications and the key that opens them. The first call asks the person; null is a no. */
+  /** Android only: false without Google's services or without the project's values in the build (#3537). The page hides its row then. */
   available?(): Promise<boolean>;
+  /** Where this phone gets notifications and the key that opens them. The first call asks the person; null is a no. */
   enable(): Promise<{ token: string; key: string } | null>;
   openSettings?(): Promise<void>;
   forget?(): Promise<void>;

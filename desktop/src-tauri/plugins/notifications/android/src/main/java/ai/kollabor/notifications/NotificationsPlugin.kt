@@ -40,7 +40,6 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
     @Command fun enable(invoke: Invoke) {
         host.runOnUiThread {
             pending.add(invoke)
-            handler.postDelayed({ finish(invoke) { invoke.reject("Notifications could not start.") } }, 15000)
             val prefs = host.getSharedPreferences("kollab-notifications", Activity.MODE_PRIVATE)
             if (Build.VERSION.SDK_INT >= 33 && !NotificationManagerCompat.from(host).areNotificationsEnabled() && !prefs.getBoolean("asked", false)) {
                 prefs.edit().putBoolean("asked", true).apply()
@@ -54,6 +53,8 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
         if (!NotificationManagerCompat.from(host).areNotificationsEnabled()) {
             finish(invoke) { invoke.resolve() }; return
         }
+        // The person may take any time to answer. Only Google's answer has a limit: without a connection it never comes.
+        handler.postDelayed({ finish(invoke) { invoke.reject("Notifications could not start.") } }, 15000)
         try {
             host.getSharedPreferences("kollab-notifications", Activity.MODE_PRIVATE).edit().putBoolean("firebase-started", true).apply()
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->

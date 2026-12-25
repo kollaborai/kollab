@@ -296,15 +296,8 @@ export function PanelHost({
 }) {
   const isMobile = useIsMobile();
   const notifications = useMemo(() => nativeNotifications(), []);
-  const [notificationsAvailable, setNotificationsAvailable] = useState(false);
-  useEffect(() => {
-    let active = true;
-    if (notifications && !notifications.available) setNotificationsAvailable(true);
-    else if (notifications?.available) void notifications.available().then((value) => {
-      if (active) setNotificationsAvailable(value);
-    }).catch(() => { if (active) setNotificationsAvailable(false); });
-    return () => { active = false; };
-  }, [notifications]);
+  const [notificationsAvailable, setNotificationsAvailable] = useState(Boolean(notifications && !notifications.available));
+  useEffect(() => { void notifications?.available?.().then(setNotificationsAvailable, () => undefined); }, [notifications]);
   const sessionId = session.session_id;
   const api = useMemo(() => mode === "app" && session.device
     ? engineApi.remoteDeviceSettings(sessionId) : engineApi, [engineApi, mode, session.device, sessionId]);
@@ -1087,7 +1080,7 @@ export function PanelHost({
   const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
   const appAreas = SETTINGS_TABS.filter((item) =>
     item.id === "security" || item.id === "notifications"
-      ? __KOLLAB_STORE_BUILD__ && !session.device && (item.id === "security" || (notifications && notificationsAvailable))
+      ? __KOLLAB_STORE_BUILD__ && !session.device && (item.id === "security" || notificationsAvailable)
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||

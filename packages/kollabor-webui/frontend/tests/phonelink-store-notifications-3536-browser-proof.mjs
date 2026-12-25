@@ -1,8 +1,8 @@
 // Run after `npm run build:store` with:
 //   node tests/phonelink-store-notifications-3536-browser-proof.mjs [screenshot-dir]
 // CHROME_PATH optionally selects a Chromium executable.
-// The iPhone's part of the notifications in the packaged store app (#3536): what the page says after a no, and where a tap leads.
-// The iPhone itself is played by this file. Its Swift half is checked by hand on a phone.
+// The phone's part of the notifications in the packaged store app (#3536, #3537): what the page says after a no, and where a tap leads.
+// The phone itself is played by this file. Its Swift and Kotlin halves are checked by hand on a phone.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -28,19 +28,20 @@ const browser = await chromium.launch({
 });
 
 try {
-  for (const viewport of [{ width: 390, height: 844 }, { width: 820, height: 1180 }]) {
+  for (const [platform, viewport] of [["ios", { width: 390, height: 844 }], ["ios", { width: 820, height: 1180 }], ["android", { width: 390, height: 844 }], ["android", { width: 820, height: 1180 }]]) {
     const context = await browser.newContext({ viewport, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     const page = await context.newPage();
     page.setDefaultTimeout(60_000); // a busy CI machine is slow, not wrong
-    await page.addInitScript(() => {
+    await page.addInitScript((platform) => {
       window.__KOLLAB_NOTIFICATIONS__ = {
-        platform: "ios",
+        platform,
+        ...(platform === "android" ? { available: () => new Promise((resolve) => { window.__available = resolve; }) } : {}),
         enable: async () => null, // the person said no
         openSettings: async () => { window.__openedSettings = true; },
         onOpen: async (open) => { window.__tap = open; return () => {}; },
       };
       // The app's sample chat stands in for the computer's agents. This answers the settings page in front of it.
-      const saved = { platforms: ["ios"], on: false, finished: true, approval: true, show_text: true };
+      const saved = { platforms: [platform], on: false, finished: true, approval: true, show_text: true };
       let answer = window.fetch.bind(window);
       Object.defineProperty(window, "fetch", {
         configurable: true,
@@ -50,7 +51,7 @@ try {
           return pathname === "/phonelink/notifications" ? Response.json(saved) : answer(input, init);
         },
       });
-    });
+    }, platform);
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html?demo=1`);
     const composer = page.getByRole("textbox", { name: "Message input" });
     await composer.waitFor();
@@ -78,15 +79,21 @@ try {
     if (!(await settings.isVisible())) await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
     await settings.click();
     const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.getByRole("navigation").getByRole("button", { name: "Notifications", exact: true }).click();
+    const row = dialog.getByRole("navigation").getByRole("button", { name: "Notifications", exact: true });
+    if (platform === "android") { // a phone without Google's services never answers with yes, and shows no row
+      await dialog.getByRole("navigation").getByRole("button", { name: "Security", exact: true }).waitFor();
+      assert.equal(await row.count(), 0, "the row shows before the phone said that it can get notifications");
+      await page.evaluate(() => window.__available(true));
+    }
+    await row.click();
     await dialog.getByRole("switch", { name: "Notifications", exact: true }).click();
-    await dialog.getByText("Notifications are off for Kollab in the iPhone's settings.").waitFor();
-    await page.screenshot({ path: path.join(shots, `3536-notifications-denied-${viewport.width}.png`), animations: "disabled" });
+    await dialog.getByText(`Notifications are off for Kollab in the ${platform === "ios" ? "iPhone" : "phone"}'s settings.`).waitFor();
+    await page.screenshot({ path: path.join(shots, `${platform === "ios" ? 3536 : 3537}-notifications-denied-${viewport.width}.png`), animations: "disabled" });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow <= 0, `overflow ${overflow}`);
     await dialog.getByRole("button", { name: "Open Settings" }).click();
     assert.equal(await page.evaluate(() => window.__openedSettings), true);
-    console.log(`PASS: notifications on an iPhone at ${viewport.width} px: the tap, a chat that is gone, a no; overflow ${overflow}`);
+    console.log(`PASS: notifications on ${platform} at ${viewport.width} px: the tap, a chat that is gone, a no; overflow ${overflow}`);
     await context.close();
   }
 } finally {
