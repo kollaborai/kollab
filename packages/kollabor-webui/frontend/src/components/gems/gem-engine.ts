@@ -1445,6 +1445,7 @@ class GemEngine {
       mouthShape: avatar.mouth.map((spring) => spring.x),
       mouthOpen: avatar.mouthOpen,
       deskSide: avatar.side,
+      laptopSide: avatar.sideGoal,
       dual: avatar.dual,
       hands: { drawn: 0 },
       ...(avatar.play
