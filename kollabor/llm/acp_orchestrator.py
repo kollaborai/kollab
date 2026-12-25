@@ -585,7 +585,7 @@ class ACPOrchestrator:
         elif self._loadout_override and self._loadout_override[0] != profile.name:
             self._loadout_override = None
         self._closed = False
-        self.reports_cost = None
+        self._set_reports_cost(None)
         self._starting = True
         self._pending_ready_runner = None
         self._forget_session_picks()
@@ -730,6 +730,7 @@ class ACPOrchestrator:
             return
         if state == "starting":
             self._counted_process_cost = 0.0
+            self._set_reports_cost(None)
         if state == "starting" and self.hub_plugin is not None:
             token, generation = self.hub_plugin.rotate_acp_hub_binding()
             self._binding = (token, generation)
@@ -2334,7 +2335,7 @@ class ACPOrchestrator:
         if limit is not None and (known_changed or limit.limit_usd is not None):
             publish_semantic(self.event_bus, "spend_limit", state=limit.state())
 
-    def _set_reports_cost(self, value: bool) -> None:
+    def _set_reports_cost(self, value: bool | None) -> None:
         if self.reports_cost is not value:
             self.reports_cost = value
             self._publish_spend(True)
