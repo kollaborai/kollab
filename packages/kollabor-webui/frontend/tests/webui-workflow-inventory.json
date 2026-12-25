@@ -341,6 +341,7 @@
         "disconnected server and connection error",
         "authorization required",
         "resource and prompt inspection",
+        "stale content and unavailable change monitoring",
         "responsive layout at 390px, 820px and 1280px",
         "dark and light themes"
       ],
@@ -351,7 +352,9 @@
       "coverage": [
         "tests/agent-settings-mcp-2129-browser-acceptance.mjs",
         "tests/agent-settings-mcp-2129.fixture.tsx",
-        "tests/mcp-primitives-3467.test.tsx"
+        "tests/mcp-primitives-3467.test.tsx",
+        "tests/issue-3467-mcp-content-change.test.tsx",
+        "tests/issue-3467-mcp-content-race.test.tsx"
       ],
       "limitation": "The registered browser suite does not cover live authorization, remote devices, or all new connection and resource actions."
     },
@@ -2152,7 +2155,15 @@
       "src/components/panels/AgentMcpServers.tsx:a:1",
       "src/components/panels/AgentMcpServers.tsx:div:1",
       "src/components/panels/AgentMcpServers.tsx:p:1",
+      "src/components/panels/AgentMcpServers.tsx:p:10",
       "src/components/panels/AgentMcpServers.tsx:p:2",
+      "src/components/panels/AgentMcpServers.tsx:p:3",
+      "src/components/panels/AgentMcpServers.tsx:p:4",
+      "src/components/panels/AgentMcpServers.tsx:p:5",
+      "src/components/panels/AgentMcpServers.tsx:p:6",
+      "src/components/panels/AgentMcpServers.tsx:p:7",
+      "src/components/panels/AgentMcpServers.tsx:p:8",
+      "src/components/panels/AgentMcpServers.tsx:p:9",
       "src/components/panels/AgentMcpServers.tsx:summary:1",
       "src/components/panels/AgentSkills.tsx:ChoiceList:1",
       "src/components/panels/AgentSkills.tsx:MetaballLoader:1",
@@ -2359,6 +2370,7 @@
       "src/components/panels/McpPrimitiveBrowser.tsx:p:1",
       "src/components/panels/McpPrimitiveBrowser.tsx:span:1",
       "src/components/panels/McpPrimitiveBrowser.tsx:span:2",
+      "src/components/panels/McpPrimitiveBrowser.tsx:span:3",
       "src/components/panels/McpPrimitiveBrowser.tsx:summary:1",
       "src/components/panels/McpPrimitiveBrowser.tsx:summary:2",
       "src/components/panels/McpSettings.tsx:Button:1",
