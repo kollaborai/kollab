@@ -12,6 +12,7 @@ import base64
 import binascii
 import io
 import re
+import struct
 import uuid
 import wave
 from typing import Any, Callable, Iterable, Mapping, Optional
@@ -149,7 +150,7 @@ class EphemeralAudioStore:
                 decoded_size = frames * channels * width
                 if decoded_size > len(data) or len(clip.readframes(frames)) != decoded_size:
                     raise ValueError
-        except (binascii.Error, EOFError, ValueError, wave.Error) as exc:
+        except (binascii.Error, EOFError, OverflowError, RuntimeError, struct.error, ValueError, wave.Error) as exc:
             raise MessageContentError("invalid or overlong MCP WAV audio") from exc
         if self._total_bytes + len(data) > self.max_total_bytes or self.count >= 64:
             raise MessageContentError("audio exceeds the session limit")
