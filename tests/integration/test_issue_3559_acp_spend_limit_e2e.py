@@ -71,10 +71,13 @@ async def test_http_limit_holds_an_acp_prompt_until_raised(tmp_path, monkeypatch
                 admitted.set()
 
             def completed(future):
-                result = future.result()
+                try:
+                    reason = future.result().stop_reason
+                except Exception as exc:
+                    reason = f"error: {exc}"
                 for queue in self.queues:
                     queue.put_nowait({"type": "turn_complete", "request_id": admission.request_id,
-                                      "stop_reason": result.stop_reason})
+                                      "stop_reason": reason})
 
             admission.future.add_done_callback(completed)
             return {"accepted": True, "request_id": admission.request_id}
