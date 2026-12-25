@@ -800,6 +800,7 @@ class ACPRunner:
         self.session_modes: dict[str, Any] = {}
         self.session_mode: str | None = None
         self.session_mode_callback: Callable[["ACPRunner"], Awaitable[None]] | None = None
+        self.session_mode_lock = asyncio.Lock()
         self._connection: Any = None
         self._process: Any = None
         self._group_anchor: socket.socket | None = None
@@ -2129,6 +2130,10 @@ class ACPRunner:
             self.available_commands = [
                 dict(command) for command in payload.get("availableCommands") or [] if isinstance(command, dict)
             ]
+        if (kind == "current_mode_update" and self.session_id == session_id
+                and not self._replaying and payload.get("currentModeId")):
+            # The adapter switched by itself (between turns too); narrow from here.
+            self.session_mode = str(payload["currentModeId"])
         if self._replaying or session_id != self.session_id or self._active_generation != self.generation:
             return
         if (kind in {"agent_message_chunk", "agent_thought_chunk"}

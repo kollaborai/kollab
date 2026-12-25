@@ -94,6 +94,36 @@ def _hub_task_tag_preview(text: str) -> str:
 RUNNER_CLOSE_TIMEOUT = 30.0
 
 
+# Adapter mode ids, per approval mode (Claude Code and Codex name them differently).
+_TRUST_MODES = ("agent-full-access", "bypassPermissions")
+_EDIT_MODES = ("acceptEdits", "workspace-write")
+# Modes that act without asking; leaving an automatic approval mode leaves them too.
+_WIDE_MODES = frozenset({*_TRUST_MODES, *_EDIT_MODES, "auto"})
+_PROFILE_TRUST_MODE = {"codex-cli": "agent-full-access", "claude-code": "bypassPermissions"}
+
+
+def _session_mode_for(
+    approval: str, offered: set, current: str | None, profile: str, live: bool
+) -> str | None:
+    """The adapter mode this approval mode asks for, or None to leave the current one."""
+    if approval == "TRUST_ALL":
+        # A known adapter without its bypass mode gets the "not advertised" notice.
+        return next((m for m in _TRUST_MODES if m in offered), _PROFILE_TRUST_MODE.get(profile))
+    if approval == "AUTO_APPROVE_EDITS":
+        edits = next((m for m in _EDIT_MODES if m in offered), None)
+        if edits:
+            return edits
+    if approval == "CONFIRM_ALL" and "read-only" in offered:
+        return "read-only"
+    if profile != "claude-code" and ("agent" in offered or profile == "codex-cli"):
+        return "agent"
+    # Claude keeps the person's own default at session setup; a live change, or
+    # Confirm All, takes a mode that acts without asking back to "default".
+    if current in _WIDE_MODES and (live or approval == "CONFIRM_ALL"):
+        return "default"
+    return None
+
+
 @dataclass
 class _ObservedTurn:
     session_id: str
@@ -155,6 +185,7 @@ class ACPOrchestrator:
         self._history_admissions_by_turn: dict[tuple[int, int], ACPAdmission] = {}
         self._delivery_tasks: set[asyncio.Task[Any]] = set()
         self._cancel_tasks: set[asyncio.Task[Any]] = set()
+        self._mode_tasks: set[asyncio.Task[Any]] = set()
         # Closes that outlived RUNNER_CLOSE_TIMEOUT: their runner is no longer
         # this orchestrator's, but the close keeps running to completion.
         self._quarantined_closes: set[asyncio.Task[Any]] = set()
@@ -1359,22 +1390,42 @@ class ACPOrchestrator:
         """Put back a binding a switch overwrote, so a rollback can resume it."""
         self._bindings.save(conversation_id, binding)
 
-    async def _apply_session_mode(self, runner: ACPRunner) -> None:
+    def _on_approval_mode_changed(self) -> None:
+        """Send the new approval mode to the live session, in either direction."""
+        runner = self._runner
+        if runner is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._apply_session_mode(runner, live=True))
+        self._mode_tasks.add(task)
+        task.add_done_callback(self._mode_tasks.discard)
+
+    async def _apply_session_mode(self, runner: ACPRunner, *, live: bool = False) -> None:
         """Apply only an advertised mode; explicit profile choices may escalate."""
+        manager = self.event_bus.get_service("permission_manager")
+        listen = getattr(manager, "add_approval_mode_listener", None)
+        if callable(listen):
+            listen(self._on_approval_mode_changed)
+        # One request at a time per runner: a change made while another is in
+        # flight reads the mode after it, so the last change always wins.
+        async with runner.session_mode_lock:
+            await self._apply_session_mode_locked(runner, manager, live)
+
+    async def _apply_session_mode_locked(self, runner: ACPRunner, manager: Any, live: bool) -> None:
         modes = runner.session_modes
         offered = {item.get("id") for item in modes.get("availableModes", []) if isinstance(item, dict)}
-        current = modes.get("currentModeId")
-        runner.session_mode = current
-        manager = self.event_bus.get_service("permission_manager")
+        if not live:
+            runner.session_mode = modes.get("currentModeId")
+        current = runner.session_mode
         approval = getattr(getattr(manager, "approval_mode", None), "name", "")
         requested = runner.profile.session_mode
+        if live and requested:
+            return  # the profile pins its mode
         if not requested and offered:
-            if runner.profile.name == "codex-cli" and approval == "TRUST_ALL":
-                requested = "agent-full-access"
-            elif approval == "CONFIRM_ALL" and "read-only" in offered:
-                requested = "read-only"
-            elif runner.profile.name != "claude-code" and ("agent" in offered or runner.profile.name == "codex-cli"):
-                requested = "agent"
+            requested = _session_mode_for(approval, offered, current, runner.profile.name, live)
         if requested and requested not in offered:
             notice = f"session mode {requested} is not advertised; current mode is {current or 'unknown'}"
         elif requested and requested != current:
@@ -1386,6 +1437,8 @@ class ACPOrchestrator:
             else:
                 runner.session_mode = requested
                 notice = None
+        elif live:
+            return
         else:
             notice = None
         if notice:
