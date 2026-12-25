@@ -1511,6 +1511,18 @@ class ProfileManager:
         self._load_profile_runtime_state()
         logger.info("Profiles reloaded from config")
 
+    def saved_profile_names(self) -> set[str]:
+        """Names of the profiles in the shared config file right now.
+
+        Read from the file, so a profile another window saved since this
+        manager loaded is among them. The manager's own state stays as it is.
+        """
+        data = self._read_profile_runtime_config(
+            self._profile_runtime_config_paths()[0]
+        )
+        profiles = self._profile_runtime_llm_config(data or {}).get("profiles")
+        return set(profiles) if isinstance(profiles, dict) else set()
+
     def _profile_runtime_config_paths(self) -> tuple[Path, Optional[Path]]:
         """Return the shared and selected workspace config paths."""
         global_path = get_existing_global_config_path()

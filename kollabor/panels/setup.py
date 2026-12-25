@@ -224,8 +224,8 @@ async def test_connection(
 test_connection.__test__ = False  # not a pytest test
 
 
-def unique_profile_name(profile_manager: Any, base: str) -> str:
-    existing = set(getattr(profile_manager, "_profiles", None) or {})
+def unique_profile_name(profile_manager: Any, base: str, taken: Any = ()) -> str:
+    existing = set(getattr(profile_manager, "_profiles", None) or {}) | set(taken)
     if base not in existing:
         return base
     i = 2
@@ -319,16 +319,17 @@ async def create_and_activate_profile(
         )
 
     # Another window can add a provider at any moment, also between the choice
-    # of the name and the save. The save refuses a name that is taken by then.
-    reload_profiles = getattr(profile_manager, "reload", lambda: None)
-    reload_profiles()
+    # of the name and the save. The save refuses a name that is taken by then,
+    # and the names that are taken are read from the file: reloading this
+    # manager would drop what the session changed in it.
+    saved_names = getattr(profile_manager, "saved_profile_names", lambda: ())
     if profile_manager.get_profile(name) is not None:
-        name = unique_profile_name(profile_manager, provider.key)
+        name = unique_profile_name(profile_manager, provider.key, saved_names())
     while not create(name):
-        reload_profiles()
-        if profile_manager.get_profile(name) is None:
+        taken = set(saved_names())
+        if name not in taken:
             raise RuntimeError(f"could not create profile '{name}'")
-        name = unique_profile_name(profile_manager, provider.key)
+        name = unique_profile_name(profile_manager, provider.key, taken)
 
     open_points: list[str] = []
     try:
