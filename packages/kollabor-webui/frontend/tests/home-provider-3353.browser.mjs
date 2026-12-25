@@ -180,6 +180,22 @@ try {
   assert.equal(await home.getByText(/^Ready on /).count(), 0, "an answer to the first visit");
   visitAgain.send();
   await home.getByText("This folder cannot be read.").waitFor();
+  // Left while a refresh was open, and back before the other folder answered: what was shown before is out.
+  await chooseFolder("/work/with-key");
+  await isReady();
+  const refresh = later["/work/with-key"] = held();
+  const between = later["/work/back"] = held();
+  await readAgain();
+  await chooseFolder("/work/back");
+  delete later["/work/with-key"];
+  folders["/work/with-key"] = { profiles: [provider("default", false)] };
+  await chooseFolder("/work/with-key");
+  await offersProvider("back from a folder that had not answered");
+  refresh.send();
+  between.send();
+  folders["/work/with-key"] = withKey;
+  await readAgain();
+  await isReady();
 
   // Home says nothing about a folder it has no answer for: not while the engine works on it, not when it fails.
   await chooseFolder("/work/with-key");

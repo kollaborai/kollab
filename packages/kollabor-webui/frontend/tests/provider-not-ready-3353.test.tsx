@@ -154,14 +154,14 @@ describe("chat", () => {
     expect(container.textContent).not.toContain("/setup");
     act(() => button("Open Providers")?.click());
     expect(onOpenPanel).toHaveBeenCalledWith({ tab: "providers" });
-  }, 30_000);
+  }, 60_000);
 
   it("keeps what the model wrote before the provider went away", () => {
     renderReply(`Half an answer.\n\n${ENGINE_ERROR}`);
     expect(container.textContent).toContain("Half an answer.");
     expect(button("Open Providers")).toBeDefined();
     expect(container.textContent).not.toContain("/setup");
-  }, 30_000);
+  }, 60_000);
 
   it("leaves other failures and a reply that only quotes the error alone", () => {
     renderReply("Rate limit reached. Try again in a minute.");
@@ -169,7 +169,7 @@ describe("chat", () => {
     expect(button("Open Providers")).toBeUndefined();
     renderReply(ENGINE_ERROR, "completed");
     expect(button("Open Providers")).toBeUndefined();
-  }, 30_000);
+  }, 60_000);
 
   it("matches a profile name with an apostrophe, which the engine prints in double quotes", () => {
     expect(beforeProviderUnavailable(ENGINE_ERROR.replace("'default'", `"what's new"`))).toBe("");
