@@ -80,8 +80,7 @@ async def phone_socket(request: web.Request) -> web.StreamResponse:
 
 
 @lru_cache(maxsize=128)
-def _asset_bytes(path: Path, mtime: int, size: int) -> tuple[bytes, bytes, str]:
-    content = path.read_bytes()
+def _asset_bytes(content: bytes) -> tuple[bytes, bytes, str]:
     return (
         content,
         gzip.compress(content, compresslevel=6, mtime=0),
@@ -128,9 +127,7 @@ async def phone_page(request: web.Request) -> web.StreamResponse:
     if candidate is None:
         raise web.HTTPNotFound()
     stat = candidate.stat()
-    content, compressed, digest = _asset_bytes(
-        candidate, stat.st_mtime_ns, stat.st_size
-    )
+    content, compressed, digest = _asset_bytes(candidate.read_bytes())
     revision = request.query.get("rev", "")
     immutable = revision in (digest, digest[:16]) and asset != "index.html"
     headers = {
@@ -168,8 +165,7 @@ async def phone_page(request: web.Request) -> web.StreamResponse:
         request.headers.get("Accept-Encoding", ""), brotli_path is not None
     )
     if encoding == "br":
-        br_stat = brotli_path.stat()
-        content = _asset_bytes(brotli_path, br_stat.st_mtime_ns, br_stat.st_size)[0]
+        content = _asset_bytes(brotli_path.read_bytes())[0]
     elif encoding == "gzip":
         content = compressed
     if encoding:
