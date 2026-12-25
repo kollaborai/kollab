@@ -120,7 +120,7 @@ import {
 import { applyModelChoice, pickLabel, runningKey, stateAfterPick } from "@/components/shell/model-choice";
 import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
 import { setPluginHost, startPluginRuntime } from "@/plugins/loader";
-import { usePlugins } from "@/plugins/registry";
+import { pluginRegistry, usePlugins, type PluginsSnapshot } from "@/plugins/registry";
 import {
   PluginModalHost,
   PluginNotices,
@@ -146,6 +146,7 @@ import { navigateToLearn } from "@/learn/navigation";
 import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
+import { answerBackButton } from "@/phonelink/android-back";
 import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
 import {
   decideWhatsNew,
@@ -272,6 +273,14 @@ function SessionControlsButton({ onClick }: { onClick: () => void }) {
       Session
     </Button>
   );
+}
+
+/** The view a chat shows. Code Editor, Git and Terminal need its folder and a plugin tab its plugin; without them it is Chat. */
+function shownView(view: SessionView, hasFolder: boolean, plugins: PluginsSnapshot): SessionView {
+  const missing = view.startsWith("plugin:")
+    ? !pluginViewAvailable(plugins, view, hasFolder)
+    : !hasFolder && (view === "code" || view === "git" || view === "terminal");
+  return missing ? "chat" : view;
 }
 
 function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, daemonNotice }: {
@@ -405,14 +414,7 @@ function RuntimeShell({
   const workspace = session.workspace ?? "";
   const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
-  // Code Editor, Git and Terminal work in the chat's folder; a chat without one shows Chat. So does a chat on
-  // a plugin tab that is gone (its plugin turned off) or needs a folder this chat lacks.
-  const shown: SessionView =
-    !workspace && (view === "code" || view === "git" || view === "terminal")
-      ? "chat"
-      : view.startsWith("plugin:") && !pluginViewAvailable(plugins, view, Boolean(workspace))
-        ? "chat"
-        : view;
+  const shown = shownView(view, Boolean(workspace), plugins);
   // A plugin tab that is gone for good (plugin off or failed) moves the chat to Chat, so Chat is the tab marked.
   const viewGone = pluginViewGone(plugins, view);
   useEffect(() => {
@@ -1866,6 +1868,21 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         },
       }),
     [],
+  );
+
+  // The Android back button: a page goes back to where it was opened from, a view to its chat (#3401).
+  useEffect(
+    () =>
+      answerBackButton(() => {
+        const view = activeSession && !rooms.active
+          ? shownView(sessionView, Boolean(activeSession.workspace), pluginRegistry.getSnapshot())
+          : "chat";
+        if (pageOpen) window.history.back();
+        else if (view !== "chat") setSessionView("chat");
+        else return false;
+        return true;
+      }),
+    [activeSession, pageOpen, rooms.active, sessionView],
   );
 
   return (
