@@ -78,12 +78,14 @@ it.each([
     ));
     const items = [...element.querySelectorAll<HTMLElement>('[role="tab"]')];
     await act(async () => items[0].focus());
+    vi.useFakeTimers(); // Radix moves the focus in a timer
     await act(async () => {
       items[0].dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-      await new Promise((done) => setTimeout(done)); // Radix moves the focus in a timer
+      vi.runAllTimers();
     });
     expect(items.indexOf(document.activeElement as HTMLElement)).toBe(index);
   } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     element.remove();
   }
