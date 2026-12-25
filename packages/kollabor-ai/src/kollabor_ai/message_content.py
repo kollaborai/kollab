@@ -250,6 +250,44 @@ def content_to_text(content: Any) -> str:
     return "\n".join(rendered)
 
 
+def tool_result_text(content: Any) -> str:
+    """Describe images that cannot be sent in this provider's tool result."""
+    if not isinstance(content, list):
+        return content_to_text(content)
+    text = "\n".join(
+        str(part.get("text") or "") if part.get("type") == "text"
+        else "[MCP image unavailable to this model.]"
+        for part in content if isinstance(part, Mapping)
+    )
+    if contains_image_content(content):
+        return "[image unavailable]\n" + text
+    return text
+
+
+def serialize_tool_image_content(
+    content: MessageContent,
+    serializer: Callable[[MessageContent, Optional[MediaResolver]], str | list[MessagePart]],
+    resolver: Optional[MediaResolver],
+    supports_images: bool,
+) -> str | list[MessagePart]:
+    """Resolve tool images only for compatible providers, degrading expired refs safely."""
+    if not isinstance(content, list):
+        return content_to_text(content)
+    if not supports_images:
+        return tool_result_text(content)
+    output: list[MessagePart] = []
+    for part in content:
+        try:
+            if not isinstance(part, Mapping):
+                raise MessageContentError("unsupported tool content part")
+            serialized = serializer([part], resolver)
+        except MessageContentError:
+            serialized = serializer([{"type": "text", "text": "[MCP image unavailable to this model.]"}], resolver)
+        if isinstance(serialized, list):
+            output.extend(serialized)
+    return output
+
+
 def chat_stream_parts(
     content: Any,
     *,

@@ -13,7 +13,7 @@ import aiohttp
 from pydantic import field_validator
 
 from ..goal_image_scope import safe_goal_error_cause
-from ..message_content import serialize_openai_chat_content
+from ..message_content import serialize_openai_chat_content, tool_result_text
 from .base import LLMProvider
 from .errors import (
     APIConnectionError,
@@ -256,8 +256,9 @@ class CustomProvider(LLMProvider):
         for message in prepared_messages:
             content = message.get("content")
             if isinstance(content, (str, list)):
-                message["content"] = serialize_openai_chat_content(
-                    content, self.resolve_media
+                message["content"] = (
+                    tool_result_text(content) if message.get("role") == "tool"
+                    else serialize_openai_chat_content(content, self.resolve_media)
                 )
         # reasoning_content for models that take it back (DeepSeek V4, GLM,
         # Kimi); stored on the raw messages, which the strip above dropped.

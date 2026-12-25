@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from ..goal_image_scope import safe_goal_error_cause
-from ..message_content import redact_error_media, serialize_openai_chat_content
+from ..message_content import redact_error_media, serialize_openai_chat_content, tool_result_text
 from .base import LLMProvider
 from .errors import map_openai_error
 from .message_sanitizer import strip_local_message_metadata_from_message
@@ -475,8 +475,9 @@ class OpenRouterProvider(LLMProvider):
                 out["reasoning_details"] = details
             content = out.get("content")
             if isinstance(content, (str, list)):
-                out["content"] = serialize_openai_chat_content(
-                    content, self.resolve_media
+                out["content"] = (
+                    tool_result_text(content) if out.get("role") == "tool"
+                    else serialize_openai_chat_content(content, self.resolve_media)
                 )
             wire.append(out)
         # After serialization, which rebuilds text parts and would drop tags.

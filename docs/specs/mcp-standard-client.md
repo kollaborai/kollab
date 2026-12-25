@@ -290,8 +290,15 @@ their own verified capability handling. When a provider cannot consume a
 media type, tell the model and the user rather than claiming it saw the data.
 Audio, non-image binary resources, persistence across restart, and every
 provider's exact wire contract remain open until implemented and tested.
-The current implementation explicitly reports binary blocks as unavailable;
-it does not yet deliver their contents to a model.
+The draft now retains supported image blocks in bounded session memory for
+native tool calls, passing opaque references through history. Known vision
+models using Responses or Anthropic receive image parts; Chat Completions and
+other paths receive an explicit unavailability notice. XML tool calls remain
+text-only. The image store accepts at most 16 images per result and stops adding
+MCP images when the session store has 64 entries. Byte limits still apply.
+Images expire when the session store is cleared; the stored textual history
+does not restore image bytes. The current proof uses offline provider fixtures;
+an actual model and the installed runtime still need verification.
 
 Verify mixed text/image order, embedded text and binary resources, invalid
 base64, resource limits, unsupported providers, model capability failures,
@@ -483,8 +490,9 @@ streaming; SSE is limited per event by the SDK rather than by total stream
 length. The client requests uncompressed responses and rejects unexpected
 content encoding so decompression cannot bypass those limits. The state
 boundary also applies its own response limit.
-Structured tool results reach the agent as JSON text alongside any text content;
-native typed multimodal result propagation still needs implementation and proof.
+Structured tool results reach the agent as JSON text alongside any text content.
+Supported images have a native tool-result path; audio and other binary content
+still need implementation and proof.
 
 The current provider alias binds the server name, command or URL, and raw tool
 name. Local environment changes do not rotate that alias; permission persistence

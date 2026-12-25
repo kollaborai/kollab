@@ -95,8 +95,14 @@ Tool, resource-list, and prompt-list changes refresh or mark the relevant
 view stale when the server supports notifications. Kollab also monitors each
 explicitly read resource when its server supports subscriptions. It monitors up
 to 64 resources per server connection and warns if monitoring is unavailable;
-disconnecting ends those subscriptions. Interactive input requests and
-automatic agent use remain under development.
+disconnecting ends those subscriptions. Interactive server requests appear in
+the active chat. Automatic agent use of browsed content remains under development.
+
+For native tool calls, supported vision models on the Responses and Anthropic
+providers can receive PNG, JPEG, GIF, and WebP images returned by MCP tools.
+Images are held in bounded session memory and expire when that session ends.
+Other provider paths and XML tool calls receive a text notice instead. Audio
+and other binary results are not yet passed to models.
 
 An anonymous remote server can also be configured as:
 

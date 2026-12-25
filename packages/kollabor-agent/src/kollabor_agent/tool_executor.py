@@ -7,6 +7,7 @@ file operations with proper error handling, logging, and result processing.
 import asyncio
 import contextlib
 import errno
+import hashlib
 import logging
 import math
 import os
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List, Optional
 from urllib.parse import unquote
 
+from kollabor_ai.message_content import EphemeralImageStore, MessageContentError
 from kollabor_events.models import EventType
 
 from .file_operations_executor import FileOperationsExecutor
@@ -31,6 +33,7 @@ from .mcp_integration import MCPIntegration
 from .runtime import AgentToolScope, get_agent_tool_scope, room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
 from .shell_executor import ShellExecutor
+from .tool_call_contract import native_mcp_images
 from .tool_output_budget import ToolOutputArtifactStore
 from .voice_admission import is_voice_origin
 from .voice_tool_policy import (
@@ -1441,6 +1444,7 @@ class ToolExecutor:
         renderer=None,
         tmux_plugin=None,
         workspace=None,
+        image_store: Optional[EphemeralImageStore] = None,
     ):
         """Initialize tool executor.
 
@@ -1462,6 +1466,7 @@ class ToolExecutor:
         self.tmux_plugin = tmux_plugin  # Store tmux plugin reference
         self._config = config
         self.workspace = Path(workspace).expanduser().resolve() if workspace else None
+        self._image_store = image_store
 
         # Create own shell executor instance (fallback if tmux_plugin not available)
         # Check config for interactive shell mode (sources .zshrc/.bashrc for aliases)
@@ -2100,7 +2105,10 @@ class ToolExecutor:
                 output=result.output,
                 error=result.error,
                 execution_time=result.execution_time,
-                metadata=result.metadata or {},
+                metadata={
+                    key: value for key, value in (result.metadata or {}).items()
+                    if key not in {"mcp_model_content", "mcp_model_text_digest"}
+                },
             )
             return result
         finally:
@@ -2314,7 +2322,9 @@ class ToolExecutor:
                     elif tool_type == "mcp_tool":
                         logger.debug(f"About to call _execute_mcp_tool for {tool_id}")
                         mark_tool_execution()
-                        result = await self._execute_mcp_tool(tool_data)
+                        result = await self._execute_mcp_tool(
+                            tool_data, capture_images=native_mcp_images.get()
+                        )
                         logger.debug(f"_execute_mcp_tool completed for {tool_id}")
                     elif tool_type in ("web_fetch", "web-fetch"):
                         logger.debug(f"About to call _execute_web_fetch for {tool_id}")
@@ -3345,7 +3355,9 @@ class ToolExecutor:
                 error=str(e),
             )
 
-    async def _execute_mcp_tool(self, tool_data: Dict[str, Any]) -> ToolExecutionResult:
+    async def _execute_mcp_tool(
+        self, tool_data: Dict[str, Any], *, capture_images: bool = True
+    ) -> ToolExecutionResult:
         """Execute an MCP tool call.
 
         Args:
@@ -3398,8 +3410,23 @@ class ToolExecutor:
                         error=output or "MCP tool reported an error",
                     )
 
+                model_parts = self._mcp_image_content(mcp_result) if capture_images else None
+                if model_parts:
+                    output = re.sub(
+                        r"(\[MCP image \([^\]]+\)); binary content is not available to the model\.\]",
+                        r"\1; model availability depends on support.]",
+                        output,
+                    )
+                    output = output.replace(
+                        "[MCP resource contains binary content unavailable to the model.]",
+                        "[MCP resource binary content: availability depends on format and model.]",
+                    )
                 return ToolExecutionResult(
-                    tool_id=tool_id, tool_type="mcp_tool", success=True, output=output
+                    tool_id=tool_id, tool_type="mcp_tool", success=True, output=output,
+                    metadata={
+                        "mcp_model_content": model_parts,
+                        "mcp_model_text_digest": hashlib.sha256(output.encode("utf-8")).hexdigest(),
+                    } if model_parts else None,
                 )
 
         except Exception as e:
@@ -3409,6 +3436,63 @@ class ToolExecutor:
                 success=False,
                 error=f"MCP execution error: {str(e)}",
             )
+
+    def _mcp_image_content(self, result: Dict[str, Any]) -> Optional[list[dict[str, Any]]]:
+        """Keep supported image bytes in the bounded session store, never history."""
+        store = self._image_store
+        blocks = result.get("content")
+        if store is None or not isinstance(blocks, list):
+            return None
+        parts: list[dict[str, Any]] = []
+        stored = False
+        stored_count = 0
+        for block in blocks:
+            image = block if isinstance(block, dict) and block.get("type") == "image" else None
+            if isinstance(block, dict) and block.get("type") == "resource":
+                resource = block.get("resource")
+                if (isinstance(resource, dict) and "blob" in resource
+                    and str(resource.get("mimeType") or "").lower().startswith("image/")):
+                    image = {"mimeType": resource.get("mimeType"), "data": resource.get("blob")}
+            if image is not None:
+                media_type, encoded = image.get("mimeType"), image.get("data")
+                if (
+                    isinstance(media_type, str)
+                    and media_type.lower() in {"image/png", "image/jpeg", "image/gif", "image/webp"}
+                    and isinstance(encoded, str)
+                    and len(encoded) <= 4 * ((store.max_image_bytes + 2) // 3)
+                    and stored_count < 16
+                    and store.count < 64
+                ):
+                    try:
+                        media_id = store.add_data_url(f"data:{media_type.lower()};base64,{encoded}")
+                    except MessageContentError:
+                        pass
+                    else:
+                        parts.append({"type": "image", "source": {
+                            "kind": "managed_upload", "media_id": media_id,
+                            "media_type": media_type.lower(),
+                        }})
+                        stored = True
+                        stored_count += 1
+                        continue
+                parts.append({
+                    "type": "text",
+                    "text": "[MCP image unavailable: invalid, unsupported, or over the session limit.]",
+                })
+            else:
+                text = self._format_mcp_output({"content": [block]})
+                if text:
+                    parts.append({"type": "text", "text": text})
+        if not stored:
+            return None
+        if result.get("structuredContent") is not None:
+            import json
+
+            parts.append({
+                "type": "text",
+                "text": "Structured content: " + json.dumps(result["structuredContent"], ensure_ascii=False),
+            })
+        return parts
 
     def _format_mcp_output(self, mcp_result: Dict[str, Any]) -> str:
         """Format MCP tool result for display.
