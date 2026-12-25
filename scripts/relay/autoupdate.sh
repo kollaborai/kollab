@@ -94,24 +94,40 @@ def follow(line):
                 break
             note(real(path) + "/")
 
-def sign(found):
-    """What systemd reads for an escaped sign, see "Quoting" in systemd.service(5)."""
-    byte, octal, short, long, other = found.groups()
-    if byte or octal:
-        return bytes([int(byte, 16) if byte else int(octal, 8) % 256])
-    if short or long:
-        return chr(min(int(short or long, 16), 0x10FFFF)).encode(errors="replace")
-    return bytes([dict(zip(b"abfnrtvs", b"\a\b\f\n\r\t\v ")).get(other[0], other[0])])
+def sign(escaped):
+    kind, digits = escaped[1:2], escaped[2:]
+    if digits and kind in b"01234567":
+        return bytes([int(escaped[1:], 8) % 256])
+    if digits and kind == b"x":
+        return bytes([int(digits, 16)])
+    if digits:
+        return chr(min(int(digits, 16), 0x10FFFF)).encode(errors="replace")
+    return bytes([dict(zip(b"abfnrtvs", b"\a\b\f\n\r\t\v ")).get(kind[0], kind[0])]) if kind else b""
+
+def as_command(line):
+    """Quotes and escaped signs as "Quoting" in systemd.service(5) says. Quotes can also begin and end inside a word."""
+    read, quote = b"", b""
+    escape = rb"(?s)(\\(?:x[0-9a-fA-F]{2}|[0-7]{3}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.|$))|(.)"
+    for escaped, char in re.findall(escape, line):
+        if escaped:
+            read += sign(escaped)
+        elif char == quote:
+            quote = b""
+        elif not quote and char in b"\"'":
+            quote = char
+        else:
+            read += char
+    return read
 
 def follow_unit(file, home):
     """The lines as systemd.syntax(7) says: without notes, and each with the lines that go on after a backslash. Then
-    each path as it is written, as in a command, and without quotes. Of the specifiers only %h and %% are known here."""
+    each path as it is written and as in a command. Of the specifiers only %h and %% are known here."""
     text = re.sub(rb"(?m)^[ \t]*[#;].*\n?", b"", file.read_bytes())
-    text = re.sub(rb"(?s)\\(\n[ \t]*|.)", lambda found: b" " if found[1][:1] == b"\n" else found[0], text)
+    text = re.sub(rb"(?s)\\.", lambda found: found[0].replace(b"\\\n", b" "), text)
     for line in text.split(b"\n"):
-        command = re.sub(rb"(?s)\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))", sign, line)
-        for read in (line, command, re.sub(b"[\"']", b"", command)):
-            follow(re.sub("%[%h]", lambda found: {"%h": home, "%%": "%"}[found[0]], os.fsdecode(read).replace("\0", " ")))
+        for read in (line, as_command(line), as_command(line).replace(b"$$", b"$")):
+            read = os.fsdecode(read).replace("\0", " ")
+            follow(re.sub("%[%h]", lambda found: home if found[0] == "%h" else "%", read))
 
 def units(path, home):
     target = ask(os.readlink, path)
