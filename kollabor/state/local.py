@@ -3463,6 +3463,49 @@ class LocalStateService(StateService):
         await integration.connect_mcp_server(name)
         return await self.get_mcp_state()
 
+    async def access_mcp_primitive(self, name: str, action: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        connection = getattr(integration, "server_connections", {}).get(name)
+        if connection is None or not connection.initialized:
+            raise ValueError("MCP server is not connected")
+        actions = {
+            "list_resources": ("resources", ()),
+            "list_resource_templates": ("resources", ()),
+            "list_prompts": ("prompts", ()),
+        }
+        if action == "read_resource":
+            uri = inputs.get("uri")
+            if not isinstance(uri, str) or not uri or len(uri) > 4096:
+                raise ValueError("Invalid resource URI")
+            capability, args = "resources", (uri,)
+        elif action == "get_prompt":
+            prompt, arguments = inputs.get("name"), inputs.get("arguments", {})
+            if not isinstance(prompt, str) or not prompt or len(prompt) > 256:
+                raise ValueError("Invalid prompt name")
+            if not isinstance(arguments, dict) or len(arguments) > 32 or any(
+                not isinstance(key, str) or not key or len(key) > 128
+                or not isinstance(value, str) or len(value) > 8192
+                for key, value in arguments.items()
+            ):
+                raise ValueError("Invalid prompt arguments")
+            capability, args = "prompts", (prompt, arguments)
+        elif action in actions:
+            capability, args = actions[action]
+        else:
+            raise ValueError("Unsupported MCP operation")
+        operation = getattr(connection, action, None)
+        if capability not in getattr(connection, "capabilities", []) or not callable(operation):
+            raise ValueError("This MCP capability is unavailable")
+        try:
+            async with asyncio.timeout(30):
+                result = await operation(*args)
+        except Exception:
+            raise ValueError("MCP operation could not be completed") from None
+        response = {"items": result} if isinstance(result, list) else result
+        if not isinstance(response, dict) or len(json.dumps(response, ensure_ascii=True).encode()) > 1_000_000:
+            raise ValueError("MCP response exceeds the display limit")
+        return response
+
     async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
         integration = getattr(self._llm_service, "mcp_integration", None)
         if integration is None:

@@ -870,6 +870,16 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 
+    async def access_mcp_primitive(self, name: str, action: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        result = await self._rpc.call(
+            "state.access_mcp_primitive", {"name": name, "action": action, "inputs": inputs}, timeout=45,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP response")
+        if result.get("error"):
+            _raise_for_error(result)
+        return result
+
     async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
         result = await self._rpc.call(
             "state.begin_mcp_authorization", {"name": name}, timeout=45,

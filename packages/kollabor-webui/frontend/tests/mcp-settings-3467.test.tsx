@@ -77,14 +77,16 @@ describe("MCP settings (#3467)", () => {
     expect(element.textContent).not.toContain("Connected ·");
   });
 
-  it("distinguishes advertised resources from capabilities the app can use", async () => {
+  it("offers explicit browsing for advertised resources and prompts", async () => {
     const api = {
       listMcpServers: vi.fn().mockResolvedValue({ servers: {} }),
       getSessionMcp: vi.fn().mockResolvedValue({ servers: { docs: { status: "connected", tool_count: 0, capabilities: ["resources", "prompts"] } } }),
     } as unknown as EngineApi;
     await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-a" />));
     expect(element.textContent).toContain("Connected · 0 Tools");
-    expect(element.textContent).toContain("resources and prompts; these are not available yet");
+    expect(element.textContent).toContain("Browse server content");
+    expect(element.textContent).toContain("List Resources");
+    expect(element.textContent).toContain("List Prompts");
   });
 
   it("lists readable tool labels while keeping their internal identities", async () => {

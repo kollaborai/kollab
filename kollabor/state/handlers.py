@@ -530,6 +530,20 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": str(exc)}
         return snapshot.to_dict()
 
+    async def _access_mcp_primitive(params: dict[str, Any]) -> dict[str, Any]:
+        name, action, inputs = params.get("name"), params.get("action"), params.get("inputs")
+        if (
+            not isinstance(name, str) or not name or len(name) > 64
+            or not isinstance(action, str) or not isinstance(inputs, dict)
+        ):
+            return {"error": "Invalid MCP request"}
+        try:
+            return await state_service.access_mcp_primitive(name, action, inputs)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        except Exception:
+            return {"error": "MCP request could not be completed"}
+
     async def _begin_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
         if not isinstance(name, str) or not name or len(name) > 64:
@@ -1051,6 +1065,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.disconnect_mcp_server": _disconnect_mcp_server,
         "state.connect_mcp_server": _connect_mcp_server,
         "state.begin_mcp_authorization": _begin_mcp_authorization,
+        "state.access_mcp_primitive": _access_mcp_primitive,
         "state.mcp_authorization_status": _mcp_authorization_status,
         "state.cancel_mcp_authorization": _cancel_mcp_authorization,
         "state.test_mcp_server": _test_mcp_server,

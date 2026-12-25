@@ -2392,6 +2392,13 @@ export class EngineApi {
     );
   }
 
+  accessMcpPrimitive(sessionId: string, serverName: string, action: "list_resources" | "list_resource_templates" | "read_resource" | "list_prompts" | "get_prompt", inputs: Record<string, unknown> = {}) {
+    return this.json<Record<string, unknown>>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/access`,
+      { method: "POST", body: JSON.stringify({ action, inputs }) },
+    );
+  }
+
   connectMcp(sessionId: string, serverName: string) {
     return this.json<{ ok: boolean; status?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/connect`,

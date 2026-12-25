@@ -162,10 +162,10 @@ the API response does not encrypt that file. Any move to protected storage must
 preserve those existing definitions and be tested before claiming they are
 protected at rest.
 
-The engine's current MCP list endpoint returns stored server dictionaries,
-including `env`; do not reuse that response for OAuth secrets. Redact secrets
-across reads and mutations and preserve unchanged values on edit. Do not claim
-that an existing redaction mechanism exists until verified.
+The original engine MCP list endpoint returned stored server dictionaries,
+including `env`. The current draft masks those values and URL queries across
+the configuration API and preserves unchanged values on edit; OAuth secrets
+use the protected store instead. API masking does not encrypt existing settings.
 
 ## Authentication and safety
 
@@ -276,6 +276,14 @@ agent guidance, in-app Learn/help where applicable, and
 release workflow requires them; this issue does not authorize publication.
 
 ## Open questions
+
+The draft can browse HTTP server resources, templates, and prompts on explicit
+user request, displaying text and the full structured response. Agent context
+insertion, stdio primitive access, change notifications, subscriptions,
+interactive input requests, and full binary handling still need implementation
+and end-to-end verification. Resource responses are bounded after receipt and
+before crossing the state boundary; a streaming transport-level size limit is
+still needed to bound memory while receiving an oversized response.
 
 Which deprecated transports and protocol extensions the pinned SDK actually
 supports must be established by executable interoperability tests. The OAuth

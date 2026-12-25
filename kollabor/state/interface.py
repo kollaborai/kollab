@@ -215,6 +215,10 @@ class StateService(Protocol):
         """Return optional capability, authorization and tool-label metadata."""
         ...
 
+    async def access_mcp_primitive(self, name: str, action: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Access one explicitly selected server resource or prompt."""
+        ...
+
     # === Hub ===
 
     async def get_hub_state(self) -> HubSnapshot:

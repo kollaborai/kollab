@@ -179,6 +179,65 @@ class MCPHttpConnection:
             if task is not None:
                 self._pending_requests.discard(task)
 
+    async def _list_primitives(self, method: str, result_field: str) -> list[dict[str, Any]]:
+        """List all pages while bounding server-controlled cursors and results."""
+        with protected_mcp_diagnostics():
+            if self._client is None or not self.initialized:
+                raise RuntimeError("MCP server is not connected")
+            task = asyncio.current_task()
+            if task is not None:
+                self._pending_requests.add(task)
+            try:
+                items: list[dict[str, Any]] = []
+                cursor: str | None = None
+                seen: set[str] = set()
+                while True:
+                    result = await getattr(self._client, method)(cursor=cursor)
+                    items.extend(
+                        item.model_dump(by_alias=True, exclude_none=True)
+                        for item in getattr(result, result_field)
+                    )
+                    if len(items) > 10000:
+                        raise ValueError("Remote MCP server returned too many entries")
+                    cursor = result.next_cursor
+                    if cursor is None:
+                        return items
+                    if cursor in seen or len(seen) >= 1000:
+                        raise ValueError("Remote MCP server returned invalid pagination")
+                    seen.add(cursor)
+            finally:
+                if task is not None:
+                    self._pending_requests.discard(task)
+
+    async def list_resources(self) -> list[dict[str, Any]]:
+        return await self._list_primitives("list_resources", "resources")
+
+    async def list_resource_templates(self) -> list[dict[str, Any]]:
+        return await self._list_primitives("list_resource_templates", "resource_templates")
+
+    async def list_prompts(self) -> list[dict[str, Any]]:
+        return await self._list_primitives("list_prompts", "prompts")
+
+    async def _get_primitive(self, method: str, *args: Any) -> dict[str, Any]:
+        with protected_mcp_diagnostics():
+            if self._client is None or not self.initialized:
+                raise RuntimeError("MCP server is not connected")
+            task = asyncio.current_task()
+            if task is not None:
+                self._pending_requests.add(task)
+            try:
+                result = await getattr(self._client, method)(*args)
+                return result.model_dump(by_alias=True, exclude_none=True)
+            finally:
+                if task is not None:
+                    self._pending_requests.discard(task)
+
+    async def read_resource(self, uri: str) -> dict[str, Any]:
+        return await self._get_primitive("read_resource", uri)
+
+    async def get_prompt(self, name: str, arguments: dict[str, str]) -> dict[str, Any]:
+        return await self._get_primitive("get_prompt", name, arguments)
+
     async def close(self) -> None:
         async with self._close_lock:
             task = self._task

@@ -10,9 +10,9 @@ MCP enables Kollab to integrate with external tools and services through local
 stdio servers and remote Streamable HTTP servers. This allows the LLM to
 interact with filesystems, databases, APIs, and more.
 
-The HTTP transport currently supports anonymous endpoints. OAuth sign-in,
-resources, prompts, and the remaining current-standard client capabilities are
-under development; see [the client specification](../specs/mcp-standard-client.md).
+Remote HTTP supports anonymous servers and local-device OAuth sign-in. Remote
+and phone sign-in are still under development. The remaining protocol work is
+tracked in [the client specification](../specs/mcp-standard-client.md).
 
 ## Overview
 
@@ -81,6 +81,16 @@ Local overrides global for the same server name.
 
 In App Settings, select **MCP** to manage servers. Agent Settings → **MCP
 Servers** shows and controls the selected agent's connections.
+
+For a connected HTTP server that advertises resources or prompts, expand
+**Browse server content** to list resources, templates, and prompts. Read a
+resource by selecting it or by entering a URI from a template; select a prompt,
+provide its arguments, and choose **Get Prompt**. Content is shown as text for
+you to inspect and copy; it is not sent to the agent automatically. Long lists
+show 200 entries at a time. Responses above the display limit are rejected.
+Change notifications, subscriptions, interactive
+input requests, direct agent use, and stdio resources and prompts remain under
+development.
 
 An anonymous remote server can also be configured as:
 

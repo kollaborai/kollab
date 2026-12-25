@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not-found]
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
@@ -2325,6 +2325,30 @@ async def begin_mcp_authorization(session_id: str, server_name: str, request: Re
             result = await session.state.begin_mcp_authorization(server_name)
     except Exception:
         raise HTTPException(status_code=502, detail="MCP authorization could not start") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+class McpPrimitiveRequest(BaseModel):
+    action: Literal["list_resources", "list_resource_templates", "read_resource", "list_prompts", "get_prompt"]
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/{session_id}/mcp/{server_name}/access")
+async def access_mcp_primitive(session_id: str, server_name: str, body: McpPrimitiveRequest):
+    """Access a resource or prompt only after a person selects an operation."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        from kollabor_rpc.errors import RpcMethodNotFound
+
+        result = await session.state.access_mcp_primitive(server_name, body.action, body.inputs)
+    except RpcMethodNotFound:
+        raise HTTPException(status_code=409, detail="Restart this agent to use MCP resources and prompts") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except Exception:
+        raise HTTPException(status_code=502, detail="MCP request could not be completed") from None
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
