@@ -1,0 +1,28 @@
+{
+  "name": "network-folder-not-on-network-1844",
+  "description": "#1844: the guided network setup in a folder with no network says the folder, not the computer, is not on a network. Empty HOME with its own marker file, setup marked done, never reaches the live relay; it stops at the two choices.",
+  "config": {
+    "command": "HOME=/tmp/kollab-folder-1844 KOLLAB_CONNECT_GUIDE_MARKER=/tmp/kollab-folder-1844/marker PYTHONPATH=\"$PWD:$(printf '%s:' $PWD/packages/*/src)\" ${KOLLAB_TEST_PYTHON:-python} main.py --no-daemon",
+    "app_init_sleep": 5,
+    "show_captures": false,
+    "term_width": 100,
+    "term_height": 30,
+    "key_delay": 0.4
+  },
+  "setup": [
+    { "action": "shell", "command": "rm -rf /tmp/kollab-folder-1844 && mkdir -p /tmp/kollab-folder-1844/.kollab && printf '%s' '{\"application\":{\"setup_completed\":true}}' > /tmp/kollab-folder-1844/.kollab/config.json" }
+  ],
+  "steps": [
+    { "action": "start_app" },
+    { "action": "wait_for", "pattern": "New: connect your agents across computers", "timeout": 40, "description": "notice appears on first launch" },
+    { "action": "enter" },
+    { "action": "wait_for", "pattern": "Join with a code", "timeout": 10, "description": "choices appear" },
+    { "action": "capture" },
+    { "action": "assert_contains", "pattern": "This folder is not on a network yet\\.", "description": "names the folder" },
+    { "action": "assert_not_contains", "pattern": "This computer is not on a network", "description": "no longer says the computer" },
+    { "action": "escape" }
+  ],
+  "teardown": [
+    { "action": "shell", "command": "rm -rf /tmp/kollab-folder-1844", "allow_failure": true }
+  ]
+}
