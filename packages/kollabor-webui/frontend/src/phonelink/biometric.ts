@@ -251,8 +251,11 @@ export function createPhoneAppLockController({
       const nextLocked = locked || (
         appLockEnabled() && now() - hiddenAt >= APP_LOCK_DELAY_MS
       );
-      hiddenAt = null;
-      writeHiddenAt(storage, null);
+      // A locked app keeps the time, so closing it and opening it again does not skip the lock.
+      if (!nextLocked) {
+        hiddenAt = null;
+        writeHiddenAt(storage, null);
+      }
       locked = nextLocked;
       onLock(locked);
       onCover(locked ? "locked" : null);
