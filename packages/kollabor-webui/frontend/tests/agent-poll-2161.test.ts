@@ -48,4 +48,9 @@ it("polls with the background request, and refreshes after what a person does", 
   const action = app.slice(app.indexOf("const refreshAgentPool = "), app.indexOf("// Another folder lists other free agents"));
   expect(action).toContain("api.listAgentPool(true)");
   expect(action).toContain("api.listLaunchPool(workspacePathRef.current.trim())");
+  // A background answer that is on its way can be older than what a person got: it must not come over that.
+  expect(action.indexOf("agentPoll.current?.drop()")).toBeGreaterThan(action.indexOf("await Promise.all("));
+  expect(action.indexOf("agentPoll.current?.drop()")).toBeLessThan(action.indexOf("setAgents(next)"));
+  const folder = app.slice(app.indexOf("// Another folder lists other free agents"), app.indexOf("}, [workspacePath, applyLaunchPool]);"));
+  expect(folder).toMatch(/agentPoll\.current\?\.drop\(\);\s+applyLaunchPool\(/);
 });

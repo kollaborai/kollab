@@ -107,6 +107,22 @@ it("goes on asking for a new list until it has one", async () => {
   expect(asked).toEqual(["0s new", "6s new", "18s new", "21s"]);
 });
 
+it("drops an answer that is on its way when a person got a newer list in between", async () => {
+  engine = slow(2);
+  await pass(4);
+  const before = last;
+  engine = answers;
+  poll.drop();
+  await pass(1);
+
+  expect(before.aborted).toBe(true);
+  expect(asked).toEqual(["3s", "4s"]);
+
+  poll.drop(); // nothing is on its way now, so there is nothing to ask again
+  await pass(1);
+  expect(asked).toEqual(["3s", "4s"]);
+});
+
 it("ends with the page that started it", async () => {
   engine = slow(3600);
   await pass(3);
