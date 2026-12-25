@@ -9,6 +9,7 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from .mcp_log_redaction import protected_mcp_diagnostics
+from .mcp_network import MCPNetworkTransport
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ class MCPHttpConnection:
             async with httpx2.AsyncClient(
                 auth=self.auth,
                 follow_redirects=False,
-                transport=self._http_transport,
+                transport=self._http_transport or MCPNetworkTransport(self.url),
                 timeout=httpx2.Timeout(300, connect=30),
                 event_hooks={"response": [observe]},
             ) as http:
