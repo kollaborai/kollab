@@ -48,8 +48,9 @@ def test_a_last_message_larger_than_the_first_read_still_counts(tmp_path):
 
 
 def test_reading_the_list_creates_no_folder_and_survives_a_damaged_one(tmp_path, monkeypatch):
-    from kollabor_config import config_utils
     from kollabor_engine.routes.sessions import _stamp_last_activity
+
+    from kollabor_config import config_utils
 
     monkeypatch.setattr(config_utils, "get_config_directory_candidates", lambda: [tmp_path / "state"])
     rows = [{"workspace": str(tmp_path), "conversation_id": "never"}]

@@ -9,7 +9,7 @@ import socket
 import threading
 import time
 from contextlib import aclosing
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
@@ -1246,47 +1246,53 @@ def _offline_agents(
     return rows
 
 
-# Cache by file identity and modification metadata; the list route polls frequently.
+# Per file: its size, its change time and the answer. The list is asked for every few seconds.
 _activity_cache: dict[Path, tuple[int, int, Optional[float]]] = {}
 
 
-def _last_activity(path: Path) -> Optional[float]:
+def _counts_as_activity(record: dict[str, Any]) -> bool:
+    """A message a person sees or a tool call; not a setting, a restart or context that Kollab added."""
     from kollabor_ai.conversation_manager import is_system_initialization_record
 
+    inner = record.get("message")
+    metadata = inner.get("metadata") if isinstance(inner, dict) else None
+    marks = metadata if isinstance(metadata, dict) else {}
+    if record.get("isMeta") or record.get("hidden") or marks.get("hidden") or marks.get("injected"):
+        return False
+    if is_system_initialization_record(record):
+        return False
+    kind = record.get("type")
+    return kind in ("user", "assistant", "tool_use", "tool_result") or (
+        kind == "system" and bool(record.get("toolUseID") or "tool_result" in record)
+    )
+
+
+def _last_activity(path: Path) -> Optional[float]:
+    """When the newest message or tool call in a conversation's log was written, in seconds since 1970."""
     try:
         stat = path.stat()
         key = (stat.st_size, stat.st_mtime_ns)
         cached = _activity_cache.get(path)
         if cached and cached[:2] == key:
             return cached[2]
-        with path.open("rb") as stream:
-            start = max(0, stat.st_size - 65536)
-            stream.seek(start)
-            if start:
-                stream.readline()
-            lines = stream.read().splitlines()
         result = None
-        for line in reversed(lines):
-            try:
-                record = json.loads(line)
-                if not isinstance(record, dict):
-                    continue
-                inner = record.get("message") or {}
-                metadata = inner.get("metadata") if isinstance(inner, dict) else {}
-                metadata = metadata if isinstance(metadata, dict) else {}
-                if (record.get("isMeta") or record.get("hidden") or metadata.get("hidden")
-                    or metadata.get("injected") or is_system_initialization_record(record)):
-                    continue
-                kind = record.get("type")
-                if kind not in ("user", "assistant", "tool_use", "tool_result") and not (
-                    kind == "system" and (record.get("toolUseID") or "tool_result" in record)
-                ):
-                    continue
-                stamp = datetime.fromisoformat(str(record["timestamp"]).replace("Z", "+00:00"))
-                result = stamp.replace(tzinfo=timezone.utc).timestamp() if stamp.tzinfo is None else stamp.timestamp()
-                break
-            except (ValueError, TypeError, KeyError, UnicodeDecodeError):
-                continue
+        with path.open("rb") as stream:
+            for window in (1 << 16, 1 << 23):  # one record can hold a picture or a long tool result
+                start = max(0, stat.st_size - window)
+                stream.seek(start)
+                if start:
+                    stream.readline()
+                for line in reversed(stream.read().splitlines()):
+                    try:
+                        record = json.loads(line)
+                        if isinstance(record, dict) and _counts_as_activity(record):
+                            # A time without a zone is local: the log once wrote them that way.
+                            result = datetime.fromisoformat(record["timestamp"]).timestamp()
+                            break
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                if result is not None or not start:
+                    break
         _activity_cache[path] = (*key, result)
         return result
     except OSError:
@@ -1295,7 +1301,7 @@ def _last_activity(path: Path) -> Optional[float]:
 
 
 def _stamp_last_activity(rows: list[dict[str, Any]], offline: bool = False) -> None:
-    from kollabor_config.config_utils import get_project_data_dir
+    from kollabor_config.config_utils import ProjectStateLocationError, get_project_data_dir_candidates
 
     from ..history_store import _jsonl_path
 
@@ -1305,7 +1311,8 @@ def _stamp_last_activity(rows: list[dict[str, Any]], offline: bool = False) -> N
         conversation_id = row.get("conversation_id")
         if not row.get("device") and workspace:
             try:
-                directory = Path(get_project_data_dir(Path(workspace))) / "conversations"
+                state = get_project_data_dir_candidates(Path(workspace), create_new=False)[0]
+                directory = state / "conversations"
                 log = row.get("session_log")
                 if log:
                     candidate = Path(log).expanduser()
@@ -1314,7 +1321,7 @@ def _stamp_last_activity(rows: list[dict[str, Any]], offline: bool = False) -> N
                 elif (isinstance(conversation_id, str) and conversation_id
                       and Path(conversation_id).name == conversation_id and conversation_id not in {".", ".."}):
                     value = _last_activity(_jsonl_path(directory, conversation_id))
-            except (OSError, ValueError):
+            except (OSError, ValueError, ProjectStateLocationError):
                 pass
         row["last_activity"] = value if value is not None else row.get("last_ran") if offline else None
 
