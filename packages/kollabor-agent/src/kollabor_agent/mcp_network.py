@@ -36,6 +36,45 @@ class _ObservedStream(httpx2.AsyncByteStream):
             yield chunk
 
 
+class _BoundedResponseStream(httpx2.AsyncByteStream):
+    def __init__(self, stream: httpx2.AsyncByteStream, limit: int):
+        self._stream = stream
+        self._limit = limit
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        total = 0
+        async for chunk in self._stream:
+            total += len(chunk)
+            if total > self._limit:
+                raise httpx2.StreamError("MCP response exceeded the receive limit")
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
+class MCPBoundedTransport(httpx2.AsyncBaseTransport):
+    """Bound non-SSE bodies before buffering; the SDK bounds each SSE event."""
+
+    def __init__(self, transport: httpx2.AsyncBaseTransport, limit: int):
+        self._transport = transport
+        self._limit = limit
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        response = await self._transport.handle_async_request(request)
+        encoding = response.headers.get("content-encoding", "identity").strip().lower()
+        if encoding not in ("", "identity"):
+            await response.aclose()
+            raise httpx2.DecodingError("Compressed MCP responses are not supported", request=request)
+        content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if content_type != "text/event-stream":
+            response.stream = _BoundedResponseStream(response.stream, self._limit)
+        return response
+
+    async def aclose(self) -> None:
+        await self._transport.aclose()
+
+
 class MCPNetworkTransport(httpx2.AsyncBaseTransport):
     """Pin resolved addresses, preserving the original Host and TLS hostname.
 

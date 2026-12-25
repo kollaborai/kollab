@@ -9,7 +9,7 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from .mcp_log_redaction import protected_mcp_diagnostics
-from .mcp_network import MCPNetworkTransport
+from .mcp_network import MCPBoundedTransport, MCPNetworkTransport
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ class MCPHttpConnection:
     """
 
     DEFAULT_REQUEST_TIMEOUT = 300.0
+    MAX_HTTP_BODY_BYTES = 16 * 1024 * 1024
 
     def __init__(
         self,
@@ -95,7 +96,10 @@ class MCPHttpConnection:
             async with httpx2.AsyncClient(
                 auth=self.auth,
                 follow_redirects=False,
-                transport=self._http_transport or MCPNetworkTransport(self.url),
+                transport=MCPBoundedTransport(
+                    self._http_transport or MCPNetworkTransport(self.url), self.MAX_HTTP_BODY_BYTES
+                ),
+                headers={"Accept-Encoding": "identity"},
                 timeout=httpx2.Timeout(300, connect=30),
                 event_hooks={"response": [observe]},
             ) as http:
