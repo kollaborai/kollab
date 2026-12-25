@@ -9,15 +9,19 @@ import asyncio
 import hashlib
 import os
 import stat
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Iterator
 
 from kollabor_config.file_lock import try_lock
 
 
 class MCPConnectionBusy(RuntimeError):
     """Another connection is still using this server identity."""
+
+
+class MCPStoredCredentialsExist(RuntimeError):
+    """The identity has credentials that need explicit removal first."""
 
 
 class MCPConnectionLease:
@@ -40,6 +44,7 @@ class MCPConnectionRegistry:
     def __init__(self, root: Path, server_name: str, server_url: str):
         identity = hashlib.sha256(f"{server_name}\0{server_url}".encode()).hexdigest()
         self._directory = Path(root) / f"mcp-connections-{identity}"
+        self._credential_lock = Path(root) / f"mcp-oauth-{identity}.lock"
 
     def _prepare(self) -> None:
         self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -49,8 +54,10 @@ class MCPConnectionRegistry:
         )):
             raise RuntimeError("MCP connection coordination is unavailable")
 
-    def _open(self, name: str) -> int:
-        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    def _open(self, name: str, *, create: bool = True) -> int:
+        flags = os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        if create:
+            flags |= os.O_CREAT
         fd = os.open(self._directory / name, flags, 0o600)
         try:
             info = os.fstat(fd)
@@ -63,8 +70,8 @@ class MCPConnectionRegistry:
             raise
         return fd
 
-    def _try_open_locked(self, name: str) -> int | None:
-        fd = self._open(name)
+    def _try_open_locked(self, name: str, *, create: bool = True) -> int | None:
+        fd = self._open(name, create=create)
         try:
             if try_lock(fd):
                 return fd
@@ -73,6 +80,72 @@ class MCPConnectionRegistry:
             raise
         os.close(fd)
         return None
+
+    def credentials_may_exist(self) -> bool:
+        """Treat old, unavailable, or damaged credential state as still owned."""
+        try:
+            lock_info = self._credential_lock.lstat()
+            if not stat.S_ISREG(lock_info.st_mode):
+                return True
+            has_lock = True
+        except FileNotFoundError:
+            has_lock = False
+        except OSError:
+            return True
+        try:
+            self._directory.lstat()
+            self._prepare()
+            fd = self._open("credentials.state", create=False)
+            try:
+                return os.read(fd, 64) != b"clean-v1"
+            finally:
+                os.close(fd)
+        except FileNotFoundError:
+            return has_lock
+        except (OSError, RuntimeError):
+            return True
+
+    def _write_credential_state(self, state: bytes) -> None:
+        self._prepare()
+        fd = self._open("credentials.state")
+        try:
+            os.ftruncate(fd, 0)
+            if os.write(fd, state) != len(state):
+                raise OSError("MCP credential state could not be saved")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def mark_credentials_dirty(self) -> None:
+        """Mark the identity before any new credential is persisted."""
+        self._write_credential_state(b"dirty-v1")
+
+    def mark_credentials_clean(self) -> None:
+        """Call only after checked deletion while holding the exclusive guard."""
+        self._write_credential_state(b"clean-v1")
+
+    @contextmanager
+    def try_definition_change(self) -> Iterator[None]:
+        """Refuse a definition change if a connection is active or starting."""
+        self._prepare()
+        gate = self._try_open_locked("gate.lock")
+        if gate is None:
+            raise MCPConnectionBusy("MCP connection settings are busy")
+        slots: list[int] = []
+        try:
+            for number in range(self.MAX_CONNECTIONS):
+                try:
+                    fd = self._try_open_locked(f"slot-{number:02d}.lock", create=False)
+                except FileNotFoundError:
+                    continue
+                if fd is None:
+                    raise MCPConnectionBusy("Disconnect active MCP sessions before changing the server")
+                slots.append(fd)
+            yield
+        finally:
+            for fd in slots:
+                os.close(fd)
+            os.close(gate)
 
     @asynccontextmanager
     async def _gate(self, *, wait: bool = True) -> AsyncIterator[None]:

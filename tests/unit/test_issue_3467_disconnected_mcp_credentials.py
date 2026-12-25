@@ -8,11 +8,13 @@ from fastapi import FastAPI
 from kollabor_engine.routes import mcp
 
 import kollabor_agent.mcp_manager as manager_module
+import kollabor_agent.mcp_oauth_storage as storage_module
+import kollabor_ai.oauth.token_storage as token_storage
+from kollabor_agent.mcp_connection_lease import MCPConnectionRegistry
 from kollabor_agent.mcp_manager import MCPManager
 from kollabor_agent.mcp_oauth_storage import MCPTokenStorage
 from kollabor_config.managed_config import ManagedConfig
 from plugins.hub import config_sync as cs
-
 
 ENDPOINT = "https://server.example/mcp"
 
@@ -67,3 +69,52 @@ def test_sync_preserves_definition_with_prior_oauth(tmp_path):
                                   "a" * 64, "primary", 1, "b" * 64)
     assert json.loads(settings.read_text())["servers"]["fixture"] == original
     assert result.local_credentials_mcp == ("fixture",)
+
+
+@pytest.mark.asyncio
+async def test_new_credential_write_invalidates_clean_state(monkeypatch, tmp_path):
+    prior_oauth(tmp_path)
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", ENDPOINT)
+    registry.mark_credentials_clean()
+    assert not registry.credentials_may_exist()
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path / "oauth")
+    vault = {}
+    monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
+    storage = MCPTokenStorage("fixture", ENDPOINT)
+    async with storage.lease():
+        await storage._set("fixture-entry", "fixture-token")
+    assert registry.credentials_may_exist()
+    assert vault == {"fixture-entry": "fixture-token"}
+
+
+@pytest.mark.asyncio
+async def test_failed_dirty_marker_never_writes_a_credential(monkeypatch, tmp_path):
+    prior_oauth(tmp_path)
+    monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path / "oauth")
+    writes = []
+    monkeypatch.setattr(storage_module, "_keyring_set", lambda *_args: writes.append(True))
+    storage = MCPTokenStorage("fixture", ENDPOINT)
+
+    def fail_marker():
+        raise OSError("fixture marker failure")
+
+    monkeypatch.setattr(storage._registry, "mark_credentials_dirty", fail_marker)
+    with pytest.raises(OSError):
+        await storage._set("fixture-entry", "fixture-token")
+    assert writes == []
+
+
+def test_missing_or_invalid_marker_keeps_legacy_credential_ownership(tmp_path):
+    prior_oauth(tmp_path)
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", ENDPOINT)
+    assert registry.credentials_may_exist()
+    registry.mark_credentials_clean()
+    assert not registry.credentials_may_exist()
+    (registry._directory / "credentials.state").write_text("incomplete")
+    assert registry.credentials_may_exist()
+
+
+def test_dirty_marker_blocks_changes_even_if_lock_file_is_missing(tmp_path):
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", ENDPOINT)
+    registry.mark_credentials_dirty()
+    assert registry.credentials_may_exist()

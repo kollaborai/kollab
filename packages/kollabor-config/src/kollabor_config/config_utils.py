@@ -2433,9 +2433,13 @@ def _initialize_mcp_directory(global_config_dir: Path) -> None:
                 }
             }
         }
-        with open(mcp_config_path, "w") as f:
-            json.dump(example_config, f, indent=2)
-        logger.info(f"Created example MCP config: {mcp_config_path}")
+        with locked_file(mcp_dir / "mcp_settings.lock", private=True):
+            try:
+                with open(mcp_config_path, "x") as f:
+                    json.dump(example_config, f, indent=2)
+            except FileExistsError:
+                return
+            logger.info(f"Created example MCP config: {mcp_config_path}")
 
 
 def _initialize_plugins_directory(global_config_dir: Path) -> None:

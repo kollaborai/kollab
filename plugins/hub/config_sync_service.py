@@ -469,15 +469,17 @@ class ConfigSyncService:
                 )
         elif "error" not in reply:
             self._told_refused = False  # sync works again; a later refusal speaks anew
-        if (
-            applied is not None
-            and applied.mcp_touched
-            and _digest(applied.skipped_mcp) != self._told_skipped
-        ):
-            self._told_skipped = _digest(applied.skipped_mcp)
+        local_mcp = applied.local_credentials_mcp if applied is not None else ()
+        skipped_mcp = applied.skipped_mcp if applied is not None else ()
+        notice_names = skipped_mcp + tuple(f"\0local:{name}" for name in local_mcp)
+        if applied is not None and applied.mcp_touched and _digest(notice_names) != self._told_skipped:
+            self._told_skipped = _digest(notice_names)
             if applied.skipped_mcp:
                 names = ", ".join(applied.skipped_mcp)
                 self._notice(f"Skipped MCP servers not installed here: {names}")
+            if local_mcp:
+                names = ", ".join(local_mcp)
+                self._notice(f"Set up or review MCP servers on this device: {names}")
         if self._remember_told is not None and (
             self._told_skipped,
             self._told_refused,

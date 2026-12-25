@@ -86,7 +86,7 @@
           "action": "On the computer running Kollab, save the server, then use Edit → Advanced sign-in → Set up client registration to enter its issuer, client ID and required secret. Public clients need no secret."
         }
       ],
-      "note": "Phone and other remote-device sign-in are still under development. A saved client registration can be replaced but not removed yet; it blocks deleting the server or changing its URL or transport. Disconnecting does not revoke access at the provider."
+      "note": "Phone and other remote-device sign-in are still under development. Sign-in removal is not available yet, so servers with a saved or previously attempted sign-in cannot be deleted or have their URL or transport changed. Disconnecting does not revoke access at the provider. Saved sign-ins and URL query credentials need setup on each device."
     },
     {
       "id": "two-agent-room",

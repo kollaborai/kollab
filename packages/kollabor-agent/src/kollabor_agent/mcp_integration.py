@@ -282,7 +282,7 @@ class MCPIntegration:
                 parsed = urlsplit(url) if isinstance(url, str) else None
                 if (
                     not parsed or parsed.scheme not in ("http", "https")
-                    or not parsed.hostname or parsed.username or parsed.password
+                    or not parsed.hostname or parsed.username is not None or parsed.password is not None
                     or parsed.fragment
                 ):
                     raise ValueError
@@ -346,7 +346,7 @@ class MCPIntegration:
             try:
                 parsed = urlsplit(url) if isinstance(url, str) else None
                 if (not parsed or parsed.scheme not in ("http", "https") or not parsed.hostname
-                        or parsed.username or parsed.password or parsed.fragment):
+                        or parsed.username is not None or parsed.password is not None or parsed.fragment):
                     raise ValueError
                 _ = parsed.port
                 metadata_url = config.get("client_metadata_url")

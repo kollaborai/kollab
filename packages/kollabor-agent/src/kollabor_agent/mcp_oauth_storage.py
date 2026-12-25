@@ -15,6 +15,8 @@ from kollabor_ai.oauth.token_storage import OAuthTokenStorage
 from kollabor_ai.profile_manager import _keyring_get, _keyring_set, _vault_op
 from kollabor_config.config_utils import get_config_directory
 
+from .mcp_connection_lease import MCPConnectionRegistry
+
 
 def delete_credential_checked(key: str) -> bool:
     """Delete an MCP entry only after checking both supported secret stores."""
@@ -64,12 +66,15 @@ class MCPTokenStorage:
     def has_prior_attempt(cls, server_name: str, server_url: str) -> bool:
         # The lock file contains no credentials and is created only when a user
         # has explicitly started authorization for this server identity.
-        return (get_config_directory() / "oauth" / f"{cls._identity(server_name, server_url)}.lock").exists()
+        return MCPConnectionRegistry(
+            get_config_directory() / "oauth", server_name, server_url,
+        ).credentials_may_exist()
 
     def __init__(self, server_name: str, server_url: str, *, client_metadata_url: str | None = None,
                  registration_key: str | None = None):
         self._prefix = self._identity(server_name, server_url)
         self._lock_store = OAuthTokenStorage()
+        self._registry = MCPConnectionRegistry(self._lock_store._oauth_dir, server_name, server_url)
         self._issuer_resolver: Callable[[str], str] | None = None
         self._client_metadata_url = client_metadata_url
         self._registration_key = registration_key
@@ -95,6 +100,7 @@ class MCPTokenStorage:
         return await asyncio.to_thread(_keyring_get, key)
 
     async def _set(self, key: str, value: str) -> None:
+        await asyncio.to_thread(self._registry.mark_credentials_dirty)
         saved = await asyncio.to_thread(_keyring_set, key, value)
         if not saved:
             raise RuntimeError("MCP credential storage is unavailable")

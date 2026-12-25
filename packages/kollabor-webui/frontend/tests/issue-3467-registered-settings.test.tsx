@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError, type EngineApi } from "@/api";
+import { mcpSettingsError } from "@/components/panels/mcpSettingsErrors";
 import { McpSettings } from "@/components/panels/McpSettings";
 
 let element: HTMLDivElement;
@@ -97,4 +98,17 @@ it("shows a safe stale-settings error without displaying server response text", 
   await act(async () => button("Save client registration").click());
   expect(element.textContent).toContain("Server settings changed. Reopen Edit and try again.");
   expect(element.textContent).not.toContain("fixture-secret");
+});
+it("explains why an active server definition cannot be changed", () => {
+  const error = new ApiError("fixture-secret", 409, {
+    detail: "Disconnect active MCP sessions before changing the server",
+  });
+  expect(mcpSettingsError(error, "fallback")).toBe("Disconnect this server from all agents, then try again.");
+});
+
+it("explains why a server with prior sign-in cannot be changed yet", () => {
+  const error = new ApiError("fixture-secret", 409, {
+    detail: "Remove the saved MCP sign-in before changing the server",
+  });
+  expect(mcpSettingsError(error, "fallback")).toBe("This server may have a saved sign-in. Removing it is not available yet.");
 });

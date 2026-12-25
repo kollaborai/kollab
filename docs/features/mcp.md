@@ -107,10 +107,14 @@ authorization issuer, client ID, and the required client authentication method
 and secret. Public clients do not need a secret. For sign-in on this computer,
 the provider must allow `http://127.0.0.1/callback` with varying loopback ports.
 The secret is kept in this computer's credential storage and is not shown when
-you reopen settings. You can replace a saved registration, but removal is still
-under development; until it is available, the server cannot be deleted and its
-URL and transport cannot be changed while a registration is saved. Disconnecting
-does not revoke access at the provider.
+you reopen settings. You can replace a saved registration, but sign-in removal
+is still under development. Until it is available, a server with a saved or
+previously attempted sign-in cannot be deleted or have its URL or transport
+changed. Disconnecting does not revoke access at the provider.
+
+Settings sync does not copy a server's saved sign-in or URL query credentials to
+another device. Set up those servers on each device; existing local definitions
+are kept when sync needs attention.
 
 For a connected server that advertises resources or prompts, expand
 **Browse server content** to list resources, templates, and prompts. Read a

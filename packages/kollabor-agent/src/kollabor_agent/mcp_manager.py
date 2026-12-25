@@ -11,23 +11,52 @@ import json
 import logging
 import os
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from kollabor_config.config_utils import resolve_global_path
+from kollabor_config.config_utils import get_config_directory, resolve_global_path
 
 from .mcp_config_redaction import redact_url
 from .mcp_config_store import mcp_config_lock
+from .mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry, MCPStoredCredentialsExist
 from .mcp_integration import MCPIntegration
-from .mcp_url_secret import protect_url_query, redact_stored_query
+from .mcp_url_secret import MCPQueryStorageUnavailable, protect_url_query, redact_stored_query, resolve_url_query
 
 logger = logging.getLogger(__name__)
 _UNSPECIFIED = object()
 
 
+def _guard_definition_change(
+    guards: ExitStack, name: str, old: Any, replacement: Any,
+) -> None:
+    if old == replacement or not isinstance(old, dict) or old.get("type") != "http":
+        return
+    try:
+        old_url = resolve_url_query(old).get("url")
+        if not isinstance(old_url, str) or not old_url:
+            raise ValueError
+        if (isinstance(replacement, dict) and replacement.get("type") == "http"
+                and replacement.get("url") in (old_url, redact_url(old_url)[0])):
+            return
+        registry = MCPConnectionRegistry(get_config_directory() / "oauth", name, old_url)
+        guards.enter_context(registry.try_definition_change())
+        if registry.credentials_may_exist():
+            raise MCPStoredCredentialsExist
+    except MCPConnectionBusy:
+        raise ValueError("Disconnect active MCP sessions before changing the server") from None
+    except MCPStoredCredentialsExist:
+        raise ValueError("Remove the saved MCP sign-in before changing the server") from None
+    except MCPQueryStorageUnavailable:
+        raise ValueError("The secure MCP URL query is unavailable") from None
+    except (OSError, ValueError, RuntimeError):
+        raise ValueError("MCP connection coordination is unavailable") from None
+
+
 def _masked_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
     """Copy of a server entry with env values masked (an empty value stays empty)."""
     masked = redact_stored_query(entry)
+    masked["has_client_registration"] = bool(masked.pop("client_registration_ref", None))
     if isinstance(entry.get("env"), dict):
         masked["env"] = {key: "***" if value else "" for key, value in entry["env"].items()}
     if isinstance(masked.get("url"), str):
@@ -39,6 +68,30 @@ def _masked_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
 
 def _protect_entry(entry: Dict[str, Any], previous: Dict[str, Any] | None = None) -> Dict[str, Any]:
     result = dict(entry)
+    result.pop("client_registration_ref", None)
+    result.pop("has_client_registration", None)
+    result.pop("connection_revision", None)
+    result.pop("url_requires_reentry", None)
+    registration = (previous or {}).get("client_registration_ref")
+    if registration:
+        if result.get("type") != "http" or not isinstance(result.get("url"), str):
+            raise ValueError("Remove the registered client before changing the transport")
+        old_url = resolve_url_query(previous or {}).get("url")
+        visible_old, has_userinfo = redact_url(old_url) if isinstance(old_url, str) else (None, True)
+        if not isinstance(old_url, str) or has_userinfo or result["url"] not in (old_url, visible_old):
+            raise ValueError("Remove the registered client before changing the server URL")
+        if MCPIntegration.__new__(MCPIntegration)._validate_server_config("server", {"type": "http", "url": old_url}):
+            raise ValueError("Remove the registered client before changing the server URL")
+        if previous and previous.get("url_query_secret"):
+            result["url"] = previous["url"]
+            result["url_query_secret"] = previous["url_query_secret"]
+        else:
+            result.pop("url_query_secret", None)
+            result["url"], ref = protect_url_query(old_url, previous)
+            if ref is not None:
+                result["url_query_secret"] = ref
+        result["client_registration_ref"] = registration
+        return result
     if result.get("type") != "http" or not isinstance(result.get("url"), str):
         result.pop("url_query_secret", None)
         return result
@@ -127,16 +180,25 @@ class MCPManager:
         Raises:
             IOError: If unable to write config file
         """
-        with mcp_config_lock(self.mcp_dir):
+        with mcp_config_lock(self.mcp_dir), ExitStack() as guards:
             current = self._read_settings() if self.config_path.exists() else None
             if expected is not _UNSPECIFIED and current != expected:
                 raise ValueError("MCP settings changed while editing; reload and try again")
             prepared = dict(config)
             servers = config.get("servers")
+            if "servers" in config and (not isinstance(servers, dict)
+                    or any(not isinstance(value, dict) for value in servers.values())):
+                raise ValueError("MCP servers must be JSON objects")
+            old_servers = (current or {}).get("servers", {})
+            if not isinstance(old_servers, dict):
+                old_servers = {}
+            for name, old_entry in old_servers.items():
+                replacement = servers.get(name) if isinstance(servers, dict) else None
+                _guard_definition_change(guards, name, old_entry, replacement)
+                if (isinstance(old_entry, dict) and old_entry.get("client_registration_ref")
+                        and (not isinstance(servers, dict) or not isinstance(servers.get(name), dict))):
+                    raise ValueError("Remove the registered client before deleting the server")
             if isinstance(servers, dict):
-                old_servers = (current or {}).get("servers", {})
-                if not isinstance(old_servers, dict):
-                    old_servers = {}
                 prepared_servers = {}
                 for name, entry in servers.items():
                     old_entry = old_servers.get(name)
@@ -170,6 +232,10 @@ class MCPManager:
             raise ValueError(f"{self.config_path} is not valid JSON; fix it before changing MCP servers") from exc
         if not isinstance(config, dict):
             raise ValueError(f"{self.config_path} must hold a JSON object")
+        if "servers" in config:
+            servers = config["servers"]
+            if not isinstance(servers, dict) or any(not isinstance(value, dict) for value in servers.values()):
+                raise ValueError("MCP servers must be JSON objects; fix the settings before changing them")
         return config
 
     def upsert_server(self, name: str, definition: Dict[str, Any], *, only_if_absent: bool = False) -> Dict[str, Any]:
@@ -189,7 +255,7 @@ class MCPManager:
         errors = MCPIntegration.__new__(MCPIntegration)._validate_server_config(name, definition)
         if errors:
             raise ValueError("; ".join(errors))
-        with mcp_config_lock(self.mcp_dir):
+        with mcp_config_lock(self.mcp_dir), ExitStack() as guards:
             config = self._read_settings()
             entry = dict(definition)
             entry.pop("url_requires_reentry", None)
@@ -198,15 +264,13 @@ class MCPManager:
                 raise ValueError(f"MCP server '{name}' was added elsewhere; reload and try again")
             previous = config.get("servers", {}).get(name, {})
             previous = previous if isinstance(previous, dict) else {}
+            _guard_definition_change(guards, name, previous, entry)
             if isinstance(entry.get("env"), dict) and isinstance(previous.get("env"), dict):
                 entry["env"] = {
                     key: previous["env"][key] if value == "***" and key in previous["env"] else value
                     for key, value in entry["env"].items()
                 }
-            if entry.get("type") == "http":
-                entry["url"], ref = protect_url_query(entry["url"], previous)
-                if ref is not None:
-                    entry["url_query_secret"] = ref
+            entry = _protect_entry(entry, previous)
             config.setdefault("servers", {})[name] = entry
             self._write_settings(config)
         logger.info(f"MCP server '{name}' saved")
@@ -214,13 +278,16 @@ class MCPManager:
 
     def remove_server(self, name: str, *, expected: Any = _UNSPECIFIED) -> None:
         """Delete servers.<name>. Raises KeyError when it is not configured."""
-        with mcp_config_lock(self.mcp_dir):
+        with mcp_config_lock(self.mcp_dir), ExitStack() as guards:
             config = self._read_settings()
             servers = config.get("servers", {})
             if name not in servers:
                 raise KeyError(name)
             if expected is not _UNSPECIFIED and servers[name] != expected:
                 raise ValueError("MCP settings changed; reload and try again")
+            if isinstance(servers[name], dict) and servers[name].get("client_registration_ref"):
+                raise ValueError("Remove the registered client before deleting the server")
+            _guard_definition_change(guards, name, servers[name], None)
             del servers[name]
             self._write_settings(config)
         logger.info(f"MCP server '{name}' removed")

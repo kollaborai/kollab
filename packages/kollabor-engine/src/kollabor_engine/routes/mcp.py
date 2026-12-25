@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import tempfile
+from contextlib import ExitStack
 from typing import Any, Dict
 from urllib.parse import urlsplit
 
@@ -28,7 +29,7 @@ from pydantic import BaseModel
 
 from kollabor_agent.mcp_config_redaction import MASKED_QUERY, redact_url
 from kollabor_agent.mcp_config_store import mcp_config_lock
-from kollabor_agent.mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry
+from kollabor_agent.mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry, MCPStoredCredentialsExist
 from kollabor_agent.mcp_oauth import validate_client_metadata_url, validate_client_registration
 from kollabor_agent.mcp_oauth_storage import MCPTokenStorage
 from kollabor_agent.mcp_url_secret import (
@@ -146,6 +147,16 @@ def _connection_revision(server: dict[str, Any]) -> str:
     return hmac.new(_revision_key, payload, hashlib.sha256).hexdigest()
 
 
+def _validate_http_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme not in ("http", "https") or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None or parsed.fragment
+    ):
+        raise ValueError
+    _ = parsed.port
+
+
 def _validate_definition(server: AddServerRequest | UpdateServerRequest) -> None:
     if server.type == "stdio":
         if server.client_metadata_url:
@@ -155,13 +166,7 @@ def _validate_definition(server: AddServerRequest | UpdateServerRequest) -> None
     if server.type != "http":
         raise HTTPException(status_code=400, detail="Unsupported MCP server type")
     try:
-        parsed = urlsplit(server.url)
-        if (
-            parsed.scheme not in ("http", "https") or not parsed.hostname
-            or parsed.username or parsed.password or parsed.fragment
-        ):
-            raise ValueError
-        _ = parsed.port
+        _validate_http_url(server.url)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid HTTP MCP server URL") from None
     if server.client_metadata_url:
@@ -199,11 +204,15 @@ def _definition(server: AddServerRequest | UpdateServerRequest, old: dict[str, A
             registration_ref = (old or {}).get("client_registration_ref")
             if registration_ref:
                 old_url = resolve_url_query(old or {}).get("url")
-                visible_old = redact_url(old_url)[0] if isinstance(old_url, str) else None
-                if not isinstance(old_url, str) or target not in (old_url, visible_old):
+                visible_old, has_userinfo = redact_url(old_url) if isinstance(old_url, str) else (None, True)
+                try:
+                    if not isinstance(old_url, str) or has_userinfo or target not in (old_url, visible_old):
+                        raise ValueError
+                    _validate_http_url(old_url)
+                except ValueError:
                     raise HTTPException(
                         status_code=409, detail="Remove the registered client before changing the server URL"
-                    )
+                    ) from None
                 if (old or {}).get("url_query_secret"):
                     target, ref = (old or {})["url"], (old or {})["url_query_secret"]
                 else:
@@ -240,9 +249,15 @@ def _load_mcp_config() -> Dict[str, Any]:
 
     try:
         with open(GLOBAL_MCP_CONFIG, "r") as f:
-            return json.load(f)  # type: ignore[no-any-return]
+            config = json.load(f)
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=500, detail=f"Invalid JSON in MCP config: {e}")
+    if not isinstance(config, dict):
+        raise HTTPException(status_code=500, detail="Invalid MCP server settings")
+    servers = config.get("servers", {})
+    if not isinstance(servers, dict) or any(not isinstance(value, dict) for value in servers.values()):
+        raise HTTPException(status_code=500, detail="Invalid MCP server settings")
+    return config
 
 
 def _save_mcp_config(config: Dict[str, Any]) -> None:
@@ -276,6 +291,41 @@ def _mutate_mcp_config(mutation):
         result = mutation(config)
         _save_mcp_config(config)
         return result
+
+
+def _mutate_mcp_config_guarded(mutation):
+    with mcp_config_lock(GLOBAL_MCP_DIR), ExitStack() as guards:
+        config = _load_mcp_config()
+        result = mutation(config, guards)
+        _save_mcp_config(config)
+        return result
+
+
+def _guard_definition_change(
+    guards: ExitStack, server_name: str, old: Any, *, new_type: str | None = None, new_url: str | None = None,
+) -> None:
+    if not isinstance(old, dict) or old.get("type") != "http":
+        return
+    try:
+        old_url = resolve_url_query(old).get("url")
+        if not isinstance(old_url, str) or not old_url:
+            raise ValueError
+        if new_type == "http" and new_url in (old_url, redact_url(old_url)[0]):
+            return
+        registry = MCPConnectionRegistry(get_config_directory() / "oauth", server_name, old_url)
+        guards.enter_context(registry.try_definition_change())
+        if registry.credentials_may_exist():
+            raise MCPStoredCredentialsExist
+    except MCPConnectionBusy:
+        raise HTTPException(
+            status_code=409, detail="Disconnect active MCP sessions before changing the server"
+        ) from None
+    except MCPStoredCredentialsExist:
+        raise HTTPException(status_code=409, detail="Remove the saved MCP sign-in before changing the server") from None
+    except MCPQueryStorageUnavailable:
+        raise HTTPException(status_code=503, detail="The secure MCP URL query is unavailable") from None
+    except (OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=503, detail="MCP connection coordination is unavailable") from None
 
 
 async def _run_mcp_operation_off_thread(operation):
@@ -385,11 +435,14 @@ def _require_local_credential_request(
     request: Request, detail: str = "Set up the client registration on the computer running Kollab.",
 ) -> None:
     try:
-        address = ipaddress.ip_address(request.client.host.split("%", 1)[0])
+        client = request.client
+        if client is None:
+            raise ValueError
+        address = ipaddress.ip_address(client.host.split("%", 1)[0])
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
             address = address.ipv4_mapped
         local = address.is_loopback
-    except (AttributeError, ValueError):
+    except ValueError:
         local = False
     if (
         not local
@@ -461,6 +514,7 @@ async def set_client_registration(server_name: str, request: Request) -> JSONRes
             url = resolved.get("url")
             if not isinstance(url, str):
                 raise ValueError
+            _validate_http_url(url)
             validate_client_registration(client, url)
             storage = MCPTokenStorage(server_name, url)
 
@@ -556,6 +610,7 @@ async def forget_authorization(server_name: str, request: Request) -> JSONRespon
                         updated = {key: value for key, value in server.items() if key != "client_registration_ref"}
                         servers[server_name] = updated
                         _save_mcp_config(config)
+                        registry.mark_credentials_clean()
                         return updated
                     finally:
                         await guard.__aexit__(None, None, None)
@@ -593,7 +648,7 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
     Raises:
         HTTPException 404: If server not found.
     """
-    def mutate(config):
+    def mutate(config, guards):
         servers = config.get("servers", {})
 
         if server_name not in servers:
@@ -608,11 +663,12 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
         if isinstance(servers[server_name], dict) and servers[server_name].get("client_registration_ref"):
             raise HTTPException(status_code=409, detail="Remove the registered client before deleting the server")
 
+        _guard_definition_change(guards, server_name, servers[server_name])
         del servers[server_name]
         config["servers"] = servers
 
     async with _mutation_lock_for_current_loop():
-        await _mutate_mcp_config_off_thread(mutate)
+        await _run_mcp_operation_off_thread(lambda: _mutate_mcp_config_guarded(mutate))
 
     return {
         "ok": True,
@@ -642,7 +698,7 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
     # Validate command for safety
     _validate_definition(body)
 
-    def mutate(config):
+    def mutate(config, guards):
         servers = config.get("servers", {})
 
         if server_name not in servers:
@@ -655,11 +711,12 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
             )
 
         # Merge with existing config, update provided fields
+        _guard_definition_change(guards, server_name, servers[server_name], new_type=body.type, new_url=body.url)
         servers[server_name] = _definition(body, servers[server_name])
         config["servers"] = servers
         return servers[server_name]
 
     async with _mutation_lock_for_current_loop():
-        saved = await _mutate_mcp_config_off_thread(mutate)
+        saved = await _run_mcp_operation_off_thread(lambda: _mutate_mcp_config_guarded(mutate))
 
     return {"ok": True, "name": server_name, "config": _redact_server(saved)}

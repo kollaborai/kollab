@@ -572,7 +572,20 @@ credential store and are restored when a server loads. Existing query values
 written directly into a settings file remain there until that entry is edited;
 the store is device-local and a missing credential blocks connection. Replaced
 query credentials are retained until a safe, reference-aware cleanup policy is
-implemented. The HTTP transport pins
+implemented. The draft settings-sync boundary substitutes a disabled placeholder
+for a server with device-local credentials; the receiving device keeps any local
+definition and prompts for setup or review. It rejects foreign credential
+references and uses the shared MCP settings lock while applying changes. Offline
+fixtures cover both devices and concurrent writers. Older sync peers that do not
+understand this boundary still require an upgrade and have not been verified.
+The web API, command writer and sync now refuse an endpoint change or removal
+while a current-version session holds that identity's connection guard. The
+draft also treats a prior OAuth lock or an incomplete credential marker as
+owned credentials, and only marks the identity clean after checked removal and
+settings persistence. New writes mark it dirty first. Tests cover disconnected
+ownership and retries; older processes that do not update the marker remain an
+open ownership gap.
+The HTTP transport pins
 resolved addresses for its lifetime. The explicitly selected server origin may
 be private; other discovered origins are limited to public, non-reserved
 addresses. TLS uses the original hostname, and configured proxies receive the

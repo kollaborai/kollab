@@ -2,13 +2,15 @@
 
 import asyncio
 import json
+import threading
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from kollabor_engine.routes import mcp
 
-from kollabor_agent.mcp_connection_lease import MCPConnectionRegistry
+import kollabor_agent.mcp_manager as manager_module
+from kollabor_agent.mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry
 from kollabor_agent.mcp_manager import MCPManager
 from kollabor_config.managed_config import ManagedConfig
 from plugins.hub import config_sync as cs
@@ -56,7 +58,8 @@ async def test_sync_preserves_server_while_other_session_is_live(tmp_path, opera
 
 
 @pytest.mark.asyncio
-async def test_command_writers_preserve_server_while_other_session_is_live(tmp_path):
+async def test_command_writers_preserve_server_while_other_session_is_live(tmp_path, monkeypatch):
+    monkeypatch.setattr(manager_module, "get_config_directory", lambda: tmp_path)
     manager = MCPManager(mcp_dir=tmp_path / "mcp")
     endpoint = "https://server.example/mcp"
     manager.upsert_server("fixture", {"type": "http", "url": endpoint, "enabled": True})
@@ -71,3 +74,37 @@ async def test_command_writers_preserve_server_while_other_session_is_live(tmp_p
         with pytest.raises(ValueError):
             manager.save_config({"servers": {"fixture": {"type": "http", "url": "https://other.example/mcp"}}})
     assert manager.load_config()["servers"]["fixture"]["url"] == endpoint
+
+
+@pytest.mark.asyncio
+async def test_engine_holds_definition_guard_until_save_finishes(monkeypatch, tmp_path):
+    monkeypatch.setattr(mcp, "GLOBAL_MCP_DIR", tmp_path / "mcp")
+    monkeypatch.setattr(mcp, "GLOBAL_MCP_CONFIG", tmp_path / "mcp" / "mcp_settings.json")
+    monkeypatch.setattr(mcp, "get_config_directory", lambda: tmp_path)
+    endpoint = "https://server.example/mcp"
+    app = FastAPI()
+    app.include_router(mcp.router)
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", endpoint)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
+        await client.post("/mcp/servers", json={"name": "fixture", "type": "http", "url": endpoint})
+        entered, release = threading.Event(), threading.Event()
+        save = mcp._save_mcp_config
+
+        def blocked_save(config):
+            entered.set()
+            if not release.wait(timeout=30):
+                raise TimeoutError("fixture save was not released")
+            save(config)
+
+        monkeypatch.setattr(mcp, "_save_mcp_config", blocked_save)
+        task = asyncio.create_task(client.put(
+            "/mcp/servers/fixture", json={"type": "http", "url": "https://other.example/mcp"},
+        ))
+        try:
+            assert await asyncio.wait_for(asyncio.to_thread(entered.wait), timeout=30)
+            with pytest.raises(MCPConnectionBusy):
+                async with registry.connection():
+                    pass
+        finally:
+            release.set()
+        assert (await task).status_code == 200

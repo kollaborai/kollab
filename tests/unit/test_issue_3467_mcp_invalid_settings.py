@@ -2,7 +2,10 @@
 
 import json
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from kollabor_engine.routes import mcp
 
 from kollabor_agent.mcp_manager import MCPManager
 from plugins.hub import config_sync as cs
@@ -43,3 +46,21 @@ def test_sync_refuses_invalid_primary_server_collection(tmp_path, servers):
     (root / "mcp" / "mcp_settings.json").write_text(json.dumps({"servers": servers}))
     with pytest.raises(cs.ConfigSyncError):
         cs.SnapshotBuilder(keyring_get=lambda _key: None, root=root).build()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("servers", [["fixture-data"], {"fixture": "fixture-data"}])
+async def test_engine_refuses_to_change_invalid_server_settings(tmp_path, monkeypatch, servers):
+    directory = tmp_path / "mcp"
+    directory.mkdir()
+    settings = directory / "mcp_settings.json"
+    original = {"servers": servers}
+    settings.write_text(json.dumps(original))
+    monkeypatch.setattr(mcp, "GLOBAL_MCP_DIR", directory)
+    monkeypatch.setattr(mcp, "GLOBAL_MCP_CONFIG", settings)
+    app = FastAPI()
+    app.include_router(mcp.router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
+        result = await client.delete("/mcp/servers/fixture")
+    assert result.status_code == 500
+    assert json.loads(settings.read_text()) == original

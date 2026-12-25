@@ -17,6 +17,7 @@ from starlette.routing import Route
 import kollabor_agent.mcp_oauth_storage as storage_module
 import kollabor_ai.oauth.token_storage as token_storage
 from kollabor_agent import mcp_integration
+from kollabor_agent.mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry
 from kollabor_agent.mcp_http import MCPHttpConnection
 
 
@@ -30,6 +31,8 @@ async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_
     (config_dir / "oauth").mkdir(parents=True)
     monkeypatch.setattr(mcp, "GLOBAL_MCP_DIR", config_dir / "mcp")
     monkeypatch.setattr(mcp, "GLOBAL_MCP_CONFIG", config_dir / "mcp" / "mcp_settings.json")
+    monkeypatch.setattr(mcp, "get_config_directory", lambda: config_dir)
+    monkeypatch.setattr(mcp_integration, "get_config_directory", lambda: config_dir)
     monkeypatch.setattr(mcp_integration, "get_config_directory_candidates", lambda: [config_dir])
     monkeypatch.setattr(storage_module, "get_config_directory", lambda: config_dir)
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: config_dir / "oauth")
@@ -93,9 +96,13 @@ async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_
         assert "fixture-secret" not in saved.text
     assert "fixture-secret" not in (config_dir / "mcp" / "mcp_settings.json").read_text()
     integration = mcp_integration.MCPIntegration(workspace=project_dir)
+    registry = MCPConnectionRegistry(config_dir / "oauth", "fixture", endpoint)
     async with manager.run():
         try:
             result = await integration.begin_mcp_authorization("fixture", "http://127.0.0.1:54321/callback")
+            with pytest.raises(MCPConnectionBusy):
+                async with registry.forget_guard():
+                    pass
             challenge = parse_qs(urlsplit(result["authorization_url"]).query)
             assert challenge["client_id"] == ["registered-client"]
             completed = await integration.complete_mcp_authorization(
@@ -103,6 +110,8 @@ async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_
             )
             assert completed["status"] == "connected"
             await integration.disconnect_mcp_server("fixture")
+            async with registry.forget_guard():
+                pass
             await integration.connect_mcp_server("fixture")
             assert integration.server_connections["fixture"].initialized
             expected_header = "Basic " + base64.b64encode(b"registered-client:fixture-secret").decode()
