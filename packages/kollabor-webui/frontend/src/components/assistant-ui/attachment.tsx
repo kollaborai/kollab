@@ -369,7 +369,8 @@ export const ComposerAddAttachment: FC<{ disabled?: boolean }> = ({ disabled = f
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{paperclip}</DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start">
+      {/* The focus would come back to the paperclip and open its hover text over the photo. */}
+      <DropdownMenuContent side="top" align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
         <ComposerPrimitive.AddAttachment asChild>
           <DropdownMenuItem className="min-h-11"><GalleryFilled />Photo Library</DropdownMenuItem>
         </ComposerPrimitive.AddAttachment>
