@@ -32,7 +32,7 @@ async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypat
     token_calls = []
     callback_uri = "https://callback.example/mcp/return"
     issuer = "https://fixture.test/api/auth"
-    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", callback_uri)
+    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://CALLBACK.example:443/mcp/return")
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
     monkeypatch.setattr(storage_module, "_keyring_get", lambda key: saved.get(key))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: saved.__setitem__(key, value) or True)

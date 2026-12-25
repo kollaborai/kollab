@@ -35,19 +35,26 @@ async def test_remote_start_requires_trusted_clean_https_callback(integration, m
 @pytest.mark.asyncio
 async def test_remote_start_uses_daemon_callback_configuration(integration, monkeypatch):
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/mcp/return")
-    active_attempt(integration)
-    integration.begin_mcp_authorization = AsyncMock(return_value={"status": "authorization_required", "attempt_id": "attempt"})
-    await integration.begin_remote_mcp_authorization("fixture")
+    auth = active_attempt(integration)
+    integration.begin_mcp_authorization = AsyncMock(return_value={
+        "status": "authorization_required", "attempt_id": "attempt", "authorization_url": auth._challenge.result(),
+    })
+    result = await integration.begin_remote_mcp_authorization("fixture")
     integration.begin_mcp_authorization.assert_awaited_once_with("fixture", "https://callback.example/mcp/return")
+    assert result["callback_uri"] == "https://callback.example/mcp/return"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("uri", ["https://callback.example", "https://[::1]:8443/return"])
-async def test_remote_start_accepts_valid_https_origins(integration, monkeypatch, uri):
+@pytest.mark.parametrize(("uri", "expected"), [
+    ("https://callback.example", "https://callback.example"),
+    ("https://[::1]:8443/return", "https://[::1]:8443/return"),
+    ("https://CALLBACK.example:443/return", "https://callback.example/return"),
+])
+async def test_remote_start_accepts_valid_https_origins(integration, monkeypatch, uri, expected):
     monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", uri)
     integration.begin_mcp_authorization = AsyncMock(return_value={"status": "connected"})
     assert (await integration.begin_remote_mcp_authorization("fixture"))["status"] == "connected"
-    integration.begin_mcp_authorization.assert_awaited_once_with("fixture", uri)
+    integration.begin_mcp_authorization.assert_awaited_once_with("fixture", expected)
 
 
 def active_attempt(integration):
@@ -58,10 +65,31 @@ def active_attempt(integration):
         token_endpoint="https://issuer.example/token",
         authorization_response_iss_parameter_supported=True,
     )
-    auth._challenge.set_result("https://issuer.example/authorize?state=fixture-state")
+    auth._challenge.set_result(
+        "https://issuer.example/authorize?state=fixture-state&redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn"
+    )
     integration._oauth_attempts["attempt"] = ("fixture", auth, None)
     integration._remote_oauth_attempts = {"attempt"}
     return auth
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", [
+    "state=fixture-state", "state=fixture-state&state=other&redirect_uri=https%3A%2F%2Fcallback.example%2Fmcp%2Freturn",
+    "state=fixture-state&redirect_uri=https%3A%2F%2Fwrong.example%2Freturn",
+])
+async def test_invalid_authorization_challenge_is_cancelled(integration, monkeypatch, query):
+    monkeypatch.setenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", "https://callback.example/mcp/return")
+    auth = active_attempt(integration)
+    auth._challenge = asyncio.get_running_loop().create_future()
+    auth._challenge.set_result("https://issuer.example/authorize?" + query)
+    integration.begin_mcp_authorization = AsyncMock(return_value={
+        "status": "authorization_required", "attempt_id": "attempt", "authorization_url": auth._challenge.result(),
+    })
+    integration.cancel_mcp_authorization = AsyncMock()
+    with pytest.raises(ValueError):
+        await integration.begin_remote_mcp_authorization("fixture")
+    integration.cancel_mcp_authorization.assert_awaited_once_with("attempt")
 
 
 @pytest.mark.asyncio
@@ -74,6 +102,10 @@ def active_attempt(integration):
     ("fixture", "fixture-state", "https://wrong.example/auth", None, "access_denied"),
     ("fixture", "fixture-state", "https://issuer.example/auth", "fixture-code", "access_denied"),
     ("fixture", "fixture-state", "https://issuer.example/auth", None, None),
+    ("fixture", "fixture-state", "https://issuer.example/auth", "", None),
+    ("fixture", "fixture-state", "https://issuer.example/auth", "fixture-code\n", None),
+    ("fixture", "fixture-state", "https://issuer.example/auth", None, "access_denied\n"),
+    ("fixture", "", "https://issuer.example/auth", "fixture-code", None),
 ])
 async def test_invalid_remote_callbacks_do_not_consume_attempt(integration, server, state, issuer, code, error):
     auth = active_attempt(integration)
