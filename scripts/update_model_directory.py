@@ -311,10 +311,18 @@ def _merge_openrouter_variants(
     merged = dict(mapped_entries[0])
     has_untagged = ordered_entries[0]["id"] == registry_key
 
-    # The untagged row keeps its own limits. Without one, the key takes the
-    # lowest positive limit any variant reports.
+    def saved(name: str) -> dict:
+        entry = known.get(name)
+        return entry if isinstance(entry, dict) else {}
+
+    # The untagged ID keeps its own limits: what its row reports, or else what
+    # the registry holds. A key without either takes the lowest positive limit
+    # any variant reports.
     for field in LIMIT_FIELDS:
-        if has_untagged and _is_positive_int(mapped_entries[0].get(field)):
+        own = [row.get(field) for row in (mapped_entries[0], saved(registry_key))]
+        limit = next(filter(_is_positive_int, own), None)
+        if has_untagged and limit is not None:
+            merged[field] = limit
             continue
         limits = [
             mapped[field]
@@ -331,10 +339,6 @@ def _merge_openrouter_variants(
         for field, value in mapped.items():
             if field not in merged or (merged[field] is None and value is not None):
                 merged[field] = value
-
-    def saved(name: str) -> dict:
-        entry = known.get(name)
-        return entry if isinstance(entry, dict) else {}
 
     variants = {registry_key: merged}
     untagged = {**saved(registry_key), **merged}  # the key's entry after this refresh
