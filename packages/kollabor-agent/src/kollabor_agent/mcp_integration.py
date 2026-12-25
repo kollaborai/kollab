@@ -156,21 +156,6 @@ def _missing_program(program: str) -> str:
     return f"{_PROGRAM_NAMES.get(name, f'The program {name}')} is not installed on this computer."
 
 
-def _start_failure(error: Exception, program: str, folder: Optional[Path]) -> str:
-    """Why a server's program did not start, for a person. `program` is empty when its command could not be read."""
-    if isinstance(error, ValueError) and not program:
-        return "Its command is cut off: a quote is not closed, or it ends with a backslash."
-    if not isinstance(error, OSError):
-        return "Its program could not be started."
-    if folder and error.filename == str(folder):
-        return "The folder it starts in is missing or cannot be opened."
-    if isinstance(error, FileNotFoundError):
-        return _missing_program(program)
-    if isinstance(error, PermissionError):
-        return f"This computer does not let Kollab run the program {Path(program).name}."
-    return f"Its program could not be started: {(error.strerror or type(error).__name__).rstrip('.')}."
-
-
 class MCPServerConnection:
     """Manages a connection to an MCP server via stdio."""
 
@@ -208,6 +193,25 @@ class MCPServerConnection:
         self._write_lock = asyncio.Lock()
         self._close_lock = asyncio.Lock()
 
+    def _start_failure(self, error: Exception, program: str) -> str:
+        """Why the program did not start, for a person. `program` is empty when the command could not be read."""
+        if isinstance(error, ValueError) and not program:
+            return "Its command is cut off: a quote is not closed, or it ends with a backslash."
+        if not isinstance(error, OSError):
+            return "Its program could not be started."
+        if self.cwd and error.filename == str(self.cwd):
+            return "The folder it starts in is missing or cannot be opened."
+        if isinstance(error, FileNotFoundError):
+            # Also raised for a script that is there, when the program named in its first line is not.
+            if os.path.dirname(program):
+                found = os.path.exists(os.path.join(self.cwd or "", program))
+            else:
+                found = shutil.which(program, path=self.extra_env.get("PATH"))
+            return "A program it needs is not installed on this computer." if found else _missing_program(program)
+        if isinstance(error, PermissionError):
+            return f"This computer does not let Kollab run the program {Path(program).name}."
+        return f"Its program could not be started: {(error.strerror or type(error).__name__).rstrip('.')}."
+
     async def connect(self) -> bool:
         """Start the MCP server process."""
         program = ""
@@ -235,7 +239,7 @@ class MCPServerConnection:
             self.start_error = ""
             return True
         except Exception as e:
-            self.start_error = _start_failure(e, program, self.cwd)
+            self.start_error = self._start_failure(e, program)
             logger.error(f"Failed to start MCP server {self.server_name}: {e}")
             return False
 
@@ -935,7 +939,7 @@ class MCPIntegration:
         try:
             command_parts = split_command(command)
         except ValueError:
-            return None
+            return command  # the start fails on it and says why
         # Windows quotes for split_command's Windows mode (#428); POSIX keeps shlex.
         join = subprocess.list2cmdline if os.name == "nt" else shlex.join
         return join([*command_parts, *args])
