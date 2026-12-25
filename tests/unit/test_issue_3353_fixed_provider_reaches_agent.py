@@ -156,6 +156,33 @@ async def test_a_level_alone_stays_as_long_as_its_model_does(agent, saved_since,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [
+    {"effort": "high"}, {"effort": "wild"},
+    {"model": OPUS}, {"model": OPUS, "effort": "high"}, {"model": OPUS, "effort": ""},
+])
+@pytest.mark.parametrize("chosen", [
+    {}, {"model": PICKED}, {"effort": "max"}, {"model": PICKED, "effort": "max"}, {"model": PICKED, "effort": ""},
+    {"max_tokens": 1234},
+])
+async def test_a_pick_goes_on_top_of_what_the_session_chose_as_on_a_provider_that_works(agent, chosen, asked):
+    ran = []
+    for key in ("key", ""):
+        _save(agent.home, model=SONNET, effort="low", work=key, other="")
+        agent.profiles.reload()
+        agent.profiles.set_active_profile("work", persist=False)
+        agent.api.available = bool(key)
+        if chosen:
+            agent.profiles.update_profile("work", save_to_config=False, **chosen)
+        _save(agent.home, model=SONNET, effort="low", work="key", other="")
+
+        await agent.state.set_active_profile("work", **asked)
+
+        active = agent.profiles.get_active_profile()
+        ran.append((active.model, active.effort, active.max_tokens, active.session_choice))
+    assert ran[0] == ran[1]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("chosen", "runs"), [({}, (SONNET, 5000)), ({"model": PICKED}, (PICKED, 60000))])
 async def test_a_token_limit_goes_with_the_model_it_was_chosen_for(agent, chosen, runs):
     """Another model may refuse a limit that high, and then the chat still does not answer."""
