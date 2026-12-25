@@ -1,39 +1,29 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { FaceFrame } from "../src/components/gems/gem-face";
+import { drawKeyHands } from "../src/components/gems/gem-props";
+import { ROUTINES, ROUTINE_MODES, pickRoutine } from "../src/components/gems/gem-routines";
 
-// Count every hand a routine draws: the kit's hand and rimHand are the only way a routine draws one.
-const drawn = { hands: 0 };
-vi.mock("../src/components/gems/routines/kit", async (load) => {
-  const kit = await load<typeof import("../src/components/gems/routines/kit")>();
-  return {
-    ...kit,
-    hand: () => void (drawn.hands += 1),
-    rimHand: () => void (drawn.hands += 1),
-  };
-});
-
-const { drawKeyHands } = await import("../src/components/gems/gem-props");
-const { ROUTINES, ROUTINE_MODES, pickRoutine } = await import("../src/components/gems/gem-routines");
-
-/** A canvas that takes every call and draws nothing. */
-function blankCanvas(countKeyHands = false) {
+/** A canvas that draws nothing and counts the hands: filled ellipses with their proportions, a routine's and the laptop's. */
+function countingCanvas(count: { hands: number }) {
   const stub = { addColorStop() {}, width: 10 };
-  const state: Record<string | symbol, unknown> = { globalAlpha: 1, lineWidth: 1, font: "10px sans-serif" };
   let hand = false;
-  if (countKeyHands) {
-    state.beginPath = () => { hand = false; };
-    state.ellipse = (_x: number, _y: number, rx: number, ry: number) => { hand = ry > 0 && Math.abs(rx / ry - 0.042 / 0.027) < 1e-6; };
-    state.fill = () => { if (hand) drawn.hands += 1; };
-  }
+  const state: Record<string | symbol, unknown> = {
+    globalAlpha: 1,
+    lineWidth: 1,
+    font: "10px sans-serif",
+    beginPath: () => void (hand = false),
+    ellipse: (_x: number, _y: number, rx: number, ry: number) => void (hand = ry > 0 && Math.abs(rx / ry - 0.042 / 0.027) < 1e-6),
+    fill: () => void (hand && (count.hands += 1)),
+  };
   return new Proxy(state, {
     get: (s, k) => (k in s ? s[k] : () => stub),
     set: (s, k, v) => ((s[k] = v), true),
   }) as unknown as CanvasRenderingContext2D;
 }
 
-function frame(seed: number, countKeyHands = false) {
+function frame(seed: number, count: { hands: number }, keyHands?: boolean) {
   return {
-    ctx: blankCanvas(countKeyHands),
+    ctx: countingCanvas(count),
     t: 0,
     since: 0,
     prev: "idle",
@@ -57,25 +47,25 @@ function frame(seed: number, countKeyHands = false) {
     still: false,
     deskSide: 1,
     dual: 0,
+    hands: { drawn: 0 },
+    keyHands,
   } as FaceFrame;
 }
 
-/** Plays a routine's drawing for 20 seconds on three gems and says whether any frame drew a hand. */
+/** Plays a routine for 20 seconds on three gems, each frame drawn in the engine's order, and says whether any frame drew its hands. */
 function drawsHands(mode: (typeof ROUTINE_MODES)[number], index: number) {
   const r = ROUTINES[mode][index];
   let found = false;
   for (const seed of [0.4, 2.1, 4.7]) {
     for (let u = 0; u <= 20; u += 0.05) {
       const c = { u, t: 100 + u, seed, desk: 1 };
-      drawn.hands = 0;
-      const f = frame(seed, true);
+      const count = { hands: 0 };
+      const f = frame(seed, count, r.keyHands);
       r.held?.(f, c);
       r.fx?.(f, c);
-      const routineHands = drawn.hands;
-      if (routineHands > 0) f.keyHands = false;
+      found ||= count.hands > 0;
       drawKeyHands(f);
-      expect(drawn.hands, `${mode}/${r.id} at ${u}`).toBeLessThanOrEqual(2);
-      if (routineHands > 0) found = true;
+      expect(count.hands, `${mode}/${r.id} at ${u}`).toBeLessThanOrEqual(2);
     }
   }
   return found;
