@@ -74,6 +74,16 @@ def test_tagged_id_with_a_lower_window_gets_its_own_window():
         assert additions[INKLING_TEE]["max_output"] == 471859
 
 
+def test_a_later_refresh_keeps_the_entry_of_a_tagged_id_current():
+    data = {"models": {}}
+    for output, tee in ((1000, 100), (50, 50), (1000, 1000), (1000, 100)):
+        rows = [_row("acme/model", 1048576, output), _row("acme/model:tee", 1048576, tee)]
+        upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+
+        assert data["models"]["acme/model"]["max_output"] == output
+        assert data["models"]["acme/model:tee"]["max_output"] == tee
+
+
 def test_shipped_registry_has_the_documented_and_tagged_limits():
     models = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
         "models"
