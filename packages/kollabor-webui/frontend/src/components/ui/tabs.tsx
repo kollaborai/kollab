@@ -11,12 +11,19 @@ import { cn } from "@/lib/utils"
 export function moveFocusAtOnce(event: React.KeyboardEvent<HTMLElement>) {
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
   if (event.currentTarget.matches('[aria-orientation="vertical"], [dir="rtl"], [dir="rtl"] *')) return
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]:enabled, [role="radio"]:enabled')]
-  const at = items.indexOf(event.target as HTMLElement)
-  const to = ({ ArrowLeft: at - 1, ArrowRight: (at + 1) % items.length, Home: 0, End: -1 } as Record<string, number>)[event.key]
-  if (at < 0 || to === undefined) return
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(':is([role="tab"], [role="radio"]):not(:disabled, [data-disabled])')]
+  const from = event.target as HTMLElement
+  const at = items.indexOf(from)
+  const others = [...items.slice(at + 1), ...items.slice(0, at)]
+  const order = ({
+    ArrowRight: others, ArrowLeft: [...others].reverse(), Home: items, End: [...items].reverse(),
+  } as Record<string, HTMLElement[]>)[event.key]
+  if (at < 0 || !order) return
   event.preventDefault() // Radix leaves the key alone then
-  items.at(to)?.focus()
+  for (const item of order) {
+    if (item !== from) item.focus()
+    if (item === from || document.activeElement !== from) return // a hidden one takes no focus; then try the one after it
+  }
 }
 
 function Tabs({
@@ -34,12 +41,16 @@ function Tabs({
 
 function TabsList({
   className,
+  onKeyDownCapture,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.List>) {
   return (
     <TabsPrimitive.List
       data-slot="tabs-list"
-      onKeyDownCapture={props.loop === false ? undefined : moveFocusAtOnce}
+      onKeyDownCapture={(event) => {
+        onKeyDownCapture?.(event)
+        if (props.loop !== false && !event.defaultPrevented) moveFocusAtOnce(event)
+      }}
       className={cn(
         "inline-flex min-h-9 w-fit items-center justify-center gap-1 text-muted-foreground pointer-coarse:min-h-11",
         className
