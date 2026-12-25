@@ -28,7 +28,7 @@ from kollabor_events.models import EventType
 from .file_operations_executor import FileOperationsExecutor
 from .mcp_identity import canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name, scope_allows_mcp_tool
 from .mcp_integration import MCPIntegration
-from .runtime import room_reply_allowed_by_run
+from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
 from .shell_executor import ShellExecutor
 from .tool_output_budget import ToolOutputArtifactStore
@@ -1657,19 +1657,25 @@ class ToolExecutor:
         if allowed_tools is not None and "*" in allowed_tools:
             allowed_tools = None
         self._bundle_tools = allowed_tools
+        sync = getattr(self.mcp_integration, "set_executor_bundle_scope", None)
+        if callable(sync):
+            sync(allowed_tools)
         logger.debug(
             f"Bundle scope set: {len(allowed_tools) if allowed_tools is not None else 'all'} tools"
         )
 
     def clear_bundle_scope(self) -> None:
         """Clear bundle scope, allowing all tools."""
-        self._bundle_tools = None
+        self.set_bundle_scope(None)
 
     def set_run_tool_scope(self, allowed_tools: Optional[List[str]]) -> None:
         """Set a per-run tool scope that can only further restrict the bundle."""
         if allowed_tools is not None and "*" in allowed_tools:
             allowed_tools = None
         self._run_tools = list(allowed_tools) if allowed_tools is not None else None
+        sync = getattr(self.mcp_integration, "set_run_tool_scope", None)
+        if callable(sync):
+            sync(self._run_tools)
 
     # Internal dispatch types that bypass scope checks. ``mcp_tool`` is
     # deliberately absent: external MCP calls are agent-facing and must be
@@ -1744,6 +1750,14 @@ class ToolExecutor:
             self._run_tools
         ):
             return "This run does not allow the room-reply tool."
+
+        # A plugin run's environment is a hard ceiling even if a later
+        # connection dynamically grants a tool to the agent bundle.
+        if tool_type == "mcp_tool":
+            plugin_limit = get_agent_tool_scope(None)
+            registry = getattr(self.mcp_integration, "tool_registry", {})
+            if plugin_limit is not None and not scope_allows_mcp_tool(plugin_limit, tool_name or "", registry):
+                return "This plugin run does not allow this MCP tool."
 
         if not self._enforce_bundle_scope and self._run_tools is None:
             return None
@@ -4026,6 +4040,15 @@ class ToolExecutor:
                 tool_type="tool_load",
                 success=False,
                 error="MCP integration is not available in this session.",
+            )
+
+        denied = self._check_bundle_scope("mcp_tool", tool_name=full_name)
+        if denied:
+            return ToolExecutionResult(
+                tool_id=tool_id,
+                tool_type="tool_load",
+                success=False,
+                error=denied,
             )
 
         # Resolve canonical display names to their provider-safe wire aliases.

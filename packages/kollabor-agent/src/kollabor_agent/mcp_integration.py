@@ -786,6 +786,8 @@ class MCPIntegration:
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
         self.server_connections: Dict[str, MCPServerConnection | MCPHttpConnection] = {}
         self.server_errors: Dict[str, str] = {}
+        self._pending_mcp_revocations: set[str] = set()
+        self._servers_with_dynamic_grants: set[str] = set()
         self._oauth_attempts: Dict[str, tuple[str, MCPAuthorization, asyncio.Task]] = {}
         self._oauth_callbacks: Dict[str, MCPLoopbackCallback] = {}
         self._oauth_results: Dict[str, tuple[str, str]] = {}
@@ -1223,6 +1225,9 @@ class MCPIntegration:
         if not self._mcp_enabled():
             raise ValueError("MCP is disabled for this process")
         async with self._mcp_reload_lock():
+            override = self.session_servers.get(server_name)
+            if isinstance(override, dict) and override.get("enabled") is False:
+                self.session_servers[server_name] = {**override, "enabled": True}
             await self._connect_mcp_server_without_reload(server_name)
 
     async def _connect_mcp_server_without_reload(self, server_name: str) -> None:
@@ -1239,13 +1244,36 @@ class MCPIntegration:
                 raise ValueError(f"MCP server {server_name!r} has an invalid connection")
             tools = await self._connect_and_list_tools_unlocked(server_name, command)
             if self.server_connections.get(server_name):
-                if tools:
-                    self._push_env_mcp_connect(server_name, len(tools))
-                    await self._auto_grant_mcp_tools(server_name, tools)
-                await self._refresh_native_tools_after_reload()
+                await self._finish_connected_server(server_name, tools)
+
+    async def _finish_connected_server(self, server_name: str, tools: List[Dict[str, Any]]) -> None:
+        if tools:
+            self._push_env_mcp_connect(server_name, len(tools))
+            await self._auto_grant_mcp_tools(server_name, tools)
+        await self._refresh_native_tools_after_reload()
+
+    async def _finish_authorized_server(self, server_name: str, tools: List[Dict[str, Any]]) -> None:
+        # A disconnect or replacement may have happened during authorization.
+        async with self._server_connection_lock(server_name):
+            active = self.server_connections.get(server_name)
+            if active and active.initialized:
+                current = [
+                    tool for tool in tools
+                    if isinstance(tool, dict)
+                    and self.tool_registry.get(tool.get("name"), {}).get("server") == server_name
+                ]
+                await self._finish_connected_server(server_name, current)
 
     async def disconnect_mcp_server(self, server_name: str) -> None:
         async with self._mcp_reload_lock():
+            attempts = [
+                attempt_id for attempt_id, attempt in getattr(self, "_oauth_attempts", {}).items()
+                if attempt[0] == server_name
+            ]
+            for attempt_id in attempts:
+                # The authorization task can own the server lock while it
+                # waits for the browser; cancel it before waiting for that lock.
+                await self.cancel_mcp_authorization(attempt_id)
             async with self._server_connection_lock(server_name):
                 await self._disconnect_mcp_server_unlocked(server_name)
 
@@ -1275,12 +1303,59 @@ class MCPIntegration:
                     **server_config,
                     "enabled": False,
                 }
+                self._mark_oauth_disconnected(server_name)
+                await self._revoke_mcp_session_grants(server_name)
                 self.tool_registry = {
                     tool_name: tool
                     for tool_name, tool in self.tool_registry.items()
                     if tool.get("server") != server_name
                 }
                 await self._refresh_native_tools_after_reload()
+
+    def _mark_oauth_disconnected(self, server_name: str | None = None) -> None:
+        results = getattr(self, "_oauth_results", {})
+        for attempt_id, (owner, status) in results.items():
+            if status == "connected" and (server_name is None or owner == server_name):
+                results[attempt_id] = (owner, "disconnected")
+
+    async def _revoke_mcp_session_grants(self, server_name: str) -> bool:
+        """Remember failures so a reconnect cannot revive stale session grants."""
+        pending = getattr(self, "_pending_mcp_revocations", None)
+        if pending is None:
+            pending = self._pending_mcp_revocations = set()
+        known = getattr(self, "_servers_with_dynamic_grants", set())
+        must_revoke = server_name in pending or server_name in known
+        if self.event_bus is None:
+            if must_revoke:
+                pending.add(server_name)
+                return False
+            return True
+        try:
+            service = self.event_bus.get_service("llm_service")
+            revoke = getattr(service, "revoke_disconnected_mcp_grants", None)
+            if not callable(revoke):
+                if must_revoke:
+                    pending.add(server_name)
+                    logger.warning("Could not revoke disconnected MCP session grants")
+                    return False
+                return True
+            await revoke(server_name)
+        except Exception:
+            logger.warning("Could not revoke disconnected MCP session grants")
+            if must_revoke:
+                pending.add(server_name)
+                return False
+            return True
+        pending.discard(server_name)
+        known.discard(server_name)
+        return True
+
+    def note_dynamic_mcp_grant(self, server_name: str) -> None:
+        """Record that reconnect must reconcile this server's session grants."""
+        known = getattr(self, "_servers_with_dynamic_grants", None)
+        if known is None:
+            known = self._servers_with_dynamic_grants = set()
+        known.add(server_name)
 
     async def _refresh_native_tools_after_reload(self) -> None:
         """Refresh the native tool schema snapshot after MCP state changes.
@@ -1412,6 +1487,14 @@ class MCPIntegration:
             if not enabled:
                 return
 
+        bulk = getattr(llm_service, "inject_mcp_tool_grants", None)
+        if callable(bulk):
+            try:
+                await bulk(server_name, [tool.get("name") for tool in tools if tool.get("name")])
+            except Exception:
+                logger.warning("Could not grant MCP session tools for %s", server_name)
+            return
+
         reason = f"mcp server {server_name} connected"
         for tool in tools:
             name = tool.get("name")
@@ -1480,8 +1563,17 @@ class MCPIntegration:
         authorization = MCPAuthorization(url, redirect_uri, storage)
         connection = MCPHttpConnection(server_name, url, auth=authorization.provider, startup_timeout=300)
         attempt_id = secrets.token_urlsafe(24)
+
+        async def connect_authorized() -> List[Dict[str, Any]]:
+            tools = await self._connect_and_list_tools(server_name, url, connection_override=connection)
+            await self._finish_authorized_server(server_name, tools)
+            current = asyncio.current_task()
+            if current is not None:
+                setattr(current, "_kollab_mcp_finalized", True)
+            return tools
+
         task = asyncio.create_task(
-            self._connect_and_list_tools(server_name, url, connection_override=connection),
+            connect_authorized(),
             name=f"mcp_oauth:{server_name}",
         )
         self._oauth_attempts[attempt_id] = (server_name, authorization, task)
@@ -1530,16 +1622,17 @@ class MCPIntegration:
         server_name, authorization, task = attempt
         authorization.complete(code=code, state=state, issuer=issuer)
         try:
-            await asyncio.wait_for(asyncio.shield(task), timeout=60)
+            tools = await asyncio.wait_for(asyncio.shield(task), timeout=60)
         except TimeoutError:
             authorization.cancel()
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             raise ValueError("MCP authorization timed out") from None
+        if not getattr(task, "_kollab_mcp_finalized", False):
+            await self._finish_authorized_server(server_name, tools)
         active = self.server_connections.get(server_name)
         if not active or not active.initialized:
             raise ValueError("MCP authorization failed")
-        await self._refresh_native_tools_after_reload()
         return {"status": "connected", "server_name": server_name}
 
     async def cancel_mcp_authorization(self, attempt_id: str) -> None:
@@ -1554,6 +1647,7 @@ class MCPIntegration:
         authorization.cancel()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        self._oauth_attempts.pop(attempt_id, None)
 
     async def _connect_and_list_tools(
         self, server_name: str, command: str,
@@ -1593,6 +1687,10 @@ class MCPIntegration:
         if errors is None:
             errors = self.server_errors = {}
         errors.pop(server_name, None)
+        if server_name in getattr(self, "_pending_mcp_revocations", set()):
+            if not await self._revoke_mcp_session_grants(server_name):
+                errors[server_name] = "scope_revoke_pending"
+                return []
         # Emit server connection attempt event without leaking endpoint query data.
         if self.event_bus:
             await self.event_bus.emit_with_hooks(
@@ -2209,10 +2307,12 @@ class MCPIntegration:
         """
         tools = []
         mcp_enabled = self._mcp_enabled()
-        allowed_mcp_tools = self._get_bundle_tool_list() if mcp_enabled else None
+        bundle_scope = self._get_live_bundle_tool_scope() if mcp_enabled else None
+        run_scope = getattr(self, "_run_tools", None) if mcp_enabled else None
+        plugin_scope = get_agent_tool_scope(None) if mcp_enabled else None
+        allowed_scopes = [set(scope) for scope in (bundle_scope, run_scope, plugin_scope) if scope is not None]
         mcp_tool_entries = self.tool_registry.items() if mcp_enabled else ()
-        identity_index = MCPIdentityIndex(self.tool_registry) if allowed_mcp_tools is not None else None
-        allowed_set = set(allowed_mcp_tools) if allowed_mcp_tools is not None else None
+        identity_index = MCPIdentityIndex(self.tool_registry) if allowed_scopes else None
 
         # Add MCP tools from registry
         for tool_name, tool_info in mcp_tool_entries:
@@ -2220,8 +2320,8 @@ class MCPIntegration:
                 continue
 
             if (
-                identity_index is not None and allowed_set is not None
-                and not identity_index.allows(allowed_set, tool_name)
+                identity_index is not None
+                and any(not identity_index.allows(scope, tool_name) for scope in allowed_scopes)
             ):
                 continue
 
@@ -2268,19 +2368,28 @@ class MCPIntegration:
         )
         return tools
 
+    def set_executor_bundle_scope(self, allowed_tools: Optional[List[str]]) -> None:
+        """Keep provider exposure aligned with the executor's live bundle."""
+        self._executor_bundle_scope = list(allowed_tools) if allowed_tools is not None else None
+
+    def _get_live_bundle_tool_scope(self) -> Optional[List[str]]:
+        if hasattr(self, "_executor_bundle_scope"):
+            return self._executor_bundle_scope
+        agent_manager = getattr(self, "_agent_manager", None)
+        active_agent = agent_manager.get_active_agent() if agent_manager else None
+        return get_agent_tool_scope(active_agent)
+
     def _get_bundle_tool_list(self) -> Optional[List[str]]:
-        """Get the list of tool names allowed by the current agent bundle.
+        """Get the list of built-in tool names allowed by the live bundle.
 
         Returns None if no bundle is active (legacy: grant all tools).
         Returns a list of canonical tool names (hyphenated) from the
         bundle's agent.json "tools" field.
         """
-        # Try to get from agent_manager if available
-        agent_manager = getattr(self, '_agent_manager', None)
-        tools = None
-        if agent_manager:
-            active_agent = agent_manager.get_active_agent()
-            tools = get_agent_tool_scope(active_agent)
+        tools = self._get_live_bundle_tool_scope()
+        plugin_tools = get_agent_tool_scope(None)
+        if plugin_tools is not None:
+            tools = list(plugin_tools) if tools is None else [name for name in tools if name in plugin_tools]
 
         # The per-run CLI scope only narrows the bundle's declared list.
         run_tools = getattr(self, "_run_tools", None)
@@ -2394,17 +2503,25 @@ class MCPIntegration:
     async def shutdown(self):
         """Shutdown MCP integration and close all server connections."""
         self._connection_generation = getattr(self, "_connection_generation", 0) + 1
-        connections = list(self.server_connections.items())
-        active = list(self._active_connections)
-        self.server_connections.clear()
-        self._active_connections.clear()
-        self.tool_registry.clear()
         attempts = list(getattr(self, "_oauth_attempts", {}))
         if attempts:
             await asyncio.gather(
                 *(self.cancel_mcp_authorization(attempt) for attempt in attempts),
                 return_exceptions=True,
             )
+        connections = list(self.server_connections.items())
+        active = list(self._active_connections)
+        servers_to_revoke = (
+            {server_name for server_name, _connection in connections}
+            | getattr(self, "_servers_with_dynamic_grants", set())
+            | getattr(self, "_pending_mcp_revocations", set())
+        )
+        for server_name in servers_to_revoke:
+            await self._revoke_mcp_session_grants(server_name)
+        self.server_connections.clear()
+        self._active_connections.clear()
+        self.tool_registry.clear()
+        self._mark_oauth_disconnected()
         for server_name, connection in connections:
             try:
                 # Emit MCP_SERVER_DISCONNECT for config hooks

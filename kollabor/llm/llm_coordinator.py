@@ -406,34 +406,58 @@ class LLMService:
             reason: Optional explanation for why the tool is being
                 granted. E.g. 'MCP server github connected'.
         """
+        from kollabor_agent.mcp_identity import scope_allows_mcp_tool
         from kollabor_agent.tool_generators.markdown import render_tool_markdown
         from kollabor_agent.tool_registry import get_registry
 
         tool = get_registry().get(tool_name)
-        if tool is None:
+        mcp = getattr(self, "mcp_integration", None)
+        mcp_registry = getattr(mcp, "tool_registry", {})
+        mcp_tool = mcp_registry.get(tool_name) if isinstance(mcp_registry, dict) else None
+        mcp_server = mcp_tool.get("server") if isinstance(mcp_tool, dict) else None
+        connection = getattr(mcp, "server_connections", {}).get(mcp_server) if mcp_server else None
+        if not connection or not getattr(connection, "initialized", False) or not mcp_tool.get("enabled", True):
+            mcp_tool = None
+        if tool is None and mcp_tool is None:
             logger.warning(f"inject_tool_grant: unknown tool '{tool_name}', skipping")
             return
 
         # Update the bundle scope to include the new tool
         current_scope = self.tool_executor._bundle_tools
         if current_scope is not None:
-            if tool_name not in current_scope:
+            already_allowed = (
+                scope_allows_mcp_tool(current_scope, tool_name, mcp_registry)
+                if mcp_tool is not None else tool_name in current_scope
+            )
+            if not already_allowed:
                 updated = list(current_scope) + [tool_name]
                 self.tool_executor.set_bundle_scope(updated)
+                if mcp_tool is not None:
+                    grants = getattr(self, "_dynamic_mcp_grants", None)
+                    if grants is None:
+                        grants = self._dynamic_mcp_grants = {}
+                    grants[tool_name] = mcp_server
+                    note = getattr(mcp, "note_dynamic_mcp_grant", None)
+                    if callable(note):
+                        note(mcp_server)
 
         await self._refresh_native_tools_after_scope_change()
 
-        # Render docs and inject notification
-        docs = render_tool_markdown(tool)
         reason_block = f" ({reason})" if reason else ""
-
-        xml_tag = tool.xml_tag_name
-        content = (
-            f"[notification] new tool available{reason_block}\n\n"
-            f"you now have access to the `{tool_name}` tool.\n\n"
-            f"{docs}\n\n"
-            f"start using `<{xml_tag}>` from your next turn onwards."
-        )
+        if mcp_tool is not None:
+            # Server-provided descriptions and names are untrusted. Native
+            # tool definitions carry them as data; do not promote them into
+            # a system-level notification.
+            content = "[notification] MCP tools are available in the current tool list."
+        else:
+            docs = render_tool_markdown(tool)
+            xml_tag = tool.xml_tag_name
+            content = (
+                f"[notification] new tool available{reason_block}\n\n"
+                f"you now have access to the `{tool_name}` tool.\n\n"
+                f"{docs}\n\n"
+                f"start using `<{xml_tag}>` from your next turn onwards."
+            )
 
         await self.inject_system_message(content, subtype="tool_grant")
         logger.info(f"Tool grant injected: {tool_name}{reason_block}")
@@ -463,6 +487,101 @@ class LLMService:
                 tool_name,
             )
 
+    async def inject_mcp_tool_grants(self, server_name: str, names: list[str]) -> None:
+        """Grant a connected server's tools in one scoped, bounded update."""
+        from kollabor_agent.mcp_identity import MCPIdentityIndex
+        from kollabor_agent.runtime import get_agent_tool_scope
+
+        mcp = getattr(self, "mcp_integration", None)
+        registry = getattr(mcp, "tool_registry", {})
+        connection = getattr(mcp, "server_connections", {}).get(server_name)
+        if not isinstance(registry, dict) or not connection or not getattr(connection, "initialized", False):
+            return
+        index = MCPIdentityIndex(registry)
+        executor = self.tool_executor
+        hard_scopes = [
+            set(scope) for scope in (executor._run_tools, get_agent_tool_scope(None))
+            if scope is not None
+        ]
+        current = executor._bundle_tools
+        updated = list(current) if current is not None else None
+        allowed = set(updated) if updated is not None else set()
+        new_grants = []
+        valid = False
+        for name in dict.fromkeys(name for name in names if isinstance(name, str) and name):
+            item = registry.get(name)
+            if (
+                not isinstance(item, dict) or item.get("server") != server_name
+                or not item.get("enabled", True) or index.resolve(name) != (name, False)
+                or any(not index.allows(scope, name) for scope in hard_scopes)
+            ):
+                continue
+            valid = True
+            if updated is not None and not index.allows(allowed, name):
+                updated.append(name)
+                allowed.add(name)
+                new_grants.append(name)
+        if not valid:
+            return
+        if new_grants:
+            grants = getattr(self, "_dynamic_mcp_grants", None)
+            if grants is None:
+                grants = self._dynamic_mcp_grants = {}
+            grants.update({name: server_name for name in new_grants})
+            note = getattr(mcp, "note_dynamic_mcp_grant", None)
+            if callable(note):
+                note(server_name)
+            executor.set_bundle_scope(updated)
+        await self._refresh_native_tools_after_scope_change()
+        await self.inject_system_message(
+            "[notification] MCP tools are available in the current tool list.",
+            subtype="tool_grant",
+        )
+        try:
+            from kollabor_ai.notifications.producer import push_env
+
+            delivered = push_env(self.event_bus, "capability", "+mcp-tools", kind="tool_grant")
+        except Exception:
+            delivered = False
+        if not delivered:
+            logger.warning("MCP tool-grant notification was not delivered")
+
+    async def revoke_disconnected_mcp_grants(self, server_name: str) -> None:
+        """Remove only session grants added for this disconnected server."""
+        from kollabor_agent.mcp_identity import MCPIdentityIndex
+        from kollabor_agent.runtime import get_agent_tool_scope
+
+        grants = getattr(self, "_dynamic_mcp_grants", {})
+        aliases = [alias for alias, server in grants.items() if server == server_name]
+        if not aliases:
+            return
+        mcp = getattr(self, "mcp_integration", None)
+        manager = getattr(mcp, "_agent_manager", None)
+        try:
+            agent = manager.get_active_agent() if manager else None
+            declared = get_agent_tool_scope(agent)
+        except Exception:
+            # When the current declaration cannot be read, remove the
+            # session-added grant instead of retaining accidental access.
+            logger.warning("Could not read the agent scope while revoking MCP grants")
+            declared = []
+        registry = getattr(mcp, "tool_registry", {})
+        index = MCPIdentityIndex(registry) if declared is not None else None
+        declared_set = set(declared) if declared is not None else None
+        removable = {
+            alias for alias in aliases
+            if index is None or declared_set is None or not index.allows(declared_set, alias)
+        }
+        for alias in aliases:
+            grants.pop(alias, None)
+        scope = self.tool_executor._bundle_tools
+        if scope is not None and removable:
+            self.tool_executor.set_bundle_scope([name for name in scope if name not in removable])
+            await self.inject_system_message(
+                "[notification] MCP tools from a disconnected server are unavailable.",
+                subtype="tool_revoke",
+            )
+
     async def inject_tool_revoke(
         self,
         tool_name: str,
@@ -478,6 +597,9 @@ class LLMService:
             tool_name: The registry name of the tool being revoked.
             reason: Optional explanation for why.
         """
+        grants = getattr(self, "_dynamic_mcp_grants", None)
+        if isinstance(grants, dict):
+            grants.pop(tool_name, None)
         # Update the bundle scope to remove the tool
         current_scope = self.tool_executor._bundle_tools
         if current_scope is not None and tool_name in current_scope:

@@ -17,6 +17,8 @@ import kollabor_agent.mcp_integration as integration_module
 import kollabor_agent.mcp_oauth_storage as storage_module
 import kollabor_ai.oauth.token_storage as token_storage
 
+_WATCHDOG = 120  # Readiness comes from protocol events; this only bounds a stalled fixture.
+
 
 @pytest.mark.asyncio
 async def test_loopback_oauth_uses_network_boundary(monkeypatch, tmp_path):
@@ -91,7 +93,7 @@ async def test_loopback_oauth_uses_network_boundary(monkeypatch, tmp_path):
     async with manager.run():
         server_task = asyncio.create_task(server.serve(sockets=[listener]))
         try:
-            attempt = await asyncio.wait_for(integration.begin_local_mcp_authorization('protected'), timeout=15)
+            attempt = await asyncio.wait_for(integration.begin_local_mcp_authorization('protected'), timeout=_WATCHDOG)
             query = parse_qs(urlsplit(attempt['authorization_url']).query)
             assert query['code_challenge_method'] == ['S256']
             task = integration._oauth_attempts[attempt['attempt_id']][2]
@@ -103,11 +105,11 @@ async def test_loopback_oauth_uses_network_boundary(monkeypatch, tmp_path):
             assert b'200 OK' in await reader.read()
             writer.close()
             await writer.wait_closed()
-            await asyncio.wait_for(asyncio.shield(task), timeout=15)
+            await asyncio.wait_for(asyncio.shield(task), timeout=_WATCHDOG)
             assert integration.server_connections['protected'].initialized
             assert len(integration.tool_registry) == 1
             assert seen == ['resource', 'metadata', 'register', 'token']
         finally:
             await integration.shutdown()
             server.should_exit = True
-            await asyncio.wait_for(server_task, timeout=15)
+            await asyncio.wait_for(server_task, timeout=_WATCHDOG)

@@ -189,6 +189,16 @@ servers and rollback closes only newly connected servers. The full transaction
 is not isolated from changes made directly in the daemon; concurrent-edit
 handling remains open.
 
+For a running scoped agent, an explicitly connected server follows the existing
+`plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,
+remain bounded by run and plugin limits, and still pass the normal permission
+hook. Disconnect and reload remove session-added grants while preserving
+explicit agent declarations. If the grant owner is unavailable during cleanup,
+reconnection stays blocked until the pending revocation can be reconciled.
+OAuth completion uses the same grant path, and explicit disconnect and shutdown
+invalidate successful sign-in status. This does not yet establish
+revocation when a connected server changes its tool definitions dynamically.
+
 ## Authentication and safety
 
 Use the SDK's OAuth authorization-code flow with PKCE, protected-resource and
