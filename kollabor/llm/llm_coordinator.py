@@ -4994,24 +4994,23 @@ class LLMService:
                 if callable(mark_in_doubt):
                     mark_in_doubt(queue_handoff_batch)
                 raise RuntimeError("ACP refusal did not release its queue slot")
-            if queue_handoff.force_send:
-                stop_active = getattr(runner, "stop_queue_handoff_active", None)
-                try:
-                    stopped = callable(stop_active) and await stop_active(
-                        queue_handoff_batch
-                    ) is True
-                except Exception:
-                    stopped = False
-                if not stopped:
-                    queue_handoff.recording_status = "uncertain"
-                    mark_in_doubt = getattr(
-                        runner, "mark_queue_handoff_in_doubt", None
-                    )
-                    if callable(mark_in_doubt):
-                        mark_in_doubt(queue_handoff_batch)
-                    raise RuntimeError(
-                        "ACP refusal fallback could not stop the active turn"
-                    )
+            stop_active = getattr(runner, "stop_queue_handoff_active", None)
+            try:
+                stopped = callable(stop_active) and await stop_active(
+                    queue_handoff_batch
+                ) is True
+            except Exception:
+                stopped = False
+            if not stopped:
+                queue_handoff.recording_status = "uncertain"
+                mark_in_doubt = getattr(
+                    runner, "mark_queue_handoff_in_doubt", None
+                )
+                if callable(mark_in_doubt):
+                    mark_in_doubt(queue_handoff_batch)
+                raise RuntimeError(
+                    "ACP refusal fallback could not stop the active turn"
+                )
             queue_handoff.provider_admission_started = False
             queue_handoff.provider_custody_id = None
             steering_owner = None

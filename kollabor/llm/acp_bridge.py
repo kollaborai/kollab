@@ -1734,7 +1734,6 @@ class ACPRunner:
             if (
                 self.session_id != batch.session_id
                 or self._restarting
-                or self._restart_before_next
                 or self._closing
             ):
                 if cancellation_attempted:
