@@ -1524,6 +1524,18 @@ class ProfileManager:
         """Use this version of a profile from now on, in memory only."""
         self._profiles[profile.name] = profile
 
+    def saved_profile_names(self) -> set[str]:
+        """Names of the profiles in the shared config file right now.
+
+        Read from the file, so a profile another window saved since this
+        manager loaded is among them. The manager's own state stays as it is.
+        """
+        data = self._read_profile_runtime_config(
+            self._profile_runtime_config_paths()[0]
+        )
+        profiles = self._profile_runtime_llm_config(data or {}).get("profiles")
+        return set(profiles) if isinstance(profiles, dict) else set()
+
     def _profile_runtime_config_paths(self) -> tuple[Path, Optional[Path]]:
         """Return the shared and selected workspace config paths."""
         global_path = get_existing_global_config_path()
@@ -2635,6 +2647,8 @@ class ProfileManager:
     def save_profile_values_to_config(
         self,
         profile: "LLMProfile",
+        *,
+        new: bool = False,
     ) -> bool:
         """
         Save a profile's values to config.json.
@@ -2644,6 +2658,9 @@ class ProfileManager:
 
         Args:
             profile: Profile to save
+            new: Refuse a name that is already in the global config. Another
+                window may have saved a profile under it since this one read
+                the file.
 
         Returns:
             True if saved successfully
@@ -2805,9 +2822,10 @@ class ProfileManager:
                     if "profiles" not in config_data["kollabor"]["llm"]:
                         config_data["kollabor"]["llm"]["profiles"] = {}
 
-                    config_data["kollabor"]["llm"]["profiles"][
-                        profile.name
-                    ] = _build_profile_dict(secret_name)
+                    saved_profiles = config_data["kollabor"]["llm"]["profiles"]
+                    if new and location == "global" and profile.name in saved_profiles:
+                        raise ValueError(f"'{profile.name}' was saved in the meantime")
+                    saved_profiles[profile.name] = _build_profile_dict(secret_name)
 
                     write_text_atomic(
                         config_path,
@@ -2883,7 +2901,9 @@ class ProfileManager:
 
         previous_error = self._invalid_profile_errors.pop(profile.name, None)
         self._profiles[profile.name] = profile
-        if save_to_config and not self.save_profile_values_to_config(profile):
+        if save_to_config and not self.save_profile_values_to_config(
+            profile, new=previous_error is None
+        ):
             self._profiles.pop(profile.name, None)
             if previous_error:
                 self._invalid_profile_errors[profile.name] = previous_error
@@ -3060,7 +3080,9 @@ class ProfileManager:
         logger.info(f"Created profile: {name}")
 
         if save_to_config:
-            if not self.save_profile_values_to_config(profile):
+            if not self.save_profile_values_to_config(
+                profile, new=name not in self._invalid_profile_errors
+            ):
                 self._profiles.pop(name, None)
                 logger.error("Failed to persist profile: %s", name)
                 return None

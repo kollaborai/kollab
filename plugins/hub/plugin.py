@@ -14547,6 +14547,10 @@ class HubPlugin(BasePlugin):
             self._connect_guide_task = asyncio.get_running_loop().create_task(
                 self._run_connect_guide()
             )
+            event_bus = getattr(self, "event_bus", None)
+            if event_bus is not None:
+                # First-launch setup opens after it (_check_first_run_wizard).
+                event_bus.register_service("connect_guide_task", self._connect_guide_task)
         return {"success": True}
 
     async def _run_connect_guide(self) -> None:
@@ -14562,10 +14566,10 @@ class HubPlugin(BasePlugin):
             stack = self._altview_stack()
             if stack is None or stack.is_in_altview:
                 return  # another screen is open: the notice waits for the next launch
-            view = ConnectGuideAltView(
-                has_network=await self._connect_has_network(),
-                on_answer=mark_guide_seen,
-            )
+            has_network = await self._connect_has_network()
+            if stack.is_in_altview:
+                return  # one opened while that was looked up
+            view = ConnectGuideAltView(has_network=has_network, on_answer=mark_guide_seen)
             await stack.push(view, "connect-guide", reuse=False)
             if view.answer == "screen":
                 text = await self._connect_home(guide=True)
