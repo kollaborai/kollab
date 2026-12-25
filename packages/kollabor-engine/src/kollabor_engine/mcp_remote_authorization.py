@@ -10,6 +10,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback, validate_remote_callback_uri
+from kollabor_rpc import RpcMethodNotFound
 
 from .mcp_callback_mailbox_client import CallbackMailboxClient
 from .session_context import SessionReadContext
@@ -207,6 +208,8 @@ class RemoteMCPAuthorizationBroker:
                             self._track(cleanup)
                             cleanup_owns_reservation = True
                             raise
+            except RpcMethodNotFound:
+                raise RemoteMCPCallbackMismatch("Invalid remote MCP authorization") from None
             except TimeoutError:
                 raise ValueError("Remote MCP authorization could not start") from None
             candidate = result.get("attempt_id") if isinstance(result, dict) else None

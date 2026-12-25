@@ -495,7 +495,9 @@ this RPC contract must fail closed: even an immediate connected result must
 confirm the selected callback, or the broker abandons the marked attempt.
 The agent settings and session controls explain that the agent could not confirm
 the sign-in address and suggest restarting it; the error does not disclose the
-callback URI or an authorization code.
+callback URI or an authorization code. The same guidance applies when the local
+daemon explicitly reports that it does not have the remote-authorization RPC;
+other RPC or provider failures are not assumed to mean an upgrade is needed.
 Installed-runtime update and reconnect behavior still needs verification.
 The engine's internal reference is `KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF` and
 must use the `mcp-callback-service-` namespace followed by 32 lowercase hex
