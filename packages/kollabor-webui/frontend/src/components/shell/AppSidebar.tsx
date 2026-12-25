@@ -281,7 +281,8 @@ export function AppSidebar({
   onProperties: (id: string, tab?: "chat") => void;
 }) {
   const { setOpenMobile, openMobile, isMobile } = useSidebar();
-  const phoneApp = inPhoneApp(window.location.pathname);
+  // Older checks draw the sidebar without a page.
+  const phoneApp = typeof window !== "undefined" && inPhoneApp(window.location.pathname);
   const onOpenContact = (contact: ContactPeer) => {
     setOpenMobile(false);
     onOpenKnocks(contact.folder);
