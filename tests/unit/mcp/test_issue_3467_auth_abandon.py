@@ -1,9 +1,11 @@
 """Abandoned authorization starts may close only their own connection."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx2
 import pytest
 
 from kollabor_agent import mcp_integration
@@ -83,6 +85,15 @@ async def test_abandon_rejects_wrong_server_or_attempt(integration, monkeypatch)
     result, connection = await immediate_connection(integration, monkeypatch)
     await integration.abandon_mcp_authorization_start("other", result["attempt_id"])
     await integration.abandon_mcp_authorization_start("fixture", "wrong-attempt")
+    assert integration.server_connections["fixture"] is connection
+    connection.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_missing_attempt_cannot_match_an_untagged_connection(integration):
+    connection = Connection()
+    integration.server_connections["fixture"] = connection
+    await integration.abandon_mcp_authorization_start("fixture", None)
     assert integration.server_connections["fixture"] is connection
     connection.close.assert_not_awaited()
 
@@ -176,3 +187,38 @@ async def test_abandon_immediate_start_through_local_and_remote_state(integratio
     await remote.abandon_mcp_authorization_start("fixture", result["attempt_id"])
     connection.close.assert_awaited_once()
     assert "fixture" not in integration.server_connections
+
+
+@pytest.mark.asyncio
+async def test_abandon_stops_real_sdk_http_connection(monkeypatch, tmp_path):
+    from kollabor_agent import mcp_oauth_storage
+    from kollabor_agent.mcp_http import MCPHttpConnection
+
+    monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
+    monkeypatch.setattr(mcp_oauth_storage, "_keyring_get", lambda _key: None)
+    integration = mcp_integration.MCPIntegration(workspace=tmp_path)
+    integration.mcp_servers["fixture"] = {"type": "http", "url": "https://fixture.invalid/mcp"}
+
+    async def respond(request):
+        body = json.loads(await request.aread())
+        if body["method"] == "server/discover":
+            result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}
+        elif body["method"] == "tools/list":
+            result = {"resultType": "complete", "ttlMs": 0, "cacheScope": "private", "tools": []}
+        else:
+            raise AssertionError("Unexpected fixture request")
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    def connection(*args, **kwargs):
+        return MCPHttpConnection(*args, http_transport=httpx2.MockTransport(respond), **kwargs)
+
+    monkeypatch.setattr(mcp_integration, "MCPHttpConnection", connection)
+    try:
+        result = await integration.begin_local_mcp_authorization("fixture")
+        active = integration.server_connections["fixture"]
+        assert result["status"] == "connected" and active.initialized
+        await integration.abandon_mcp_authorization_start("fixture", result["attempt_id"])
+        assert "fixture" not in integration.server_connections
+        assert not active.initialized
+    finally:
+        await integration.shutdown()
