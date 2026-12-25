@@ -30,10 +30,10 @@ Create profiles on-the-fly using `KOLLAB_{NAME}_{FIELD}`:
 
 ```bash
 # Syntax: KOLLAB_<PROFILE_NAME>_<FIELD>=value
-KOLLAB_WORK_PROVIDER=anthropic
-KOLLAB_WORK_API_KEY="<your-anthropic-api-key>"
-KOLLAB_WORK_MODEL=claude-sonnet-5
-KOLLAB_WORK_TEMPERATURE=0.5
+export KOLLAB_WORK_PROVIDER=anthropic
+export KOLLAB_WORK_API_KEY="<your-anthropic-api-key>"
+export KOLLAB_WORK_MODEL=claude-sonnet-5
+export KOLLAB_WORK_TEMPERATURE=0.5
 
 kollab --llm work
 ```

@@ -89,23 +89,23 @@ For more control than the default auto-detection, create named profiles using th
 
 ```bash
 # Local LLM via Ollama
-KOLLAB_OLLAMA_PROVIDER=custom
-KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
-KOLLAB_OLLAMA_MODEL=llama3.3
+export KOLLAB_OLLAMA_PROVIDER=custom
+export KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
+export KOLLAB_OLLAMA_MODEL=llama3.3
 kollab --llm ollama
 
 # Azure OpenAI
-KOLLAB_AZURE_PROVIDER=azure_openai
-KOLLAB_AZURE_API_KEY="<your-azure-api-key>"
-KOLLAB_AZURE_MODEL=gpt-5.4
-KOLLAB_AZURE_AZURE_ENDPOINT=https://your-resource.openai.azure.com
+export KOLLAB_AZURE_PROVIDER=azure_openai
+export KOLLAB_AZURE_API_KEY="<your-azure-api-key>"
+export KOLLAB_AZURE_MODEL=gpt-5.4
+export KOLLAB_AZURE_AZURE_ENDPOINT=https://your-resource.openai.azure.com
 kollab --llm azure
 
 # Custom endpoint with auth
-KOLLAB_CUSTOM_PROVIDER=custom
-KOLLAB_CUSTOM_BASE_URL=https://api.example.com/v1
-KOLLAB_CUSTOM_API_KEY="<your-api-key>"
-KOLLAB_CUSTOM_MODEL=custom-model-name
+export KOLLAB_CUSTOM_PROVIDER=custom
+export KOLLAB_CUSTOM_BASE_URL=https://api.example.com/v1
+export KOLLAB_CUSTOM_API_KEY="<your-api-key>"
+export KOLLAB_CUSTOM_MODEL=custom-model-name
 kollab --llm custom
 ```
 
