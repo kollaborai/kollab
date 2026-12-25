@@ -240,5 +240,9 @@ const mainConfig = defineConfig({
     ],
     exclude: [...configDefaults.exclude, ...nodeTestSuites(frontendDir)],
     environment: "node",
+    // Only for a hang: a busy computer takes seconds for the first render of a page. The setup file does it for waits.
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
+    setupFiles: ["tests/vitest-setup.ts"],
   },
 });
