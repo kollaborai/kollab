@@ -327,19 +327,36 @@ def down() -> None:
     run("docker", "network", "rm", NET, check=False)
 
 
+def prove() -> None:
+    try:
+        start()
+        scenario()
+    except Exception as exc:  # noqa: BLE001 - a broken step is a failed proof, with its evidence kept
+        row("the proof ran to the end", False, f"{type(exc).__name__}: {exc}")
+    try:
+        leaks()
+    except Exception as exc:  # noqa: BLE001
+        row("no token or code anywhere", False, f"{type(exc).__name__}: {exc}")
+
+
+def on_signals(handler) -> None:
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, handler)
+
+
+def end(number: int, _frame) -> None:
+    """The first signal ends the proof through its cleanup, and a later one does not cut that short."""
+    on_signals(signal.SIG_IGN)
+    sys.exit(128 + number)
+
+
 def main() -> int:
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, lambda ended, _: sys.exit(128 + ended))  # as Ctrl-C does: through the finally below
+    on_signals(end)
     try:
         try:
-            start()
-            scenario()
-        except Exception as exc:  # noqa: BLE001 - a broken step is a failed proof, with its evidence kept
-            row("the proof ran to the end", False, f"{type(exc).__name__}: {exc}")
-        try:
-            leaks()
-        except Exception as exc:  # noqa: BLE001
-            row("no token or code anywhere", False, f"{type(exc).__name__}: {exc}")
+            prove()
+        finally:
+            on_signals(signal.SIG_IGN)  # a signal that comes before this line still leads to the cleanup below
     finally:
         if "--keep" not in sys.argv:
             down()
