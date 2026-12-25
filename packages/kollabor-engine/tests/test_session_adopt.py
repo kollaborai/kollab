@@ -705,6 +705,7 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
         def __init__(self):
             self.reload_calls = 0
             self.server_connections = {}
+            self.session_servers = {}
             self.tool_registry = {}
 
         async def reload_mcp_servers(self):

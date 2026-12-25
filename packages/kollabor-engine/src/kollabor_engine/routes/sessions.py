@@ -2234,17 +2234,19 @@ async def connect_server(session_id: str, server_name: str):
     async with session._mcp_lock:
         snapshot = await _mcp_snapshot(session)
         server = _find_server(snapshot, server_name)
-        if server is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"MCP server '{server_name}' not found in configuration",
-            )
-        if server.connected:
+        if server is not None and server.connected:
             raise HTTPException(
                 status_code=409, detail=f"Server '{server_name}' is already connected"
             )
 
-        await session.state.enable_mcp_server(server_name, persist=False)
+        try:
+            # The snapshot lists this chat's own servers; the agent knows the others.
+            await session.state.enable_mcp_server(server_name, persist=False)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"MCP server '{server_name}' not found in configuration",
+            ) from exc
         reloaded = await session.state.reload_mcp_servers() or {}
         names = list(session.mcp_server_names or [])
         if server_name not in names:

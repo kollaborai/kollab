@@ -3392,6 +3392,10 @@ class LocalStateService(StateService):
         else:
             integration = getattr(self._llm_service, "mcp_integration", None)
             server = getattr(integration, "mcp_servers", {}).get(name)
+            if integration is not None and server is None:
+                # The agent left it out when it read its servers: its program was
+                # missing, or it was added since. Starting it says what is wrong.
+                server = ((self._mcp_manager().load_config() or {}).get("servers") or {}).get(name)
             if not isinstance(server, dict):
                 raise ValueError(f"MCP server {name!r} is not configured")
             integration.session_servers[name] = {**server, "enabled": True}
