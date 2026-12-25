@@ -453,9 +453,9 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Speaker Gate",
                     value=preferences["speaker_gate"],
                     help=(
-                        "Only your voice reaches the agent. Other voices stay in "
-                        "the transcript as context. Needs a voiceprint: record one below. "
-                        "A voice conversation in the browser is not filtered yet."
+                        "Only your voice reaches the agent. Needs a voiceprint: "
+                        "record one below. Lines left out of a voice conversation "
+                        "are reported on screen."
                     ),
                 ),
                 make_field(

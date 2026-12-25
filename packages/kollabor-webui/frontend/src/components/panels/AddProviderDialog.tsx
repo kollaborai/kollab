@@ -125,10 +125,13 @@ function parseArguments(value: string): string[] | null {
 }
 
 export function AddProviderDialog({
-  api, profiles, open, onOpenChange, onSaved, initialStep = "provider", profile,
+  api, profiles, hasProfile = profiles.length > 0, open, onOpenChange, onSaved, initialStep = "provider", profile,
 }: {
   api: EngineApi;
+  /** The saved providers; a fresh install already lists the seeded `local` one. */
   profiles: Profile[];
+  /** Whether a Profile exists. Without one, the provider saved here gets the first Profile, set as Default (#3352). */
+  hasProfile?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void | Promise<void>;
@@ -352,7 +355,8 @@ export function AddProviderDialog({
       }
       setStatus("Provider saved");
       let models: Array<{ model: string }> = [];
-      const waitsForFirstHarnessProfile = !profile && profiles.length === 0 && choice.kind === "harness";
+      const createsFirstProfile = !profile && !hasProfile;
+      const waitsForFirstHarnessProfile = createsFirstProfile && choice.kind === "harness";
       try {
         let discoveryMore = false;
         do {
@@ -372,7 +376,7 @@ export function AddProviderDialog({
         setStatus("Provider saved. Model discovery is unavailable; using the selected model.");
       }
       setModelCount(models.length || discoveredModels.length);
-      if (!profile && profiles.length === 0) {
+      if (createsFirstProfile) {
         const firstModel = models.find((item) => item.model === String(body.model ?? ""))
           ?? models[0]
           ?? (choice.kind === "harness" || !body.model ? undefined : { model: String(body.model) });
