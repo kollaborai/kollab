@@ -52,8 +52,12 @@ mod tests {
 
     #[test]
     fn opened_link_selects_first_https() {
-        let urls = ["custom://example", "https://example.test/one", "https://example.test/two"]
-            .map(|url| tauri::Url::parse(url).unwrap());
+        let urls = [
+            "custom://example",
+            "https://example.test/one",
+            "https://example.test/two",
+        ]
+        .map(|url| tauri::Url::parse(url).unwrap());
         assert_eq!(super::first_https(&urls), Some(&urls[1]));
         assert_eq!(super::first_https(&urls[..1]), None);
     }

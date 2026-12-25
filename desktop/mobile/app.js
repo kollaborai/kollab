@@ -128,9 +128,11 @@ async function startScan() {
   scanning = true;
   try {
     let state = (await scanner("check_permissions")).camera;
+    if (!scanning) return;
     if (state !== "granted") state = (await scanner("request_permissions")).camera;
     if (state !== "granted") throw new Error(state);
   } catch {
+    if (!scanning) return;
     endScan();
     return pasteScreen();
   }

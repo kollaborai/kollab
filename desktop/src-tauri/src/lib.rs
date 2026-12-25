@@ -1,11 +1,14 @@
 //! Kollab app: the desktop menu bar app, or the phone app shell (#369).
 
 #[cfg(mobile)]
-use tauri_plugin_opener::OpenerExt;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 #[cfg(mobile)]
 use tauri::Manager;
 #[cfg(mobile)]
-use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
+use tauri_plugin_opener::OpenerExt;
 
 #[cfg(mobile)]
 static LINK: Mutex<Option<String>> = Mutex::new(None);
@@ -14,10 +17,14 @@ static LOADED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(mobile)]
 fn deliver(window: &tauri::WebviewWindow) {
-    if !LOADED.load(Ordering::SeqCst) { return; }
+    if !LOADED.load(Ordering::SeqCst) {
+        return;
+    }
     if let Some(link) = LINK.lock().expect("link lock").take() {
         let json = serde_json::to_string(&link).expect("link JSON");
-        if let Err(error) = window.eval(&format!("window.dispatchEvent(new CustomEvent(\"kollab:opened-link\", {{ detail: {json} }}))")) {
+        if let Err(error) = window.eval(&format!(
+            "window.dispatchEvent(new CustomEvent(\"kollab:opened-link\", {{ detail: {json} }}))"
+        )) {
             eprintln!("kollab-phone: could not deliver opened link: {error}");
         }
     }
@@ -61,37 +68,44 @@ pub fn run() {
         .plugin(tauri_plugin_biometric::init())
         // Its own click handler cancels a link's tap and calls a command this app does not allow, so the link would do
         // nothing. Without it the tap reaches on_new_window below (#3379).
-        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(|app| {
             let navigation_handle = app.handle().clone();
             let new_window_handle = app.handle().clone();
-            let window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
-                // The page's own #101215. Without it iOS shows the system white until the page draws.
-                .background_color(tauri::window::Color(16, 18, 21, 255))
-                .on_page_load(|window, payload| match payload.event() {
-                    tauri::webview::PageLoadEvent::Started => LOADED.store(false, Ordering::SeqCst),
-                    tauri::webview::PageLoadEvent::Finished => {
-                        LOADED.store(true, Ordering::SeqCst);
-                        deliver(&window);
-                    }
-                })
-                .on_navigation(move |url| match phone_nav::classify_navigation(url) {
-                    phone_nav::NavigationDecision::Stay => true,
-                    phone_nav::NavigationDecision::OpenOutside => {
-                        open_outside(&navigation_handle, url);
-                        false
-                    }
-                    phone_nav::NavigationDecision::Block => false,
-                })
-                .on_new_window(move |url, _features| {
-                    if phone_nav::classify_navigation(&url)
-                        == phone_nav::NavigationDecision::OpenOutside
-                    {
-                        open_outside(&new_window_handle, &url);
-                    }
-                    tauri::webview::NewWindowResponse::Deny
-                })
-                .initialization_script(format!(
+            let window =
+                tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+                    // The page's own #101215. Without it iOS shows the system white until the page draws.
+                    .background_color(tauri::window::Color(16, 18, 21, 255))
+                    .on_page_load(|window, payload| match payload.event() {
+                        tauri::webview::PageLoadEvent::Started => {
+                            LOADED.store(false, Ordering::SeqCst)
+                        }
+                        tauri::webview::PageLoadEvent::Finished => {
+                            LOADED.store(true, Ordering::SeqCst);
+                            deliver(&window);
+                        }
+                    })
+                    .on_navigation(move |url| match phone_nav::classify_navigation(url) {
+                        phone_nav::NavigationDecision::Stay => true,
+                        phone_nav::NavigationDecision::OpenOutside => {
+                            open_outside(&navigation_handle, url);
+                            false
+                        }
+                        phone_nav::NavigationDecision::Block => false,
+                    })
+                    .on_new_window(move |url, _features| {
+                        if phone_nav::classify_navigation(&url)
+                            == phone_nav::NavigationDecision::OpenOutside
+                        {
+                            open_outside(&new_window_handle, &url);
+                        }
+                        tauri::webview::NewWindowResponse::Deny
+                    })
+                    .initialization_script(format!(
                     "window.__KOLLAB_APP__ = {{ relink() {{ location.replace({RELINK:?}); }} }};"
                 ));
             // The arrows and Done bar covers the terminal's last line. A tap outside the field closes the keyboard.
@@ -106,7 +120,9 @@ pub fn run() {
             if let tauri::RunEvent::Opened { urls } = event {
                 if let Some(link) = phone_nav::first_https(&urls) {
                     *LINK.lock().expect("link lock") = Some(link.to_string());
-                    if let Some(window) = app.get_webview_window("main") { deliver(&window); }
+                    if let Some(window) = app.get_webview_window("main") {
+                        deliver(&window);
+                    }
                 }
             }
         });
