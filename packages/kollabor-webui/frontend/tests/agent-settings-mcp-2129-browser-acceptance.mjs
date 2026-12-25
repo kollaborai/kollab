@@ -116,6 +116,18 @@ try {
       await pane.getByRole("button", { name: "Cancel", exact: true }).click();
       await pane.getByText("Sign-in was cancelled.", { exact: true }).waitFor({ state: "visible" });
       assert.equal(await page.evaluate(() => window.__remoteMcpCancels), 1);
+      await page.evaluate(() => { window.__callbackMismatch = true; });
+      await pane.getByRole("button", { name: "Connect", exact: true }).click();
+      await pane.getByText("The agent could not confirm its sign-in address. Restart the agent and try again.", { exact: true }).waitFor({ state: "visible" });
+      assert.equal(await pane.getByText("Kollab could not access local connection storage. Check permissions and try again.", { exact: true }).count(), 0);
+      const dimensions = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+      assert.ok(dimensions.page <= dimensions.viewport + 1, `callback guidance overflows at ${theme} ${width}`);
+      if (outputDir) {
+        await page.screenshot({
+          path: path.join(path.resolve(outputDir), `agent-settings-mcp-callback-${theme}-${width}.png`),
+          animations: "disabled", fullPage: true,
+        });
+      }
     }
   }
 

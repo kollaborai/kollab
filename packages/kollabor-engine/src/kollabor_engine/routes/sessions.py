@@ -32,6 +32,7 @@ from ..history_paging import (
     resolve_history_output,
 )
 from ..hub_bridge import HubBridge, network_daemons
+from ..mcp_remote_authorization import RemoteMCPCallbackMismatch
 from ..media_store import attach_media_to_rows, count_image_tokens, slot_count
 from ..network_aggregate import merge_view_and_memberships
 from ..plugin_agent_runs import plugin_names_by_pid
@@ -2389,7 +2390,7 @@ async def begin_mcp_authorization(session_id: str, server_name: str, request: Re
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
-def _remote_mcp_http_error(status: int, detail: str) -> HTTPException:
+def _remote_mcp_http_error(status: int, detail: str | dict[str, str]) -> HTTPException:
     return HTTPException(status_code=status, detail=detail, headers={"Cache-Control": "no-store"})
 
 
@@ -2433,6 +2434,11 @@ async def begin_remote_mcp_authorization(session_id: str, server_name: str, requ
     broker, owner = _remote_mcp_authorization_context(request)
     try:
         result = await broker.start(session_id, server_name, owner)
+    except RemoteMCPCallbackMismatch:
+        raise _remote_mcp_http_error(409, {
+            "code": "mcp_callback_mismatch",
+            "message": "The agent could not confirm its sign-in address. Restart the agent and try again.",
+        }) from None
     except ValueError:
         raise _remote_mcp_http_error(409, "Remote MCP sign-in could not start") from None
     except Exception:

@@ -117,9 +117,16 @@ export function useMcpAuthorization(
     }
   }, [cancelAttempt, authorization]);
 
-  const errorMessage = (error: unknown, fallback: string) => error instanceof ApiError && error.status === 403
-    ? "Start this sign-in on the computer running the agent."
-    : fallback;
+  const errorMessage = (error: unknown, fallback: string) => {
+    if (error instanceof ApiError && error.status === 403) return "Start this sign-in on the computer running the agent.";
+    if (error instanceof ApiError && error.status === 409 && error.body && typeof error.body === "object") {
+      const detail = (error.body as { detail?: unknown }).detail;
+      if (detail && typeof detail === "object" && (detail as { code?: unknown }).code === "mcp_callback_mismatch") {
+        return "The agent could not confirm its sign-in address. Restart the agent and try again.";
+      }
+    }
+    return fallback;
+  };
 
   return { authorization: authorization?.sessionId === sessionId ? authorization : null, begin, cancel, errorMessage };
 }

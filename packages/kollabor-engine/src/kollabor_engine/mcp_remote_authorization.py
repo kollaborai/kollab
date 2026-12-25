@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 _CLEANUP_SECRET_GRACE = 100.0
 
 
+class RemoteMCPCallbackMismatch(ValueError):
+    """The agent did not confirm the callback selected by the local engine."""
+
+
 @dataclass(eq=False, slots=True)
 class _Attempt:
     attempt_id: str
@@ -211,10 +215,11 @@ class RemoteMCPAuthorizationBroker:
             if self._closed or not self._owner_valid(owner) or self._get_session(session_id) is not session:
                 await self._abandon_result_safely(session, server, result)
                 raise ValueError("Remote MCP authorization is unavailable")
+            if (isinstance(result, dict) and result.get("status") in ("connected", "authorization_required")
+                    and result.get("callback_uri") != self.callback_uri):
+                await self._abandon_result_safely(session, server, result)
+                raise RemoteMCPCallbackMismatch("Invalid remote MCP authorization")
             if isinstance(result, dict) and result.get("status") == "connected":
-                if result.get("callback_uri") != self.callback_uri:
-                    await self._abandon_result_safely(session, server, result)
-                    raise ValueError("Invalid remote MCP authorization")
                 return {"status": "connected"}
             try:
                 attempt_id, url, state = self._challenge(result, self.callback_uri)
@@ -468,7 +473,7 @@ class RemoteMCPAuthorizationBroker:
         ):
             await self._abandon_safely(attempt)
             raise ValueError("Invalid or expired remote MCP authorization")
-        if not isinstance(result, dict) or result.get("status") not in {"connected", "denied"}:
+        if not isinstance(result, dict) or result.get("status") not in ("connected", "denied"):
             await self._abandon_safely(attempt)
             raise ValueError("Remote MCP authorization could not be completed")
         self._remove(attempt)

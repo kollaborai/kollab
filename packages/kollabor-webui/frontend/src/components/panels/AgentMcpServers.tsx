@@ -30,6 +30,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
   const [state, setState] = useState<McpState>(() => ({ sessionId, status: sessionId ? "loading" : "sessionless" }));
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [errorServer, setErrorServer] = useState<{ name: string; code: string | undefined } | null>(null);
   const request = useRef(0);
   const activeSession = useRef(sessionId);
   activeSession.current = sessionId;
@@ -52,6 +53,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
   }, [api, definitionApi]);
   useEffect(() => {
     setError("");
+    setErrorServer(null);
     setBusy(null);
     void load(sessionId);
     return () => { request.current += 1; };
@@ -59,6 +61,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
 
   const auth = useMcpAuthorization(api, sessionId, async (id) => {
     setError("");
+    setErrorServer(null);
     await load(id, false);
   }, setError);
 
@@ -84,8 +87,9 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
 
   const toggle = async (name: string, connected: boolean) => {
     const id = sessionId;
+    const previousErrorCode = state.sessionId === id && state.status === "ready" ? state.servers[name]?.error_code : undefined;
     request.current += 1;
-    setBusy(name); setError("");
+    setBusy(name); setError(""); setErrorServer(null);
     try {
       if (connected) await api.disconnectMcp(id, name);
       else {
@@ -99,6 +103,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
       if (activeSession.current === id) await load(id, false);
     } catch (reason) {
       if (activeSession.current === id) {
+        setErrorServer({ name, code: previousErrorCode });
         setError(auth.errorMessage(reason, `Could not ${connected ? "disconnect" : "connect"} ${name}.`));
         await load(id, false);
       }
@@ -126,12 +131,13 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                 const server = ready.servers[name];
                 const connected = server?.status === "connected";
                 const signingIn = auth.authorization?.server === name;
+                const actionFailed = Boolean(error && errorServer?.name === name && errorServer.code === server?.error_code);
                 const manageable = Boolean(server || ready.definitions[name]);
                 const available = Array.isArray(server?.capabilities) ? server.capabilities.filter((item) => item === "resources" || item === "prompts") : [];
                 const tools = Array.isArray(server?.tool_details) ? server.tool_details.filter((tool) => isRecord(tool) && typeof tool.name === "string" && typeof tool.display_name === "string") : [];
                 return <div key={name} className="flex items-start justify-between gap-4 px-3 py-2.5">
                   <div className="min-w-0 flex-1"><div className="break-words">{name}</div><div className="text-muted-foreground">{signingIn ? "Signing in…" : connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div>
-                    {!signingIn ? <>
+                    {!signingIn && !actionFailed ? <>
                     {server?.error_code === "tool_identity_collision" ? <p role="alert" className="text-destructive">The server returned conflicting tool identities. Contact its owner before retrying.</p> : null}
                     {server?.error_code === "identity_check_unavailable" ? <p role="alert" className="text-destructive">Kollab could not check tool identities. Restart the agent and retry.</p> : null}
                     {server?.error_code === "secure_url_query_unavailable" ? <p role="alert" className="text-destructive">The saved server URL is locked. Unlock credential storage or re-enter the URL in Manage Servers.</p> : null}

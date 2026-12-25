@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
-import type { EngineApi, Session } from "../src/api";
+import { ApiError, type EngineApi, type Session } from "../src/api";
 import { PanelHost } from "../src/components/panels/PanelHost";
 import type { AgentSettingsTab } from "../src/components/panels/AgentSettings";
 import "../src/styles.css";
@@ -13,9 +13,12 @@ const session: Session = {
   workspace: "/fixture/workspace",
 };
 
-const counters = globalThis as typeof globalThis & { __remoteMcpPolls: number; __remoteMcpCancels: number };
+const counters = globalThis as typeof globalThis & {
+  __remoteMcpPolls: number; __remoteMcpCancels: number; __callbackMismatch: boolean;
+};
 counters.__remoteMcpPolls = 0;
 counters.__remoteMcpCancels = 0;
+counters.__callbackMismatch = false;
 
 const fixtureApi = {
   listMcpServers: async () => ({ servers: {} }),
@@ -38,10 +41,15 @@ const fixtureApi = {
     };
   },
   connectMcp: async () => ({ status: "auth_required" }),
-  beginMcpAuthorization: async () => ({
-    status: "authorization_required", transport: "remote", attempt_id: "fixture-attempt",
-    authorization_url: "https://auth.example/authorize?scope=read",
-  }),
+  beginMcpAuthorization: async () => {
+    if (counters.__callbackMismatch) {
+      throw new ApiError("conflict", 409, { detail: { code: "mcp_callback_mismatch" } });
+    }
+    return {
+      status: "authorization_required", transport: "remote", attempt_id: "fixture-attempt",
+      authorization_url: "https://auth.example/authorize?scope=read",
+    };
+  },
   mcpRemoteAuthorizationStatus: async () => { counters.__remoteMcpPolls += 1; return { status: "pending" }; },
   cancelRemoteMcpAuthorization: async () => { counters.__remoteMcpCancels += 1; return { status: "cancelled" }; },
   listAgentTypes: async () => ({ types: [], count: 0 }),

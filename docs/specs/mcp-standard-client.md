@@ -493,6 +493,9 @@ check and daemon RPC dispatch with a synthetic connection; it does not prove a
 full installed agent, Windows IPC, or an off-computer daemon. Daemons without
 this RPC contract must fail closed: even an immediate connected result must
 confirm the selected callback, or the broker abandons the marked attempt.
+The agent settings and session controls explain that the agent could not confirm
+the sign-in address and suggest restarting it; the error does not disclose the
+callback URI or an authorization code.
 Installed-runtime update and reconnect behavior still needs verification.
 The engine's internal reference is `KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF` and
 must use the `mcp-callback-service-` namespace followed by 32 lowercase hex

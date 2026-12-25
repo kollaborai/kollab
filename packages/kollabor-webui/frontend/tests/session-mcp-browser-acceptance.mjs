@@ -30,6 +30,7 @@ let failSession = false;
 let failDefinitions = true;
 let definitions = { "global-server": { type: "stdio", command: "global-command", description: "Global fixture" } };
 let denyDisconnect = false;
+let callbackMismatch = false;
 let heldSessionA = null;
 let releaseSessionA = null;
 let initialHold = null;
@@ -88,6 +89,7 @@ try {
       return route.fulfill({ status: 200, json: { status: "auth_required" } });
     }
     if (pathname === "/sessions/session-a/mcp/global-server/authorization") {
+      if (callbackMismatch) return route.fulfill({ status: 409, json: { detail: { code: "mcp_callback_mismatch" } } });
       return route.fulfill({ status: 200, json: { status: "authorization_required", transport: "remote", attempt_id: "attempt", authorization_url: "https://auth.example/authorize?scope=read%20write%20offline_access" } });
     }
     if (pathname === "/sessions/session-a/mcp/global-server/authorization/remote/attempt/poll" || pathname === "/sessions/session-a/mcp/global-server/authorization/remote/attempt") {
@@ -164,6 +166,20 @@ try {
   await dialog.getByText("Waiting for sign-in to global-server.").waitFor({ state: "hidden" });
   assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/remote/attempt/poll"));
   assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/remote/attempt"));
+
+  // The shared authorization hook gives the session surface the same recovery guidance as agent settings.
+  callbackMismatch = true;
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await dialog.getByText("The agent could not confirm its sign-in address. Restart the agent and try again.").waitFor();
+  callbackMismatch = false;
+  for (const theme of ["dark", "light"]) for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    await page.evaluate(async () => { await document.fonts.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    const dimensions = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+    assert.ok(dimensions.page <= dimensions.viewport + 1, `callback guidance overflows at ${theme} ${width}`);
+    await page.screenshot({ path: path.join(screenshotDir, `session-mcp-callback-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+  }
 
   // A screenshot taken right after a resize and a theme change must show the
   // settled page, not a frame halfway between two colors or two widths.
