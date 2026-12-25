@@ -8,7 +8,6 @@ Add Provider dialog (``plugins/altview/add_provider_altview.py``) imports ``PROV
 from __future__ import annotations
 
 import asyncio
-import copy
 import logging
 import time
 import uuid
@@ -909,6 +908,7 @@ class SetupPanel:
             from kollabor_ai.oauth.profile import save_openai_oauth_profile
 
             tokens = flow["tokens"]
+            await OAuthTokenStorage().store_tokens("openai", tokens)
             values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
             if not str(values.get("oauth_model") or values.get("model") or "").strip():
                 # Nothing chosen: use the newest model this account serves, as
@@ -917,26 +917,21 @@ class SetupPanel:
 
                 available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
                 model = openai_oauth.pick_best_model(available, fallback=model)
-            name = "openai-oauth"
-            earlier = ctx._profile_manager.get_profile(name)
-            values_before = copy.deepcopy(vars(earlier)) if earlier else {}
+            name, not_saved = "openai-oauth", ""
             try:
                 save_openai_oauth_profile(ctx._profile_manager, tokens, model)
-            except RuntimeError as exc:
-                if earlier:  # the agent goes on with what it had
-                    vars(earlier).update(values_before)
-                else:
-                    del ctx._profile_manager._profiles[name]
-                return error_result(str(exc))
-            await OAuthTokenStorage().store_tokens("openai", tokens)
+            except RuntimeError:  # the sign-in is stored by now, so it counts
+                not_saved = " Its model could not be saved, so the next start can use another one."
             message = f"Provider ready: profile '{name}' (openai_responses), model {model}, active now."
             try:
                 if hasattr(ctx, "set_active_profile"):
                     # Without `persist`, which would save the values again, with what a project's copy (below) says.
-                    await ctx.set_active_profile(name, reload_profile=True)
+                    unsaved = {"model": model} if not_saved else {}
+                    await ctx.set_active_profile(name, reload_profile=True, **unsaved)
                 else:
                     ctx._profile_manager.set_active_profile(name, persist=True)
-                    ctx._profile_manager.reload()
+                    if not not_saved:
+                        ctx._profile_manager.reload()
                 # A project's own copy of the provider comes first there, and cannot always be written.
                 running = ctx._profile_manager.get_profile(name).model
                 if running != model:
@@ -949,7 +944,7 @@ class SetupPanel:
                     ActivationUnconfirmed(name, f"The agent did not confirm the switch to it: {reason}")
                 )
             self._oauth_flows.pop(flow_id, None)
-            return ok_result(message, panel=await self.describe(ctx, {}))
+            return ok_result(message + not_saved, panel=await self.describe(ctx, {}))
         try:
             name = await create_and_activate_profile(
                 ctx._profile_manager,
