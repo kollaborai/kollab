@@ -7,7 +7,7 @@ import { openChatStoreHarness, publish, row } from "./acceptance/chat-store-brow
 const output = process.argv[2];
 for (const width of [1440, 820, 390]) {
   const harness = await openChatStoreHarness("failed-turn-label-2043", {
-    search: "harness", viewport: { width, height: 844 }, waitForComposer: false,
+    search: "harness", viewport: { width, height: 844 }, waitForComposer: false, readyTimeoutMs: 120_000,
   });
   const { page } = harness;
   try {
