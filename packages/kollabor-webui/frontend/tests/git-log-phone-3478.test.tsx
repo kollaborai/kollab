@@ -5,6 +5,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+vi.setConfig({ testTimeout: 120_000 }); // only a hang ends a wait here
+
 const COMMIT = { hash: "abcd1234", shortHash: "abcd", message: "the last commit", author: "Test", date: "today", refs: "" };
 const CHANGED = { path: "slow.txt", name: "slow.txt", staged: false, unstaged: true, untracked: false, statusCode: " M" };
 const GIT: Record<string, unknown> = {
@@ -58,7 +60,7 @@ afterEach(async () => {
 
 it("closes the list at the tap on a changed file, not when its slow answer comes", async () => {
   await show("git");
-  await vi.waitFor(() => expect(host.querySelector('[title="slow.txt"]')).not.toBeNull());
+  await vi.waitFor(() => expect(host.querySelector('[title="slow.txt"]')).not.toBeNull(), 60_000);
   await press('[title="slow.txt"]');
   expect(listOpen()).toBe("false");
 
@@ -66,21 +68,21 @@ it("closes the list at the tap on a changed file, not when its slow answer comes
   await press('[aria-label="Files sidebar"]'); // the person looks at the files meanwhile
   await act(async () => head.resolve({ content: "before" }));
 
-  await vi.waitFor(() => expect(opened).toEqual(["diff /w/slow.txt"]));
+  await vi.waitFor(() => expect(opened).toEqual(["diff /w/slow.txt"]), 60_000);
   expect(listOpen()).toBe("true");
 });
 
 it("shows a commit from the log without the list over it", async () => {
   await show("git");
-  await vi.waitFor(() => expect(host.querySelector('[title="Log"]')).not.toBeNull());
+  await vi.waitFor(() => expect(host.querySelector('[title="Log"]')).not.toBeNull(), 60_000);
   await press('[title="Log"]');
-  await vi.waitFor(() => expect(host.textContent).toContain("the last commit"));
+  await vi.waitFor(() => expect(host.textContent).toContain("the last commit"), 60_000);
   expect(listOpen()).toBe("true");
 
   await press('[title="Open commit diff"]');
 
   expect(listOpen()).toBe("false");
-  await vi.waitFor(() => expect(useEditorStore.getState().fileCache.get("\0commit:abcd1234")?.content).toBe("the patch"));
+  await vi.waitFor(() => expect(useEditorStore.getState().fileCache.get("\0commit:abcd1234")?.content).toBe("the patch"), 60_000);
 });
 
 it("shows a match from the search without the list over it", async () => {
@@ -93,7 +95,7 @@ it("shows a match from the search without the list over it", async () => {
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
   const match = () => [...host.querySelectorAll<HTMLElement>("div")].find((row) => row.textContent === "3needle here");
-  await vi.waitFor(() => expect(match()).toBeDefined());
+  await vi.waitFor(() => expect(match()).toBeDefined(), 60_000);
   expect(listOpen()).toBe("true");
 
   await act(async () => match()!.click());

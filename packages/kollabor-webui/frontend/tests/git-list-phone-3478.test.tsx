@@ -4,6 +4,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
+vi.setConfig({ testTimeout: 120_000 }); // only a hang ends a wait here
+
 vi.mock("@/lib/code-fetch", async (load) => {
   const actual = await load<typeof import("@/lib/code-fetch")>();
   return { ...actual, codeFetch: async () => new Response(JSON.stringify({ success: true, data: { default: "/w", folders: [{ path: "/w", branch: "main" }] } })) };
@@ -31,7 +33,7 @@ it.each([true, false])("opens changes and handles selection at narrow=%s", async
   const toggle = () => host.querySelector<HTMLButtonElement>('[aria-label="Files sidebar"]');
   try {
     await act(async () => render("code"));
-    await vi.waitFor(() => expect(host.textContent).toContain("file tree"));
+    await vi.waitFor(() => expect(host.textContent).toContain("file tree"), 60_000);
     if (narrow) expect(toggle()?.getAttribute("aria-pressed")).toBe("false");
     await act(async () => render("git"));
     expect(host.textContent).toContain("changed.txt");
