@@ -115,7 +115,7 @@ async def test_session_can_connect_server_added_after_agent_started(monkeypatch)
     state = LocalStateService(SimpleNamespace(mcp_integration=integration), None)
     connected = False
 
-    async def reload_servers():
+    async def connect_server(_name):
         nonlocal connected
         connected = True
 
@@ -126,7 +126,7 @@ async def test_session_can_connect_server_added_after_agent_started(monkeypatch)
         ]
         return SimpleNamespace(servers=entries)
 
-    state.reload_mcp_servers = reload_servers
+    integration.connect_mcp_server = connect_server
     session = SimpleNamespace(
         state=state, _mcp_lock=asyncio.Lock(), mcp_server_names=[]
     )

@@ -861,7 +861,8 @@ export function SessionPanel({
                   const signingIn = mcpAuthorization.authorization?.server === name;
                   const tools = Array.isArray(info?.tools) ? info.tools : [];
                   const toolCount = info?.tool_count || tools.length || 0;
-                  const toolNames = tools.map((tool) =>
+                  const labels = Array.isArray(info?.tool_details) ? info.tool_details.filter((tool) => tool && typeof tool.display_name === "string") : [];
+                  const toolNames = labels.length ? labels.map((tool) => tool.display_name) : tools.map((tool) =>
                     typeof tool === "string"
                       ? tool
                       : String((tool as Record<string, unknown>).name || "tool"),

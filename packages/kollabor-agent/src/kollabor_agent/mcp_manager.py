@@ -400,14 +400,14 @@ class MCPManager:
             if server_name not in server_tools:
                 server_tools[server_name] = []
 
-            server_tools[server_name].append(
-                {
-                    "name": tool_name,
-                    "description": tool_info.get("definition", {}).get(
-                        "description", ""
-                    ),
-                }
-            )
+            tool = {
+                "name": tool_name,
+                "description": tool_info.get("definition", {}).get("description", ""),
+            }
+            label = tool_info.get("display_name")
+            if isinstance(label, str) and label and label != tool_name:
+                tool["display_name"] = label
+            server_tools[server_name].append(tool)
 
         total_tools = sum(len(tools) for tools in server_tools.values())
 

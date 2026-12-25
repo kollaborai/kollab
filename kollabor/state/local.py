@@ -1343,6 +1343,7 @@ class LocalStateService(StateService):
             # Build per-server tool name lists in a single pass instead of
             # N^2 scanning the registry for each server.
             tools_by_server: dict[str, list[str]] = {}
+            details_by_server: dict[str, list[dict[str, str]]] = {}
             for tool_name, tool_entry in tool_registry.items():
                 if not isinstance(tool_entry, dict):
                     continue
@@ -1350,6 +1351,11 @@ class LocalStateService(StateService):
                 if not server_name:
                     continue
                 tools_by_server.setdefault(str(server_name), []).append(str(tool_name))
+                raw_label = tool_entry.get("display_name", tool_entry.get("remote_name", tool_name))
+                label = raw_label if isinstance(raw_label, str) and raw_label else str(tool_name)
+                details_by_server.setdefault(str(server_name), []).append(
+                    {"name": str(tool_name), "display_name": label}
+                )
 
             servers: list[McpServerInfo] = []
             connected_count = 0
@@ -1372,6 +1378,7 @@ class LocalStateService(StateService):
                         error_code=str(server_errors.get(name, "")),
                         capabilities=list(getattr(conn, "capabilities", []) or []),
                         protocol_version=getattr(conn, "protocol_version", None),
+                        tool_details=sorted(details_by_server.get(str(name), []), key=lambda tool: tool["name"]),
                         tools=tool_names,
                     )
                 )
@@ -1385,6 +1392,20 @@ class LocalStateService(StateService):
         except Exception as e:
             logger.debug(f"get_mcp_state error: {e}")
             return McpSnapshot()
+
+    async def get_mcp_server_details(self) -> dict[str, Any]:
+        snapshot = await self.get_mcp_state()
+        return {
+            server.name: {
+                "connected": server.connected,
+                "tool_ids": server.tools,
+                "error_code": server.error_code,
+                "capabilities": server.capabilities,
+                "protocol_version": server.protocol_version,
+                "tool_details": server.tool_details,
+            }
+            for server in snapshot.servers
+        }
 
     # === Hub ===
 
@@ -3432,6 +3453,14 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         await integration.disconnect_mcp_server(name)
         logger.info("MCP server %r disconnected for this session", name)
+        return await self.get_mcp_state()
+
+    async def connect_mcp_server(self, name: str) -> McpSnapshot:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        await self.enable_mcp_server(name, persist=False)
+        await integration.connect_mcp_server(name)
         return await self.get_mcp_state()
 
     async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:

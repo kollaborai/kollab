@@ -86,6 +86,21 @@ describe("MCP settings (#3467)", () => {
     expect(element.textContent).toContain("Connected · 0 Tools");
     expect(element.textContent).toContain("resources and prompts; these are not available yet");
   });
+
+  it("lists readable tool labels while keeping their internal identities", async () => {
+    const api = {
+      listMcpServers: vi.fn().mockResolvedValue({ servers: {} }),
+      getSessionMcp: vi.fn().mockResolvedValue({ servers: { reports: { status: "connected", tool_count: 1, tool_details: [{ name: "mcp_internal_read_report", display_name: "Read the report" }] } } }),
+    } as unknown as EngineApi;
+    await act(async () => root.render(<AgentMcpServers api={api} sessionId="agent-a" />));
+    expect(element.textContent).toContain("View available tools");
+    expect(element.textContent).toContain("Read the report");
+    expect(element.textContent).not.toContain("mcp_internal_read_report");
+    const details = element.querySelector("details");
+    expect(details?.open).toBe(false);
+    await act(async () => details?.querySelector("summary")?.click());
+    expect(details?.open).toBe(true);
+  });
 });
 
 it("opens authorization only after a protected server requests sign-in", async () => {

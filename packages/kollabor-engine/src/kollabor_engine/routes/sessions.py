@@ -2188,6 +2188,37 @@ def _find_server(snapshot, server_name: str):
     return None
 
 
+async def _mcp_server_details(session) -> dict[str, Any]:
+    get_details = getattr(session.state, "get_mcp_server_details", None)
+    if not callable(get_details):
+        return {}
+    try:
+        result = await get_details()
+        return result if isinstance(result, dict) else {}
+    except Exception:
+        # An attached older daemon may not have this optional RPC.
+        logger.debug("MCP server details are unavailable")
+        return {}
+
+
+def _matching_mcp_details(server, details: dict[str, Any]) -> dict[str, Any]:
+    detail = details.get(getattr(server, "name", ""))
+    if (
+        isinstance(detail, dict)
+        and detail.get("connected") is server.connected
+        and detail.get("tool_ids") == server.tools
+    ):
+        return detail
+    # A local state snapshot carries its own consistent details; the wire form
+    # deliberately omits them for older attached clients.
+    return {
+        "error_code": getattr(server, "error_code", ""),
+        "capabilities": getattr(server, "capabilities", []),
+        "protocol_version": getattr(server, "protocol_version", None),
+        "tool_details": getattr(server, "tool_details", []),
+    }
+
+
 @router.get("/{session_id}/mcp")
 async def get_session_mcp(session_id: str):
     """Get MCP connection status for a specific session."""
@@ -2198,22 +2229,25 @@ async def get_session_mcp(session_id: str):
         raise HTTPException(status_code=404, detail="Session not found")
 
     snapshot = await _mcp_snapshot(session)
+    details = await _mcp_server_details(session)
 
     result: Dict[str, Any] = {"session_id": session_id, "servers": {}}
     for server in snapshot.servers:
+        extra = _matching_mcp_details(server, details)
         if server.connected:
             result["servers"][server.name] = {
                 "status": "connected",
                 "tool_count": server.tool_count,
                 "tools": server.tools,
-                "capabilities": getattr(server, "capabilities", []),
-                "protocol_version": getattr(server, "protocol_version", None),
+                "capabilities": extra.get("capabilities", []),
+                "protocol_version": extra.get("protocol_version"),
+                "tool_details": extra.get("tool_details", []),
             }
         elif server.enabled:
             result["servers"][server.name] = {
                 "status": "disconnected",
                 "error": "Connection not attempted or failed",
-                "error_code": getattr(server, "error_code", ""),
+                "error_code": extra.get("error_code", ""),
             }
         else:
             result["servers"][server.name] = {
@@ -2243,13 +2277,19 @@ async def connect_server(session_id: str, server_name: str):
             )
 
         try:
-            await session.state.enable_mcp_server(server_name, persist=False)
+            from kollabor_rpc.errors import RpcMethodNotFound
+
+            await session.state.connect_mcp_server(server_name)
+        except RpcMethodNotFound:
+            raise HTTPException(
+                status_code=409,
+                detail="Restart this agent to connect an MCP server without interrupting its other connections",
+            ) from None
         except ValueError as exc:
             raise HTTPException(
                 status_code=404,
                 detail=f"MCP server '{server_name}' not found in configuration",
             ) from exc
-        await session.state.reload_mcp_servers()
         names = list(session.mcp_server_names or [])
         if server_name not in names:
             names.append(server_name)
@@ -2257,12 +2297,14 @@ async def connect_server(session_id: str, server_name: str):
 
         updated = await _mcp_snapshot(session)
         server = _find_server(updated, server_name)
+        details = await _mcp_server_details(session)
+        extra = _matching_mcp_details(server, details) if server else {}
 
         return {
             "ok": True,
             "server_name": server_name,
             "status": "connected" if server and server.connected else (
-                "auth_required" if server and getattr(server, "error_code", "") == "auth_required" else "enabled"
+                "auth_required" if extra.get("error_code") == "auth_required" else "enabled"
             ),
             "tool_count": server.tool_count if server else 0,
             "tools": server.tools if server else [],

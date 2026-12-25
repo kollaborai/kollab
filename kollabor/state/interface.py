@@ -211,6 +211,10 @@ class StateService(Protocol):
         """Return the current MCP server/tool state."""
         ...
 
+    async def get_mcp_server_details(self) -> dict[str, Any]:
+        """Return optional capability, authorization and tool-label metadata."""
+        ...
+
     # === Hub ===
 
     async def get_hub_state(self) -> HubSnapshot:
@@ -617,6 +621,10 @@ class StateService(Protocol):
         Leaves saved settings unchanged and removes the server's tools from the
         live session. Raises ValueError if the server is not configured.
         """
+        ...
+
+    async def connect_mcp_server(self, name: str) -> McpSnapshot:
+        """Connect one server for this session without reloading its siblings."""
         ...
 
     async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:

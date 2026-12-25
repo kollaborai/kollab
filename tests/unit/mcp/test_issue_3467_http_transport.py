@@ -171,8 +171,10 @@ async def test_resource_only_server_connects_without_requesting_tools(monkeypatc
             assert connection.protocol_version
             state = LocalStateService(SimpleNamespace(mcp_integration=integration), None)
             restored = McpSnapshot.from_dict((await state.get_mcp_state()).to_dict())
-            assert restored.servers[0].capabilities == ["resources"]
-            assert restored.servers[0].protocol_version == connection.protocol_version
+            assert restored.servers[0].capabilities == []
+            details = (await state.get_mcp_server_details())["resources"]
+            assert details["capabilities"] == ["resources"]
+            assert details["protocol_version"] == connection.protocol_version
             session = SimpleNamespace(state=state)
             monkeypatch.setattr(sessions, "get_session_registry", lambda: {"session": session})
             reply = await sessions.get_session_mcp("session")
@@ -766,7 +768,7 @@ async def test_http_unauthorized_is_distinct_from_connection_failure(
 
 
 @pytest.mark.asyncio
-async def test_auth_required_survives_session_snapshot(monkeypatch, tmp_path):
+async def test_auth_required_uses_optional_details_without_changing_snapshot(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     from starlette.responses import JSONResponse
@@ -798,7 +800,8 @@ async def test_auth_required_survives_session_snapshot(monkeypatch, tmp_path):
         await integration._connect_and_list_tools("protected", config["url"])
         state = LocalStateService(SimpleNamespace(mcp_integration=integration), None)
         restored = McpSnapshot.from_dict((await state.get_mcp_state()).to_dict())
-        assert restored.servers[0].error_code == "auth_required"
+        assert restored.servers[0].error_code == ""
+        assert (await state.get_mcp_server_details())["protected"]["error_code"] == "auth_required"
         assert not restored.servers[0].connected
     finally:
         await integration.shutdown()

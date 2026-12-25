@@ -19,6 +19,7 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -775,6 +776,9 @@ class MCPIntegration:
         # after they are registered.  ESC cancellation must be able to close a
         # server that is still blocked in initialize/tools-list.
         self._active_connections: set[MCPServerConnection | MCPHttpConnection] = set()
+        self._server_connection_locks: dict[str, asyncio.Lock] = {}
+        self._reload_lock = asyncio.Lock()
+        self._connection_generation = 0
         self._cancel_requested = False
         self.event_bus = event_bus
         self.user_token = user_token
@@ -993,6 +997,7 @@ class MCPIntegration:
         Returns:
             Dictionary of discovered MCP servers and their capabilities
         """
+        generation = getattr(self, "_connection_generation", 0)
         if not self._mcp_enabled():
             logger.info("MCP disabled for this process; skipping discovery")
             return {}
@@ -1016,7 +1021,7 @@ class MCPIntegration:
 
         # Connect to discovered local servers
         for server_name, server_info in list(discovered.items()):
-            if getattr(self, "_cancel_requested", False):
+            if getattr(self, "_cancel_requested", False) or generation != getattr(self, "_connection_generation", 0):
                 logger.info("MCP discovery cancelled while connecting local servers")
                 break
             if server_info.get("status") == "local":
@@ -1026,7 +1031,7 @@ class MCPIntegration:
 
                 if command:
                     # Connect and register tools
-                    tools = await self._connect_and_list_tools(server_name, command)
+                    tools = await self._connect_and_list_tools(server_name, command, expected_generation=generation)
                     # Update server info with connection results
                     discovered[server_name] = {
                         "name": server_name,
@@ -1049,15 +1054,20 @@ class MCPIntegration:
                     discovered[server_name]["status"] = "invalid"
 
         # Connect to configured stdio servers using MCP protocol
-        for server_name, server_config in self.mcp_servers.items():
-            if getattr(self, "_cancel_requested", False):
+        for server_name, server_config in list(self.mcp_servers.items()):
+            if getattr(self, "_cancel_requested", False) or generation != getattr(self, "_connection_generation", 0):
                 logger.info(
                     "MCP discovery cancelled while connecting configured servers"
                 )
                 break
-            if not server_config.get("enabled", True):
+            if self.mcp_servers.get(server_name) != server_config:
+                continue
+            effective = getattr(self, "session_servers", {}).get(server_name, server_config)
+            if not effective.get("enabled", True):
                 logger.debug(f"Skipping disabled MCP server: {server_name}")
                 continue
+            server_config = effective
+            self.mcp_servers[server_name] = effective
 
             if server_config.get("type") in ("stdio", "http"):
                 command = (
@@ -1065,7 +1075,18 @@ class MCPIntegration:
                     else self._command_from_config(server_config)
                 )
                 if command:
-                    tools = await self._connect_and_list_tools(server_name, command)
+                    async with self._server_connection_lock(server_name):
+                        if generation != getattr(self, "_connection_generation", 0):
+                            break
+                        existing = self.server_connections.get(server_name)
+                        already_connected = bool(existing and existing.initialized)
+                        if already_connected:
+                            tools = [
+                                {"name": name} for name, item in self.tool_registry.items()
+                                if item.get("server") == server_name
+                            ]
+                        else:
+                            tools = await self._connect_and_list_tools_unlocked(server_name, command)
                     discovered[server_name] = {
                         "name": server_name,
                         "type": server_config.get("type"),
@@ -1080,7 +1101,7 @@ class MCPIntegration:
                             else "error"
                         ),
                     }
-                    if tools:
+                    if tools and not already_connected:
                         self._push_env_mcp_connect(server_name, len(tools))
                         await self._auto_grant_mcp_tools(server_name, tools)
 
@@ -1094,7 +1115,17 @@ class MCPIntegration:
 
         return discovered
 
+    def _mcp_reload_lock(self) -> asyncio.Lock:
+        lock = getattr(self, "_reload_lock", None)
+        if lock is None:
+            lock = self._reload_lock = asyncio.Lock()
+        return lock
+
     async def reload_mcp_servers(self) -> Dict[str, Any]:
+        async with self._mcp_reload_lock():
+            return await self._reload_mcp_servers_unlocked()
+
+    async def _reload_mcp_servers_unlocked(self) -> Dict[str, Any]:
         """Reload MCP configuration and reconnect enabled servers.
 
         This is the explicit hot-reload path used by `/mcp reload`. It
@@ -1158,7 +1189,44 @@ class MCPIntegration:
             "cancelled": cancelled,
         }
 
+    def _server_connection_lock(self, server_name: str) -> asyncio.Lock:
+        locks = getattr(self, "_server_connection_locks", None)
+        if locks is None:
+            locks = self._server_connection_locks = {}
+        return locks.setdefault(server_name, asyncio.Lock())
+
+    async def connect_mcp_server(self, server_name: str) -> None:
+        """Connect only this server, leaving other server connections alone."""
+        if not self._mcp_enabled():
+            raise ValueError("MCP is disabled for this process")
+        async with self._mcp_reload_lock():
+            await self._connect_mcp_server_without_reload(server_name)
+
+    async def _connect_mcp_server_without_reload(self, server_name: str) -> None:
+        async with self._server_connection_lock(server_name):
+            config = self.session_servers.get(server_name) or self.mcp_servers.get(server_name)
+            if not isinstance(config, dict) or not config.get("enabled", True):
+                raise ValueError(f"MCP server {server_name!r} is not enabled")
+            connection = self.server_connections.get(server_name)
+            if connection and connection.initialized:
+                return
+            self.mcp_servers[server_name] = config
+            command = config.get("url") if config.get("type") == "http" else self._command_from_config(config)
+            if not isinstance(command, str) or not command:
+                raise ValueError(f"MCP server {server_name!r} has an invalid connection")
+            tools = await self._connect_and_list_tools_unlocked(server_name, command)
+            if self.server_connections.get(server_name):
+                if tools:
+                    self._push_env_mcp_connect(server_name, len(tools))
+                    await self._auto_grant_mcp_tools(server_name, tools)
+                await self._refresh_native_tools_after_reload()
+
     async def disconnect_mcp_server(self, server_name: str) -> None:
+        async with self._mcp_reload_lock():
+            async with self._server_connection_lock(server_name):
+                await self._disconnect_mcp_server_unlocked(server_name)
+
+    async def _disconnect_mcp_server_unlocked(self, server_name: str) -> None:
         """Disconnect one server for this integration without changing config."""
         server_config = self.mcp_servers.get(server_name)
         if not isinstance(server_config, dict):
@@ -1235,6 +1303,7 @@ class MCPIntegration:
         has nothing to stop there.
         """
         self._cancel_requested = True
+        self._connection_generation = getattr(self, "_connection_generation", 0) + 1
 
         connections: list[MCPServerConnection | MCPHttpConnection] = []
         for connection in [
@@ -1466,6 +1535,16 @@ class MCPIntegration:
     async def _connect_and_list_tools(
         self, server_name: str, command: str,
         connection_override: MCPHttpConnection | None = None,
+        expected_generation: int | None = None,
+    ) -> List[Dict[str, Any]]:
+        async with self._server_connection_lock(server_name):
+            if expected_generation is not None and expected_generation != getattr(self, "_connection_generation", 0):
+                return []
+            return await self._connect_and_list_tools_unlocked(server_name, command, connection_override)
+
+    async def _connect_and_list_tools_unlocked(
+        self, server_name: str, command: str,
+        connection_override: MCPHttpConnection | None = None,
     ) -> List[Dict[str, Any]]:
         """Connect to an MCP server and list its tools.
 
@@ -1482,6 +1561,7 @@ class MCPIntegration:
         Returns:
             List of tool definitions from the server
         """
+        generation = getattr(self, "_connection_generation", 0)
         server_config = self.mcp_servers.get(server_name, {})
         remote = server_config.get("type") == "http"
         errors = getattr(self, "server_errors", None)
@@ -1496,10 +1576,15 @@ class MCPIntegration:
                 source="mcp_integration",
             )
 
+        if generation != getattr(self, "_connection_generation", 0):
+            return []
+
         # Close existing connection if any
         if server_name in self.server_connections:
             previous = self.server_connections.pop(server_name)
             await previous.close()
+            if generation != getattr(self, "_connection_generation", 0):
+                return []
         self.tool_registry = {
             name: tool for name, tool in self.tool_registry.items()
             if tool.get("server") != server_name
@@ -1535,6 +1620,13 @@ class MCPIntegration:
             )
         self._active_connections.add(connection)
 
+        async def superseded() -> bool:
+            if generation == getattr(self, "_connection_generation", 0):
+                return False
+            await connection.close()
+            self._active_connections.discard(connection)
+            return True
+
         # Fall back to the ambient env when the caller didn't pass an explicit
         # token/id. A mentiko chain-run agent is launched via application.py,
         # which constructs MCPIntegration WITHOUT user_token/session_id — but
@@ -1557,6 +1649,8 @@ class MCPIntegration:
             await connection.close()
             self._active_connections.discard(connection)
             raise
+        if await superseded():
+            return []
         if not connected:
             errors[server_name] = getattr(connection, "error_kind", None) or "connection_failed"
             self._active_connections.discard(connection)
@@ -1572,7 +1666,15 @@ class MCPIntegration:
                 )
             return []
 
-        if not await connection.initialize():
+        try:
+            initialized = await connection.initialize()
+        except asyncio.CancelledError:
+            await connection.close()
+            self._active_connections.discard(connection)
+            raise
+        if await superseded():
+            return []
+        if not initialized:
             errors[server_name] = "connection_failed"
             logger.warning(f"Failed to initialize MCP server: {server_name}")
             await connection.close()
@@ -1599,6 +1701,9 @@ class MCPIntegration:
             self._active_connections.discard(connection)
             return []
 
+        if await superseded():
+            return []
+
         # list_tools owns request timeout cleanup. A timed-out or cancelled
         # connection has already been closed and must not be registered as
         # successfully reconnected just because it returned an empty list.
@@ -1617,6 +1722,8 @@ class MCPIntegration:
                 {"server_name": server_name, "command": "remote HTTP" if remote else command},
                 source="mcp_integration",
             )
+        if await superseded():
+            return []
 
         # Register tools
         valid_tools: List[Dict[str, Any]] = []
@@ -1644,6 +1751,15 @@ class MCPIntegration:
             elif not isinstance(description, str):
                 description = str(description)
 
+            annotations = tool.get("annotations")
+            annotation_title = annotations.get("title") if isinstance(annotations, dict) else None
+            label = tool.get("title") or annotation_title or tool_name
+            if not isinstance(label, str) or not label.strip():
+                label = tool_name
+            label = "".join("�" if unicodedata.category(char) in {"Cc", "Cf", "Cs"} else char for char in label)
+            if len(label) > 256:
+                label = label[:255] + "…"
+
             exposed_name = _remote_tool_id(server_name, command, tool_name) if remote else tool_name
             registered_tool = {
                 **tool,
@@ -1653,6 +1769,7 @@ class MCPIntegration:
             self.tool_registry[exposed_name] = {
                 "server": server_name,
                 "remote_name": tool_name,
+                "display_name": label,
                 "definition": {
                     "name": exposed_name,
                     "description": description,
@@ -1674,6 +1791,8 @@ class MCPIntegration:
                     },
                     source="mcp_integration",
                 )
+                if await superseded():
+                    return []
 
         # Keep connection open for tool calls
         self.server_connections[server_name] = connection
@@ -2222,13 +2341,19 @@ class MCPIntegration:
 
     async def shutdown(self):
         """Shutdown MCP integration and close all server connections."""
+        self._connection_generation = getattr(self, "_connection_generation", 0) + 1
+        connections = list(self.server_connections.items())
+        active = list(self._active_connections)
+        self.server_connections.clear()
+        self._active_connections.clear()
+        self.tool_registry.clear()
         attempts = list(getattr(self, "_oauth_attempts", {}))
         if attempts:
             await asyncio.gather(
                 *(self.cancel_mcp_authorization(attempt) for attempt in attempts),
                 return_exceptions=True,
             )
-        for server_name, connection in self.server_connections.items():
+        for server_name, connection in connections:
             try:
                 # Emit MCP_SERVER_DISCONNECT for config hooks
                 if self.event_bus:
@@ -2248,7 +2373,12 @@ class MCPIntegration:
             except Exception as e:
                 logger.warning(f"Error closing MCP connection {server_name}: {e}")
 
-        self.server_connections.clear()
-        self._active_connections.clear()
-        self.tool_registry.clear()
+        registered_ids = {id(connection) for _, connection in connections}
+        for connection in active:
+            if id(connection) in registered_ids:
+                continue
+            try:
+                await connection.close()
+            except Exception as e:
+                logger.warning("Error closing in-progress MCP connection: %s", e)
         logger.info("MCP Integration shutdown complete")

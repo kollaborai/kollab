@@ -76,6 +76,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.list_model_choices      (#2296: the picker of an engine on another computer)
         state.get_permission_state
         state.get_mcp_state
+        state.get_mcp_server_details
         state.get_hub_state
         state.set_hub_participation   (hub on/off without a restart)
         state.get_processing_state
@@ -239,6 +240,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
     async def _get_mcp_state(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_mcp_state()
         return snapshot.to_dict()
+
+    async def _get_mcp_server_details(params: dict[str, Any]) -> dict[str, Any]:
+        return {"servers": await state_service.get_mcp_server_details()}
 
     async def _get_hub_state(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_hub_state()
@@ -514,6 +518,16 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             snapshot = await state_service.disconnect_mcp_server(name.strip())
         except ValueError as e:
             return {"error": str(e)}
+        return snapshot.to_dict()
+
+    async def _connect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        try:
+            snapshot = await state_service.connect_mcp_server(name.strip())
+        except ValueError as exc:
+            return {"error": str(exc)}
         return snapshot.to_dict()
 
     async def _begin_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
@@ -995,6 +1009,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.list_model_choices": _list_model_choices,
         "state.get_permission_state": _get_permission_state,
         "state.get_mcp_state": _get_mcp_state,
+        "state.get_mcp_server_details": _get_mcp_server_details,
         "state.get_hub_state": _get_hub_state,
         "state.set_hub_participation": _set_hub_participation,
         "state.get_processing_state": _get_processing_state,
@@ -1034,6 +1049,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.enable_mcp_server": _enable_mcp_server,
         "state.disable_mcp_server": _disable_mcp_server,
         "state.disconnect_mcp_server": _disconnect_mcp_server,
+        "state.connect_mcp_server": _connect_mcp_server,
         "state.begin_mcp_authorization": _begin_mcp_authorization,
         "state.mcp_authorization_status": _mcp_authorization_status,
         "state.cancel_mcp_authorization": _cancel_mcp_authorization,

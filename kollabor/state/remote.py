@@ -20,6 +20,8 @@ import logging
 import re
 from typing import Any
 
+from kollabor_rpc.errors import RpcMethodNotFound
+
 from .context import ContextListSnapshot, ConversationContext
 from .interface import (
     ProfileActivationError,
@@ -356,6 +358,15 @@ class RemoteStateService(StateService):
                 f"state.get_mcp_state expected dict, got {type(result).__name__}"
             )
         return McpSnapshot.from_dict(result)
+
+    async def get_mcp_server_details(self) -> dict[str, Any]:
+        try:
+            result = await self._rpc.call("state.get_mcp_server_details", {}, timeout=self._timeout)
+        except RpcMethodNotFound:
+            return {}
+        if not isinstance(result, dict) or not isinstance(result.get("servers"), dict):
+            raise TypeError("state.get_mcp_server_details returned an invalid response")
+        return result["servers"]
 
     # === Hub ===
 
@@ -848,6 +859,14 @@ class RemoteStateService(StateService):
                 f"state.disconnect_mcp_server expected dict, got {type(result).__name__}"
             )
         if "error" in result and result.get("error"):
+            _raise_for_error(result)
+        return McpSnapshot.from_dict(result)
+
+    async def connect_mcp_server(self, name: str) -> McpSnapshot:
+        result = await self._rpc.call("state.connect_mcp_server", {"name": name}, timeout=45)
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP connection response")
+        if result.get("error"):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 

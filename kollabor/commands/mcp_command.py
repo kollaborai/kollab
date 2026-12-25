@@ -864,6 +864,14 @@ class MCPCommandHandler:
 
             # Render from the snapshot. Format matches MCPStatusView.render()
             # so the command output is identical in local and attach mode.
+            details = {}
+            get_details = getattr(state_service, "get_mcp_server_details", None)
+            if callable(get_details):
+                try:
+                    result = await get_details()
+                    details = result if isinstance(result, dict) else {}
+                except Exception:
+                    logger.debug("MCP server details are unavailable")
             lines = []
             lines.append(
                 f"{S.BOLD}MCP SERVERS{S.RESET_BOLD}  "
@@ -875,8 +883,20 @@ class MCPCommandHandler:
             if connected_servers:
                 for server in sorted(connected_servers, key=lambda s: s.name):
                     lines.append(f"+ {server.name}: {server.tool_count} tools")
+                    extra = details.get(server.name)
+                    if (
+                        isinstance(extra, dict)
+                        and extra.get("connected") is True
+                        and extra.get("tool_ids") == server.tools
+                    ):
+                        tool_details = extra.get("tool_details", [])
+                    else:
+                        tool_details = getattr(server, "tool_details", [])
+                    labels = {
+                        tool.get("name"): tool.get("display_name") for tool in tool_details if isinstance(tool, dict)
+                    } if isinstance(tool_details, list) else {}
                     for tool_name in server.tools:
-                        lines.append(f"  - {tool_name}")
+                        lines.append(f"  - {labels.get(tool_name) or tool_name}")
             elif mcp_snapshot.total_servers == 0:
                 lines.append("No MCP servers configured")
                 lines.append("See: docs/mcp/MCP_SETUP.md")
@@ -947,7 +967,7 @@ class MCPCommandHandler:
                 lines.append("-" * 40)
 
                 for tool in tools:
-                    lines.append(f"* {tool['name']}")
+                    lines.append(f"* {tool.get('display_name') or tool['name']}")
                     if tool.get("description"):
                         lines.append(f"  {tool['description']}")
                 lines.append("")
