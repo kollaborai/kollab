@@ -56,6 +56,11 @@ def _result(ok: bool, message: str, mcp_changed: bool = False, skills_changed: b
     return {"ok": ok, "message": message, "mcp_changed": mcp_changed, "skills_changed": skills_changed}
 
 
+def _installed(app: dict[str, Any]) -> dict[str, Any]:
+    after = app["cli"].get("post_install")
+    return _result(True, f"Installed {app['name']}." + (f" Next, run `{after}` in your terminal." if after else ""))
+
+
 _MASCOT_SLUG_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")  # the catalog's ID part rule
 
 
@@ -1234,7 +1239,7 @@ class AppsService:
         """Add a CLI tool, one install of it at a time: Homebrew refuses a second one while the first runs."""
         async with _installs.setdefault(app["cli"]["bin"], asyncio.Lock()):
             if self.which(app["cli"]["bin"]):  # by another Add, meanwhile
-                return _result(True, f"Installed {app['name']}.")
+                return _installed(app)
             return await self._add_cli(app, method)
 
     async def _add_cli(self, app: dict[str, Any], method: dict[str, Any] | None) -> dict[str, Any]:
@@ -1252,10 +1257,7 @@ class AppsService:
             return _result(
                 False, f"Installed {app['name']}, but Kollab does not find it yet. Restart Kollab, then try again."
             )
-        message = f"Installed {app['name']}."
-        if cli.get("post_install"):
-            message += f" Next, run `{cli['post_install']}` in your terminal."
-        return _result(True, message)
+        return _installed(app)
 
     async def _add_skill(self, app: dict[str, Any]) -> dict[str, Any]:
         spec = app["skill"]
