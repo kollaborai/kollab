@@ -164,21 +164,22 @@ try {
   folders["/work/with-key"] = withKey;
   await readAgain();
   await isReady();
-  // Back in a folder that cannot be read by now: an answer from the first visit does not count.
+  // Back in a folder that cannot be read by now: an answer to the first visit does not count, not even before the new one.
   const visit = later["/work/back"] = held();
   const askedThen = page.waitForRequest((request) => request.url().includes("/profiles?") && request.url().includes("back"));
   await chooseFolder("/work/back");
   const firstVisit = await askedThen;
   await chooseFolder("/work/with-key");
   await isReady();
-  delete later["/work/back"];
+  const visitAgain = later["/work/back"] = held();
   folders["/work/back"] = null;
   await chooseFolder("/work/back");
-  await home.getByText("This folder cannot be read.").waitFor();
   visit.send();
   await (await firstVisit.response()).finished();
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  assert.equal(await home.getByText(/^Ready on /).count(), 0, "an answer from the first visit");
+  assert.equal(await home.getByText(/^Ready on /).count(), 0, "an answer to the first visit");
+  visitAgain.send();
+  await home.getByText("This folder cannot be read.").waitFor();
 
   // Home says nothing about a folder it has no answer for: not while the engine works on it, not when it fails.
   await chooseFolder("/work/with-key");

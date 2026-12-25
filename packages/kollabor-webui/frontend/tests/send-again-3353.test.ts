@@ -154,6 +154,15 @@ describe("takeReadyProvider", () => {
     expect(setSessionProfile.mock.calls.map((call) => call[1])).toEqual(["work", "My Server"]);
   });
 
+  it("starts the harness that the chat's own provider was saved as since", async () => {
+    const harness: Profile = { name: "work", provider: "acp", ready: true };
+    const asDefault = { name: "work", profile: "work", provider: "acp", model: "", effort: "" };
+    const { api, setSessionProfile } = engine({ profile: "work", provider: "openai", model: "gpt" }, { profiles: [harness], default_loadout: asDefault });
+    setSessionProfile.mockRejectedValueOnce(new ApiError("ACP profile owns model settings", 400, null));
+    await takeReadyProvider(api, "s1");
+    expect(setSessionProfile.mock.calls).toEqual([["s1", "work", "gpt", "", false], ["s1", "work", undefined, undefined, false]]);
+  });
+
   it("changes nothing while no provider can answer", async () => {
     const { api, setSessionProfile } = engine({ profile: "default" }, { profiles: [NO_KEY], active: "default", default_loadout: null });
     await takeReadyProvider(api, "s1");
