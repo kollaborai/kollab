@@ -1,9 +1,9 @@
 # Agent spend limit
 
-Issue: #2168  
-Status: Draft  
-Owner: agent runtime  
-Priority score: 4.29 | Blocks go-live: no
+- Issue: #2168
+- Status: Draft
+- Owner: agent runtime
+- Priority score: 4.29 | Blocks go-live: no
 
 ## Problem
 
