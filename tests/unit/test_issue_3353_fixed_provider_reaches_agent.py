@@ -547,16 +547,24 @@ async def test_each_time_a_provider_is_lost_the_chat_says_so_first(agent):
 
 
 @pytest.mark.asyncio
-async def test_a_provider_that_works_again_by_itself_is_kept(agent):
+@pytest.mark.parametrize("pick", [None, "work", "other"])
+@pytest.mark.parametrize("since", [{}, {"provider": "openai"}])
+async def test_an_old_provider_that_ran_nothing_is_not_started_by_a_try_that_fails(agent, pick, since):
+    # The person took its key away or changed it to another provider since. The agent still holds what it was.
     agent.profiles.update_profile("work", api_key="held", save_to_config=False)
-    _save(agent.home, work="", other="key")
+    _save(agent.home, work="", other="", **since)
 
-    await _send(agent)
-    agent.api.available = False
-    await _send(agent)
+    for _ in range(3):
+        if pick is None:
+            await _send(agent)
+        else:
+            with pytest.raises(ProfileActivationError):
+                await agent.state.set_active_profile(pick)
 
-    assert agent.api.available
+    assert "held" not in agent.api.keys
+    assert not agent.api.available
     assert _runs_on(agent) == ("work", "picked")
+    assert agent.api.shown == "work"
 
 
 @pytest.mark.asyncio
