@@ -1,0 +1,165 @@
+{
+  "name": "first-launch-setup-3351",
+  "description": "A new user's first launch, played through (#3351): the default start (a daemon plus this window attached to it), an empty HOME, no provider. The Connect notice shows alone; Esc on it opens Add Provider without another key; a local server is added there; it answers the first message, so the daemon uses the new provider. Provider keys of the developer's shell are cleared. The model is tests/tmux/lib/fake_llm.py; its address is typed in.",
+  "config": {
+    "command": "bash -lc 'R=$(pwd); exec env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GEMINI_API_KEY -u GOOGLE_API_KEY -u XAI_API_KEY -u ZAI_API_KEY -u MOONSHOT_API_KEY -u AZURE_OPENAI_API_KEY -u KOLLAB_API_KEY \"$R/.venv/bin/python\" \"$R/main.py\"'",
+    "app_init_sleep": 3,
+    "show_captures": false,
+    "first_run": true,
+    "key_delay": 0.3,
+    "term_width": 120,
+    "term_height": 40
+  },
+  "steps": [
+    {
+      "action": "shell",
+      "description": "a local model on a free port",
+      "command": "R=$(pwd); (\"$R/.venv/bin/python\" \"$R/tests/tmux/lib/fake_llm.py\" \"$HOME/fake.port\" {{port}} >/dev/null 2>&1 & echo $! > \"$HOME/fake.pid\"); for _ in $(seq 60); do [ -s \"$HOME/fake.port\" ] && break; sleep 0.5; done; grep -qx {{port}} \"$HOME/fake.port\""
+    },
+    {
+      "action": "start_app"
+    },
+    {
+      "action": "section",
+      "label": "the Connect notice shows first, alone"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Enter sets it up now",
+      "timeout": 90,
+      "description": "the notice is up"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "Add Provider",
+      "description": "setup is not drawn into it"
+    },
+    {
+      "action": "section",
+      "label": "Esc on it: Add Provider opens without another key"
+    },
+    {
+      "action": "escape"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "1\\.Provider +2\\.Name",
+      "timeout": 30,
+      "description": "Add Provider is up"
+    },
+    {
+      "action": "shell",
+      "description": "setup is not saved as answered yet",
+      "command": "! grep -rq '\"setup_completed\": *true' \"$HOME\" --include=config.json"
+    },
+    {
+      "action": "section",
+      "label": "add a local server"
+    },
+    {
+      "action": "arrow",
+      "direction": "down"
+    },
+    {
+      "action": "arrow",
+      "direction": "down"
+    },
+    {
+      "action": "arrow",
+      "direction": "down"
+    },
+    {
+      "action": "arrow",
+      "direction": "down"
+    },
+    {
+      "action": "arrow",
+      "direction": "down"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "\u203a Custom / Local",
+      "timeout": 10,
+      "description": "the local server is chosen"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Name: local",
+      "timeout": 10,
+      "description": "its name"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "\u203a Base URL: http",
+      "timeout": 10,
+      "description": "its address"
+    },
+    {
+      "action": "type",
+      "text": "\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f\u007f",
+      "delay": 0.03,
+      "description": "clear the suggested address"
+    },
+    {
+      "action": "type",
+      "text": "http://127.0.0.1:{{port}}/v1",
+      "delay": 0.03
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Base URL: http://127\\.0\\.0\\.1:{{port}}/v1",
+      "timeout": 10,
+      "description": "the address is typed"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "type",
+      "text": "fake-echo",
+      "delay": 0.03
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Provider 'local' is connected and ready",
+      "timeout": 40,
+      "description": "saved"
+    },
+    {
+      "action": "section",
+      "label": "the first message is answered"
+    },
+    {
+      "action": "type",
+      "text": "hello from a new user"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "pong: hello from a new user",
+      "timeout": 60,
+      "description": "the daemon uses the provider added in this window"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "is unavailable",
+      "description": "no provider error"
+    },
+    {
+      "action": "shell",
+      "description": "setup is remembered as done",
+      "command": "grep -rq '\"setup_completed\": *true' \"$HOME\" --include=config.json"
+    }
+  ]
+}
