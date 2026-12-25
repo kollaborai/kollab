@@ -515,6 +515,13 @@ async def test_steering_needs_the_v2_advertisement(adapters, meta, supported):
         await runner.close()
 
 
+async def test_v1_metadata_does_not_enable_v2_steering():
+    runner = object.__new__(ACPRunner)
+    runner.protocol_version = 1
+    runner.initialize_metadata = {"steering": {"supported": True}}
+    assert runner.supports_steering is False
+
+
 async def test_model_panel_shows_the_negotiated_version():
     from kollabor.panels.model import ModelPanel
 
