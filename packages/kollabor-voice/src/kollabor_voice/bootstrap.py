@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -16,6 +15,9 @@ from pathlib import Path
 from . import file_lock
 from .control import SetupWanted, atomic_json, end_setup_processes, manifest, prepare_root, service_root
 from .module_runtime import isolated_env, module_command
+from .tools import ensure_tool, find_tool
+
+RUNTIME_PYTHONS = {(3, 12), (3, 13)}  # the versions the pinned packages are built for
 
 
 def ensure_runtime(
@@ -43,17 +45,20 @@ def ensure_runtime(
     if not ready:
         progress("installing", detail)
         runtime.parent.mkdir(exist_ok=True)
-        uv = shutil.which("uv")
+        uv = find_tool("uv", root)
+        interpreter = sys.executable
+        if sys.version_info[:2] not in RUNTIME_PYTHONS:
+            uv = uv or ensure_tool("uv", root)
+            interpreter = "3.12"
+        if uv and Path(uv).is_relative_to(root):
+            # Kollab's own uv keeps the Python it gets, and its cache, in Kollab's folder.
+            child_env = {
+                "UV_PYTHON_INSTALL_DIR": str(root / "tools/python"),
+                "UV_CACHE_DIR": str(root / "tools/uv-cache"),
+                **child_env,
+            }
         repair_existing = python.exists()
         if not python.exists():
-            interpreter = sys.executable
-            if sys.version_info[:2] not in {(3, 12), (3, 13)}:
-                if not uv:
-                    raise RuntimeError(
-                        "uv is not installed. Install it with brew install uv, "
-                        "then try again."
-                    )
-                interpreter = "3.12"
             cmd = (
                 [uv, "venv", "--python", interpreter, str(runtime)]
                 if uv
@@ -157,7 +162,10 @@ def main() -> None:
             isolated_env(os.environ),
         )
     except Exception as exc:
-        progress("error", f"Voice setup failed: {exc}")
+        reason = str(exc)
+        if isinstance(exc, subprocess.SubprocessError):  # its text is the command; service.log has the output
+            reason = "Kollab could not install voice support. Check the internet connection, then try again."
+        progress("error", f"Voice setup failed: {reason}")
         raise
 
 
