@@ -2,6 +2,26 @@
 
 #[cfg(mobile)]
 use tauri_plugin_opener::OpenerExt;
+#[cfg(mobile)]
+use tauri::Manager;
+#[cfg(mobile)]
+use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
+
+#[cfg(mobile)]
+static LINK: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(mobile)]
+static LOADED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(mobile)]
+fn deliver(window: &tauri::WebviewWindow) {
+    if !LOADED.load(Ordering::SeqCst) { return; }
+    if let Some(link) = LINK.lock().expect("link lock").take() {
+        let json = serde_json::to_string(&link).expect("link JSON");
+        if let Err(error) = window.eval(&format!("window.dispatchEvent(new CustomEvent(\"kollab:opened-link\", {{ detail: {json} }}))")) {
+            eprintln!("kollab-phone: could not deliver opened link: {error}");
+        }
+    }
+}
 
 #[cfg(desktop)]
 mod desktop;
@@ -48,6 +68,13 @@ pub fn run() {
             let window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
                 // The page's own #101215. Without it iOS shows the system white until the page draws.
                 .background_color(tauri::window::Color(16, 18, 21, 255))
+                .on_page_load(|window, payload| match payload.event() {
+                    tauri::webview::PageLoadEvent::Started => LOADED.store(false, Ordering::SeqCst),
+                    tauri::webview::PageLoadEvent::Finished => {
+                        LOADED.store(true, Ordering::SeqCst);
+                        deliver(&window);
+                    }
+                })
                 .on_navigation(move |url| match phone_nav::classify_navigation(url) {
                     phone_nav::NavigationDecision::Stay => true,
                     phone_nav::NavigationDecision::OpenOutside => {
@@ -73,6 +100,14 @@ pub fn run() {
             window.build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running the Kollab phone app");
+        .build(tauri::generate_context!())
+        .expect("error while building the Kollab phone app")
+        .run(|app, event| {
+            if let tauri::RunEvent::Opened { urls } = event {
+                if let Some(link) = phone_nav::first_https(&urls) {
+                    *LINK.lock().expect("link lock") = Some(link.to_string());
+                    if let Some(window) = app.get_webview_window("main") { deliver(&window); }
+                }
+            }
+        });
 }
