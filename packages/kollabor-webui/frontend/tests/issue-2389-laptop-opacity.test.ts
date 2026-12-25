@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { gemEngine } from "../src/components/gems/gem-engine";
 import { drawProps } from "../src/components/gems/gem-props";
 
 describe("Super Mode laptop opacity (#2389)", () => {
@@ -26,5 +27,16 @@ describe("Super Mode laptop opacity (#2389)", () => {
         ? [{ side: original, alpha: 1 }]
         : [{ side: 1, alpha: original === 1 ? 1 : Math.min(1, dual * 1.5) }, { side: -1, alpha: original === -1 ? 1 : Math.min(1, dual * 1.5) }]);
     }
+  });
+
+  it("keeps its side when the gem sits down again before the laptops are gone", () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.9); // picks the left side
+    const sidesAt = [0.5, 0.09, 0.03, 0.01].map((desk) => {
+      const avatar = { activity: "idle", prev: "idle", busySince: 0, danceAt: 0, desk, dual: 0.13, side: 0.4, sideGoal: 1, moves: {}, carry: {} };
+      (gemEngine as any).changeActivity(avatar, "typing", 100);
+      return avatar.sideGoal;
+    });
+    random.mockRestore();
+    expect(sidesAt).toEqual([1, 1, 1, -1]); // at 0.01 no laptop is drawn any more
   });
 });
