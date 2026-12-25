@@ -49,7 +49,7 @@ try {
       await devtools.send("Emulation.setSafeAreaInsetsOverride", {
         insets: { left: cutout, leftMax: cutout, right: cutout, rightMax: cutout, bottom: 20, bottomMax: 20 },
       });
-      await press(button(opener));
+      if (opener) await press(button(opener));
       await panel.waitFor();
       await panel.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
       const found = await panel.evaluate((element) => {
@@ -71,6 +71,12 @@ try {
       assert.equal(beside.room, plain.room, `${name}: the content keeps its room`);
       console.log(`PASS: ${name} from ${beside.left} to ${beside.right}px beside a 62px cutout, ${plain.left} to ${plain.right}px without one`);
     }
+    // Settings fills the whole width, so it stays clear of both sides.
+    await press(button("Toggle Sidebar"));
+    await press(agents.getByRole("button", { name: "Settings", exact: true }));
+    const settings = await measure(null, page.getByRole("dialog").filter({ hasText: "App Settings" }), "settings", 62);
+    assert.ok(settings.left >= 62 && settings.right <= 956 - 62, `Settings lies from ${settings.left} to ${settings.right}px, under the cutout`);
+    console.log(`PASS: Settings from ${settings.left} to ${settings.right}px beside a 62px cutout`);
   });
 
   for (const [viewport, touch] of [[{ width: 390, height: 844 }, true], [{ width: 1280, height: 800 }, false]]) {
