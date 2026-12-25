@@ -438,8 +438,17 @@ def _can_start(fields: Dict[str, Any]) -> bool:
     return True
 
 
+def _harness_is_here(profile: LLMProfile) -> bool:
+    from kollabor.llm import acp_discovery
+
+    return acp_discovery.can_launch(profile)
+
+
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
-    """Return profile metadata safe for list/get/create/update API responses."""
+    """Return profile metadata safe for list/get/create/update API responses.
+
+    Call it in a thread: it can ask the login shell for a harness's program.
+    """
     result = profile.to_dict()
     # The provider that runs: the environment can name another one than the saved one.
     provider = str(result.get("provider", "")).lower()
@@ -459,9 +468,9 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
     # A harness brings its own sign-in, so only a check that found none speaks against it. It starts by the rule
-    # of ACPOrchestrator.start: saved as one, with a command. The environment alone does not make it one.
+    # of ACPOrchestrator.start: saved as one, with a program that is here. The environment alone does not make it one.
     result["ready"] = result.get("sign_in_status") != "not_signed_in" and (
-        profile.provider == "acp" and bool(profile.command) if harness else _can_start(result)
+        profile.provider == "acp" and _harness_is_here(profile) if harness else _can_start(result)
     )
     for key in (
         "api_key",
@@ -664,11 +673,14 @@ async def list_profiles(workspace: _Workspace = "", session: _Session = ""):
         getattr(pm, "get_invalid_profiles", lambda: {})
     )
     default_loadout = await asyncio.to_thread(_default_loadout, pm, workspace)
+    rows = await asyncio.gather(
+        *(asyncio.to_thread(_redacted_profile_dict, profile) for profile in profiles)
+    )
 
     return {
         "profiles": [
             {
-                **_redacted_profile_dict(profile),
+                **row,
                 "is_builtin": (
                     profile.name in pm.DEFAULT_PROFILES
                     or (
@@ -687,7 +699,7 @@ async def list_profiles(workspace: _Workspace = "", session: _Session = ""):
                 ),
                 "unavailable_models": list(unavailable or []),
             }
-            for profile, unavailable in zip(profiles, unavailable_models)
+            for profile, row, unavailable in zip(profiles, rows, unavailable_models)
         ],
         "active": pm.active_profile_name,
         "count": len(profiles),
@@ -1060,7 +1072,7 @@ async def get_profile(name: str):
     if not profile:
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
-    result = _redacted_profile_dict(profile)
+    result = await asyncio.to_thread(_redacted_profile_dict, profile)
     result["env_var_hints"] = {
         k: {"name": v.name, "is_set": v.is_set}
         for k, v in profile.get_env_var_hints().items()
@@ -1172,7 +1184,7 @@ async def create_profile(body: CreateProfileRequest):
                 detail=f"Profile {name!r} could not be saved to config",
             )
 
-    result = _redacted_profile_dict(profile)
+    result = await asyncio.to_thread(_redacted_profile_dict, profile)
     result["created"] = True
     return result
 
@@ -1306,7 +1318,7 @@ async def update_profile(name: str, body: UpdateProfileRequest):
     updated_profile = pm.get_profile(updated_name)
     assert updated_profile is not None
 
-    result = _redacted_profile_dict(updated_profile)
+    result = await asyncio.to_thread(_redacted_profile_dict, updated_profile)
     result["updated"] = True
 
     return result

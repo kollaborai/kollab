@@ -620,6 +620,14 @@ def launch_fingerprint(profile: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def can_launch(profile: Any) -> bool:
+    """Whether what this harness needs is on this computer, as its start looks for it (#3353). Runs no harness."""
+    try:
+        return _configured_profile(profile).can_launch()
+    except Exception:  # noqa: BLE001 -- a start fails on the same error
+        return False
+
+
 def known_outcomes(
     profiles: Iterable[Any], *, scope: str = ""
 ) -> dict[str, ACPDiscoveryOutcome]:
