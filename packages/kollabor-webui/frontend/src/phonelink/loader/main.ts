@@ -132,24 +132,23 @@ function confirmOfflineUnpair(back: () => void) {
 const fit = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(([entry]) => {
   document.documentElement.style.setProperty("--kollab-phone-line", `${entry.target.getBoundingClientRect().height}px`);
 });
+// It is a part of the line, so it applies only while a line shows.
 const fitStyle = document.createElement("style");
 // With the keyboard open iOS scrolls the page up, and the line at its bottom ends right above the keyboard (#3414).
 fitStyle.textContent = `
-  .kollab-phone-line #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-phone-line, 36px) - var(--visual-viewport-offset-top, 0px)); }
-  .kollab-phone-line [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-phone-line, 36px) + 0.5rem); }
+  #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-phone-line, 36px) - var(--visual-viewport-offset-top, 0px)); }
+  [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-phone-line, 36px) + 0.5rem); }
 `;
-document.head.append(fitStyle);
 
 function banner(message: string, relink: (() => void) | null = null) {
   fit?.disconnect();
-  document.documentElement.classList.toggle("kollab-phone-line", Boolean(message));
   if (!message) return shell.replaceChildren();
   const bar = text("div", "", "position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;padding:8px 16px max(8px,env(safe-area-inset-bottom));font-size:13px;background:#5a4300;color:#fff;z-index:2147483647;box-sizing:border-box");
   bar.className = "kollab-phone-banner";
   const status = text("span", message, relink ? "" : "text-align:center");
   status.setAttribute("role", "status");
   status.className = "kollab-phone-banner-message";
-  bar.append(status);
+  bar.append(fitStyle, status);
   if (relink) {
     const scan = text("button", relink === demoPairAction ? "Pair a Computer" : "Scan QR Code", "flex:none;min-height:44px;padding:8px 16px;border-radius:8px;border:0;background:#fff;color:#101215;font-weight:600;font-size:13px");
     scan.onclick = relink;
