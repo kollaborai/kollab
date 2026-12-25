@@ -1,0 +1,160 @@
+"""#3386: Apps names a missing program in plain words, installs it first when it can, else says where to get it."""
+
+import asyncio
+import shutil
+
+import pytest
+
+import kollabor.commands.mcp_apps as apps_command
+from kollabor.apps.catalog import load_catalog
+from kollabor.apps.registry import NOT_REVIEWED, clear_cache, fingerprint
+from tests.unit import test_apps_registry as registry_case
+from tests.unit.test_apps_service import (  # noqa: F401
+    PY,
+    FakeRun,
+    _catalog,
+    _cli,
+    _mcp,
+    _rows,
+    _service,
+    env,
+)
+
+GET_DOCKER = {"label": "Get Docker", "url": "https://docs.docker.com/get-docker/"}
+GET_NODE = {"label": "Get Node.js", "url": "https://nodejs.org/en/download"}
+
+
+@pytest.fixture(scope="module")
+def shipped():
+    return load_catalog()
+
+
+@pytest.mark.parametrize(
+    ("row_id", "on_computer", "note", "get"),
+    [
+        ("mcp:github", (), "Docker is not installed on this computer.", GET_DOCKER),
+        ("mcp:playwright", (), "Node.js is not installed on this computer.", GET_NODE),
+        ("mcp:playwright", ("node",), "npx is not installed on this computer.", None),
+        ("mcp:time", (), "uv is not installed on this computer.", None),
+        ("mcp:docker", (), "uv and Docker are not installed on this computer.", GET_DOCKER),
+        ("mcp:docker", ("uvx",), "Docker is not installed on this computer.", GET_DOCKER),
+        ("skill:officecli-docx", (), "OfficeCLI is not installed on this computer.", None),
+        ("cli:gh", (), "Kollab installs it with Homebrew, which is not installed on this computer.", None),
+        (
+            "cli:vercel",
+            (),
+            "Kollab installs it with Homebrew or Node.js, and neither is installed on this computer.",
+            GET_NODE,
+        ),
+    ],
+)
+def test_a_missing_program_is_named_in_plain_words(env, shipped, row_id, on_computer, note, get):  # noqa: F811
+    svc = _service(env, available=on_computer, catalog=shipped)
+
+    row = _rows(svc)[row_id]
+
+    assert (row["state"], row["actions"]) == ("unavailable", [])
+    assert row["note"] == note
+    assert row["get"] == get
+    assert asyncio.run(svc.add(row_id))["message"] == note
+
+
+@pytest.mark.parametrize("on_computer", [(), ("brew",), ("node",), ("node", "npm", "npx"), ("uv", "uvx"), ("docker",)])
+def test_no_row_of_the_shipped_catalog_says_path(env, shipped, on_computer):  # noqa: F811
+    rows = _rows(_service(env, available=on_computer, catalog=shipped)).values()
+
+    assert rows
+    for row in rows:
+        assert "PATH" not in row["note"]
+        if row["state"] == "unavailable" and row["kind"] != "mascot":
+            assert row["note"].endswith("installed on this computer.")
+        if row["state"] != "unavailable":
+            assert row.get("get") is None
+
+
+def _with_node(*apps):
+    node = {**_cli("node", "brew", "node"), "name": "Node.js"}
+    return {**_catalog(), "recommended": [], "featured": [], "apps": [node, *apps]}
+
+
+def test_add_installs_the_program_of_an_mcp_server_first(env):  # noqa: F811
+    available = {"brew"}
+    run = FakeRun(after=lambda: available.update({"node", "npx"}))
+    svc = _service(env, available=available, run=run, catalog=_with_node(_mcp("web", requires=["npx"])))
+
+    row = _rows(svc)["mcp:web"]
+    assert (row["state"], row["actions"], row["get"]) == ("available", ["add"], None)
+    assert row["note"] == "Installs Node.js first"
+    assert row["preview"] == f"brew install node; {PY} -m server"
+
+    result = asyncio.run(svc.add("mcp:web"))
+
+    assert run.calls == [["brew", "install", "node"]]
+    assert (result["ok"], result["message"], result["mcp_changed"]) == (True, "Installed Node.js. Added Web.", True)
+    assert svc.mcp_manager.load_config()["servers"]["web"]["enabled"] is True
+
+
+def test_a_failed_install_adds_no_mcp_server(env):  # noqa: F811
+    svc = _service(
+        env, available=("brew",), run=FakeRun(code=1, output="boom"), catalog=_with_node(_mcp("web", requires=["npx"]))
+    )
+
+    result = asyncio.run(svc.add("mcp:web"))
+
+    assert result["ok"] is False and "Node.js install failed (exit 1)" in result["message"]
+    assert svc.mcp_manager.load_config() is None
+
+
+def test_a_missing_field_is_asked_for_before_anything_is_installed(env):  # noqa: F811
+    folder = {"name": "FOLDER", "label": "Folder", "to": "arg", "required": True}
+    run = FakeRun()
+    svc = _service(env, available=("brew",), run=run, catalog=_with_node(_mcp("web", ["npx"], inputs=[folder])))
+
+    result = asyncio.run(svc.add("mcp:web"))
+
+    assert (result["ok"], result["message"], run.calls) == (False, "Needs Folder", [])
+
+
+def test_an_installed_program_that_is_not_found_yet(env):  # noqa: F811
+    svc = _service(env, available=("brew",), catalog=_with_node(_mcp("web", requires=["npx"])))
+
+    result = asyncio.run(svc.add("mcp:web"))
+
+    assert result["ok"] is False
+    assert result["message"] == "Installed Node.js, but Kollab does not find it yet. Restart Kollab, then try again."
+
+
+def test_a_registry_server_installs_its_program_first(tmp_path, monkeypatch):
+    clear_cache()
+    available = {"brew"}
+    notes = registry_case.NOTES
+    svc = registry_case._service(tmp_path, registry_case.FakeRegistry([notes]), on_path=available)
+    svc.catalog = _with_node()
+    svc.run = FakeRun(after=lambda: available.update({"node", "npx"}))
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")  # the MCP validator looks for npx too
+
+    found = asyncio.run(svc.registry_rows("notes"))
+    row = found["rows"][0]
+    assert (row["state"], row["actions"], row["get"]) == ("available", ["add"], None)
+    assert row["note"] == f"Installs Node.js first. {NOT_REVIEWED}"
+    assert row["preview"] == "brew install node; npx -y @acme/notes-mcp@1.2.0 --readonly"
+    assert apps_command._registry_listing(found).count("not reviewed") == 1
+    assert "- Installs Node.js first." in apps_command._registry_listing(found)
+
+    app, _ = asyncio.run(svc.registry_app(notes["name"]))
+    result = asyncio.run(svc.add(row["id"], {"NOTES_TOKEN": "t"}, fingerprint(app)))
+
+    assert result["ok"] is True, result["message"]
+    assert result["message"].startswith("Installed Node.js. Added ")
+    assert svc.run.calls == [["brew", "install", "node"]]
+
+
+def test_a_registry_server_says_which_program_is_missing(tmp_path):
+    clear_cache()
+    svc = registry_case._service(tmp_path, registry_case.FakeRegistry([registry_case.NOTES]), on_path=())
+
+    row = asyncio.run(svc.registry_rows("notes"))["rows"][0]
+
+    assert (row["state"], row["note"], row["get"]) == (
+        "unavailable", "Node.js is not installed on this computer.", GET_NODE,
+    )

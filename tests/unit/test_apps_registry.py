@@ -493,7 +493,7 @@ def test_registry_rows_hide_catalog_servers_and_put_unusable_ones_last(tmp_path)
 
 def test_registry_rows_say_what_is_missing_or_unreachable(tmp_path):
     rows = asyncio.run(_service(tmp_path, FakeRegistry([NOTES]), on_path=()).registry_rows("notes"))["rows"]
-    assert (rows[0]["state"], rows[0]["note"]) == ("unavailable", "Needs npx on PATH")
+    assert (rows[0]["state"], rows[0]["note"]) == ("unavailable", "Node.js is not installed on this computer.")
 
     registry.clear_cache()
     down = FakeRegistry([], fail=urllib.error.URLError("nodename nor servname provided"))
