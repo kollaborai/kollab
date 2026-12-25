@@ -1,5 +1,5 @@
 /**
- * The app's background poll: the chats, then the agents, `every` ms after the last answer, later after each failure, and not
+ * The app's background poll: the chats and the agents, `every` ms after the last answer, later after each failure, and not
  * while nobody sees the page. `now` is for a person who opens a list of agents: what is on its way is dropped, and both are
  * read at once, the agents with `fresh`, and again so until they are there (#2161).
  */
@@ -36,12 +36,14 @@ export function startBackgroundPoll(
       }
       round = new AbortController();
       const { signal } = round;
-      const chats = await works(readChats(signal));
-      const agents = await works(readAgents(signal, fresh));
+      // Side by side: chats that take long, or never answer, keep no list of agents back.
+      const agents = readAgents(signal, fresh).then(() => {
+        if (!signal.aborted) fresh = false;
+      });
+      const answered = (await Promise.all([works(readChats(signal)), works(agents)])).every(Boolean);
       if (signal.aborted) continue;
-      if (agents) fresh = false;
       // What is on screen stays while the engine does not answer; the longer waits avoid storms.
-      delay = chats && agents ? every : Math.min(delay * 2, 30_000);
+      delay = answered ? every : Math.min(delay * 2, 30_000);
       await wait(delay);
     }
   })();
