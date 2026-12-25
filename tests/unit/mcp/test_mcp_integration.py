@@ -928,15 +928,18 @@ class TestMCPIntegration(unittest.TestCase):
             }
         }
 
-        with patch.object(
-            mcp, "_connect_and_list_tools", new_callable=AsyncMock
-        ) as connect:
-            connect.return_value = []
+        connection = MagicMock()
+        connection.connect = AsyncMock(return_value=False)
+        with patch(
+            "kollabor_agent.mcp_integration.MCPServerConnection",
+            return_value=connection,
+        ) as launcher:
             asyncio.run(mcp.discover_mcp_servers())
 
-        connect.assert_awaited_once_with(
+        self.assertEqual(launcher.call_args.args, (
             "zai-mcp-server", "npx -y @z_ai/mcp-server@latest"
-        )
+        ))
+        connection.connect.assert_awaited_once()
 
     def test_tool_registration(self):
         """Test tool registration from server."""
