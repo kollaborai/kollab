@@ -2,10 +2,8 @@ package ai.kollabor.notifications
 
 import android.Manifest
 import android.app.NotificationManager
-import android.content.Context
 import android.os.Build
 import android.util.Base64
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.security.SecureRandom
@@ -20,7 +18,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NotesTest {
-    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val manager get() = context.getSystemService(NotificationManager::class.java)
     private fun seal(key: ByteArray, title: String): Map<String, String> {
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
