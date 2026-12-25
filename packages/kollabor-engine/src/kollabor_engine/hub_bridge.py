@@ -231,7 +231,7 @@ class HubBridge:
         Results are cached for CACHE_TTL_SECONDS to avoid disk thrash.
         """
         now = time.time()
-        if use_cache and self._cache and (now - self._cache_ts) < CACHE_TTL_SECONDS:
+        if use_cache and self._cache is not None and (now - self._cache_ts) < CACHE_TTL_SECONDS:
             return self._cache
 
         agents = self._read_presence_files()
