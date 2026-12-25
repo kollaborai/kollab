@@ -13,7 +13,7 @@ import pytest
 from kollabor.state.web_message_queue_runtime import register_web_message_queue_runtime
 from kollabor_rpc import RpcServer
 
-from .test_web_message_queue_supervisor_lifecycle import _enqueue_one, _State
+from .test_web_message_queue_supervisor_lifecycle import _call, _enqueue_one, _State
 
 
 class _Agent(_State):
@@ -59,6 +59,28 @@ async def test_the_agent_looks_for_a_provider_before_it_takes_a_message():
 
     assert agent.order == ["provider", "message"] * 2
     assert [handoff.request_id for _, handoff, _ in agent.dispatches] == first["request_ids"] + second["request_ids"]
+
+
+@pytest.mark.asyncio
+async def test_a_message_removed_during_the_search_does_not_hold_the_next_one_back():
+    agent, server = _Agent(), RpcServer()
+    runtime = register_web_message_queue_runtime(server, agent)
+    try:
+        first = await _enqueue_one(server)
+        await _until(agent.started)
+        second = await _enqueue_one(server)
+        chat = {"expected_conversation_uid": "conversation-a"}
+        minted = await _call(server, "state.web_queue.allocate_ids", {**chat, "item_count": 1})
+        operation = minted["result"]["operation_ids"][0]
+        removal = {**chat, "operation_id": operation, "request_id": first["request_ids"][0]}
+        assert (await _call(server, "state.web_queue.remove_item", removal))["error"] is None
+
+        agent.ready.set()
+        await _until(agent.dispatched)
+    finally:
+        await runtime.close(timeout=1)
+
+    assert [handoff.request_id for _, handoff, _ in agent.dispatches] == second["request_ids"]
 
 
 @pytest.mark.asyncio

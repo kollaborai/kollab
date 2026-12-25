@@ -295,13 +295,18 @@ async def test_a_provider_saved_as_a_harness_since_starts_under_its_lock(agent):
 
 
 class _Config:
-    """The agent's config service, which follows the file."""
+    """The agent's config service: a copy of the file, read again about once a second."""
 
     def __init__(self, home) -> None:
         self.path = home / ".kollab" / "config.json"
+        self.reload()
+
+    def reload(self) -> bool:
+        self.copy = json.loads(self.path.read_text())
+        return True
 
     def get(self, key, default=None):
-        return safe_get(json.loads(self.path.read_text()), key, default)
+        return safe_get(self.copy, key, default)
 
 
 def _save_default(home, provider_profile, model, **settings):
@@ -352,6 +357,33 @@ async def test_another_provider_is_taken_only_after_the_chat_said_that_none_is_r
     assert agent.profiles.get_active_profile().temperature == 0.1
     assert agent.profiles.active_loadout_name == "First"
     assert json.loads(agent.profiles.config.path.read_text())["kollabor"]["llm"]["active_profile"] == "other"
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_that_still_fails_changes_nothing_the_session_runs_on(agent):
+    name = "openai-oauth"  # its sign-in is renewed by another process, so a switch to it reads the profiles again
+    _save(agent.home, work="", other="", **{name: ""})
+    agent.profiles.hold_profile(agent.profiles.as_saved().get_profile(name))
+    agent.profiles.set_active_profile(name, persist=False)
+    agent.profiles.update_profile(name, model=PICKED, save_to_config=False)
+
+    await agent.state.use_ready_provider()
+
+    assert _runs_on(agent) == (name, PICKED)
+    assert agent.profiles.get_profile("work").model == "picked"
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_was_saved_is_no_longer_only_the_sessions(agent):
+    _save(agent.home, work="key", other="")
+    await agent.state.set_active_profile("work", persist=True)  # what `--save` does with the model of the session
+    assert _runs_on(agent) == ("work", "picked")
+
+    _save(agent.home, model=SONNET, work="key", other="")  # changed in Settings since
+    agent.api.available = False
+    await agent.state.use_ready_provider()
+
+    assert _runs_on(agent) == ("work", SONNET)
 
 
 @pytest.mark.asyncio
