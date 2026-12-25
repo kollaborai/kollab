@@ -37,6 +37,7 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
   const [result, setResult] = useState<unknown>(null);
   const [draftNotice, setDraftNotice] = useState("");
   const [stale, setStale] = useState(false);
+  const [resourceUnverified, setResourceUnverified] = useState(false);
   const serial = useRef(0);
   const revision = useRef(contentRevision);
   useEffect(() => () => { serial.current += 1; }, []);
@@ -51,7 +52,7 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
   async function request(action: Action, inputs: Record<string, unknown> = {}) {
     const token = ++serial.current;
     setBusy(true); setError(""); setDraftNotice("");
-    setResult(null);
+    setResult(null); setResourceUnverified(false);
     if (action.startsWith("list_")) { setItems(null); setPrompt(null); }
     try {
       const response = await api.accessMcpPrimitive(sessionId, server, action, inputs);
@@ -63,6 +64,11 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
         setVisibleCount(200);
         setKind(action === "list_prompts" ? "prompts" : action === "list_resource_templates" ? "templates" : "resources");
         setPrompt(null); setArguments({}); setResult(null);
+      } else if (action === "read_resource") {
+        const { _kollab_resource_monitoring: monitoring, _kollab_content_changed: changed, ...content } = response;
+        setResourceUnverified(monitoring !== true);
+        setStale(changed === true);
+        setResult(content);
       } else setResult(response);
     } catch {
       if (token === serial.current) setError("Could not load this MCP content. Check the connection and try again.");
@@ -123,6 +129,7 @@ export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capab
         <Button type="submit" size="sm" variant="outline" className="self-start" disabled={busy || stale}>Get Prompt</Button>
       </form> : null}
       {result !== null ? <div className="min-w-0 space-y-2">
+        {resourceUnverified ? <p role="status" className="text-muted-foreground">Resource updates could not be verified. Read it again before using it.</p> : null}
         {readable.map((item, index) => <div key={index}><p className="break-all text-muted-foreground">{item.label}</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 font-sans">{item.text}</pre></div>)}
         {!readable.length ? <p className="text-muted-foreground">This result has no text content. Open the full response to inspect it.</p> : null}
         {readable.length ? <><p className="text-muted-foreground">Review server content before sharing it with an agent.</p><Button type="button" size="sm" variant="outline" disabled={stale} onClick={addToDraft}>Add to Draft</Button></> : null}

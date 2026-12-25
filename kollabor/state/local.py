@@ -3579,12 +3579,31 @@ class LocalStateService(StateService):
         operation = getattr(connection, action, None)
         if capability not in getattr(connection, "capabilities", []) or not callable(operation):
             raise ValueError("This MCP capability is unavailable")
+        revision_before = getattr(connection, "content_revision", None)
         try:
             async with asyncio.timeout(30):
                 result = await operation(*args)
         except Exception:
             raise ValueError("MCP operation could not be completed") from None
-        response = {"items": result} if isinstance(result, list) else result
+        current = getattr(self._llm_service, "mcp_integration", None)
+        if (current is not integration or getattr(current, "server_connections", {}).get(name) is not connection
+                or not connection.initialized):
+            raise ValueError("MCP connection changed; reconnect and try again")
+        if isinstance(result, list):
+            response = {"items": result}
+        elif isinstance(result, dict):
+            response = dict(result)
+        else:
+            response = result
+        if isinstance(response, dict) and action == "read_resource":
+            response.pop("_kollab_resource_monitoring", None)
+            response.pop("_kollab_content_changed", None)
+            monitoring = getattr(connection, "resource_notifications_available", None)
+            revision_after = getattr(connection, "content_revision", None)
+            if isinstance(monitoring, bool):
+                response["_kollab_resource_monitoring"] = monitoring
+            if isinstance(revision_before, str) and isinstance(revision_after, str):
+                response["_kollab_content_changed"] = revision_before != revision_after
         if not isinstance(response, dict) or len(json.dumps(response, ensure_ascii=True).encode()) > 1_000_000:
             raise ValueError("MCP response exceeds the display limit")
         return response
