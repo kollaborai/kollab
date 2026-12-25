@@ -340,7 +340,7 @@ async def create_and_activate_profile(
         # The form stays open to be corrected. Kept, the refused provider would
         # sit beside the corrected one, and the first Default would stay on it.
         forget = getattr(profile_manager, "delete_profile", None)
-        if not callable(forget) or forget(name):
+        if not callable(forget) or forget(name, just_added=True):
             raise
         open_points.append(str(exc))
     try:

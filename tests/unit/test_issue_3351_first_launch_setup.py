@@ -646,7 +646,7 @@ def test_a_provider_the_daemon_took_is_never_removed(tmp_path, monkeypatch):
 
 def test_a_refused_provider_that_cannot_be_removed_is_called_saved(tmp_path, monkeypatch):
     view, profiles, config, _ = _add_provider(tmp_path, monkeypatch, {"error": "the address is wrong"})
-    monkeypatch.setattr(profiles, "delete_profile", lambda name: False)
+    monkeypatch.setattr(profiles, "delete_profile", lambda name, **options: False)
 
     asyncio.run(view._save())
     assert view.result_saved

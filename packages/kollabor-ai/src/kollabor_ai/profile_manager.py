@@ -3544,7 +3544,7 @@ class ProfileManager:
         logger.info(f"Updated profile: {profile.name}")
         return True
 
-    def delete_profile(self, name: str) -> bool:
+    def delete_profile(self, name: str, *, just_added: bool = False) -> bool:
         """
         Delete a profile from memory and config file.
 
@@ -3552,6 +3552,8 @@ class ProfileManager:
 
         Args:
             name: Profile name to delete
+            just_added: Take a new profile back. Saving it put a copy into the
+                project's config too, when that has profiles; both go.
 
         Returns:
             True if deleted successfully, False otherwise
@@ -3573,7 +3575,7 @@ class ProfileManager:
             if not self._disable_provisioned_profile(name):
                 return False
         else:
-            if not self._delete_profile_from_config(name):
+            if not self._delete_profile_from_config(name, just_added):
                 return False
 
         # Remove from memory
@@ -3582,13 +3584,13 @@ class ProfileManager:
         logger.info(f"Deleted profile: {name}")
         return True
 
-    def _delete_profile_from_config(self, name: str) -> bool:
+    def _delete_profile_from_config(self, name: str, project_too: bool) -> bool:
         """
-        Delete a profile from every config.json that saving it writes to: the
-        global one, and the project's own when that has LLM profiles.
+        Delete a profile from the global config.json, and from the project's own on request.
 
         Args:
             name: Profile name to delete
+            project_too: Also delete it from the project's config.json
 
         Returns:
             True if deleted successfully from config
@@ -3603,7 +3605,7 @@ class ProfileManager:
         )
         try:
             self._remove_saved_profile(global_path, name)
-            if project_path and project_path.resolve() != global_path.resolve():
+            if project_too and project_path and project_path.resolve() != global_path.resolve():
                 try:
                     self._remove_saved_profile(project_path, name)
                 except ValueError as e:  # not JSON: a save skipped it as well
