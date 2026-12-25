@@ -367,9 +367,9 @@ The draft can browse local and HTTP server resources, templates, and prompts on 
 user request, displaying text and the full structured response. A person can add
 the text to the matching open agent draft without sending it automatically.
 The draft refreshes tool definitions after 2025 notifications and current
-tool-change subscriptions. It retires the affected server's tools if its
-subscription cannot be maintained; automatic re-subscription and refresh after
-loss still need implementation. Resource and prompt change notifications,
+tool-change subscriptions. When a current subscription drops, it retires the
+affected server's tools while retrying, then refetches after re-subscription;
+exhausted retries disconnect the server. Resource and prompt change notifications,
 resource subscriptions, automatic agent use, interactive input requests, and
 full binary handling still need implementation and end-to-end verification.
 HTTP non-SSE response bodies are limited while

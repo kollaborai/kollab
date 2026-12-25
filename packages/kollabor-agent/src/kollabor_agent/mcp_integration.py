@@ -1126,6 +1126,11 @@ class MCPIntegration:
             async def tools_changed() -> None:
                 await self._refresh_changed_mcp_tools(server_name, command, connection)
             set_change_handler(tools_changed)
+        set_paused_handler = getattr(connection, "set_tools_subscription_paused_handler", None)
+        if callable(set_paused_handler):
+            async def subscription_paused() -> bool:
+                return await self._mcp_subscription_paused(server_name, connection)
+            set_paused_handler(subscription_paused)
         set_lost_handler = getattr(connection, "set_tools_subscription_lost_handler", None)
         if callable(set_lost_handler):
             async def subscription_lost() -> None:
@@ -1245,6 +1250,40 @@ class MCPIntegration:
             return []
 
         return await self._publish_mcp_tools(server_name, command, connection, tools, generation, remote)
+
+    async def _mcp_subscription_paused(self, server_name: str, connection: Any) -> bool:
+        async with self._mcp_reload_lock():
+            async with self._server_connection_lock(server_name):
+                if self.server_connections.get(server_name) is not connection:
+                    return False
+                old_tools = {
+                    name: record for name, record in self.tool_registry.items()
+                    if record.get("server") == server_name
+                }
+                for record in old_tools.values():
+                    record["enabled"] = False
+                self.server_errors[server_name] = "change_notifications_recovering"
+                await self._refresh_native_tools_after_reload()
+                if not await self._revoke_mcp_session_grants(server_name):
+                    self.server_errors[server_name] = "scope_revoke_pending"
+                    return False
+                self.tool_registry = {
+                    name: record for name, record in self.tool_registry.items()
+                    if record.get("server") != server_name
+                }
+                try:
+                    for name in old_tools:
+                        if self.event_bus:
+                            await self.event_bus.emit_with_hooks(
+                                EventType.MCP_TOOL_UNREGISTER,
+                                {"server_name": server_name, "tool_name": name},
+                                source="mcp_integration",
+                            )
+                except Exception:
+                    logger.warning("Could not retire changed MCP tools")
+                    return False
+                await self._refresh_native_tools_after_reload()
+                return True
 
     async def _mcp_subscription_lost(self, server_name: str, connection: Any) -> None:
         async with self._mcp_reload_lock():

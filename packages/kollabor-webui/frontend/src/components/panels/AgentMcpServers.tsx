@@ -137,6 +137,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, device = 
                     {server?.error_code === "change_notifications_unavailable" ? <p role="alert" className="text-destructive">Kollab could not monitor tool changes. Reconnect or contact the server owner.</p> : null}
                     {server?.error_code === "tool_refresh_failed" ? <p role="alert" className="text-destructive">Could not refresh the server&apos;s tools. Reconnect and try again.</p> : null}
                     {server?.error_code === "scope_revoke_pending" ? <p role="alert" className="text-destructive">Tool changes are waiting for permission cleanup. Disconnect and reconnect to retry.</p> : null}
+                    {server?.error_code === "change_notifications_recovering" ? <p role="status" className="text-muted-foreground">Reconnecting to tool updates…</p> : null}
                     {connected && available.length && !readOnly ? <McpPrimitiveBrowser key={JSON.stringify([device, sessionId, name])} api={api} sessionId={sessionId} device={device} server={name} capabilities={available} /> : null}
                     {connected && tools.length ? <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">View available tools</summary><ul className="mt-1 max-h-40 list-inside list-disc overflow-y-auto break-words text-muted-foreground">{tools.map((tool) => <li key={tool.name}>{tool.display_name}</li>)}</ul></details> : null}
                   </div>
