@@ -97,6 +97,6 @@ Never pick a Kids category.
 |---|---|---|
 | Price | Free | No purchases and no subscriptions. |
 | Countries | 173 of 175. Off: France and China mainland. | France asks for an encryption declaration first ([export compliance](export-compliance.md)). China mainland asks for a security assessment and a declaration about AI-generated content. |
-| Devices | iPhone, iOS 15 and newer. Off: Macs with Apple silicon and Apple Vision Pro. | The app is laid out for a phone. Computers have the desktop app. |
+| Devices | iPhone, iOS 17 and newer. Off: Macs with Apple silicon and Apple Vision Pro. | The app is laid out for a phone. Computers have the desktop app. |
 | Content rights | The app does not contain, show or access third-party content. | |
 | Release | Automatic, after Apple approves it. | |
