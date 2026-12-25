@@ -124,7 +124,7 @@ jobs:
 
       - name: Install workspace
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Install frontend dependencies
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/packages/kollabor-webui/frontend
@@ -192,6 +192,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -230,13 +231,23 @@ jobs:
           body="README screenshots captured by the README shots workflow from \`$SOURCE_REF\` (run $GITHUB_RUN_ID). Every agent in the story is scripted. Look at each image before merging.
 
           Refs #1846"
-          # Opening the PR needs the repository setting that lets Actions create pull requests.
-          # Without it the branch is still pushed, and the summary carries the link to open it by hand.
           if url=$(gh pr create --draft --base main --head "$branch" --title "$title" --body "$body" 2>/dev/null); then
             echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
           else
-            {
-              echo "Pushed branch \`$branch\`. Actions may not open pull requests in this repository, so open it here:"
-              echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
-            } >> "$GITHUB_STEP_SUMMARY"
+            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+            echo "Pull request needed: $compare" | tee -a "$GITHUB_STEP_SUMMARY"
+            issue_title="README screenshots need a pull request ($safe)"
+            issue=$(gh issue list --state open --search "$issue_title in:title" --limit 1000 \
+              --json number,title --jq ".[] | select(.title == \"$issue_title\") | .number" | head -n 1)
+            issue_body="Please open a pull request for the captured screenshots: $compare"
+            if [ -n "$issue" ]; then
+              gh issue comment "$issue" --body "$issue_body"
+            else
+              available=$(gh label list --limit 1000 --json name --jq '.[].name')
+              labels=()
+              for label in documentation status/ready-for-agent; do
+                if grep -Fxq "$label" <<<"$available"; then labels+=(--label "$label"); fi
+              done
+              gh issue create --title "$issue_title" --body "$issue_body" "${labels[@]}"
+            fi
           fi
