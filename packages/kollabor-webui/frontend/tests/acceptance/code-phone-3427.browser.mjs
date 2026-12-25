@@ -28,6 +28,10 @@ try {
   for (const mode of ["code", "git"]) {
     const texts = ["select a file to open", "quick open", "split"];
     const phone = await open(mode, "iPhone 13", 390, 844);
+    if (mode === "git") { // Git opens with its list of changes (#3478).
+      await phone.page.getByText("app.ts", { exact: true }).first().waitFor();
+      await phone.page.getByRole("button", { name: "Files sidebar" }).click();
+    }
     const hint = phone.page.getByText(texts[0], { exact: true });
     await hint.waitFor();
     const box = await hint.boundingBox();
