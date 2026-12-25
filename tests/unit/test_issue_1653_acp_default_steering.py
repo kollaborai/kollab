@@ -86,12 +86,12 @@ async def _integration_services(tmp_path, connection):
     return state, llm, logger, acp_service, runner
 
 
-def _acp_result(admission, generation):
+def _acp_result(admission, generation, stop_reason="end_turn"):
     return ACPResult(
         generation=generation,
         session_id="session",
         text=admission.request_id,
-        stop_reason="end_turn",
+        stop_reason=stop_reason,
         updates=(),
         end_frame={"stopReason": "end_turn"},
         turn_id=admission.turn_id,
@@ -398,6 +398,7 @@ async def test_refused_plain_web_message_stops_turn_and_is_admitted(tmp_path):
         if admission.request_id == "active":
             active_started.set()
             await finish_active.wait()
+            return _acp_result(admission, generation, "cancelled")
         return _acp_result(admission, generation)
 
     runner._run_prompt = run_prompt
