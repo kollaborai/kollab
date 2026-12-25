@@ -61,6 +61,7 @@ afterEach(async () => {
 it("closes the list at the tap on a changed file, not when its slow answer comes", async () => {
   await show("git");
   await vi.waitFor(() => expect(host.querySelector('[title="slow.txt"]')).not.toBeNull(), 60_000);
+  expect(listOpen()).toBe("true");
   await press('[title="slow.txt"]');
   expect(listOpen()).toBe("false");
 
