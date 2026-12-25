@@ -3,7 +3,10 @@
 import asyncio
 import http.server
 import json
+import shutil
 import socket
+import ssl
+import subprocess
 import threading
 
 import httpx
@@ -40,8 +43,9 @@ def proxy(request, monkeypatch):
 
 
 @pytest.fixture
-def local():
-    """One of Kollab's own servers: (port, the calls that reached it)."""
+def local(request, tmp_path, monkeypatch):
+    """One of Kollab's own servers: (port, the calls that reached it). With the parameter "https" it has a certificate
+    that only SSL_CERT_FILE makes trusted."""
     calls = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -60,6 +64,16 @@ def local():
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if getattr(request, "param", "") == "https":
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+             "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", "key.pem", "-out", "cert.pem"],
+            cwd=tmp_path, check=True, capture_output=True,
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(tmp_path / "cert.pem", tmp_path / "key.pem")
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "cert.pem"))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server.server_address[1], calls
     server.shutdown()
@@ -93,8 +107,16 @@ def test_a_restart_reaches_the_engine(monkeypatch, local):
     assert local[1] == ["POST /handover"]
 
 
-def test_the_web_ui_reaches_the_engine(local):
-    app = webui.create_app(f"http://127.0.0.1:{local[0]}", bind_hosts=["127.0.0.1"])
+@pytest.mark.parametrize(
+    ("local", "scheme"),
+    [
+        ("http", "http"),
+        pytest.param("https", "https", marks=pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl")),
+    ],
+    indirect=["local"],
+)
+def test_the_web_ui_reaches_the_engine(local, scheme):
+    app = webui.create_app(f"{scheme}://127.0.0.1:{local[0]}", bind_hosts=["127.0.0.1"])
 
     async def ask():
         page = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
