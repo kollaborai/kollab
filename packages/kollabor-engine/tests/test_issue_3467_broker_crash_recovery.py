@@ -1,22 +1,86 @@
 """A replacement engine cleans an agent start interrupted before its reply."""
 
 import asyncio
+import datetime
 import hashlib
 import json
 import os
+import socket
 import sys
 import tempfile
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
+import uvicorn
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.x509.oid import NameOID
+from kollabor_engine.mcp_callback_mailbox import create_callback_app
 from kollabor_engine.mcp_callback_mailbox_client import CallbackMailboxClient, CallbackMailboxError
 from kollabor_engine.mcp_recovery_journal import MCPRecoveryJournal
 
-from tests.unit.test_issue_3467_mcp_phone_mailbox_e2e import callback_target as _callback_target
-
-callback_target = _callback_target
 IMAGE = "b" * 12
 STATE = "S" * 43
+
+
+@pytest_asyncio.fixture
+async def callback_target(monkeypatch, tmp_path):
+    key = ed25519.Ed25519PrivateKey.generate()
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, algorithm=None)
+    )
+    cert_path, key_path = tmp_path / "callback-cert.pem", tmp_path / "callback-key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+    key_path.chmod(0o600)
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert_path))
+    monkeypatch.setattr("urllib.request.getproxies", lambda: {})
+    ready = asyncio.Event()
+
+    class CallbackServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            try:
+                await super().startup(sockets=sockets)
+            finally:
+                ready.set()
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+
+        async def local_only(host, target_port, *_args, **_kwargs):
+            if host not in ("localhost", b"localhost") or int(target_port) != port:
+                raise AssertionError("The fixture attempted a non-local network request")
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", port))]
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", local_only)
+        server = CallbackServer(uvicorn.Config(
+            create_callback_app("T" * 43), host="127.0.0.1", port=port, ssl_certfile=str(cert_path),
+            ssl_keyfile=str(key_path), access_log=False, proxy_headers=False, log_level="warning", log_config=None,
+        ))
+        task = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            await ready.wait()
+            if task.done():
+                await task
+            yield {"uri": f"https://localhost:{port}/callback", "transport": None}
+        finally:
+            server.should_exit = True
+            await task
+
+
 AGENT = r'''
 import asyncio, json, sys
 from pathlib import Path
@@ -25,20 +89,24 @@ from urllib.parse import urlencode
 import plugins.hub.messenger as messenger
 from kollabor.state.handlers import register_state_handlers
 from kollabor.state.local import LocalStateService
+import kollabor_agent.mcp_integration as integration_module
 from kollabor_agent.mcp_integration import MCPIntegration
 from kollabor_rpc import RpcServer
 from kollabor_tui.display_tap import DisplayTap
 
 async def main():
     messenger.get_socket_dir = lambda: Path(sys.argv[1])
+    integration_module.get_config_directory = lambda: Path(sys.argv[3])
     integration = MCPIntegration(workspace=Path(sys.argv[1]))
     integration.mcp_servers["server"] = {"type": "http", "url": "https://example.invalid/mcp"}
-    async def begin(_name, _callback, *, _attempt_id, _endpoint_identity):
+    async def begin(_name, _callback, *, _attempt_id, _endpoint_identity, _recovery_scope):
         print(json.dumps({"started": _attempt_id}), flush=True)
         if len(sys.argv) > 2 and sys.argv[2] == "challenge":
             return {"status": "authorization_required", "attempt_id": _attempt_id, "callback_uri": _callback,
                     "authorization_url": "https://issuer.example/authorize?" + urlencode(
                         {"redirect_uri": _callback, "state": "S" * 43})}
+        if len(sys.argv) > 2 and sys.argv[2] == "probe":
+            return {"status": "connected", "attempt_id": _attempt_id, "callback_uri": _callback}
         await asyncio.Event().wait()
     integration.begin_remote_mcp_authorization = begin
     local = LocalStateService.__new__(LocalStateService)
@@ -94,8 +162,16 @@ async def main():
         await asyncio.to_thread(sys.stdin.readline)
         os._exit(0)
     try:
-        result = await broker.recover_pending()
-        print(json.dumps({"recovery": result, "records": journal.snapshot()}), flush=True)
+        if mode == "probe":
+            owner = SessionReadContext(owner_id="local", phone_id="fixture")
+            try:
+                result = await broker.start("session-one", "server", owner)
+            except ValueError:
+                result = {"status": "rejected"}
+            print(json.dumps({"result": result, "records": journal.snapshot()}), flush=True)
+        else:
+            result = await broker.recover_pending()
+            print(json.dumps({"recovery": result, "records": journal.snapshot()}), flush=True)
     finally:
         await broker.close()
         if mailbox is not None:
@@ -129,10 +205,38 @@ async def finish(process):
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(os.name == "nt", reason="The fixture uses Unix peer credentials and a POSIX journal")
+@pytest.mark.parametrize("same_scope", [True, False])
+async def test_separate_engine_must_use_the_agents_recovery_directory(tmp_path, same_scope):
+    socket_directory = Path(tempfile.mkdtemp(prefix="k3467-scope-", dir="/tmp"))
+    agent_root, other_root = tmp_path / "agent", tmp_path / "other"
+    for root in (agent_root, other_root):
+        (root / "engine").mkdir(parents=True, mode=0o700)
+    agent_journal = agent_root / "engine" / "mcp-authorization"
+    with MCPRecoveryJournal(agent_journal):
+        pass
+    agent = await spawn(AGENT, socket_directory, "probe", agent_root)
+    engine = None
+    try:
+        socket_path = (await read_json(agent))["socket"]
+        journal = agent_journal if same_scope else other_root / "engine" / "mcp-authorization"
+        engine = await spawn(ENGINE, "probe", socket_path, journal, agent.pid)
+        result = await read_json(engine)
+        assert result == {"result": {"status": "connected" if same_scope else "rejected"}, "records": []}
+        assert await asyncio.wait_for(engine.wait(), 30) == 0
+    finally:
+        if engine is not None and engine.returncode is None:
+            await finish(engine)
+        await finish(agent)
+        socket_directory.rmdir()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="The fixture uses Unix peer credentials and a POSIX journal")
 async def test_replacement_engine_cleans_start_that_never_returned(tmp_path):
     socket_directory = Path(tempfile.mkdtemp(prefix="k3467-crash-", dir="/tmp"))
-    journal_path = tmp_path / "journal"
-    agent = await spawn(AGENT, socket_directory)
+    journal_path = tmp_path / "config" / "engine" / "mcp-authorization"
+    journal_path.parent.mkdir(parents=True, mode=0o700)
+    agent = await spawn(AGENT, socket_directory, "plain", tmp_path / "config")
     first = second = None
     try:
         socket_path = (await read_json(agent))["socket"]
@@ -157,14 +261,14 @@ async def test_replacement_engine_cleans_start_that_never_returned(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(os.name == "nt", reason="The fixture uses Unix peer credentials and a POSIX journal")
-@pytest.mark.parametrize("callback_target", ["loopback-tls"], indirect=True)
 @pytest.mark.parametrize("phase", ["before-arm", "after-arm"])
 async def test_engine_crash_around_arm_recovers_agent_and_tls_mailbox(tmp_path, monkeypatch, callback_target, phase):
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1")
     callback = callback_target["uri"]
     socket_directory = Path(tempfile.mkdtemp(prefix="k3467-arm-", dir="/tmp"))
-    journal_path = tmp_path / "journal"
-    agent = await spawn(AGENT, socket_directory, "challenge")
+    journal_path = tmp_path / "config" / "engine" / "mcp-authorization"
+    journal_path.parent.mkdir(parents=True, mode=0o700)
+    agent = await spawn(AGENT, socket_directory, "challenge", tmp_path / "config")
     first = second = None
     try:
         socket_path = (await read_json(agent))["socket"]

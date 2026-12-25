@@ -660,13 +660,17 @@ class StateService(Protocol):
         ...
 
     async def begin_fenced_remote_mcp_authorization(
-        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str,
+        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str, recovery_scope: str,
     ) -> dict[str, Any]:
         """Start a pre-recorded operation that can be fenced before arrival."""
         ...
 
     async def fenced_mcp_server_identity(self, name: str) -> str:
         """Return an image-bound opaque identity for a configured endpoint."""
+        ...
+
+    async def fenced_mcp_recovery_scope(self) -> str:
+        """Identify the agent's private recovery journal."""
         ...
 
     async def complete_fenced_remote_mcp_authorization(

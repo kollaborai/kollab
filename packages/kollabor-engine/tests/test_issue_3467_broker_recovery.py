@@ -23,6 +23,7 @@ CALLBACK = "https://callback.example/callback"
 def session(image=IMAGE):
     state = SimpleNamespace(
         abandon_fenced_remote_mcp_authorization=AsyncMock(),
+        fenced_mcp_recovery_scope=AsyncMock(return_value="1:2"),
         fenced_mcp_server_identity=AsyncMock(side_effect=lambda name: hashlib.sha256(name.encode()).hexdigest()),
     )
     daemon = SimpleNamespace(
@@ -45,6 +46,7 @@ def mailbox(identity=SERVICE):
 async def test_recovers_without_server_name_or_callback_secrets(tmp_path):
     agent, service = session(), mailbox()
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         await broker.recover_pending()
@@ -57,6 +59,7 @@ async def test_recovers_without_server_name_or_callback_secrets(tmp_path):
 async def test_changed_daemon_never_receives_cleanup_but_mailbox_is_settled(tmp_path):
     agent, service = session(image="f" * 12), mailbox()
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         await broker.recover_pending()
@@ -70,6 +73,7 @@ async def test_changed_daemon_never_receives_cleanup_but_mailbox_is_settled(tmp_
 async def test_changed_callback_service_never_receives_old_digest(tmp_path):
     agent, service = session(), mailbox(identity="f" * 64)
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         await broker.recover_pending()
@@ -84,6 +88,7 @@ async def test_failed_cleanup_is_retryable_and_does_not_repeat_acknowledged_side
     agent, service = session(), mailbox()
     agent.state.abandon_fenced_remote_mcp_authorization.side_effect = [ValueError("unavailable"), None]
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         await broker.recover_pending()
@@ -98,6 +103,7 @@ async def test_failed_cleanup_is_retryable_and_does_not_repeat_acknowledged_side
 async def test_missing_session_is_not_daemon_cleanup_acknowledgement(tmp_path):
     agent, service = session(), mailbox()
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, lambda _session: None, mailbox=service, journal=journal)
         await broker.recover_pending()
@@ -109,6 +115,7 @@ async def test_missing_session_is_not_daemon_cleanup_acknowledgement(tmp_path):
 async def test_restart_recovery_skips_a_live_start(tmp_path):
     agent = session()
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent, mailbox=False)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, journal=journal)
         broker._starting_operations.add(OPERATION)
@@ -128,6 +135,7 @@ async def test_replacement_during_daemon_cleanup_does_not_settle_record(tmp_path
     agent.state.abandon_fenced_remote_mcp_authorization.side_effect = held_cleanup
     sessions = {"session-one": agent}
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent, mailbox=False)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, sessions.get, journal=journal)
         task = asyncio.create_task(broker.recover_pending())
@@ -148,12 +156,13 @@ async def test_unrelated_server_can_start_while_recovery_is_waiting(tmp_path):
         entered.set()
         await release.wait()
 
-    async def begin(_name, _callback, operation, _endpoint):
+    async def begin(_name, _callback, operation, _endpoint, _scope):
         return {"status": "connected", "attempt_id": operation, "callback_uri": CALLBACK}
 
     agent.state.abandon_fenced_remote_mcp_authorization.side_effect = held_cleanup
     agent.state.begin_fenced_remote_mcp_authorization = AsyncMock(side_effect=begin)
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent, mailbox=False)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, journal=journal)
         task = asyncio.create_task(broker.recover_pending())
@@ -171,11 +180,12 @@ async def test_unrelated_server_can_start_while_recovery_is_waiting(tmp_path):
 async def test_reowned_daemon_recovers_pending_record_after_session_id_changes(tmp_path):
     original = session()
     reowned = SimpleNamespace(daemon=original.daemon, state=original.state, _mcp_lock=asyncio.Lock())
-    async def begin(_name, _callback, operation, _endpoint):
+    async def begin(_name, _callback, operation, _endpoint, _scope):
         return {"status": "connected", "attempt_id": operation, "callback_uri": CALLBACK}
 
     reowned.state.begin_fenced_remote_mcp_authorization = AsyncMock(side_effect=begin)
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, original, mailbox=False)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"new-session": reowned}.get, journal=journal)
         owner = SessionReadContext(owner_id="local", phone_id="fixture")
@@ -195,6 +205,7 @@ async def test_recovery_in_progress_blocks_start(tmp_path):
 
     agent.state.abandon_fenced_remote_mcp_authorization.side_effect = held_cleanup
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         reserve(journal, agent, mailbox=False)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, journal=journal)
         task = asyncio.create_task(broker.recover_pending())

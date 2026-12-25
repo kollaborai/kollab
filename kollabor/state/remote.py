@@ -985,20 +985,34 @@ class RemoteStateService(StateService):
             raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent")
 
     async def begin_fenced_remote_mcp_authorization(
-        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str,
+        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str, recovery_scope: str,
     ) -> dict[str, Any]:
         await self._require_mcp_fenced_authorization()
         result = await self._rpc.call(
             "state.begin_fenced_remote_mcp_authorization",
             {"name": name, "callback_uri": callback_uri, "operation_id": operation_id,
-             "daemon_image": self._daemon_image, "endpoint_identity": endpoint_identity}, timeout=45,
+             "daemon_image": self._daemon_image, "endpoint_identity": endpoint_identity,
+             "recovery_scope": recovery_scope}, timeout=45,
         )
         if (not isinstance(result, dict) or result.get("error") or result.get("attempt_id") != operation_id
                 or result.get("operation_id_confirmed") != operation_id
                 or result.get("daemon_image_confirmed") != self._daemon_image
-                or result.get("endpoint_identity_confirmed") != endpoint_identity):
+                or result.get("endpoint_identity_confirmed") != endpoint_identity
+                or result.get("recovery_scope_confirmed") != recovery_scope):
             raise ValueError("Agent could not confirm remote MCP authorization")
         return result
+
+    async def fenced_mcp_recovery_scope(self) -> str:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.fenced_mcp_recovery_scope", {"daemon_image": self._daemon_image}, timeout=self._timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error")
+                or result.get("daemon_image_confirmed") != self._daemon_image
+                or not isinstance(result.get("recovery_scope"), str)
+                or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", result["recovery_scope"]) is None):
+            raise ValueError("Agent could not confirm MCP recovery storage")
+        return result["recovery_scope"]
 
     async def fenced_mcp_server_identity(self, name: str) -> str:
         await self._require_mcp_fenced_authorization()

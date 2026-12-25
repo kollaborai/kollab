@@ -18,6 +18,7 @@ def integration(tmp_path, monkeypatch):
     monkeypatch.setattr(integration_module, "_REMOTE_AUTH_FENCES", {})
     instance = MCPIntegration(workspace=tmp_path)
     instance.fenced_mcp_server_identity = lambda _name: ENDPOINT
+    instance.fenced_mcp_recovery_scope = lambda: "1:2"
     instance.begin_remote_mcp_authorization = AsyncMock(return_value={"status": "authorization_required"})
     instance.complete_remote_mcp_authorization = AsyncMock(return_value={"status": "connected"})
     instance.abandon_mcp_authorization_start = AsyncMock()
@@ -26,7 +27,7 @@ def integration(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_completion_requires_original_server_and_endpoint(integration):
-    await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+    await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT, "1:2")
     with pytest.raises(ValueError):
         await integration.complete_fenced_remote_mcp_authorization(
             "one", OPERATION, "c" * 64, "state", None, "code", None
@@ -46,7 +47,7 @@ async def test_completion_requires_original_server_and_endpoint(integration):
 
 @pytest.mark.asyncio
 async def test_cleanup_waits_for_completion_to_settle(integration):
-    await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+    await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT, "1:2")
     entered, release, completed = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def finish(*_args):
@@ -73,7 +74,7 @@ async def test_cleanup_waits_for_completion_to_settle(integration):
 
 @pytest.mark.asyncio
 async def test_cleanup_rejects_completion_while_in_progress_and_afterward(integration):
-    await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+    await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT, "1:2")
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def abandon(*_args):

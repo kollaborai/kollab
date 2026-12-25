@@ -54,6 +54,7 @@ class _Attempt:
     daemon_started: float = 0.0
     agent_image: str = ""
     endpoint_identity: str = ""
+    recovery_scope: str = ""
 
 
 class RemoteMCPAuthorizationBroker:
@@ -139,6 +140,9 @@ class RemoteMCPAuthorizationBroker:
         state = session.state
         if daemon.state is not state:
             raise ValueError("Remote MCP agent identity is unavailable")
+        recovery_scope = self._journal.scope_identity()
+        if await state.fenced_mcp_recovery_scope() != recovery_scope:
+            raise ValueError("Remote MCP recovery storage does not match the agent")
         endpoint_identity = await state.fenced_mcp_server_identity(server)
         if not isinstance(endpoint_identity, str) or re.fullmatch(r"[a-f0-9]{64}", endpoint_identity) is None:
             raise ValueError("MCP server identity is unavailable")
@@ -152,7 +156,7 @@ class RemoteMCPAuthorizationBroker:
         if (self._closed or not self._owner_valid(owner)
                 or self._get_session(session_id) is not session or session.daemon is not daemon
                 or daemon.pid != pid or daemon.process_started_at != started or daemon._daemon_image != image
-                or daemon.state is not state):
+                or daemon.state is not state or self._journal.scope_identity() != recovery_scope):
             raise ValueError("Remote MCP authorization is unavailable")
         blocked = [record for record in self._journal.snapshot()
                    if self._record_blocks_server(record, session_id, endpoint_identity, session)]
@@ -171,6 +175,7 @@ class RemoteMCPAuthorizationBroker:
             operation, session_id, session, server, owner, "", self._clock() + self._ttl,
             mailbox_cleaned=True, durable=True, daemon=daemon, rpc_state=state,
             daemon_pid=pid, daemon_started=started, agent_image=image, endpoint_identity=endpoint_identity,
+            recovery_scope=recovery_scope,
         )
         self._journal.reserve(
             operation, session_id, endpoint_identity, image, pid, started, service_identity,
@@ -425,7 +430,8 @@ class RemoteMCPAuthorizationBroker:
                             if not self._same_attempt_daemon(durable_attempt):
                                 raise ValueError("Remote MCP agent identity changed")
                             task = asyncio.create_task(durable_attempt.rpc_state.begin_fenced_remote_mcp_authorization(
-                                server, self.callback_uri, durable_attempt.attempt_id, durable_attempt.endpoint_identity
+                                server, self.callback_uri, durable_attempt.attempt_id,
+                                durable_attempt.endpoint_identity, durable_attempt.recovery_scope,
                             ))
                         else:
                             task = asyncio.create_task(

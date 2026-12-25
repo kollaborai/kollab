@@ -18,6 +18,7 @@ CALLBACK = "https://callback.example/callback"
 
 @pytest.fixture(autouse=True)
 def isolated_fences(monkeypatch):
+    monkeypatch.setattr(MCPIntegration, "fenced_mcp_recovery_scope", lambda _self: "1:2")
     monkeypatch.setattr(integration_module, "_REMOTE_AUTH_FENCES", {})
 
 
@@ -48,7 +49,7 @@ async def test_changed_endpoint_is_rejected_before_connection(tmp_path, monkeypa
         lambda: integration.mcp_servers.update({"one": {"type": "http", "url": "https://replacement.invalid/mcp"}})
     )
     with pytest.raises(ValueError, match="identity"):
-        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, identity)
+        await integration.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, identity, "1:2")
 
 
 @pytest.mark.asyncio

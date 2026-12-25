@@ -23,6 +23,7 @@ def setup_session():
     state = SimpleNamespace(
         begin_fenced_remote_mcp_authorization=AsyncMock(),
         abandon_fenced_remote_mcp_authorization=AsyncMock(),
+        fenced_mcp_recovery_scope=AsyncMock(return_value="1:2"),
         fenced_mcp_server_identity=AsyncMock(side_effect=lambda name: hashlib.sha256(name.encode()).hexdigest()),
     )
     daemon = SimpleNamespace(
@@ -52,7 +53,8 @@ async def test_reserves_before_start_and_persists_digest_before_arm(tmp_path):
     agent, service = setup_session(), setup_mailbox()
     owner = SessionReadContext(owner_id="local", phone_id="fixture")
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
-        async def begin(name, callback, operation, endpoint):
+        journal.scope_identity = lambda: "1:2"
+        async def begin(name, callback, operation, endpoint, _scope):
             record = journal.snapshot()[0]
             assert (name, callback, record["operation_id"]) == ("server", CALLBACK, operation)
             assert record["agent_id"] == IMAGE and record["service_identity"] == SERVICE
@@ -90,6 +92,7 @@ async def test_start_error_is_cleaned_using_previously_reserved_identifier(tmp_p
     owner = SessionReadContext(owner_id="local", phone_id="fixture")
     agent.state.begin_fenced_remote_mcp_authorization.side_effect = ValueError("agent response was lost")
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         try:
             with pytest.raises(ValueError):
@@ -108,12 +111,13 @@ async def test_cancelled_start_fences_even_before_agent_replies(tmp_path):
     owner = SessionReadContext(owner_id="local", phone_id="fixture")
     entered = asyncio.Event()
 
-    async def begin(_name, _callback, _operation, _endpoint):
+    async def begin(_name, _callback, _operation, _endpoint, _scope):
         entered.set()
         await asyncio.Event().wait()
 
     agent.state.begin_fenced_remote_mcp_authorization.side_effect = begin
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         try:
             task = asyncio.create_task(broker.start("session-one", "server", owner))
@@ -134,13 +138,14 @@ async def test_successful_authorization_retires_record_after_mailbox_delivery(tm
     agent, service = setup_session(), setup_mailbox()
     owner = SessionReadContext(owner_id="local", phone_id="fixture")
 
-    async def begin(_name, _callback, operation, _endpoint):
+    async def begin(_name, _callback, operation, _endpoint, _scope):
         return challenge(operation)
 
     agent.state.begin_fenced_remote_mcp_authorization.side_effect = begin
     agent.state.complete_fenced_remote_mcp_authorization = AsyncMock(return_value={"status": "connected"})
     service.poll = AsyncMock(return_value={"state": STATE, "issuer": None, "code": "fixture-code", "error": None})
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         try:
             result = await broker.start("session-one", "server", owner)
@@ -158,13 +163,14 @@ async def test_unknown_cleanup_blocks_same_server_but_not_a_sibling(tmp_path):
     owner = SessionReadContext(owner_id="local", phone_id="fixture")
     agent.state.abandon_fenced_remote_mcp_authorization.side_effect = ValueError("unavailable")
 
-    async def begin(name, _callback, operation, _endpoint):
+    async def begin(name, _callback, operation, _endpoint, _scope):
         if name == "one":
             raise ValueError("start failed")
         return {"status": "connected", "attempt_id": operation, "callback_uri": CALLBACK}
 
     agent.state.begin_fenced_remote_mcp_authorization.side_effect = begin
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         try:
             with pytest.raises(ValueError):
@@ -194,12 +200,13 @@ async def test_concurrent_starts_for_same_server_do_not_both_reserve(tmp_path):
             await release.wait()
         return SERVICE
 
-    async def begin(_name, _callback, operation, _endpoint):
+    async def begin(_name, _callback, operation, _endpoint, _scope):
         return {"status": "connected", "attempt_id": operation, "callback_uri": CALLBACK}
 
     service.service_identity.side_effect = identity
     agent.state.begin_fenced_remote_mcp_authorization.side_effect = begin
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
         first = asyncio.create_task(broker.start("session-one", "server", owner))
         try:
@@ -231,6 +238,7 @@ async def test_alias_of_pending_endpoint_cannot_skip_cleanup(tmp_path):
 
     agent.state.begin_fenced_remote_mcp_authorization.side_effect = begin
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         journal.reserve("a" * 32, "session-one", endpoint_identity, IMAGE, agent.daemon.pid,
                         agent.daemon.process_started_at, SERVICE)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, mailbox=service, journal=journal)
@@ -249,13 +257,14 @@ async def test_concurrent_aliases_on_same_daemon_cannot_both_start(tmp_path):
     first.state.fenced_mcp_server_identity = AsyncMock(return_value="f" * 64)
     entered = asyncio.Event()
 
-    async def held_start(_name, _callback, _operation, _endpoint):
+    async def held_start(_name, _callback, _operation, _endpoint, _scope):
         entered.set()
         await asyncio.Event().wait()
 
     first.state.begin_fenced_remote_mcp_authorization.side_effect = held_start
     owner = SessionReadContext(owner_id="local", phone_id="fixture")
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         broker = RemoteMCPAuthorizationBroker(
             CALLBACK, {"one": first, "two": second}.get, mailbox=service, journal=journal
         )
@@ -278,12 +287,13 @@ async def test_start_retries_recovery_when_agent_returns(tmp_path):
     endpoint_identity = "f" * 64
     agent.state.fenced_mcp_server_identity = AsyncMock(return_value=endpoint_identity)
 
-    async def begin(_name, _callback, operation, _endpoint):
+    async def begin(_name, _callback, operation, _endpoint, _scope):
         return {"status": "connected", "attempt_id": operation, "callback_uri": CALLBACK}
 
     agent.state.begin_fenced_remote_mcp_authorization.side_effect = begin
     owner = SessionReadContext(owner_id="local", phone_id="fixture")
     with MCPRecoveryJournal(tmp_path / "journal") as journal:
+        journal.scope_identity = lambda: "1:2"
         journal.reserve("a" * 32, "session-one", endpoint_identity, IMAGE, agent.daemon.pid,
                         agent.daemon.process_started_at, SERVICE)
         broker = RemoteMCPAuthorizationBroker(CALLBACK, {"session-one": agent}.get, journal=journal)

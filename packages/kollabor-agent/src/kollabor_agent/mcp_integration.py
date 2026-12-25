@@ -18,6 +18,7 @@ import re
 import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import threading
 import unicodedata
@@ -31,6 +32,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 from mcp import types as mcp_types
 
+from kollabor_config import private_fs
 from kollabor_config.config_utils import (
     get_config_directory,
     get_config_directory_candidates,
@@ -1133,7 +1135,7 @@ class MCPIntegration:
 
     async def begin_remote_mcp_authorization(
         self, server_name: str, callback_uri: str, *, _attempt_id: str | None = None,
-        _endpoint_identity: str | None = None,
+        _endpoint_identity: str | None = None, _recovery_scope: str | None = None,
     ) -> Dict[str, Any]:
         """Start an internal remote flow using a validated local operator callback."""
         callback_uri = validate_remote_callback_uri(callback_uri)
@@ -1142,6 +1144,7 @@ class MCPIntegration:
         else:
             result = await self.begin_mcp_authorization(
                 server_name, callback_uri, _attempt_id=_attempt_id, _endpoint_identity=_endpoint_identity,
+                _recovery_scope=_recovery_scope,
             )
         if result.get("status") == "authorization_required":
             attempt_id = result.get("attempt_id")
@@ -1181,14 +1184,37 @@ class MCPIntegration:
             raise ValueError("MCP server identity is unavailable")
         return _mcp_recovery_endpoint_identity(config["url"])
 
+    def fenced_mcp_recovery_scope(self) -> str:
+        """Identify the journal that belongs to this agent's config root."""
+        directory = get_config_directory() / "engine" / "mcp-authorization"
+        try:
+            if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+                raise ValueError
+            private_fs.check_private_dir(directory.parent)
+            private_fs.check_private_dir(directory)
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                opened = os.fstat(fd)
+                current = os.lstat(directory)
+                if (not stat.S_ISDIR(opened.st_mode) or not private_fs.owned_private(directory, opened)
+                        or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)):
+                    raise ValueError
+                return f"{opened.st_dev}:{opened.st_ino}"
+            finally:
+                os.close(fd)
+        except (OSError, ValueError):
+            raise ValueError("MCP recovery storage is unavailable") from None
+
     async def begin_fenced_remote_mcp_authorization(
-        self, server_name: str, callback_uri: str, operation_id: str, endpoint_identity: str,
+        self, server_name: str, callback_uri: str, operation_id: str, endpoint_identity: str, recovery_scope: str,
     ) -> Dict[str, Any]:
         """Start once using the caller's already-persisted operation identifier."""
         if (not self._valid_remote_operation(server_name, operation_id)
                 or not isinstance(endpoint_identity, str) or re.fullmatch(r"[a-f0-9]{64}", endpoint_identity) is None
                 or not secrets.compare_digest(self.fenced_mcp_server_identity(server_name), endpoint_identity)):
             raise ValueError("Invalid remote MCP authorization operation")
+        if recovery_scope != self.fenced_mcp_recovery_scope():
+            raise ValueError("MCP recovery storage does not match the agent")
         with _REMOTE_AUTH_FENCES_LOCK:
             if operation_id in _REMOTE_AUTH_FENCES:
                 raise ValueError("Remote MCP authorization operation already exists")
@@ -1199,7 +1225,8 @@ class MCPIntegration:
             )
             task = asyncio.create_task(
                 self.begin_remote_mcp_authorization(
-                    server_name, callback_uri, _attempt_id=operation_id, _endpoint_identity=endpoint_identity
+                    server_name, callback_uri, _attempt_id=operation_id, _endpoint_identity=endpoint_identity,
+                    _recovery_scope=recovery_scope,
                 )
             )
             fence.task = task
@@ -1348,7 +1375,7 @@ class MCPIntegration:
 
     async def begin_mcp_authorization(
         self, server_name: str, redirect_uri: str, *, _attempt_id: str | None = None,
-        _endpoint_identity: str | None = None,
+        _endpoint_identity: str | None = None, _recovery_scope: str | None = None,
     ) -> Dict[str, Any]:
         """Start one authorization attempt; caller must bind the redirect to its device."""
         config = self.mcp_servers.get(server_name)
@@ -1361,6 +1388,8 @@ class MCPIntegration:
         if (_endpoint_identity is not None
                 and not secrets.compare_digest(_mcp_recovery_endpoint_identity(url), _endpoint_identity)):
             raise ValueError("MCP server identity changed")
+        if _recovery_scope is not None and _recovery_scope != self.fenced_mcp_recovery_scope():
+            raise ValueError("MCP recovery storage does not match the agent")
         if _attempt_id is not None and _attempt_id in self._oauth_attempts:
             raise ValueError("MCP authorization operation already exists")
         if any(attempt[0] == server_name for attempt in self._oauth_attempts.values()):

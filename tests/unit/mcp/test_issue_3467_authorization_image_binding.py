@@ -23,6 +23,7 @@ def state_service():
         }),
         abandon_fenced_remote_mcp_authorization=AsyncMock(),
         fenced_mcp_server_identity=AsyncMock(return_value=ENDPOINT),
+        fenced_mcp_recovery_scope=AsyncMock(return_value="1:2"),
         complete_fenced_remote_mcp_authorization=AsyncMock(return_value={"status": "connected"}),
     )
 
@@ -45,7 +46,7 @@ async def test_replacement_daemon_rejects_missing_or_old_image(method, image):
     register_state_handlers(rpc, state, daemon_image=NEW_IMAGE)
     result = await invoke(rpc, f"state.{method}_fenced_remote_mcp_authorization", {
         "name": "fixture", "operation_id": OPERATION, "callback_uri": CALLBACK, "daemon_image": image,
-        "endpoint_identity": ENDPOINT,
+        "endpoint_identity": ENDPOINT, "recovery_scope": "1:2",
     })
     assert result["error"]
     state.begin_fenced_remote_mcp_authorization.assert_not_awaited()
@@ -68,7 +69,7 @@ async def test_replacement_between_capability_check_and_action_cannot_run(method
     remote = RemoteStateService(SwitchingBridge(), daemon_image=OLD_IMAGE)
     with pytest.raises(ValueError):
         if method == "begin":
-            await remote.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION, ENDPOINT)
+            await remote.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION, ENDPOINT, "1:2")
         else:
             await remote.abandon_fenced_remote_mcp_authorization("fixture", OPERATION)
     new_state.begin_fenced_remote_mcp_authorization.assert_not_awaited()
@@ -89,7 +90,7 @@ async def test_completion_cannot_cross_daemon_image():
     rpc = RpcServer()
     register_state_handlers(rpc, state, daemon_image=NEW_IMAGE)
     result = await invoke(rpc, "state.complete_fenced_remote_mcp_authorization", {
-        "name": "fixture", "operation_id": OPERATION, "endpoint_identity": ENDPOINT,
+        "name": "fixture", "operation_id": OPERATION, "endpoint_identity": ENDPOINT, "recovery_scope": "1:2",
         "state": "state", "issuer": None, "code": "code", "error": None, "daemon_image": OLD_IMAGE,
     })
     assert result["error"]
@@ -123,12 +124,12 @@ async def test_client_rejects_acknowledgement_from_different_image(method):
         return {
             "status": "connected" if method == "begin" else "abandoned",
             "attempt_id": OPERATION, "operation_id_confirmed": OPERATION, "daemon_image_confirmed": NEW_IMAGE,
-            "endpoint_identity_confirmed": ENDPOINT,
+            "endpoint_identity_confirmed": ENDPOINT, "recovery_scope_confirmed": "1:2",
         }
 
     remote = RemoteStateService(SimpleNamespace(call=call), daemon_image=OLD_IMAGE)
     with pytest.raises(ValueError):
         if method == "begin":
-            await remote.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION, ENDPOINT)
+            await remote.begin_fenced_remote_mcp_authorization("fixture", CALLBACK, OPERATION, ENDPOINT, "1:2")
         else:
             await remote.abandon_fenced_remote_mcp_authorization("fixture", OPERATION)

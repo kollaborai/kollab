@@ -526,13 +526,27 @@ def register_state_handlers(
         supported = (isinstance(daemon_image, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", daemon_image)
                      is not None and all(callable(getattr(state_service, name, None)) for name in (
                          "begin_fenced_remote_mcp_authorization", "abandon_fenced_remote_mcp_authorization",
-                         "fenced_mcp_server_identity", "complete_fenced_remote_mcp_authorization",
+                         "fenced_mcp_server_identity", "fenced_mcp_recovery_scope",
+                         "complete_fenced_remote_mcp_authorization",
                      )))
         return {"fenced_authorization": supported, "daemon_image_confirmed": daemon_image if supported else None}
 
     def _matches_fenced_image(params: dict[str, Any]) -> bool:
         return (isinstance(daemon_image, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", daemon_image) is not None
                 and params.get("daemon_image") == daemon_image)
+
+    async def _fenced_mcp_recovery_scope(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if (caller is None or not caller.is_local_operator or not caller.principal_id
+                or not _matches_fenced_image(params)):
+            return {"error": "MCP recovery storage is unavailable"}
+        try:
+            scope = await state_service.fenced_mcp_recovery_scope()
+            if not isinstance(scope, str) or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope) is None:
+                raise ValueError
+            return {"recovery_scope": scope, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP recovery storage is unavailable"}
 
     async def _fenced_mcp_server_identity(params: dict[str, Any]) -> dict[str, Any]:
         caller = current_rpc_caller_context()
@@ -660,19 +674,23 @@ def register_state_handlers(
             return {"error": "Remote MCP authorization is unavailable"}
         if not _matches_fenced_image(params):
             return {"error": "Remote MCP authorization is unavailable"}
-        name, operation, endpoint = params.get("name"), params.get("operation_id"), params.get("endpoint_identity")
+        name, operation, endpoint, scope = (params.get("name"), params.get("operation_id"),
+                                           params.get("endpoint_identity"), params.get("recovery_scope"))
         if (not isinstance(name, str) or not name or len(name) > 64
                 or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)
-                or not isinstance(endpoint, str) or not re.fullmatch(r"[a-f0-9]{64}", endpoint)):
+                or not isinstance(endpoint, str) or not re.fullmatch(r"[a-f0-9]{64}", endpoint)
+                or not isinstance(scope, str) or not re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope)):
             return {"error": "Invalid remote MCP authorization operation"}
         try:
             callback = validate_remote_callback_uri(params.get("callback_uri"))
-            result = await state_service.begin_fenced_remote_mcp_authorization(name, callback, operation, endpoint)
+            result = await state_service.begin_fenced_remote_mcp_authorization(
+                name, callback, operation, endpoint, scope
+            )
             if (not isinstance(result, dict) or result.get("status") not in ("connected", "authorization_required")
                     or result.get("attempt_id") != operation):
                 raise ValueError
             return {**result, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image,
-                    "endpoint_identity_confirmed": endpoint}
+                    "endpoint_identity_confirmed": endpoint, "recovery_scope_confirmed": scope}
         except Exception:
             return {"error": "Remote MCP authorization could not start"}
 
@@ -1275,6 +1293,7 @@ def register_state_handlers(
         "state.begin_mcp_authorization": _begin_mcp_authorization,
         "state.begin_remote_mcp_authorization": _begin_remote_mcp_authorization,
         "state.begin_fenced_remote_mcp_authorization": _begin_fenced_remote_mcp_authorization,
+        "state.fenced_mcp_recovery_scope": _fenced_mcp_recovery_scope,
         "state.abandon_fenced_remote_mcp_authorization": _abandon_fenced_remote_mcp_authorization,
         "state.complete_remote_mcp_authorization": _complete_remote_mcp_authorization,
         "state.complete_fenced_remote_mcp_authorization": _complete_fenced_remote_mcp_authorization,

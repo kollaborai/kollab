@@ -125,7 +125,8 @@ def recovery_journal(request, tmp_path):
     if not request.param:
         yield None
     else:
-        with MCPRecoveryJournal(tmp_path / "recovery") as journal:
+        (tmp_path / "config" / "engine").mkdir(parents=True, mode=0o700)
+        with MCPRecoveryJournal(tmp_path / "config" / "engine" / "mcp-authorization") as journal:
             yield journal
 
 
@@ -141,6 +142,7 @@ async def test_phone_mailbox_completes_sdk_exchange_without_sending_code_to_phon
     oauth_dir = config / "oauth"
     oauth_dir.mkdir(parents=True)
     monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(config))
+    monkeypatch.setattr(mcp_integration, "get_config_directory", lambda: config)
     monkeypatch.delenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", raising=False)
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: oauth_dir)
     saved = {}

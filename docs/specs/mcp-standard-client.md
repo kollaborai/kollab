@@ -590,7 +590,10 @@ The draft engine claims one private POSIX journal before exposing remote
 sign-in. The broker records an operation before the agent start and records the
 state digest before arming the mailbox. An image-bound agent RPC supplies an
 opaque identity for the effective endpoint, so aliases cannot bypass a pending
-record without putting URL queries into the journal. Startup retries agent and
+record without putting URL queries into the journal. Before an agent accepts a
+start, it checks that the engine's claimed journal is the same private
+directory used by that agent's configuration; the broker and agent recheck
+that identity at dispatch. Startup retries agent and
 mailbox cleanup independently and preserves records when either cannot be
 confirmed. The journal is shared across engine ports in one config directory;
 only its owner can use this path. Completion also requires the original agent
@@ -603,8 +606,10 @@ deployed service.
 
 The journal currently refuses Windows; a tested Windows persistence and
 ownership implementation is required before claiming cross-platform recovery.
-An actual in-place daemon replacement and engines using different config
-directories remain unverified. A fence survives replacement of the MCP
+Fixtures reject an engine using a different config directory through the state
+RPC. A separate-process fixture accepts the matching directory and rejects a
+different one. An actual in-place daemon replacement remains unverified. A
+fence survives replacement of the MCP
 integration in one process, but cleanup through a different integration fails
 closed. Agent and mailbox fence stores remain bounded until their respective
 processes exit; actionable capacity recovery remains open.

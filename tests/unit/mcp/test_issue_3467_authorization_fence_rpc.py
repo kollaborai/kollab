@@ -20,6 +20,7 @@ CALLBACK = "https://callback.example/mcp/return"
 
 @pytest.fixture(autouse=True)
 def isolated_fences(monkeypatch):
+    monkeypatch.setattr(MCPIntegration, "fenced_mcp_recovery_scope", lambda _self: "1:2")
     monkeypatch.setattr(integration_module, "_REMOTE_AUTH_FENCES", {})
     monkeypatch.setattr(MCPIntegration, "fenced_mcp_server_identity", lambda _self, _name: ENDPOINT)
 
@@ -44,11 +45,11 @@ async def test_local_rpc_fences_late_start_and_confirms_identifier(tmp_path):
             return response["result"]
 
     remote = RemoteStateService(Bridge(), daemon_image=IMAGE)
-    result = await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+    result = await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT, "1:2")
     assert result["operation_id_confirmed"] == OPERATION
     await remote.abandon_fenced_remote_mcp_authorization("one", OPERATION)
     with pytest.raises(ValueError):
-        await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+        await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT, "1:2")
     integration.abandon_mcp_authorization_start.assert_awaited_once_with("one", OPERATION)
 
 
@@ -57,7 +58,7 @@ async def test_older_agent_cannot_start_before_capability_check():
     rpc = SimpleNamespace(call=AsyncMock(side_effect=RpcMethodNotFound("missing")))
     remote = RemoteStateService(rpc, daemon_image=IMAGE)
     with pytest.raises(ValueError, match="restart the agent"):
-        await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+        await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT, "1:2")
     assert rpc.call.await_count == 1
 
 
@@ -71,7 +72,7 @@ async def test_mismatched_acknowledgements_are_rejected():
     ]))
     remote = RemoteStateService(rpc, daemon_image=IMAGE)
     with pytest.raises(ValueError):
-        await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT)
+        await remote.begin_fenced_remote_mcp_authorization("one", CALLBACK, OPERATION, ENDPOINT, "1:2")
     with pytest.raises(ValueError):
         await remote.abandon_fenced_remote_mcp_authorization("one", OPERATION)
 

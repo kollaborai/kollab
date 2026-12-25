@@ -247,6 +247,14 @@ class MCPRecoveryJournal:
                     pass
         self._records = records
 
+    def scope_identity(self) -> str:
+        """Identify the claimed directory without exposing its path."""
+        with self._guard:
+            self._check_lock()
+            assert self._dir_fd is not None
+            info = os.fstat(self._dir_fd)
+            return f"{info.st_dev}:{info.st_ino}"
+
     def snapshot(self) -> list[dict[str, Any]]:
         with self._guard:
             self._check_lock()
