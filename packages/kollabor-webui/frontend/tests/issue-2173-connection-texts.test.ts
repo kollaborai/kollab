@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type FakeTransport = { onState: (state: string, code?: string) => void; trouble: "relay" | "computer" | null; relayHost: string };
+type FakeTransport = { onState: (state: string, code?: string) => void; trouble: "relay" | "computer" | "pairing" | null; relayHost: string; canReconnect: () => boolean };
 const fake = vi.hoisted(() => ({ transport: null as FakeTransport | null }));
 
 vi.mock("../src/phonelink/phone-transport", () => ({
+  CODE_EXPIRED_MESSAGE: "This QR code expired before approval. Create a new one on your computer.",
   phoneIdentity: async () => ({ host: "computer.test", approved: true }),
   hostFingerprint: async () => "AB12 CD34",
   PhoneTransport: class {
     trouble = null;
     relayHost = "kollabor.ai";
+    canReconnect = () => true;
     onState: FakeTransport["onState"];
     constructor(_identity: unknown, onState: FakeTransport["onState"]) {
       this.onState = onState;
@@ -100,6 +102,15 @@ describe("the phone app says what has no connection (#2173)", () => {
     expect(app().hidden).toBe(false);
     fake.transport!.onState("connecting");
     expect(says()).toBe(text);
+  });
+
+  it("never says it reconnects when no other try follows", () => {
+    fails("pairing");
+    expect(says()).toBe("This phone's pairing no longer works. Unpair it, then pair it again.");
+    expect(buttons()).toContain("Unpair This Phone");
+    fake.transport!.canReconnect = () => false;
+    fails(null);
+    expect(says()).toBe("This QR code expired before approval. Create a new one on your computer.");
   });
 
   it("names a relay that people run themselves", () => {

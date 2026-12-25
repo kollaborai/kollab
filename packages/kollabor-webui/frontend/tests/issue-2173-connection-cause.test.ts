@@ -101,6 +101,20 @@ describe("the phone knows who did not answer (#2173)", () => {
     expect(transport.trouble).toBe("computer");
   });
 
+  it("names the pairing when it does not even get to a relay", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null });
+    await expect(transport.connect()).rejects.toThrow("saved relay directory");
+    expect([transport.trouble, Relay.urls]).toEqual(["pairing", []]);
+  });
+
+  it("tries no more once the pairing code has expired", async () => {
+    transport.close();
+    transport = new PhoneTransport({ ...IDENTITY, approved: false, expires: Date.now() / 1000 + 60 }, (state) => states.push(state));
+    expect(transport.canReconnect()).toBe(true);
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(transport.canReconnect()).toBe(false);
+  });
+
   it("goes from the relay to the computer to nobody while they come back", async () => {
     Relay.reachable = false;
     start();
