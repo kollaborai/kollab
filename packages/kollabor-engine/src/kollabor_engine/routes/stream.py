@@ -1199,7 +1199,7 @@ async def add_input(session_id: str, body: InputRequest):
     if body.room_peer is not None or body.room_exchange is not None or body.id.startswith("web-room-"):
         room = await _room_params(session_id, body)
     if "-reply-" not in body.id:  # the page passes an agent's reply on by itself
-        person_acted(session_id, body.id)
+        person_acted(_get_session(session_id), body.id)
     try:
         result = await _call_daemon(
             session_id,
@@ -1301,7 +1301,7 @@ async def poll_goal_reply(session_id: str, body: GoalReplyPollRequest):
 
 @router.post("/{session_id}/inputs/{input_id}/cancel")
 async def cancel_input(session_id: str, input_id: str):
-    person_acted(session_id, input_id)
+    person_acted(_get_session(session_id), input_id)
     result = await _call_daemon(
         session_id,
         "state.chat_stream.cancel_queued_input",
@@ -1316,7 +1316,7 @@ async def cancel_input(session_id: str, input_id: str):
 
 @router.post("/{session_id}/inputs/{input_id}/send-now", status_code=202)
 async def send_input_now(session_id: str, input_id: str):
-    person_acted(session_id, input_id)
+    person_acted(_get_session(session_id), input_id)
     result = await _call_daemon(
         session_id,
         "state.chat_stream.send_now",
