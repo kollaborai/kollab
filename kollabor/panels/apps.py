@@ -117,15 +117,17 @@ def _install_form(service: AppsService, row: dict[str, Any], app: dict[str, Any]
         raise PanelError(f"{row['label']} has no inputs to fill in", status=404)
     sections: list[dict[str, Any]] = []
     context: dict[str, Any] = {"id": row["id"]}
+    help_text = row["note"] if row["state"] == "available" else ""  # "Installs Node.js first", or nothing
     if _from_registry(row):
         if app is None:
             raise PanelError(f"{row['label']} is already {row['state']}", status=404)
         # Kollab has not reviewed it: the command shows before Add saves and starts it, and Add
         # saves only that command (the fingerprint).
-        help_text = f"{NOT_REVIEWED} Add saves it and starts it in this session."
+        help_text = f"{help_text or NOT_REVIEWED} Add saves it and starts it in this session."
+        context["fingerprint"] = fingerprint(app)
+    if help_text:
         runs = make_field("_runs", "label", "Runs", help=help_text, value=row["preview"])
         sections.append({"id": "command", "title": "Command", "fields": [runs]})
-        context["fingerprint"] = fingerprint(app)
     fields = [
         make_field(
             inp["name"],

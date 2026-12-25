@@ -265,6 +265,8 @@ export function AppsDialog({
           : { ok: false, text: "That did not work." },
     );
     if (result.panel?.kind === "picker") setPicker(result.panel as AppsPicker);
+    // A refused Add sends its form as it is now, perhaps with another command to check. What was typed stays.
+    if (result.panel?.kind === "form") setForm((shown) => shown && (result.panel as PanelForm));
     if (result.open?.kind === "form") {
       setForm(result.open);
       setDraft({});
@@ -431,6 +433,7 @@ export function AppsDialog({
               draft={draft}
               errors={formErrors}
               busy={formBusy}
+              busyLabel="Adding…"
               onDraftChange={setDraft}
               onAction={(action, target) => void submitForm(action, target)}
             />

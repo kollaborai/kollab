@@ -51,6 +51,7 @@ export function FormPanel({
   draft,
   errors,
   busy,
+  busyLabel = "Saving…",
   onDraftChange,
   onAction,
   onFieldAction,
@@ -59,6 +60,8 @@ export function FormPanel({
   draft: Draft;
   errors: Record<string, string>;
   busy: boolean;
+  /** What the buttons say while the form's action runs. */
+  busyLabel?: string;
   onDraftChange: (draft: Draft) => void;
   onAction: (action: PanelAction, target: string | null) => void;
   /** A button on one row. It leaves the unsaved edits alone. */
@@ -308,7 +311,7 @@ export function FormPanel({
                   onClick={() => fire(action, target)}
                 >
                   {busy && !rowBusy
-                    ? "Saving…"
+                    ? busyLabel
                     : armed === `${action.id}:${target ?? ""}`
                       ? `Confirm ${buttonLabel(action, target)}`
                       : buttonLabel(action, target)}
