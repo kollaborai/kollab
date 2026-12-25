@@ -57,3 +57,24 @@ it("refuses URLs containing empty user information", async () => {
     expect(open).not.toHaveBeenCalled();
   } finally { open.mockRestore(); await act(async () => root.unmount()); element.remove(); }
 });
+
+it("preserves valid empty values in required schema properties", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const element = document.createElement("div"); document.body.append(element);
+  const root = createRoot(element);
+  const id = "d".repeat(32);
+  const api = {
+    listMcpElicitations: vi.fn().mockResolvedValueOnce({ requests: [{ id, server: "docs", mode: "form", message: "Choose",
+      schema: { type: "object", properties: {
+        name: { type: "string", default: "" }, choice: { type: "string", enum: ["", "other"], default: "" },
+        tags: { type: "array", items: { type: "string", enum: ["one"] }, default: [] },
+      }, required: ["name", "choice", "tags"] } }] }).mockResolvedValue({ requests: [] }),
+    respondMcpElicitation: vi.fn().mockResolvedValue({ ok: true }),
+  } as unknown as EngineApi;
+  try {
+    await act(async () => root.render(<McpInteraction api={api} sessionId="agent" />));
+    expect((element.querySelector("select") as HTMLSelectElement).selectedIndex).toBe(1);
+    await act(async () => element.querySelector("form")?.requestSubmit());
+    expect(api.respondMcpElicitation).toHaveBeenCalledWith("agent", "docs", id, "accept", { name: "", choice: "", tags: [] });
+  } finally { await act(async () => root.unmount()); element.remove(); }
+});
