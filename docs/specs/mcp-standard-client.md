@@ -501,8 +501,15 @@ not verify an installed device, public callback host, or reverse proxy.
 Other offline tests cover authentication, one-time delivery, expiry,
 cancellation, malformed input, response limits and redirects. Those tests do
 not prove a deployed service, installed device, or real proxy privacy. Failed
-mailbox or daemon cleanup remains retryable in the running broker; recovery
-after an engine restart and cleanup-secret retention still need a durable policy.
+mailbox or daemon cleanup remains retryable in the running broker while its
+retrieval secret is available. Verified mailbox cancellation or delivery clears
+that secret immediately. For failed cleanup, a timer clears the broker's copy
+100 seconds after the authorization deadline, allowing one bounded cleanup
+pass; shutdown also clears it. An in-flight operation can temporarily retain
+its own copy, and a stopped event loop cannot run the timer. Erasing the secret
+does not claim that the service cancelled the mailbox: the unresolved cleanup
+stays blocked. Recovery after expiry or engine restart still needs a durable,
+verifiable policy.
 
 The installed Python SDK 2.3.0 loads a stored token and client record without
 reconstructing `token_expiry_time` or discovered authorization-server metadata.

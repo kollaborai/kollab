@@ -16,6 +16,9 @@ from .session_context import SessionReadContext
 
 logger = logging.getLogger(__name__)
 
+# Allow one bounded daemon/arm/mailbox cleanup pass after the attempt expires.
+_CLEANUP_SECRET_GRACE = 100.0
+
 
 @dataclass(eq=False, slots=True)
 class _Attempt:
@@ -29,6 +32,7 @@ class _Attempt:
     timer: asyncio.TimerHandle | None = None
     exchange: asyncio.Task | None = None
     mailbox_secret: str | None = field(default=None, repr=False)
+    scrub_timer: asyncio.TimerHandle | None = field(default=None, repr=False)
     mailbox_arming: asyncio.Task | None = field(default=None, repr=False)
     mailbox_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     cleanup_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
@@ -278,6 +282,8 @@ class RemoteMCPAuthorizationBroker:
         if self._remove(attempt):
             self._discarding.add(attempt.attempt_id)
             self._mailbox_cleanup[attempt.attempt_id] = attempt
+            delay = max(0.0, attempt.expires + _CLEANUP_SECRET_GRACE - self._clock())
+            attempt.scrub_timer = asyncio.get_running_loop().call_later(delay, self._scrub_mailbox_secret, attempt)
             if attempt.exchange is not None and not attempt.exchange.done():
                 attempt.exchange.cancel()
         elif self._mailbox_cleanup.get(attempt.attempt_id) is not attempt:
@@ -316,10 +322,16 @@ class RemoteMCPAuthorizationBroker:
                         arm_done = True
                 if arm_done:
                     try:
-                        if attempt.mailbox_secret is not None:
+                        if attempt.mailbox_secret is None:
+                            failed = True
+                        else:
                             async with asyncio.timeout(15):
                                 await self._mailbox.cancel(attempt.state, attempt.mailbox_secret)
-                        attempt.mailbox_cleaned = True
+                            attempt.mailbox_cleaned = True
+                            attempt.mailbox_secret = None
+                            if attempt.scrub_timer is not None:
+                                attempt.scrub_timer.cancel()
+                                attempt.scrub_timer = None
                     except asyncio.CancelledError:
                         task = asyncio.current_task()
                         if task is not None and task.cancelling():
@@ -331,7 +343,21 @@ class RemoteMCPAuthorizationBroker:
                 raise ValueError("Remote MCP authorization cleanup is incomplete")
             self._mailbox_cleanup.pop(attempt.attempt_id, None)
             self._discarding.discard(attempt.attempt_id)
+            if attempt.scrub_timer is not None:
+                attempt.scrub_timer.cancel()
+                attempt.scrub_timer = None
             attempt.mailbox_secret = None
+
+    def _scrub_mailbox_secret(self, attempt: _Attempt) -> None:
+        """Bound retention without treating an unreachable mailbox as cancelled."""
+        remaining = attempt.expires + _CLEANUP_SECRET_GRACE - self._clock()
+        if remaining > 0:
+            attempt.scrub_timer = asyncio.get_running_loop().call_later(
+                remaining, self._scrub_mailbox_secret, attempt
+            )
+            return
+        attempt.mailbox_secret = None
+        attempt.scrub_timer = None
 
     async def _abandon_safely(self, attempt: _Attempt) -> None:
         task = asyncio.create_task(self._abandon(attempt))
@@ -441,6 +467,7 @@ class RemoteMCPAuthorizationBroker:
             await self._abandon_safely(attempt)
             raise ValueError("Remote MCP authorization could not be completed")
         self._remove(attempt)
+        attempt.mailbox_secret = None
         return {"status": result["status"]}
 
     async def status(self, session_id: str, server: str, attempt_id: str, owner: SessionReadContext) -> dict[str, Any]:
@@ -499,14 +526,21 @@ class RemoteMCPAuthorizationBroker:
 
     async def close(self) -> None:
         self._closed = True
-        await asyncio.gather(
-            *(self._abandon_safely(attempt) for attempt in list(self._attempts.values())), return_exceptions=True
-        )
-        await asyncio.gather(*(done.wait() for done in tuple(self._start_done)))
-        if self._cleanup_tasks:
-            await asyncio.gather(*tuple(self._cleanup_tasks), return_exceptions=True)
-        if self._mailbox_cleanup:
+        try:
             await asyncio.gather(
-                *(self._abandon_safely(attempt) for attempt in tuple(self._mailbox_cleanup.values())),
-                return_exceptions=True,
+                *(self._abandon_safely(attempt) for attempt in list(self._attempts.values())), return_exceptions=True
             )
+            await asyncio.gather(*(done.wait() for done in tuple(self._start_done)))
+            if self._cleanup_tasks:
+                await asyncio.gather(*tuple(self._cleanup_tasks), return_exceptions=True)
+            if self._mailbox_cleanup:
+                await asyncio.gather(
+                    *(self._abandon_safely(attempt) for attempt in tuple(self._mailbox_cleanup.values())),
+                    return_exceptions=True,
+                )
+        finally:
+            for attempt in (*self._attempts.values(), *self._mailbox_cleanup.values()):
+                if attempt.scrub_timer is not None:
+                    attempt.scrub_timer.cancel()
+                    attempt.scrub_timer = None
+                attempt.mailbox_secret = None
