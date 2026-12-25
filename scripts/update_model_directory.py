@@ -13,8 +13,7 @@ Sources (both keyless, fetched live by default):
 Merge semantics are curated-safe:
   * existing entries are UPDATED only on fields the sources provide;
     curated-only fields (notes, effort_levels, thinking_default, default_output,
-    supports_streaming, retired, aliases) are never touched, except that a
-    default_output above the entry's max_output is lowered to it;
+    supports_streaming, retired, aliases) are never touched;
   * invalid retained price fields are normalized to null, even when a source
     omits those prices;
   * new models are ADDED, flagged with an "Auto-generated" note for review;
@@ -471,10 +470,6 @@ def apply_merge(data: dict, models_dev: dict, openrouter: dict, today: str):
             if value is not None and not _is_valid_existing_output_limit(value):
                 entry[field] = None
                 report.append(f"{key}.{field}: invalid existing output limit -> null")
-        suggested, ceiling = entry.get("default_output"), entry.get("max_output")
-        if _is_positive_int(suggested) and _is_positive_int(ceiling) and suggested > ceiling:
-            entry["default_output"] = ceiling
-            report.append(f"{key}.default_output: {suggested} -> {ceiling}, the entry's max_output")
     invalid_context_windows = [
         key
         for key, entry in models.items()

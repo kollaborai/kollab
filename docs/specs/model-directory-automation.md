@@ -34,9 +34,8 @@ does not write the registry.
 - `scripts/update_model_directory.py` reads models.dev and OpenRouter JSON and
   merges sourced fields into `bundles/data/models.json`.
 - Existing catalog entries keep their curated fields; sourced values update
-  only fields supplied by the sources. One curated value follows them: a
-  `default_output` above the entry's `max_output` is lowered to it. New entries
-  are marked `Auto-generated` for review.
+  only fields supplied by the sources. New entries are marked
+  `Auto-generated` for review.
 - Unsupported models.dev providers, deprecated models.dev entries, malformed
   OpenRouter rows without IDs, and entries without a positive context window
   are skipped. The latter are not chat models representable by this schema.
