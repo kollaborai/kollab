@@ -51,7 +51,10 @@ def resolve_url_query(entry: dict[str, Any]) -> dict[str, Any]:
     url = entry.get("url")
     if not isinstance(url, str):
         raise MCPQueryStorageUnavailable("The secure MCP URL query is unavailable")
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        raise MCPQueryStorageUnavailable("The secure MCP URL query is unavailable") from None
     if parsed.query:
         raise MCPQueryStorageUnavailable("The secure MCP URL query is unavailable")
     try:
@@ -68,6 +71,9 @@ def redact_stored_query(entry: dict[str, Any]) -> dict[str, Any]:
     ref = result.pop(_QUERY_REF, None)
     url = result.get("url")
     if ref is not None and isinstance(url, str):
-        parsed = urlsplit(url)
-        result["url"] = urlunsplit(parsed._replace(query=MASKED_QUERY))
+        try:
+            parsed = urlsplit(url)
+            result["url"] = urlunsplit(parsed._replace(query=MASKED_QUERY))
+        except ValueError:
+            result["url"] = ""
     return result
