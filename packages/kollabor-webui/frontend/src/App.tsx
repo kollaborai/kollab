@@ -1443,6 +1443,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     const folder = workspacePath.trim();
     if (busy || folder === startedFor) return;
+    if (startedFor !== null) { // that folder was left: its answer is out, also on the way back
+      setStartedFor(null);
+      return;
+    }
     let stale = false;
     providerReads.current.last = providerReads.current.asked + 1; // an answer to an earlier visit does not count
     readProviders(folder).catch((reason) => {
