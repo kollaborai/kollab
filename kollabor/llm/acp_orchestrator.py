@@ -296,6 +296,11 @@ class ACPOrchestrator:
     def supports_image_input(self) -> bool:
         return bool(self._runner and getattr(self._runner, "supports_image_input", False))
 
+    @property
+    def protocol_status(self) -> str:
+        """The ACP version of the active session's own handshake."""
+        return getattr(self._runner, "protocol_status", "ACP protocol: unknown")
+
     def advertised_config_options(self) -> list[dict[str, Any]]:
         """Return config options advertised by the active ACP session."""
         runner = self._runner
@@ -759,6 +764,7 @@ class ACPOrchestrator:
         publish_semantic(self.event_bus, "acp_session",
                          harness=profile.description or profile.name if profile else self._profile_name,
                          profile=self._profile_name, state=runner.state, context=runner.resume_mode,
+                         protocol=getattr(runner, "protocol_status", "ACP protocol: unknown"),
                          supports_vision=getattr(runner, "supports_image_input", False) is True)
         llm = self.event_bus.get_service("llm_service")
         display = getattr(llm, "message_display_service", None)
