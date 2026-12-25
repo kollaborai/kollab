@@ -99,10 +99,11 @@ describe("gem routines never give a gem four hands (#2326)", () => {
       ctx.fill();
       return count.hands;
     };
-    expect(fill("hand", 4.2, 4.2, 4.3)).toBe(3);
-    expect(fill("cup", 4.3)).toBe(3); // neither a hand's proportions nor its paint
-    expect(fill("hand", 3.6)).toBe(4);
-    expect(fill("hand")).toBe(4);
+    fill("hand", 3.6); // counts too, once the paint turns out to be a hand's
+    expect(fill("hand", 4.2, 4.2, 4.3)).toBe(4);
+    expect(fill("cup", 4.3)).toBe(4); // neither a hand's proportions nor its paint
+    expect(fill("hand", 3.6)).toBe(5);
+    expect(fill("hand")).toBe(5);
   });
 
   it("with its hands full, a gem only picks routines that draw none", () => {

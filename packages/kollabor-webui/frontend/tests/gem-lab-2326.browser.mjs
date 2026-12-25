@@ -166,9 +166,9 @@ try {
   // The probe itself: it counts every hand of a path, also one with other proportions in a hand's paint, and nothing else.
   const blank = await browser.newPage();
   await blank.evaluate(HAND_PROBE);
-  const four = await blank.evaluate(() => {
+  const five = await blank.evaluate(() => {
     const ctx = document.createElement("canvas").getContext("2d");
-    for (const [paint, ...widths] of [["#abc", 4.2, 4.2, 4.3], ["#123", 4.3], ["#abc", 3.6]]) {
+    for (const [paint, ...widths] of [["#abc", 3.6], ["#abc", 4.2, 4.2, 4.3], ["#123", 4.3], ["#abc", 3.6]]) {
       ctx.fillStyle = paint;
       ctx.beginPath();
       for (const rx of widths) ctx.ellipse(10, 10, rx, 2.7, 0, 0, 7);
@@ -176,7 +176,7 @@ try {
     }
     return window.__handsMax();
   });
-  assert.equal(four, 4, `the probe counts ${four} of 4 hands`);
+  assert.equal(five, 5, `the probe counts ${five} of 5 hands`);
   await blank.close();
   for (const [name, query] of scenarios) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
