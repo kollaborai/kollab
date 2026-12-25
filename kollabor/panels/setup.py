@@ -915,15 +915,16 @@ class SetupPanel:
                 available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
                 model = openai_oauth.pick_best_model(available, fallback=model)
             name = save_openai_oauth_profile(ctx._profile_manager, tokens, model)
-            if hasattr(ctx, "set_active_profile"):
-                await ctx.set_active_profile(name, persist=True, reload_profile=True)
-            else:
-                ctx._profile_manager.set_active_profile(name, persist=True)
+            message = f"Provider ready: profile '{name}' (openai_responses), model {model}, active now."
+            try:
+                await _activate(
+                    ctx._profile_manager, name, tokens.access_token, ctx, getattr(ctx, "_llm_service", None)
+                )
+            except Exception as exc:  # noqa: BLE001 - whatever it is, the sign-in is saved by now
+                open_point = redact_error(str(exc), tokens.access_token) or type(exc).__name__
+                message = str(ActivationUnconfirmed(name, open_point))
             self._oauth_flows.pop(flow_id, None)
-            return ok_result(
-                f"Provider ready: profile '{name}' (openai_responses), model {model}, active now.",
-                panel=await self.describe(ctx, {}),
-            )
+            return ok_result(message, panel=await self.describe(ctx, {}))
         try:
             name = await create_and_activate_profile(
                 ctx._profile_manager,
