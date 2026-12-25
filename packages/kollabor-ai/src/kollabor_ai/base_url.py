@@ -15,9 +15,7 @@ def base_url_host(value: str) -> Optional[str]:
     import httpx  # here, because it is slow to load
 
     value = value.strip()
-    if any(c.isspace() or category(c) == "Cc" for c in value):
-        return None
-    if re.search(r"%(?![0-9A-Fa-f]{2})", value):
+    if any(category(c) == "Cc" for c in value) or re.search(r"%(?![0-9A-Fa-f]{2})", value):
         return None
     try:
         httpx.URL(value)  # raises for what the client that sends the requests cannot read
@@ -29,7 +27,7 @@ def base_url_host(value: str) -> Optional[str]:
         return None
     if parts.scheme not in ("http", "https") or not parts.netloc or "\\" in parts.netloc:
         return None
-    if parts.netloc.count("@") > 1:
+    if parts.netloc.count("@") > 1 or any(c.isspace() for c in parts.netloc):
         return None
     return host.removesuffix(".") or None
 
