@@ -351,12 +351,17 @@ class MCPServerConnection:
             response = await self._send_request(request, timeout=self.startup_timeout)
         except (MCPRequestTimeoutError, MCPRequestInterruptedError):
             return []
-        if response and "result" in response:
-            tools = response["result"].get("tools", [])
-            logger.info(f"Got {len(tools)} tools from {self.server_name}")
-            return tools  # type: ignore[no-any-return]
-
-        return []
+        answer = response or {}
+        if "error" in answer and answer["error"]["code"] == -32601:
+            return []  # it offers something else than tools
+        result = answer.get("result")
+        tools = result.get("tools", []) if isinstance(result, dict) else None
+        if not isinstance(tools, list):
+            logger.warning("MCP server %s did not answer with a list of tools", self.server_name)
+            self.initialized = False  # the caller ends the start
+            return []
+        logger.info(f"Got {len(tools)} tools from {self.server_name}")
+        return tools
 
     async def call_tool(
         self,
@@ -1471,17 +1476,14 @@ class MCPIntegration:
         tools = await connection.list_tools()
 
         # list_tools owns request timeout cleanup. A timed-out or cancelled
-        # connection has already been closed and must not be registered as
-        # successfully reconnected just because it returned an empty list.
+        # connection has already been closed, and one whose answer holds no list
+        # of tools ends here. Neither must be registered as successfully
+        # reconnected just because it returned an empty list.
         if not connection.initialized:
             self.start_errors[server_name] = "It started, but did not list its tools."
             await connection.close()
             self._active_connections.discard(connection)
             return []
-
-        if not isinstance(tools, list):
-            logger.warning("MCP server %s returned a non-list tool set", server_name)
-            tools = []
 
         # Register tools
         valid_tools: List[Dict[str, Any]] = []
