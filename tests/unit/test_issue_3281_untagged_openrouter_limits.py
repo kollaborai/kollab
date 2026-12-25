@@ -84,6 +84,40 @@ def test_a_later_refresh_keeps_the_entry_of_a_tagged_id_current():
         assert data["models"]["acme/model:tee"]["max_output"] == tee
 
 
+def test_a_new_tagged_entry_starts_from_the_untagged_entry():
+    # A lookup of the tagged id gave the untagged entry until now, so nothing of it may get lost.
+    known = {
+        "provider": "openrouter",
+        "context_window": 1000,
+        "max_output": 1000,
+        "supports_vision": True,
+        "supports_sampling": False,
+        "effort_levels": ["low", "high"],
+    }
+    data = {"models": {"acme/model": dict(known)}}
+    rows = [_row("acme/model", None, 1000), _row("acme/model:tee", None, 100)]
+
+    upd.apply_merge(data, {}, {"data": rows}, "2026-12-25")
+
+    tagged = data["models"]["acme/model:tee"]
+    assert {field: tagged.get(field) for field in known} == {**known, "max_output": 100}
+
+
+def test_a_tagged_entry_keeps_what_its_own_row_does_not_state():
+    untagged = {"provider": "openrouter", "context_window": 1000, "max_output": 1000}
+    tagged = {**untagged, "max_output": 100, "supports_vision": True, "pricing_in": 2.0}
+    data = {"models": {"acme/model": dict(untagged), "acme/model:tee": dict(tagged)}}
+    row = _row("acme/model", 1000, 1000)
+    row["architecture"] = {"input_modalities": ["text"]}
+    row["pricing"] = {"prompt": "0.00001"}
+
+    upd.apply_merge(data, {}, {"data": [row, {"id": "acme/model:tee"}]}, "2026-12-25")
+
+    assert data["models"]["acme/model"]["pricing_in"] == 10.0
+    assert data["models"]["acme/model"]["supports_vision"] is False
+    assert data["models"]["acme/model:tee"] == tagged
+
+
 def test_shipped_registry_has_the_documented_and_tagged_limits():
     models = json.loads((REPO / "bundles" / "data" / "models.json").read_text())[
         "models"
