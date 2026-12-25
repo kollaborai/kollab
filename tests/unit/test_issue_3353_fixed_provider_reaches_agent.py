@@ -101,8 +101,10 @@ async def test_an_agent_without_a_provider_uses_the_key_saved_since(agent):
         ({"model": PICKED}, (PICKED, "low")),
         ({"model": PICKED, "effort": ""}, (PICKED, "")),
         ({"model": PICKED, "effort": "max"}, (PICKED, "max")),
+        ({"model": PICKED, "effort": "high"}, (PICKED, "high")),  # named with that model, so not what is saved
         ({"effort": ""}, (SONNET, "low")),  # a level goes with the model it was chosen for
         ({"effort": "max"}, (SONNET, "low")),
+        ({"model": OPUS, "effort": "max"}, (SONNET, "low")),  # a launch names the model that is saved, too
     ],
 )
 async def test_the_model_saved_since_counts_unless_the_session_has_its_own(agent, chosen, runs):
@@ -142,11 +144,12 @@ async def test_the_other_settings_of_the_session_stay_as_well(agent, chosen, run
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("saved_since", "runs"), [(OPUS, (OPUS, "max")), (SONNET, (SONNET, "low"))])
-async def test_a_level_alone_stays_as_long_as_its_model_does(agent, saved_since, runs):
+@pytest.mark.parametrize("named", [{}, {"model": OPUS}])
+async def test_a_level_alone_stays_as_long_as_its_model_does(agent, named, saved_since, runs):
     _save(agent.home, model=OPUS, effort="high", work="", other="")
     agent.profiles.reload()
     agent.profiles.set_active_profile("work", persist=False)
-    agent.profiles.update_profile("work", effort="max", save_to_config=False)
+    agent.profiles.update_profile("work", effort="max", save_to_config=False, **named)
     _save(agent.home, model=saved_since, effort="low", work="key", other="")
 
     await agent.state.set_active_profile("work")
