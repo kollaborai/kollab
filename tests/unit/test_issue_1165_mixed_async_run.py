@@ -15,4 +15,4 @@ def test_unmarked_async_engine_tests_run_beside_root_tests():
     ]
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *named]
     run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=300)
-    assert "3 passed" in run.stdout, run.stdout + run.stderr
+    assert run.returncode == 0 and "3 passed" in run.stdout, run.stdout + run.stderr
