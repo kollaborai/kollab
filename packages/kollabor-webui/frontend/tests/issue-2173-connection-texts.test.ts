@@ -116,6 +116,28 @@ describe("the phone app says what has no connection (#2173)", () => {
     expect(says()).toBe("Can't reach relay.example.com. Trying again…");
   });
 
+  it("links to the status page only when kollabor.ai does not answer (#3528)", async () => {
+    const links = () => [...shell().querySelectorAll("a")].map((link) => `${link.textContent} ${link.href} ${link.target}`);
+    const page = ["See Status https://kollaborai.github.io/status/ _blank"];
+    const cases = async () => {
+      fails("relay");
+      expect(links()).toEqual(page);
+      online.mockReturnValue(false);
+      fails("relay");
+      expect(links()).toEqual([]);
+      online.mockReturnValue(true);
+      fails("computer");
+      expect(links()).toEqual([]);
+      fake.transport!.relayHost = "relay.example.com";
+      fails("relay");
+      expect(links()).toEqual([]);
+      fake.transport!.relayHost = "kollabor.ai";
+    };
+    await cases(); // the start screen
+    await openChat();
+    await cases(); // the line under a chat
+  });
+
   it("follows from one case to the next, and the line goes away with the connection", async () => {
     await openChat();
     fails(null);
