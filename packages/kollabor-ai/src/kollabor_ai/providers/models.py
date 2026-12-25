@@ -292,6 +292,14 @@ class AzureOpenAIConfig(ProviderConfig):
             )
         return v
 
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, v: str) -> str:
+        """The model is part of the address, which takes no line break (#3353)."""
+        if not v.isprintable():
+            raise ValueError("The model's name has a character that an address cannot hold")
+        return v
+
     @field_validator("api_key")
     @classmethod
     def validate_azure_api_key(cls, v: str) -> str:
@@ -341,6 +349,10 @@ class OpenAIResponsesConfig(ProviderConfig):
         """Validate OpenAI Responses API key is not empty."""
         if not self.api_key or not self.api_key.strip():
             raise ValueError("OpenAI Responses API key cannot be empty")
+        # The client puts them into HTTP headers, which take ASCII only (#3353).
+        headers = self.extra_headers or {}
+        if not all(part.isascii() for part in (self.api_key, *headers, *headers.values())):
+            raise ValueError("The API key or an extra header has a character that cannot be sent")
         return self
 
 
