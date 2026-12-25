@@ -79,6 +79,46 @@ async def test_abandon_rejects_wrong_server_or_attempt(integration, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_abandon_pending_attempt_closes_its_published_connection(integration, monkeypatch):
+    started = asyncio.Event()
+
+    class PendingAuthorization(Authorization):
+        async def challenge(self):
+            await started.wait()
+            return "https://issuer.example/authorize?state=example"
+
+    monkeypatch.setattr(mcp_integration, "MCPAuthorization", PendingAuthorization)
+    monkeypatch.setattr(mcp_integration, "MCPHttpConnection", Connection)
+
+    async def connect(server, _url, connection_override=None):
+        async with integration._server_connection_lock(server):
+            integration.server_connections[server] = connection_override
+            integration._active_connections.add(connection_override)
+            started.set()
+            await asyncio.Event().wait()
+
+    integration._connect_and_list_tools = connect
+    result = await integration.begin_mcp_authorization("fixture", "http://127.0.0.1:12345/callback")
+    connection = integration.server_connections["fixture"]
+    assert result["status"] == "authorization_required"
+    await integration.abandon_mcp_authorization_start("fixture", result["attempt_id"])
+    connection.close.assert_awaited_once()
+    assert "fixture" not in integration.server_connections
+
+
+@pytest.mark.asyncio
+async def test_old_authorization_cannot_grant_a_replacement_tools(integration):
+    old = Connection()
+    new = Connection()
+    integration.server_connections["fixture"] = new
+    integration.tool_registry["same-wire-name"] = {"server": "fixture"}
+    integration._finish_authorized_server = mcp_integration.MCPIntegration._finish_authorized_server.__get__(integration)
+    integration._auto_grant_mcp_tools = AsyncMock()
+    await integration._finish_authorized_server("fixture", [{"name": "same-wire-name"}], old)
+    integration._auto_grant_mcp_tools.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_abandon_rpc_targets_the_requested_server_and_attempt():
     from kollabor.state.handlers import register_state_handlers
     from kollabor.state.remote import RemoteStateService
