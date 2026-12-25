@@ -159,6 +159,21 @@ async def test_a_level_alone_stays_as_long_as_its_model_does(agent, named, saved
 
 
 @pytest.mark.asyncio
+async def test_a_level_does_not_go_with_a_model_that_was_chosen_after_it(agent):
+    """The later model takes no level: named together they are refused, and the chosen model would be lost as well."""
+    _save(agent.home, provider="openai", model="gpt-5.4", effort="high", work="", other="")
+    agent.profiles.reload()
+    agent.profiles.set_active_profile("work", persist=False)
+    agent.profiles.update_profile("work", effort="none", save_to_config=False)
+    agent.profiles.update_profile("work", model="gpt-4.1", save_to_config=False)
+    _save(agent.home, provider="openai", model="gpt-5.4", effort="high", work="key", other="")
+
+    await agent.state.set_active_profile("work")
+
+    assert _runs_on(agent) == ("work", "gpt-4.1")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("asked", [
     {"effort": "high"}, {"effort": "wild"},
     {"model": OPUS}, {"model": OPUS, "effort": "high"}, {"model": OPUS, "effort": ""},
