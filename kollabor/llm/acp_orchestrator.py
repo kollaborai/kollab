@@ -1393,7 +1393,7 @@ class ACPOrchestrator:
     def _on_approval_mode_changed(self) -> None:
         """Send the new approval mode to the live session, in either direction."""
         runner = self._runner
-        if runner is None:
+        if runner is None or self._closed:
             return
         try:
             loop = asyncio.get_running_loop()
@@ -2751,6 +2751,9 @@ class ACPOrchestrator:
         if self._closed and self._runner is None:
             return
         self._closed = True
+        # A pending mode request belongs to the session that is going away.
+        for task in tuple(self._mode_tasks):
+            task.cancel()
         close_error: BaseException | None = None
         stalled = False
         runner = self._runner
