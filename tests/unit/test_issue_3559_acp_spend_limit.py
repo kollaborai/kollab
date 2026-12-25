@@ -157,3 +157,51 @@ async def test_new_process_does_not_reset_chat_cost(harness):
     await acp._runner_lifecycle("starting", runner)
     acp._count_spend_report({"currency": "USD", "amount": 1})
     assert llm.session_stats["total_cost_usd"] == 3
+
+
+@pytest.mark.asyncio
+async def test_fake_adapter_queues_two_prompts_until_limit_is_raised(harness, monkeypatch):
+    import asyncio
+
+    from kollabor.llm import acp_orchestrator as module
+    from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    runner = ACPRunner(ACPProfile("fake", ("fake",)))
+    runner.session_id = "fake"
+    runner._connection = object()
+    runner.before_prompt = acp._wait_for_limit
+    acp._runner = runner
+    entered, release = asyncio.Event(), asyncio.Event()
+    prompts = []
+
+    async def poll(_seconds):
+        entered.set()
+        await release.wait()
+
+    async def fake_prompt(admission, _generation):
+        prompts.append(admission.text)
+        if admission.text == "first":
+            acp._count_spend_report({"amount": 1, "currency": "USD"})
+        return None
+
+    monkeypatch.setattr(module, "spend_poll_sleep", poll)
+    runner._run_prompt = fake_prompt
+    first = runner.admit("first", request_id="one", source="user")
+    second = runner.admit("second", request_id="two", source="user")
+    third = runner.admit("third", request_id="three", source="user")
+    worker = asyncio.create_task(runner._drain_queue())
+    try:
+        await first.future
+        await entered.wait()
+        assert prompts == ["first"]
+        assert not second.future.done() and not third.future.done()
+        llm.spend_limit.set(5)
+        release.set()
+        await asyncio.gather(second.future, third.future)
+        assert prompts == ["first", "second", "third"]
+    finally:
+        release.set()
+        worker.cancel()
+        await asyncio.gather(worker, *acp._spend_grace_tasks, return_exceptions=True)
