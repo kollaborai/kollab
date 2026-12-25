@@ -37,6 +37,11 @@ class ProviderType(str, Enum):
     GEMINI = "gemini"
 
 
+# What an HTTP header can carry: visible ASCII, a value also spaces and tabs inside (RFC 9110; h11 checks the same).
+_HEADER_NAME = re.compile(r"[-!#$%&'*+.^_`|~0-9a-zA-Z]+")
+_HEADER_VALUE = re.compile(r"([!-~]+([ \t]+[!-~]+)*)?")
+
+
 class ProviderConfig(BaseModel):
     """
     Base provider configuration.
@@ -72,6 +77,17 @@ class ProviderConfig(BaseModel):
     effort: Optional[str] = None
     timeout: Optional[float] = Field(default=120.0, ge=0)
     extra_headers: Optional[Dict[str, str]] = None
+
+    def _header_values(self) -> List[Optional[str]]:
+        """What this provider puts into HTTP headers."""
+        return [self.api_key]
+
+    @model_validator(mode="after")
+    def validate_headers(self) -> "ProviderConfig":
+        """The client would refuse it at every message, and call that a network error (#3353)."""
+        if not all(_HEADER_VALUE.fullmatch(value or "") for value in self._header_values()):
+            raise ValueError("The API key or an extra header has a character that cannot be sent")
+        return self
 
     @field_validator("base_url")
     @classmethod
@@ -124,6 +140,9 @@ class OpenAIConfig(ProviderConfig):
     provider: Literal[ProviderType.OPENAI] = ProviderType.OPENAI
     organization: Optional[str] = None
     api_key_format: Literal["sk-", "sk-proj-"] = "sk-"
+
+    def _header_values(self) -> List[Optional[str]]:
+        return [self.api_key, self.organization]
 
     @model_validator(mode="after")
     def validate_openai_api_key(self) -> "OpenAIConfig":
@@ -210,6 +229,13 @@ class CustomConfig(ProviderConfig):
     base_url: Optional[str] = None  # Custom endpoint URL
     api_key: str = Field(default="", min_length=0)  # Override to allow empty key
 
+    @model_validator(mode="after")
+    def validate_headers(self) -> "CustomConfig":
+        """This provider's client sends any text, but no control character (#3353)."""
+        if re.search(r"[\x00-\x08\x0a-\x1f\x7f]", self.api_key):
+            raise ValueError("The API key has a character that cannot be sent")
+        return self
+
 
 class OpenRouterConfig(ProviderConfig):
     """
@@ -235,6 +261,9 @@ class OpenRouterConfig(ProviderConfig):
     provider: Literal[ProviderType.OPENROUTER] = ProviderType.OPENROUTER
     http_referer: Optional[str] = None  # Site URL for OpenRouter rankings
     x_title: Optional[str] = None  # Site name for OpenRouter rankings
+
+    def _header_values(self) -> List[Optional[str]]:
+        return [self.api_key, self.http_referer, self.x_title]
 
     @field_validator("base_url")
     @classmethod
@@ -349,11 +378,12 @@ class OpenAIResponsesConfig(ProviderConfig):
         """Validate OpenAI Responses API key is not empty."""
         if not self.api_key or not self.api_key.strip():
             raise ValueError("OpenAI Responses API key cannot be empty")
-        # The client puts them into HTTP headers, which take ASCII only (#3353).
-        headers = self.extra_headers or {}
-        if not all(part.isascii() for part in (self.api_key, *headers, *headers.values())):
-            raise ValueError("The API key or an extra header has a character that cannot be sent")
+        if not all(_HEADER_NAME.fullmatch(name) for name in self.extra_headers or {}):
+            raise ValueError("The name of an extra header cannot be sent")
         return self
+
+    def _header_values(self) -> List[Optional[str]]:
+        return [self.api_key, *(self.extra_headers or {}).values()]
 
 
 class GeminiConfig(ProviderConfig):
@@ -375,6 +405,14 @@ class GeminiConfig(ProviderConfig):
     model: str = Field(default="gemini-3.6-flash")
     project_id: Optional[str] = None
     location: Optional[str] = None
+
+    @field_validator("api_key")
+    @classmethod
+    def validate_gemini_api_key(cls, v: str) -> str:
+        """The key is part of the address here, which takes no tab either (#3353)."""
+        if "\t" in v:
+            raise ValueError("The API key has a character that cannot be sent")
+        return v
 
 
 class TextDelta(BaseModel):

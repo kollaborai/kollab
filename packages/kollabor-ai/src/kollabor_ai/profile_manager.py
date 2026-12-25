@@ -3551,8 +3551,10 @@ class ProfileManager:
             before.pop("effort", None)  # chosen for the model before
             named = {"model": model, "effort": effort}  # the level is this model's, also when it is the one before
             own.update({key: value for key, value in named.items() if value is not None})
-        elif profile.effort != original_profile.effort:
-            own["effort"] = profile.effort  # a launch names the model as well; only the level was chosen
+        elif effort is not None and (profile.effort != original_profile.effort or "model" in before):
+            # A launch names the model as well; only the level was chosen. For a model that this session chose the
+            # level counts also when it reads like the one that the model before left behind.
+            own["effort"] = profile.effort
         profile.session_choice = {**before, **own}
         profile.revision += 1
 
