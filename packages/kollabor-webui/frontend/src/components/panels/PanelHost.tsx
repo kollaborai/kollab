@@ -1044,7 +1044,7 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "mcp-servers" ? (
         <div role="tabpanel" aria-label="MCP Servers" className="flex min-h-0 flex-1 flex-col">
-          <AgentMcpServers api={api} definitionApi={mcpDefinitionsApi} sessionId={sessionId} readOnly={remoteReadOnly} onManage={() => { onModeChange?.("app"); changeTab("mcp"); }} />
+          <AgentMcpServers api={api} definitionApi={mcpDefinitionsApi} sessionId={sessionId} device={session.device ?? ""} readOnly={remoteReadOnly} onManage={() => { onModeChange?.("app"); changeTab("mcp"); }} />
         </div>
       ) : shownAgentTab === "plugins" ? (
         <div role="tabpanel" aria-label="Plugins" className="flex min-h-0 flex-1 flex-col">

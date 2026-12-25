@@ -498,7 +498,7 @@ function RuntimeShell({
   return (
     <MediaSessionProvider api={api} sessionId={session.session_id}>
     <>
-      <ComposerKeeper sessionId={session.session_id} />
+      <ComposerKeeper sessionId={session.session_id} device={session.device ?? ""} />
       {/* Below the shared sidebar breakpoint the sidebar and the session panel are sheets. */}
       <ShellHeader className="bg-background flex min-h-12 shrink-0 items-center gap-2 px-3 py-1.5 lg:hidden">
         <SidebarTrigger className="-ml-1 shrink-0" />

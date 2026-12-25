@@ -278,8 +278,9 @@ release workflow requires them; this issue does not authorize publication.
 ## Open questions
 
 The draft can browse HTTP server resources, templates, and prompts on explicit
-user request, displaying text and the full structured response. Agent context
-insertion, stdio primitive access, change notifications, subscriptions,
+user request, displaying text and the full structured response. A person can add
+the text to the matching open agent draft without sending it automatically.
+Automatic agent use, stdio primitive access, change notifications, subscriptions,
 interactive input requests, and full binary handling still need implementation
 and end-to-end verification. Resource responses are bounded after receipt and
 before crossing the state boundary; a streaming transport-level size limit is

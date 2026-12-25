@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { insertIntoComposer } from "@/composer-insertion";
 
 type Action = "list_resources" | "list_resource_templates" | "read_resource" | "list_prompts" | "get_prompt";
 type Item = Record<string, unknown>;
@@ -22,8 +23,8 @@ function resultText(value: unknown): { label: string; text: string }[] {
   return [...resources, ...messages];
 }
 
-export function McpPrimitiveBrowser({ api, sessionId, server, capabilities }: {
-  api: EngineApi; sessionId: string; server: string; capabilities: string[];
+export function McpPrimitiveBrowser({ api, sessionId, device = "", server, capabilities }: {
+  api: EngineApi; sessionId: string; device?: string; server: string; capabilities: string[];
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,12 +35,13 @@ export function McpPrimitiveBrowser({ api, sessionId, server, capabilities }: {
   const [prompt, setPrompt] = useState<Item | null>(null);
   const [arguments_, setArguments] = useState<Record<string, string>>({});
   const [result, setResult] = useState<unknown>(null);
+  const [draftNotice, setDraftNotice] = useState("");
   const serial = useRef(0);
   useEffect(() => () => { serial.current += 1; }, []);
 
   async function request(action: Action, inputs: Record<string, unknown> = {}) {
     const token = ++serial.current;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setDraftNotice("");
     setResult(null);
     if (action.startsWith("list_")) { setItems(null); setPrompt(null); }
     try {
@@ -62,6 +64,15 @@ export function McpPrimitiveBrowser({ api, sessionId, server, capabilities }: {
   const promptName = typeof prompt?.name === "string" ? prompt.name : "";
   const promptArguments = itemsFrom(prompt?.arguments).filter((item) => typeof item.name === "string" && item.name.length > 0);
   const readable = resultText(result);
+  function addToDraft() {
+    const clean = (value: string) => value.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, " ").slice(0, 256);
+    const content = `MCP content from ${clean(server)}:\n\n${readable.map((item) => `${clean(item.label)}:\n${item.text}`).join("\n\n")}`;
+    const status = insertIntoComposer(sessionId, device, content);
+    setDraftNotice(status === "inserted" ? "Added to this agent's draft. Review it before sending."
+      : status === "not-open" ? "Open this agent's chat to add content to its draft."
+        : status === "too-large" ? "This content is too large for the draft. Copy a smaller selection."
+          : "Could not add content to the draft. Try copying it instead.");
+  }
   return <details className="mt-1">
     <summary className="cursor-pointer text-muted-foreground">Browse server content</summary>
     <div className="mt-2 flex min-w-0 flex-col gap-2">
@@ -103,6 +114,8 @@ export function McpPrimitiveBrowser({ api, sessionId, server, capabilities }: {
       {result !== null ? <div className="min-w-0 space-y-2">
         {readable.map((item, index) => <div key={index}><p className="break-all text-muted-foreground">{item.label}</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 font-sans">{item.text}</pre></div>)}
         {!readable.length ? <p className="text-muted-foreground">This result has no text content. Open the full response to inspect it.</p> : null}
+        {readable.length ? <><p className="text-muted-foreground">Review server content before sharing it with an agent.</p><Button type="button" size="sm" variant="outline" onClick={addToDraft}>Add to Draft</Button></> : null}
+        {draftNotice ? <p role="status">{draftNotice}</p> : null}
         <details><summary className="cursor-pointer text-muted-foreground">View full response</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-background p-2">{JSON.stringify(result, null, 2)}</pre></details>
       </div> : null}
     </div>

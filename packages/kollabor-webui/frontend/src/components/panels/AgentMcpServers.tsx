@@ -26,7 +26,7 @@ function readServers(reply: unknown): Record<string, McpServer> | null {
   return reply.servers as Record<string, McpServer>;
 }
 
-export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly = false, onManage }: { api: EngineApi; definitionApi?: EngineApi; sessionId: string; readOnly?: boolean; onManage?: () => void }) {
+export function AgentMcpServers({ api, definitionApi = api, sessionId, device = "", readOnly = false, onManage }: { api: EngineApi; definitionApi?: EngineApi; sessionId: string; device?: string; readOnly?: boolean; onManage?: () => void }) {
   const [state, setState] = useState<McpState>(() => ({ sessionId, status: sessionId ? "loading" : "sessionless" }));
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -110,7 +110,7 @@ export function AgentMcpServers({ api, definitionApi = api, sessionId, readOnly 
                 const tools = Array.isArray(server?.tool_details) ? server.tool_details.filter((tool) => isRecord(tool) && typeof tool.name === "string" && typeof tool.display_name === "string") : [];
                 return <div key={name} className="flex items-start justify-between gap-4 px-3 py-2.5">
                   <div className="min-w-0 flex-1"><div className="break-words">{name}</div><div className="text-muted-foreground">{signingIn ? "Signing in…" : connected ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}` : "Not Connected"}</div>
-                    {connected && available.length && !readOnly ? <McpPrimitiveBrowser key={`${sessionId}:${name}`} api={api} sessionId={sessionId} server={name} capabilities={available} /> : null}
+                    {connected && available.length && !readOnly ? <McpPrimitiveBrowser key={JSON.stringify([device, sessionId, name])} api={api} sessionId={sessionId} device={device} server={name} capabilities={available} /> : null}
                     {connected && tools.length ? <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">View available tools</summary><ul className="mt-1 max-h-40 list-inside list-disc overflow-y-auto break-words text-muted-foreground">{tools.map((tool) => <li key={tool.name}>{tool.display_name}</li>)}</ul></details> : null}
                   </div>
                   {!readOnly && manageable ? <Button type="button" size="sm" variant="outline" disabled={busy !== null || auth.authorization !== null} onClick={() => void toggle(name, connected)}>{connected ? "Disconnect" : "Connect"}</Button> : null}

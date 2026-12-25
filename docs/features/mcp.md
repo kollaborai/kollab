@@ -86,10 +86,11 @@ For a connected HTTP server that advertises resources or prompts, expand
 **Browse server content** to list resources, templates, and prompts. Read a
 resource by selecting it or by entering a URI from a template; select a prompt,
 provide its arguments, and choose **Get Prompt**. Content is shown as text for
-you to inspect and copy; it is not sent to the agent automatically. Long lists
+you to inspect. **Add to Draft** appends it to the open chat for that agent and
+device; review the draft before sending. It is never sent automatically. Long lists
 show 200 entries at a time. Responses above the display limit are rejected.
 Change notifications, subscriptions, interactive
-input requests, direct agent use, and stdio resources and prompts remain under
+input requests, automatic agent use, and stdio resources and prompts remain under
 development.
 
 An anonymous remote server can also be configured as:
