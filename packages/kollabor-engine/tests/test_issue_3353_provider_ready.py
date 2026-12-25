@@ -141,7 +141,7 @@ def test_ready_is_what_a_start_would_find(monkeypatch, fields, environment, read
         # These are sent, so they stay ready: the server decides.
         pytest.param({"provider": "openai", "api_key": " " + KEY}, True, id="openai: a space before the key"),
         pytest.param(
-            {"provider": "anthropic", "api_key": "sk-ant-" + "a" * 90 + "\x7f"}, True, id="anthropic: a delete character"
+            {"provider": "anthropic", "api_key": "sk-ant-" + "a" * 90 + "\x7f"}, True, id="anthropic: a delete sign"
         ),
         pytest.param({"provider": "openai", "api_key": f"\u201c{KEY}\u201d"}, False, id="openai: pasted quotes"),
         pytest.param({"provider": "openai", "organization": "a\nb"}, False, id="an organization that cannot be sent"),
