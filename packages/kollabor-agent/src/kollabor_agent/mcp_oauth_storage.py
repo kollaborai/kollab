@@ -12,8 +12,39 @@ from typing import AsyncIterator, Callable
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 from kollabor_ai.oauth.token_storage import OAuthTokenStorage
-from kollabor_ai.profile_manager import _keyring_get, _keyring_set
+from kollabor_ai.profile_manager import _keyring_get, _keyring_set, _vault_op
 from kollabor_config.config_utils import get_config_directory
+
+
+def delete_credential_checked(key: str) -> bool:
+    """Delete an MCP entry only after checking both supported secret stores."""
+    if not isinstance(key, str) or not re.fullmatch(
+        r"mcp-oauth-[0-9a-f]{64}-(?:client|tokens|active|manifest|issuer-[0-9a-f]{64}-[0-9a-f]{32}-(?:client|tokens))",
+        key,
+    ):
+        return False
+    try:
+        import keyring
+
+        from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
+
+        # A disabled or inaccessible keyring may still contain an older copy.
+        if not keyring_enabled():
+            return False
+        service = APIKeyManager.service_name()
+        existing = keyring.get_password(service, key)
+        _value, closed = _vault_op(key)
+        if closed:
+            return False
+        removed, closed = _vault_op(key, delete=True)
+        if removed is None or closed:
+            return False
+        if existing is not None:
+            keyring.delete_password(service, key)
+        remaining, closed = _vault_op(key)
+        return not closed and remaining is None and keyring.get_password(service, key) is None
+    except Exception:
+        return False
 
 
 class MCPTokenStorage:
@@ -92,9 +123,24 @@ class MCPTokenStorage:
     async def credential_keys(self) -> tuple[str, ...]:
         """List owned vault entries for an eventual explicit forget operation."""
         entries = await self._credential_prefixes()
-        active = await self._current_prefix()
-        if active is not None and active not in entries:
-            entries.append(active)
+        raw_active = await self._get(f"{self._prefix}-active")
+        if raw_active is not None:
+            try:
+                data = json.loads(raw_active)
+                issuer, generation = data["issuer"], data["generation"]
+                if (
+                    not isinstance(issuer, str)
+                    or not issuer
+                    or len(issuer) > 8192
+                    or not isinstance(generation, str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", generation)
+                ):
+                    raise ValueError
+                active = self._issuer_prefix(issuer, generation)
+                if active not in entries:
+                    entries.append(active)
+            except ValueError, TypeError, KeyError:
+                raise RuntimeError("MCP credential storage is unavailable") from None
         return (
             f"{self._prefix}-client",
             f"{self._prefix}-tokens",
@@ -102,6 +148,37 @@ class MCPTokenStorage:
             f"{self._prefix}-manifest",
             *(f"{entry}-{field}" for entry in entries for field in ("client", "tokens")),
         )
+
+    async def forget(self, delete_checked: Callable[[str], bool]) -> None:
+        """Remove inventoried entries using a verified, idempotent store operation.
+
+        The caller must first stop all sessions and authorizations for this
+        identity and ensure the callback checks every applicable secret store.
+        The lease prevents concurrent credential writes while removal runs.
+        """
+        async with self.lease():
+            keys = await self.credential_keys()
+            active, manifest = f"{self._prefix}-active", f"{self._prefix}-manifest"
+            ordered = [key for key in keys if key not in (active, manifest)] + [active, manifest]
+            for key in ordered:
+                task = asyncio.create_task(asyncio.to_thread(delete_checked, key))
+                try:
+                    deleted = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    while not task.done():
+                        try:
+                            await asyncio.shield(task)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:
+                            break
+                    try:
+                        task.result()
+                    except Exception:
+                        pass
+                    raise
+                if deleted is not True:
+                    raise RuntimeError("MCP credentials could not be removed")
 
     async def _current_prefix(self) -> str | None:
         active = await self._get(f"{self._prefix}-active")

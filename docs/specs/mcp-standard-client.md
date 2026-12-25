@@ -641,8 +641,45 @@ calling the OAuth implementation complete.
 
 Credential generations are reserved in a protected inventory before any new
 secret is written, including interrupted attempts. The inventory is bounded to
-256 entries. A user-initiated forget operation must enumerate and remove the
-server's recorded credentials, including prior generations and legacy records;
-that operation and its confirmation are not implemented yet. Do not ship the
-new storage lifecycle until removal, interrupted removal, vault-lock handling,
-and the capacity error have usable recovery and test coverage.
+256 entries. An internal removal routine takes a verified store-deletion
+callback, holds the credential lease, and keeps the inventory until secret
+deletions finish. A checked adapter verifies both keyring and vault and returns
+failure when either cannot be checked; offline tests include an isolated real
+vault and simulated keyring. When keyring access is disabled the adapter cannot
+verify older keyring copies and refuses removal. Neither piece is connected to
+session coordination, a user-facing action, or confirmation. Do not ship the
+new storage lifecycle until those pieces, interrupted removal, vault-lock
+handling, and the capacity error have usable recovery and test coverage.
+
+#### Forgetting authorization
+
+- Present **Forget Sign-In** separately from disconnect and server removal.
+  Before acting, explain that the saved sign-in is shared by sessions using the
+  same server identity, and ask for confirmation. Say that deleting local
+  credentials does not itself revoke access at the provider. If provider-side
+  revocation is offered, it is a distinct, explicitly confirmed action and its
+  result must not be inferred from local deletion.
+- Resolve the exact server name, full effective URL and owning computer from
+  trusted state; do not accept vault keys, issuer identities or deletion paths
+  from a client. Recheck the definition and the user's device permissions when
+  performing the action. A changed definition or inaccessible owner stops the
+  operation without touching another identity's records.
+- Coordinate all affected local sessions and processes: prevent new sign-ins
+  and refreshes for that identity, cancel pending authorization, disconnect
+  existing connections, and take the same cross-process credential lease used
+  for token rotation before deleting. If a tool call may already have executed,
+  report its outcome as unknown rather than retrying. A failed disconnect or
+  uncertain ownership must not be presented as a successful forget.
+- Delete only the inventoried generations and their legacy records. Keep the
+  inventory and active pointer until all corresponding secret removals have been
+  confirmed in every applicable store; an unavailable keyring, locked vault,
+  partial deletion, or cancellation must leave a retryable record and a clear
+  failure status. Do not report success based on a helper that swallows deletion
+  failures or only checks one store. Erase inventory metadata last and make a
+  retry idempotent. The capacity error must direct the user to this recovery.
+- Verify multiple sessions, repeated issuer and account changes, pending OAuth,
+  concurrent refresh, interrupted deletion, keyring and encrypted-vault
+  failures, retry, unrelated server preservation, and a restarted process. Run
+  the real vault and UI paths as well as controlled failure fixtures; inspect
+  responses and logs for credentials. Provider revocation needs its own
+  disposable issuer test and a distinct user-visible outcome.
