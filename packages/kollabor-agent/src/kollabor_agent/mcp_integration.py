@@ -1434,18 +1434,10 @@ class MCPIntegration:
                 kind="mcp_connect",
                 collapse_key=f"mcp:{server_name}",
             )
-        except Exception as exc:  # import or unexpected failure
+        except Exception:  # import or unexpected failure
             delivered = False
-            logger.warning(
-                "mcp-connect env notification for %s could not be sent (%s)",
-                server_name,
-                exc,
-            )
         if not delivered:
-            logger.warning(
-                "mcp-connect env notification for %s was NOT delivered",
-                server_name,
-            )
+            logger.warning("MCP connection notification was NOT delivered")
 
     async def _auto_grant_mcp_tools(
         self,
@@ -1492,7 +1484,7 @@ class MCPIntegration:
             try:
                 await bulk(server_name, [tool.get("name") for tool in tools if tool.get("name")])
             except Exception:
-                logger.warning("Could not grant MCP session tools for %s", server_name)
+                logger.warning("Could not grant MCP session tools")
             return
 
         reason = f"mcp server {server_name} connected"
@@ -1502,10 +1494,8 @@ class MCPIntegration:
                 continue
             try:
                 await llm_service.inject_tool_grant(name, reason=reason)
-            except Exception as e:
-                logger.debug(
-                    f"_auto_grant_mcp_tools: failed to grant {name}: {e}"
-                )
+            except Exception:
+                logger.debug("Could not grant an MCP session tool")
 
     async def begin_local_mcp_authorization(self, server_name: str) -> Dict[str, Any]:
         """Start browser authorization when the client and daemon share a host."""
