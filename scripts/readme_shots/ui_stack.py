@@ -8,7 +8,8 @@ ports), KOLLAB_HUB_SOLO=1, BROWSER=true, KOLLAB_WEBUI_HOSTS unset, PYTHONSAFEPAT
 and the dist is built from the worktree (a stale bundle lies). The URL is written to <outdir>/stack.json.
 This keeps the stack's state apart from yours. It is not a sandbox: code in the worktree runs as you and can read your
 files by their full path, so use it only for code you would run yourself (#3200).
-On macOS the hub folder is hidden with sandbox-exec. On Linux it needs bubblewrap, and `up` refuses to run without it.
+The stack has a hub folder of its own. On macOS sandbox-exec also hides the shared ones. On Linux it needs bubblewrap,
+and `up` refuses to run without it.
 """
 
 import argparse
@@ -26,9 +27,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-# The engine lists every agent presence under /tmp/kollabor-hub (hardcoded). Stack processes may not LIST that
-# folder, or real agent names would show in the sidebar of a public screenshot. Only the listing is denied: a stat
-# is not, and the hub's own startup runs mkdir(exist_ok=True) on the folder.
+# The engine lists every agent presence under /tmp/kollabor-hub, unless KOLLAB_HUB_SOCKET_ROOT names another folder.
+# Stack processes may not LIST that folder either, or real agent names could show in the sidebar of a public
+# screenshot. Only the listing is denied: a stat is not, and the hub's own startup runs mkdir(exist_ok=True) on it.
 HUB_ROOT = "/private/tmp/kollabor-hub"  # /tmp is a symlink; sandbox rules match the real path
 FORBIDDEN = {7433, 8080, 7434, 8081, 5173}
 STAMPED = "packages/kollabor-webui/frontend/package.json"
@@ -107,6 +108,8 @@ def stack_env(home, wt):
     # channel so the web UI reads the same folder; without it every page says "authentication is not ready".
     env.update(KOLLAB_RUNTIME_CHANNEL="dev", KOLLAB_PROJECT_ROOT=str(proj), HOME=str(home), KOLLAB_NO_KEYRING="1",
                KOLLAB_HUB_SOLO="1", BROWSER="true", PYTHONSAFEPATH="1", PYTHONPATH=os.pathsep.join(srcs))
+    if sys.platform == "darwin":  # Linux mounts the same folder over the shared ones (private_hub_cmd)
+        env["KOLLAB_HUB_SOCKET_ROOT"] = str(hub_dir(Path(home).parent))
     return env
 
 
