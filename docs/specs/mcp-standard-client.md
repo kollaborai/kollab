@@ -380,6 +380,17 @@ Complete the remote path before presenting it as supported.
    logs and network behavior for credential leakage. Separately rerun the
    same-device loopback flow and an authenticated DSK read on the final head.
 
+The deployed DSK authorization-server metadata observed on 2026-12-25
+advertised only the `query` response mode and the authorization-code and refresh
+grants. A fragment-only callback or a device-code flow therefore cannot be
+assumed to work with DSK. The checked-in PhoneLink proxy template does not
+explicitly suppress query-string access logging for its general phone route;
+the relay process disabling its own access log does not establish the deployed
+proxy's behavior. A callback that receives a code in its query needs a trusted,
+audited HTTPS boundary and actual proxy-log verification before use. Do not
+send that callback through the existing phone route merely because it is
+reachable, or weaken PhoneLink's end-to-end privacy claim.
+
 The installed Python SDK 2.3.0 loads a stored token and client record without
 reconstructing `token_expiry_time` or discovered authorization-server metadata.
 Its refresh request falls back to the resource origin's `/token` when metadata
