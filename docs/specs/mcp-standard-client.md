@@ -264,15 +264,17 @@ that interval. Legacy `-32042` URL requirements are shown for consent and do
 not automatically replay the original call. The user must decide whether to
 retry after finishing the external step. Legacy completion notifications,
 session-switch isolation and installed-device browser handoff still need
-end-to-end proof. The older specification's optional string `pattern` is
-checked using a bounded Python matcher, which is not ECMAScript-compatible.
-For example, offline comparisons show that `^.$` accepts carriage return,
-`^\S$` accepts a non-breaking space, and `\Z` accepts an empty string in the
-current matcher, while ECMAScript rejects those respective matches. These are
-incorrect acceptances, not just unsupported syntax. Implement bounded
-ECMAScript-compatible validation, or an explicitly defined safe subset that
-rejects incompatible patterns before presenting the form, and verify it against
-an ECMAScript oracle. No capability should ship until these paths are handled.
+end-to-end proof. Form `pattern` validation now uses the pinned
+`corvus-regex-ecma262` engine with ECMAScript 2020 Unicode semantics and a
+25 ms match limit. The JSON Schema meta-schema check excludes patterns already
+validated by that engine, so Python's regex syntax cannot reject valid
+ECMAScript groups. Matching preserves UTF-16 code units, including lone
+surrogates in values; a literal lone surrogate in a pattern is rejected before
+display because the engine otherwise replaces it. An escaped surrogate remains
+supported. The engine is a beta native dependency; packaging on supported
+platforms and broader conformance require CI and release validation. Offline
+tests compare representative results to Node and exercise an HTTP MCP request;
+they do not establish interoperability with every server or installed device.
 
 ### Typed tool results
 

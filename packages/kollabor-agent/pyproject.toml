@@ -18,7 +18,7 @@ dependencies = [
     "mcp==2.3.0",
     "jsonschema>=4.20,<5",
     "httpx2>=2.17.0,<3",
-    "regex==2026.12.10",
+    "corvus-regex-ecma262==0.2.5",
 ]
 
 [tool.hatch.build.targets.wheel]

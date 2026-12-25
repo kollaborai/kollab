@@ -1,8 +1,11 @@
 """MCP form patterns use the Unicode ECMAScript grammar and semantics."""
 
-import pytest
+import asyncio
 
-from kollabor_agent.mcp_elicitation import _FormValidator, _form_schema
+import pytest
+from mcp import types
+
+from kollabor_agent.mcp_elicitation import MCPElicitationBroker, _FormValidator, _form_schema
 
 
 def schema(pattern):
@@ -43,3 +46,29 @@ def test_matching_limit_fails_closed(monkeypatch):
     monkeypatch.setattr(mcp_elicitation, "_compile_pattern", lambda _pattern: LimitReached())
     errors = list(mcp_elicitation._bounded_pattern(None, "a", "a", {}))
     assert len(errors) == 1
+
+
+@pytest.mark.asyncio
+async def test_ecmascript_pattern_survives_the_user_interaction():
+    broker = MCPElicitationBroker()
+    owner = object()
+    params = types.ElicitRequestFormParams(
+        message="Repeat a letter",
+        requestedSchema={"type": "object", "properties": {
+            "value": {"type": "string", "pattern": r"^(?<letter>\p{Letter})\k<letter>$"},
+        }, "required": ["value"]},
+    )
+    task = asyncio.create_task(broker.request("docs", owner, params))
+    waiter = asyncio.create_task(broker.changed.wait())
+    try:
+        completed, _ = await asyncio.wait({task, waiter}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+        assert waiter in completed and not task.done()
+        request = broker.list_pending(owner)[0]
+        with pytest.raises(ValueError):
+            broker.respond(owner, request["id"], "accept", {"value": "あい"})
+        assert broker.respond(owner, request["id"], "accept", {"value": "ああ"})
+        assert (await asyncio.wait_for(task, 30)).content == {"value": "ああ"}
+    finally:
+        task.cancel()
+        waiter.cancel()
+        await asyncio.gather(task, waiter, return_exceptions=True)

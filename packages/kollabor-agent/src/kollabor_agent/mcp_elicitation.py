@@ -5,25 +5,37 @@ import copy
 import ipaddress
 import json
 import secrets
+import sys
 import unicodedata
+from array import array
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-import regex
+import corvus_regex_ecma262 as ecma
 from jsonschema import Draft202012Validator, FormatChecker, validators
 from jsonschema.exceptions import ValidationError
 from mcp import types
+
+
+def _compile_pattern(pattern: str):
+    # The engine's string interface replaces literal lone surrogates in a
+    # pattern. Reject them rather than silently changing what was requested.
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in pattern):
+        raise ValueError("Unsupported MCP form pattern")
+    return ecma.compile(pattern, "u", edition="es2020", timeout=0.025)
 
 
 def _bounded_pattern(_validator: Any, pattern: str, instance: Any, _schema: Any):
     if not isinstance(instance, str):
         return
     try:
-        matched = regex.search(pattern, instance, flags=regex.ASCII, timeout=0.025)
-    except (regex.error, TimeoutError):
-        matched = None
-    if matched is None:
+        encoding = "utf-16-le" if sys.byteorder == "little" else "utf-16-be"
+        units = array("H", instance.encode(encoding, "surrogatepass"))
+        matched = _compile_pattern(pattern).test(units)
+    except (ecma.error, ValueError):
+        matched = False
+    if not matched:
         yield ValidationError("The value does not match the requested pattern")
 
 
@@ -83,8 +95,8 @@ def _form_schema(raw: Any) -> dict[str, Any]:
                 if not isinstance(pattern, str) or len(pattern) > 512:
                     raise ValueError("Unsupported MCP form pattern")
                 try:
-                    regex.compile(pattern, flags=regex.ASCII)
-                except regex.error:
+                    _compile_pattern(pattern)
+                except (ecma.error, ValueError):
                     raise ValueError("Unsupported MCP form pattern") from None
             if "format" in field and (not isinstance(field["format"], str)
                                       or field["format"] not in {"email", "uri", "date", "date-time"}):
@@ -120,7 +132,12 @@ def _form_schema(raw: Any) -> dict[str, Any]:
             raise ValueError("Unsupported MCP form schema")
     schema = {**copy.deepcopy(raw), "additionalProperties": False}
     try:
-        Draft202012Validator.check_schema(schema)
+        # jsonschema's own meta-schema checker uses Python regex syntax. The
+        # patterns above were already checked using the ECMAScript grammar.
+        meta_schema = copy.deepcopy(schema)
+        for field in meta_schema.get("properties", {}).values():
+            field.pop("pattern", None)
+        Draft202012Validator.check_schema(meta_schema)
     except Exception:
         raise ValueError("Unsupported MCP form schema") from None
     return schema

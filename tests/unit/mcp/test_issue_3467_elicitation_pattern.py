@@ -32,9 +32,10 @@ async def test_pattern_rejects_mismatch_then_accepts_matching_answer():
 
 
 def test_pattern_timeout_rejects_the_value(monkeypatch):
-    def expired(*_args, **_kwargs):
-        raise TimeoutError
+    class Expired:
+        def test(self, *_args):
+            raise mcp_elicitation.ecma.MatchLimitError("limit")
 
-    monkeypatch.setattr(mcp_elicitation.regex, "search", expired)
+    monkeypatch.setattr(mcp_elicitation, "_compile_pattern", lambda _pattern: Expired())
     errors = list(mcp_elicitation._bounded_pattern(None, "(a+)+$", "a" * 1000 + "!", {}))
     assert len(errors) == 1
