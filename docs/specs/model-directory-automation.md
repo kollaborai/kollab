@@ -47,11 +47,19 @@ does not write the registry.
   `update_model_directory.py`. A new entry gets
   `false` for a capability the source did not state, and is skipped without a
   valid context window.
-- OpenRouter IDs that differ only by a `:free` or `:nitro` style tag share
-  one registry key. The untagged row wins ties, other variants fill missing
-  fields, and `context_window` and `max_output` take the lowest positive
-  value any variant reports (a curated output-cap override counts as a
-  reported cap), so the result does not depend on row order.
+- OpenRouter IDs that differ only by a `:free`, `:nitro` or `:tee` style tag
+  share one registry key. The untagged row keeps its own `context_window` and
+  `max_output`: one that its row leaves out stays as the registry has it, and a
+  `max_output` that neither has stays unknown. Other variants fill other missing
+  fields, and the window of a new entry, which cannot be without one. A tagged
+  ID gets its own entry under its full ID when the lookup, which takes the
+  longest entry that an ID starts with, would give it another window or cap
+  than its own row states, or than the untagged entry has where its row states
+  none. It also gets one when its cap is unknown, because the lookup goes on to
+  shorter names unless the ID has an entry. That entry starts as a copy of the
+  untagged one, and a refresh changes in it only what its own row states. A key
+  with no untagged row takes the lowest positive value any variant reports. The
+  result does not depend on row order.
 - `OPENROUTER_MAX_OUTPUT_OVERRIDES` in the generator holds output caps the
   source comments tie to the providers' own model specs (DeepSeek V4.1 Flash,
   GLM 5.2 to 5.4). An override applies to a model or to the alias target it points at,

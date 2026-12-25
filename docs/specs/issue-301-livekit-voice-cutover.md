@@ -108,8 +108,12 @@ them, and no voice screen shows classifier controls, status or decisions.
   cough (no words within 2 s) resumes it.
 - The talked-over reply keeps only the part that was played, marked
   interrupted: the worker posts `turns/{id}/interrupted`, the Engine calls
-  `state.voice_interrupted_reply`. Attach RPCs answer in the order they came, so
-  no handler waits on a turn: a cut whose turn still has a round to run is
+  `state.voice_interrupted_reply`. Turn mutations on an attached socket,
+  including `state.send_message`, `state.send_message_batch`,
+  `state.cancel_current_request`, `state.voice_interrupted_reply`, ACP submit
+  and cancel, and interactive input, stay FIFO. Independent RPCs such as state
+  reads run concurrently, so no unrelated handler waits on a turn: a cut whose
+  turn still has a round to run is
   queued on it (`QueueProcessor.after_turn`), answered at once, and lands under
   the turn lock as soon as no round of that turn is left, always before the next
   model call. A cut that lands late publishes `voice_reply_cut` and open windows
