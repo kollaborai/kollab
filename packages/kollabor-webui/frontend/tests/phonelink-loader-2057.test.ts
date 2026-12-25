@@ -185,11 +185,12 @@ describe("PhoneLink loader cache-first boot, gzipped CSS, IDB close, and wake (#
     };
     installMockIdb(stored);
     fake.connect = async () => undefined;
-    fake.fetch = async () =>
-      new Response(JSON.stringify({ detail: "engine restarting" }), {
-        status: 503,
-        headers: { "Content-Type": "application/json" },
-      });
+    const answer = new Response(JSON.stringify({ detail: "engine restarting" }), {
+      status: 503,
+      headers: { "Content-Type": "application/json" },
+    });
+    const dropped = vi.spyOn(answer.body!, "cancel");
+    fake.fetch = async () => answer;
 
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
@@ -208,7 +209,9 @@ describe("PhoneLink loader cache-first boot, gzipped CSS, IDB close, and wake (#
     await vi.waitFor(() => {
       expect(document.getElementById("root")?.textContent).toBe("still-running");
     });
-    await new Promise((r) => setTimeout(r, 30));
+    // The loader drops the answer's body and throws; one turn of the event loop later its catch has run.
+    await vi.waitFor(() => expect(dropped).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     // Must stay on the non-blocking reconnect banner, never an AppRefused alert screen.
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
