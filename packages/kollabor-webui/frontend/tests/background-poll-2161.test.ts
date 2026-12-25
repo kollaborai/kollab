@@ -47,10 +47,10 @@ afterEach(() => {
 it("asks a while after each answer", async () => {
   await pass(4);
   chats = slow(1);
-  agents = slow(1);
+  agents = slow(2);
   await pass(8);
 
-  expect(asked).toEqual(["3s", "7s", "12s"]);
+  expect(asked).toEqual(["3s", "6s", "11s"]);
 });
 
 it.each(["chats", "agents"])("waits longer after each failure of the %s, for half a minute at most", async (what) => {
@@ -92,6 +92,23 @@ it.each(["chats", "agents"])("asks for new lists at once also while an answer ab
 
   expect(before.aborted).toBe(true); // an old answer cannot come in after the new one
   expect(asked).toEqual([...(what === "chats" ? [] : ["3s"]), "4s new", "7s"]);
+});
+
+it("asks for new lists of agents also when no answer about the chats comes, and once", async () => {
+  chats = slow(3600);
+  await pass(4);
+  poll.now();
+  await pass(4);
+
+  expect(asked).toEqual(["3s", "4s new"]);
+
+  // They are there. The next round, after the chats' request was given up, wants no new ones.
+  page("hidden");
+  chats = down;
+  await pass(3600);
+  page("visible");
+  await pass(0);
+  expect(asked.slice(2)).toEqual(["3608s"]);
 });
 
 it("goes on asking for new lists until it has them", async () => {
