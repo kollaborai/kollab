@@ -704,6 +704,7 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
     class FailingMCPIntegration:
         def __init__(self):
             self.reload_calls = 0
+            self.mcp_servers = {"already-enabled": {}, "retry-server": {}}
             self.server_connections = {}
             self.session_servers = {}
             self.tool_registry = {}
