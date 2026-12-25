@@ -114,3 +114,46 @@ async def test_cut_continuation_precedes_full_waiting_queue(harness):
         "Continue where you stopped.", "first", "second"
     ]
     assert "cut_by_spend_limit" not in llm.session_stats
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_limit_releases_after_raise(harness, monkeypatch):
+    import asyncio
+
+    from kollabor.llm import acp_orchestrator as module
+
+    acp, llm = harness
+    llm.spend_limit.set(1)
+    llm.session_stats["total_cost_usd"] = 1
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def poll(_seconds):
+        entered.set()
+        await release.wait()
+
+    monkeypatch.setattr(module, "spend_poll_sleep", poll)
+    task = asyncio.create_task(acp._wait_for_limit())
+    await entered.wait()
+    assert not task.done()
+    llm.spend_limit.set(5)
+    release.set()
+    await task
+
+
+@pytest.mark.asyncio
+async def test_turn_without_a_cost_reports_unknown(harness):
+    acp, llm = harness
+    acp._on_runner_update({"kind": "turn_finished", "stop_reason": "end_turn"})
+    assert acp.reports_cost is False
+    assert llm.session_stats["total_cost_usd"] == 0
+
+
+@pytest.mark.asyncio
+async def test_new_process_does_not_reset_chat_cost(harness):
+    acp, llm = harness
+    acp._count_spend_report({"currency": "USD", "amount": 2})
+    runner = object()
+    acp._runner = runner
+    await acp._runner_lifecycle("starting", runner)
+    acp._count_spend_report({"currency": "USD", "amount": 1})
+    assert llm.session_stats["total_cost_usd"] == 3

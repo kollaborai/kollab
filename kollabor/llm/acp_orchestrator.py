@@ -2238,6 +2238,26 @@ class ACPOrchestrator:
         while self.spend_paused:
             await spend_poll_sleep(1)
         self._spend_notice_shown = False
+        runner = self._runner
+        llm = self.event_bus.get_service("llm_service")
+        stats = getattr(llm, "session_stats", None)
+        if (runner is None or not isinstance(stats, dict) or not stats.get("cut_by_spend_limit")
+                or not runner._queue_release.is_set() or runner._queue_handoff_batch is not None):
+            return
+        # Reserve the continuation even when all normal admission slots are occupied.
+        queue = runner._queue
+        maximum = queue._maxsize
+        queue._maxsize = 0
+        try:
+            admission = self.admit(
+                "Continue where you stopped.", request_id=f"spend-limit-{uuid.uuid4().hex}",
+                source="spend_limit", record=False,
+            )
+            queue._queue.remove(admission)
+            queue._queue.appendleft(admission)
+            stats.pop("cut_by_spend_limit", None)
+        finally:
+            queue._maxsize = maximum
 
     def _count_spend_report(self, cost: Any) -> None:
         """Count cumulative USD reports once, even when a process restarts."""
@@ -2367,6 +2387,8 @@ class ACPOrchestrator:
                     observed.text += str(update.get("text") or "")
         payload = update.get("payload") or {}
         llm = self.event_bus.get_service("llm_service")
+        if kind == "turn_finished" and update.get("stop_reason") == "end_turn" and self.reports_cost is None:
+            self._set_reports_cost(False)
         if kind == "turn_start":
             stats = getattr(llm, "session_stats", None)
             if isinstance(stats, dict):

@@ -1969,6 +1969,7 @@ class ACPRunner:
             or dispatch_order < 1
         ):
             dispatch_order = 0
+        stop_reason = None
         try:
             if admission.images and not self.supports_image_input:
                 raise ACPError(
@@ -2036,6 +2037,7 @@ class ACPRunner:
             if identity is self._worker_identity and self.update_callback is not None:
                 self.update_callback({
                     "kind": "turn_finished",
+                    "stop_reason": stop_reason,
                     "request_id": admission.request_id,
                     "turn_id": turn_id,
                     "generation": generation,
