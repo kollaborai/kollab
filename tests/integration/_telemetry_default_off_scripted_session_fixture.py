@@ -231,6 +231,8 @@ async def main():
         relay = RelayClient.__new__(RelayClient)
         relay.public_key = local.verify_key.encode().hex()
         relay._store = SimpleNamespace(key=local)
+        relay._curve_private_key = local.to_curve25519_private_key()
+        relay._peer_boxes = {}
         relay._session_id = "session-alpha"
         relay._peers = {peer: "session-beta"}
         relay.state = SimpleNamespace(approvals={peer})
