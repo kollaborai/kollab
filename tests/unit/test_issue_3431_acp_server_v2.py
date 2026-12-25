@@ -480,3 +480,49 @@ def test_v2_diff_patch_marks_missing_final_newline():
 
     assert diff.patch is not None
     assert "-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file\n" in diff.patch.text
+
+
+@pytest.mark.asyncio
+async def test_v2_turn_forwards_usage_and_survives_an_update_v2_cannot_carry(agent, engine_factory, tmp_path):
+    editor, client, server = _editor_pair(_router(agent))
+    try:
+        await _within(client.initialize(
+            protocol_version=2,
+            info=acp_v2.schema.Implementation(name="fake-editor", version="1"),
+        ))
+        created = await _within(client.new_session(cwd=str(tmp_path)))
+        engine = engine_factory.instances[-1]
+
+        async def rpc(method, params):
+            if method == "state.acp_submit":
+                request_id = params["request_id"]
+                for event in (
+                    {"type": "usage_update",
+                     "payload": {"sessionUpdate": "usage_update", "used": 12, "size": 200}},
+                    # v1 "plan" has no v2 update of the same shape; it must not end the turn.
+                    {"type": "acp_update",
+                     "update": {"sessionUpdate": "plan", "entries": [
+                         {"content": "step", "priority": "medium", "status": "pending"}]}},
+                    {"type": "token", "text": "done"},
+                    {"type": "turn_complete", "stop_reason": "end_turn"},
+                ):
+                    engine.events.put_nowait({"request_id": request_id, **event})
+                return {"accepted": True}
+            return {}
+
+        engine.daemon.rpc.call.side_effect = rpc
+        await _within(client.prompt(
+            session_id=created.session_id,
+            prompt=[acp_v2.schema.TextContentBlock(type="text", text="hello")],
+        ))
+
+        updates = [update for session_id, update in editor.updates if session_id == created.session_id]
+        kinds = [update.session_update for update in updates]
+        assert kinds == [
+            "user_message_chunk", "state_update", "usage_update", "agent_message_chunk", "state_update",
+        ]
+        assert (updates[2].used, updates[2].size) == (12, 200)
+        assert updates[-1].state == "idle" and updates[-1].stop_reason == "end_turn"
+    finally:
+        await client.close()
+        await server.close()

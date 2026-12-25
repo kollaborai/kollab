@@ -586,7 +586,8 @@ async def test_real_stdio_invalid_session_and_workspace_never_spawn_daemon(tmp_p
     async with client(workspace, home) as connection:
         with pytest.raises(ProtocolFailure) as failure:
             await connection.rpc("session/new", {"cwd": str(workspace), "mcpServers": []})
-        assert failure.value.error["code"] == -32602
+        # The protocol router refuses any first request that is not initialize as an invalid request.
+        assert failure.value.error["code"] == -32600
         await connection.initialize()
         for folder in ["relative-folder", str(workspace / "missing-folder")]:
             with pytest.raises(ProtocolFailure) as failure:
