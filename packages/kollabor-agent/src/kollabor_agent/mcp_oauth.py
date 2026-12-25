@@ -124,6 +124,38 @@ def _validate_auth_url(url: str, server_url: str) -> None:
         )
 
 
+def validate_client_registration(
+    client: OAuthClientInformationFull, server_url: str, redirect_uri: str | None = None,
+) -> None:
+    """Validate client information without including its contents in errors."""
+    try:
+        if (not isinstance(client, OAuthClientInformationFull)
+                or not client.client_id or len(client.client_id) > 2048
+                or any(ord(char) < 32 or ord(char) == 127 for char in client.client_id)
+                or not isinstance(client.issuer, str) or not client.issuer or len(client.issuer) > 2048
+                or any(ord(char) <= 32 or ord(char) >= 127 for char in client.issuer)
+                or client.token_endpoint_auth_method not in ("none", "client_secret_basic", "client_secret_post")
+                or (client.token_endpoint_auth_method == "none" and client.client_secret)
+                or (client.token_endpoint_auth_method != "none" and not client.client_secret)
+                or (client.client_secret is not None and len(client.client_secret) > 8192)
+                or (client.client_secret_expires_at not in (None, 0)
+                    and client.client_secret_expires_at <= time.time())):
+            raise ValueError
+        issuer = urlsplit(client.issuer)
+        if issuer.query or issuer.fragment:
+            raise ValueError
+        _validate_auth_url(client.issuer, server_url)
+        if client.redirect_uris is not None:
+            if not client.redirect_uris or len(client.redirect_uris) > 128:
+                raise ValueError
+            redirects = [str(uri) for uri in client.redirect_uris]
+            matches = [_covers_callback(uri, redirect_uri or uri) for uri in redirects]
+            if redirect_uri is not None and not any(matches):
+                raise ValueError
+    except (ValueError, TypeError):
+        raise ValueError("MCP client registration is invalid") from None
+
+
 class _StoredOAuthClientProvider(OAuthClientProvider):
     """Serialize refresh and rediscover a stored issuer before using its token."""
 
@@ -439,37 +471,9 @@ class MCPAuthorization:
             raise ValueError("MCP client registration is invalid")
         if client_registration is not None:
             if (not isinstance(storage, MCPTokenStorage) or storage.registration_key != registration_key
-                    or not isinstance(registration_key, str) or not registration_key or len(registration_key) > 256
-                    or not isinstance(client_registration, OAuthClientInformationFull)
-                    or not client_registration.client_id or len(client_registration.client_id) > 2048
-                    or any(ord(char) < 32 or ord(char) == 127 for char in client_registration.client_id)
-                    or not isinstance(client_registration.issuer, str)
-                    or not client_registration.issuer or len(client_registration.issuer) > 2048
-                    or any(ord(char) <= 32 or ord(char) >= 127 for char in client_registration.issuer)
-                    or client_registration.token_endpoint_auth_method not in (
-                        "none", "client_secret_basic", "client_secret_post"
-                    )
-                    or (client_registration.token_endpoint_auth_method == "none" and client_registration.client_secret)
-                    or (client_registration.token_endpoint_auth_method != "none"
-                        and not client_registration.client_secret)
-                    or (client_registration.client_secret is not None and len(client_registration.client_secret) > 8192)
-                    or (client_registration.client_secret_expires_at not in (None, 0)
-                        and client_registration.client_secret_expires_at <= time.time())):
+                    or not isinstance(registration_key, str) or not registration_key or len(registration_key) > 256):
                 raise ValueError("MCP client registration is invalid")
-            try:
-                issuer = urlsplit(client_registration.issuer)
-                if issuer.query or issuer.fragment:
-                    raise ValueError
-                _validate_auth_url(client_registration.issuer, server_url)
-                registered_redirects = client_registration.redirect_uris
-                if registered_redirects is not None:
-                    if not registered_redirects or len(registered_redirects) > 128:
-                        raise ValueError
-                    matches = [_covers_callback(str(uri), redirect_uri) for uri in registered_redirects]
-                    if not any(matches):
-                        raise ValueError
-            except ValueError:
-                raise ValueError("MCP client registration is invalid") from None
+            validate_client_registration(client_registration, server_url, redirect_uri)
         elif isinstance(storage, MCPTokenStorage) and storage.registration_key is not None:
             raise ValueError("MCP client registration does not match protected storage")
         self._server_url = server_url

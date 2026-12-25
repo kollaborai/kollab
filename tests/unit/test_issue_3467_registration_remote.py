@@ -3,10 +3,9 @@
 import ipaddress
 
 import httpx
+import kollabor_webui.server as webui_server
 import pytest
 from fastapi import FastAPI
-
-import kollabor_webui.server as webui_server
 from kollabor_engine.routes import mcp
 from kollabor_engine.session_context import SESSION_READ_CONTEXT_SCOPE_KEY
 
@@ -37,6 +36,7 @@ async def test_remote_webui_blocks_registration_before_forwarding(monkeypatch, p
                 "Origin": "http://10.8.0.1:8080",
             })
     assert response.status_code == 403
+    assert response.headers["cache-control"] == "no-store"
     assert "fixture-secret" not in response.text
     assert calls == []
 
@@ -59,4 +59,30 @@ async def test_engine_rejects_registration_from_remote_devices(source):
         response = await client.put("/mcp/servers/docs/client-registration", json={"client_secret": "fixture-secret"},
                                     headers=headers)
     assert response.status_code == 403
+    assert response.headers["cache-control"] == "no-store"
     assert "fixture-secret" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_local_webui_forwards_registration(monkeypatch):
+    calls = []
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"{}"
+
+    monkeypatch.setattr(webui_server, "interface_networks_for_hosts", lambda _hosts: (
+        ipaddress.ip_network("127.0.0.0/8"),
+    ))
+    engine = httpx.MockTransport(
+        lambda request: calls.append(request.url.path) or httpx.Response(200, stream=Stream())
+    )
+    app = webui_server.create_app("http://127.0.0.1:7433", transport=engine, bind_hosts=["127.0.0.1"])
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
+            response = await client.put("/engine/mcp/servers/docs/client-registration", json={}, headers={
+                "Origin": "http://127.0.0.1:8080",
+            })
+    assert response.status_code == 200
+    assert calls == ["/mcp/servers/docs/client-registration"]

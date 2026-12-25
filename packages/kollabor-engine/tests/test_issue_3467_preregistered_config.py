@@ -1,5 +1,6 @@
 """Registered client settings are protected and bound to the current server."""
 
+import asyncio
 import json
 
 import httpx
@@ -51,9 +52,22 @@ async def test_registration_is_stored_protected_and_hidden_from_settings(client,
     listed = (await http.get("/mcp/servers")).json()["servers"]["server"]
     assert listed["has_client_registration"] is True
     assert "fixture-client-secret" not in json.dumps(listed)
+    assert "registered-client" not in json.dumps(listed)
+    assert "client_registration_ref" not in listed
     config_text = (tmp_path / "mcp" / "mcp_settings.json").read_text()
     assert "fixture-client-secret" not in config_text
     assert any("fixture-client-secret" in value for value in vault.values())
+    changed = await http.put("/mcp/servers/server", json={
+        "type": "http", "url": "https://server.example/mcp", "description": "changed",
+    })
+    assert changed.status_code == 200
+    assert changed.json()["config"]["has_client_registration"] is True
+    refused = await http.put("/mcp/servers/server", json={"type": "http", "url": "https://other.example/mcp"})
+    assert refused.status_code == 409
+    assert (await http.get("/mcp/servers")).json()["servers"]["server"]["url"] == "https://server.example/mcp"
+    removed = await http.delete("/mcp/servers/server")
+    assert removed.status_code == 409
+    assert (await http.get("/mcp/servers")).json()["servers"]["server"]["has_client_registration"] is True
 
 
 @pytest.mark.asyncio
@@ -92,3 +106,54 @@ async def test_public_client_needs_no_secret(client):
         revision, client_secret=None, token_endpoint_auth_method="none",
     ))
     assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_registration_updates_cannot_both_use_the_same_revision(client):
+    http, vault = client
+    await http.post("/mcp/servers", json={"name": "server", "type": "http", "url": "https://server.example/mcp"})
+    revision = (await http.get("/mcp/servers")).json()["servers"]["server"]["connection_revision"]
+    first, second = await asyncio.gather(
+        http.put("/mcp/servers/server/client-registration", json=registration(revision)),
+        http.put("/mcp/servers/server/client-registration", json=registration(revision, client_secret="other-secret")),
+    )
+    assert sorted((first.status_code, second.status_code)) == [200, 409]
+    saved = [value for key, value in vault.items() if key.endswith("-registration")]
+    assert len(saved) == 1
+
+
+@pytest.mark.asyncio
+async def test_changed_hidden_url_query_changes_revision(client):
+    http, vault = client
+    await http.post("/mcp/servers", json={
+        "name": "server", "type": "http", "url": "https://server.example/mcp?access=first-secret",
+    })
+    first = (await http.get("/mcp/servers")).json()["servers"]["server"]
+    await http.put("/mcp/servers/server", json={
+        "type": "http", "url": "https://server.example/mcp?access=second-secret",
+    })
+    second = (await http.get("/mcp/servers")).json()["servers"]["server"]
+    assert first["url"] == second["url"]
+    assert first["connection_revision"] != second["connection_revision"]
+    result = await http.put("/mcp/servers/server/client-registration", json=registration(first["connection_revision"]))
+    assert result.status_code == 409
+    assert all("fixture-client-secret" not in value for value in vault.values())
+
+
+@pytest.mark.asyncio
+async def test_refused_url_change_does_not_leave_an_untracked_secret(client):
+    http, vault = client
+    await http.post("/mcp/servers", json={
+        "name": "server", "type": "http", "url": "https://server.example/mcp?access=first-secret",
+    })
+    current = (await http.get("/mcp/servers")).json()["servers"]["server"]
+    saved = await http.put("/mcp/servers/server/client-registration", json=registration(current["connection_revision"]))
+    assert saved.status_code == 200
+    updated = await http.put("/mcp/servers/server", json={
+        "type": "http", "url": "https://server.example/mcp?access=second-secret",
+    })
+    assert updated.status_code == 409
+    assert all("second-secret" not in value for value in vault.values())
+    kept = await http.put("/mcp/servers/server", json={"type": "http", "url": current["url"], "enabled": False})
+    assert kept.status_code == 200
+    assert kept.json()["config"]["has_client_registration"] is True

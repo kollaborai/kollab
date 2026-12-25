@@ -100,6 +100,18 @@ host on a different origin from the MCP server is currently not supported.
 Changing the metadata URL selects a different client identity; a new sign-in may
 be required, and credentials belonging to the previous identity remain stored.
 
+If the provider has already registered a client for you, save the server first,
+then choose **Edit → Advanced sign-in → Set up client registration** on the
+computer running Kollab. Enter the
+authorization issuer, client ID, and the required client authentication method
+and secret. Public clients do not need a secret. For sign-in on this computer,
+the provider must allow `http://127.0.0.1/callback` with varying loopback ports.
+The secret is kept in this computer's credential storage and is not shown when
+you reopen settings. You can replace a saved registration, but removal is still
+under development; until it is available, the server cannot be deleted and its
+URL and transport cannot be changed while a registration is saved. Disconnecting
+does not revoke access at the provider.
+
 For a connected server that advertises resources or prompts, expand
 **Browse server content** to list resources, templates, and prompts. Read a
 resource by selecting it or by entering a URI from a template; select a prompt,

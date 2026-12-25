@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { EngineApi } from "@/api";
+import { ApiError, type EngineApi } from "@/api";
 import { McpSettings } from "@/components/panels/McpSettings";
 
 let element: HTMLDivElement;
@@ -54,4 +54,47 @@ it("does not offer registration editing for a read-only or local server", async 
   expect(element.textContent).not.toContain("Set up client registration");
   await act(async () => root.render(<McpSettings api={api} readOnly />));
   expect(element.querySelector("input[name=registration-secret]")).toBeNull();
+});
+
+it("does not attach credentials while the visible server URL has unsaved edits", async () => {
+  const api = {
+    listMcpServers: vi.fn().mockResolvedValue({ servers: { docs: {
+      type: "http", url: "https://resource.example/mcp", connection_revision: "a".repeat(64),
+    } } }),
+    setMcpClientRegistration: vi.fn(),
+  } as unknown as EngineApi;
+  await act(async () => root.render(<McpSettings api={api} />));
+  await act(async () => button("Edit").click());
+  const serverUrl = [...element.querySelectorAll("input")].find((input) => input.value === "https://resource.example/mcp")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(serverUrl, "https://other.example/mcp");
+    serverUrl.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => button("Set up client registration").click());
+  await enter("registration-issuer", "https://issuer.example/auth");
+  await enter("registration-client-id", "client-id");
+  await enter("registration-secret", "fixture-secret");
+  await act(async () => button("Save client registration").click());
+  expect(api.setMcpClientRegistration).not.toHaveBeenCalled();
+  expect(element.textContent).toContain("Save server changes before configuring its client registration.");
+});
+
+it("shows a safe stale-settings error without displaying server response text", async () => {
+  const api = {
+    listMcpServers: vi.fn().mockResolvedValue({ servers: { docs: {
+      type: "http", url: "https://resource.example/mcp", connection_revision: "a".repeat(64),
+    } } }),
+    setMcpClientRegistration: vi.fn().mockRejectedValue(new ApiError("fixture-secret", 409, {
+      detail: "MCP server settings changed. Reload and try again.",
+    })),
+  } as unknown as EngineApi;
+  await act(async () => root.render(<McpSettings api={api} />));
+  await act(async () => button("Edit").click());
+  await act(async () => button("Set up client registration").click());
+  await enter("registration-issuer", "https://issuer.example/auth");
+  await enter("registration-client-id", "client-id");
+  await enter("registration-secret", "fixture-secret");
+  await act(async () => button("Save client registration").click());
+  expect(element.textContent).toContain("Server settings changed. Reopen Edit and try again.");
+  expect(element.textContent).not.toContain("fixture-secret");
 });

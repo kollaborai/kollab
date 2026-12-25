@@ -831,6 +831,8 @@ export type McpServerConfig = {
   command?: string;
   url?: string;
   client_metadata_url?: string | null;
+  connection_revision?: string;
+  has_client_registration?: boolean;
   url_requires_reentry?: boolean;
   args?: string[];
   enabled?: boolean;
@@ -2397,6 +2399,15 @@ export class EngineApi {
     return this.json<{ servers: Record<string, McpServerConfig> }>(
       "/mcp/servers",
     );
+  }
+
+  setMcpClientRegistration(name: string, registration: {
+    revision: string; issuer: string; client_id: string; client_secret: string | null;
+    token_endpoint_auth_method: "none" | "client_secret_basic" | "client_secret_post";
+  }) {
+    return this.json<{ ok: boolean }>(`/mcp/servers/${encodeURIComponent(name)}/client-registration`, {
+      method: "PUT", body: JSON.stringify(registration),
+    });
   }
 
   getSessionMcp(sessionId: string) {

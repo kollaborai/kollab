@@ -632,17 +632,15 @@ Kollab metadata document is published yet: a person using this option must
 provide a document the authorization server can reach. Cross-origin private
 metadata hosts remain restricted by the current network boundary. Where issuer
 metadata advertises neither an available document nor a registration endpoint,
-the draft stops instead of guessing a registration URL; user-entered
-pre-registration is still needed.
+the draft stops instead of guessing a registration URL.
 
 An internal authorization path now accepts explicitly supplied, issuer-bound
 client information and prefers it over metadata documents and dynamic
 registration. It rejects a changed issuer, callback mismatch, expired client
 secret and a cached client that differs from the supplied registration; it also
 sanitizes token-response errors. Offline fixtures exercise public clients and
-the client-secret basic and post methods, but this is not a user-facing
-registration flow. Protected
-configuration, safe updates and removal, agent wiring, real issuers and the
+the client-secret basic and post methods. Protected configuration and agent
+wiring are in the draft; safe removal, real issuers and the
 remaining client authentication methods still need implementation or proof.
 
 Stored credentials are associated with the configured client metadata URL as
@@ -677,9 +675,14 @@ do not present disconnect or configuration removal as provider-side revocation.
 The internal store can now reserve an issuer-scoped registration record before
 writing it, validate that a reference belongs to the server's inventory, and
 include it in the existing checked-deletion routine. An isolated encrypted-vault
-fixture covers storage and removal with a simulated keyring. No settings or
-agent path uses these records yet, and the user-facing forget action and
-cross-process session coordination remain open.
+fixture covers storage and removal with a simulated keyring. App Settings can
+save or replace the registration and an offline engine-to-agent fixture covers
+authorization and reconnect. Registration input is accepted only from the
+computer running Kollab, with guards in both the web proxy and engine. Removal
+in the UI is not implemented, so deleting the server or changing its URL or
+transport while a registration is saved is blocked. The
+user-facing forget action and cross-process session coordination remain open;
+do not ship this lifecycle until removal and recovery are complete.
 
 The draft now keeps issuer-specific credential records beneath the server
 identity, with an active record selected only after the new client record is

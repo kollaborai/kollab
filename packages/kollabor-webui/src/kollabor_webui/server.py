@@ -339,6 +339,16 @@ def create_app(
                 status_code=403,
                 headers=NO_STORE_HEADERS,
             )
+        if (
+            request.method == "PUT"
+            and re.fullmatch(r"/mcp/servers/[^/]+/client-registration", routed)
+            and not _is_local(request)
+        ):
+            return JSONResponse(
+                {"detail": "Set up the client registration on the computer running Kollab."},
+                status_code=403,
+                headers=NO_STORE_HEADERS,
+            )
         if first == "plugins" and not _is_local(request):
             from kollabor_engine.routes.plugins import remote_plugin_route_allowed
 

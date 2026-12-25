@@ -45,6 +45,16 @@ try {
     await pane.getByRole("button", { name: "Edit" }).click();
     await pane.getByText("Advanced sign-in", { exact: true }).click();
     assert.equal(await pane.getByLabel("Client metadata URL (optional)").inputValue(), "https://client.example/client.json?version=public");
+    await pane.getByRole("button", { name: "Set up client registration" }).click();
+    await pane.getByLabel("Authorization issuer").fill("https://issuer.example/auth");
+    await pane.getByLabel("Client ID").fill("fixture-client");
+    await pane.getByLabel("Client secret", { exact: true }).fill("fixture-secret");
+    await pane.getByRole("button", { name: "Save client registration" }).scrollIntoViewIfNeeded();
+    if (output) await page.screenshot({ path: path.join(output, `registered-settings-${theme}-${width}.png`), animations: "disabled", fullPage: true });
+    await pane.getByRole("button", { name: "Save client registration" }).click();
+    await pane.getByRole("button", { name: "Replace client registration" }).click();
+    assert.equal(await pane.getByLabel("Client secret", { exact: true }).inputValue(), "");
+    await pane.getByRole("button", { name: "Cancel registration" }).click();
   }
   assert.deepEqual(errors, []);
   console.log("MCP metadata settings fixture passed at 390, 820, and 1440px in both themes.");

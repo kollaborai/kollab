@@ -1161,6 +1161,26 @@ class MCPIntegration:
         result = self._oauth_results.get(attempt_id)
         return result[1] if result and result[0] == server_name else "expired"
 
+    async def _mcp_authorization_inputs(
+        self, server_name: str, url: str, config: Dict[str, Any],
+    ) -> tuple[MCPTokenStorage, Dict[str, Any]]:
+        metadata_url = config.get("client_metadata_url")
+        options: Dict[str, Any] = {"client_metadata_url": metadata_url} if metadata_url else {}
+        reference = config.get("client_registration_ref")
+        if ("client_registration_ref" in config
+                and (not isinstance(reference, str) or not reference or len(reference) > 256)):
+            raise ValueError("MCP client registration is unavailable")
+        if reference:
+            options["registration_key"] = reference
+        storage = MCPTokenStorage(server_name, url, **options)
+        if reference:
+            try:
+                async with storage.lease():
+                    options["client_registration"] = await storage.get_registration(reference)
+            except Exception:
+                raise ValueError("MCP client registration is unavailable") from None
+        return storage, options
+
     async def begin_mcp_authorization(self, server_name: str, redirect_uri: str) -> Dict[str, Any]:
         """Start one authorization attempt; caller must bind the redirect to its device."""
         config = self.mcp_servers.get(server_name)
@@ -1172,9 +1192,7 @@ class MCPIntegration:
         if any(attempt[0] == server_name for attempt in self._oauth_attempts.values()):
             raise ValueError("Authorization is already in progress for this server")
 
-        metadata_url = config.get("client_metadata_url")
-        auth_options = {"client_metadata_url": metadata_url} if metadata_url else {}
-        storage = MCPTokenStorage(server_name, url, **auth_options)
+        storage, auth_options = await self._mcp_authorization_inputs(server_name, url, config)
         authorization = MCPAuthorization(url, redirect_uri, storage, **auth_options)
         connection = MCPHttpConnection(server_name, url, auth=authorization.provider, startup_timeout=300)
         attempt_id = secrets.token_urlsafe(24)
@@ -1375,10 +1393,16 @@ class MCPIntegration:
         # Create new connection, injecting session auth into subprocess env
         if remote and connection_override is not None:
             connection = connection_override
-        elif remote and MCPTokenStorage.has_prior_attempt(server_name, command):
-            metadata_url = server_config.get("client_metadata_url")
-            auth_options = {"client_metadata_url": metadata_url} if metadata_url else {}
-            storage = MCPTokenStorage(server_name, command, **auth_options)
+        elif remote and ("client_registration_ref" in server_config
+                         or MCPTokenStorage.has_prior_attempt(server_name, command)):
+            try:
+                storage, auth_options = await self._mcp_authorization_inputs(server_name, command, server_config)
+            except ValueError:
+                errors[server_name] = "registration_unavailable"
+                self.start_errors[server_name] = (
+                    "The saved client registration is unavailable. Check credential storage."
+                )
+                return []
             authorization = MCPAuthorization(
                 command, "http://127.0.0.1:1/callback", storage, interactive=False, **auth_options
             )

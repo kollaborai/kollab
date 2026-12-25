@@ -21,8 +21,9 @@ from kollabor_agent.mcp_http import MCPHttpConnection
 
 
 @pytest.mark.asyncio
-async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_path):
-    vault, exchanges, registrations = {}, [], []
+@pytest.mark.parametrize("expire_token", [False, True])
+async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_path, expire_token):
+    vault, exchanges, grants, registrations = {}, [], [], []
     endpoint, issuer = "https://fixture.test/mcp", "https://fixture.test/auth"
     config_dir, project_dir = tmp_path / "config", tmp_path / "project"
     project_dir.mkdir()
@@ -42,7 +43,8 @@ async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_
         return JSONResponse({
             "issuer": issuer, "authorization_endpoint": f"{issuer}/authorize", "token_endpoint": f"{issuer}/token",
             "registration_endpoint": f"{issuer}/register", "response_types_supported": ["code"],
-            "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+            "code_challenge_methods_supported": ["S256"],
+            "token_endpoint_auth_methods_supported": ["client_secret_basic"],
         })
 
     async def register(_request):
@@ -51,6 +53,11 @@ async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_
 
     async def token(request):
         exchanges.append(request.headers.get("authorization"))
+        grant = parse_qs((await request.body()).decode()).get("grant_type", [""])[0]
+        grants.append(grant)
+        if expire_token and grant == "authorization_code":
+            return JSONResponse({"access_token": "fixture-token", "token_type": "Bearer", "expires_in": 0,
+                                 "refresh_token": "fixture-refresh"})
         return JSONResponse({"access_token": "fixture-token", "token_type": "Bearer"})
 
     auth_app = Starlette(routes=[
@@ -91,12 +98,16 @@ async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_
             result = await integration.begin_mcp_authorization("fixture", "http://127.0.0.1:54321/callback")
             challenge = parse_qs(urlsplit(result["authorization_url"]).query)
             assert challenge["client_id"] == ["registered-client"]
-            completed = await integration.complete_mcp_authorization(result["attempt_id"], "code", challenge["state"][0])
+            completed = await integration.complete_mcp_authorization(
+                result["attempt_id"], "code", challenge["state"][0]
+            )
             assert completed["status"] == "connected"
             await integration.disconnect_mcp_server("fixture")
             await integration.connect_mcp_server("fixture")
             assert integration.server_connections["fixture"].initialized
-            assert exchanges == ["Basic " + base64.b64encode(b"registered-client:fixture-secret").decode()]
+            expected_header = "Basic " + base64.b64encode(b"registered-client:fixture-secret").decode()
+            assert exchanges == [expected_header] * (2 if expire_token else 1)
+            assert grants == (["authorization_code", "refresh_token"] if expire_token else ["authorization_code"])
             assert not registrations
         finally:
             await integration.shutdown()
