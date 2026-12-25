@@ -1976,26 +1976,29 @@ class LocalStateService(StateService):
         async with transition() if callable(transition) else nullcontext():
             if profiles is None or not self._waits_for_a_provider():
                 return
+            from kollabor_ai.jobs import resolve
+            from kollabor_config.provisioned_state import ProvisionedStateError, ProvisionedStateFile
+
+            # When these cannot be read, nobody knows what is saved now. The config is read again once a second, and
+            # this message may be faster.
             read_config_again = getattr(profiles.config, "reload", None)
-            # The config is read again once a second, and this message may be faster.
             if callable(read_config_again) and read_config_again() is False:
-                return  # it cannot be read, so nobody knows what is saved now
+                return
+            try:
+                ProvisionedStateFile().read()  # the providers that came with a network
+            except ProvisionedStateError:
+                return
             saved, own = profiles.as_saved(), profiles.active_profile_name
             if saved.get_profile(own) is not None and await self._takes(own):
                 return
             if not self._llm_service.api_service.refused_without_provider:
                 return  # nobody was told yet, or somebody picked one meanwhile
-            from kollabor_ai.jobs import resolve
-            from kollabor_config.provisioned_state import ProvisionedStateError, ProvisionedStateFile
-
-            try:
-                ProvisionedStateFile().read()
-            except ProvisionedStateError:
-                return  # the agent's own provider can be in there, when it came with a network
-            default = resolve(profiles.config, saved, "default")
+            default = None
+            with suppress(Exception):  # what is saved can be of a wrong kind
+                default = resolve(profiles.config, saved, "default")
             for loadout in [None] if default is None else [default, None]:
                 applied = loadout is None
-                with suppress(Exception):  # what is saved can be of a wrong kind
+                with suppress(Exception):
                     applied = applied or self._apply_loadout(profiles.as_saved(), loadout)
                 if not applied:
                     continue

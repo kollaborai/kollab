@@ -454,6 +454,9 @@ class LoadoutManager:
 
     def get(self, name: str) -> Optional[Loadout]:
         """Exact-name lookup (explicit or implicit)."""
+        explicit = self._explicit_loadouts().get(name)
+        if explicit is not None:
+            return explicit  # without asking every provider for its models, one of them can be broken
         for loadout in self.list_loadouts():
             if loadout.name == name:
                 return loadout
