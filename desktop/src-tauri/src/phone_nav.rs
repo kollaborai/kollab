@@ -30,7 +30,7 @@ pub(crate) fn classify_navigation(url: &tauri::Url) -> NavigationDecision {
         return NavigationDecision::Stay;
     }
 
-    if matches!(url.scheme(), "https" | "mailto") {
+    if matches!(url.scheme(), "http" | "https" | "mailto") {
         NavigationDecision::OpenOutside
     } else {
         NavigationDecision::Block
@@ -91,15 +91,18 @@ mod tests {
     }
 
     #[test]
-    fn other_http_hosts_are_blocked() {
-        assert_eq!(decide("http://example.test/"), NavigationDecision::Block);
+    fn other_http_hosts_open_outside() {
+        assert_eq!(
+            decide("http://example.test/"),
+            NavigationDecision::OpenOutside
+        );
         assert_eq!(
             decide("http://tauri.localhost.evil/"),
-            NavigationDecision::Block
+            NavigationDecision::OpenOutside
         );
         assert_eq!(
             decide("http://user@tauri.localhost/"),
-            NavigationDecision::Block
+            NavigationDecision::OpenOutside
         );
     }
 
@@ -118,6 +121,13 @@ mod tests {
         #[cfg(not(target_os = "android"))]
         let app_url = "tauri://localhost:8080/";
 
-        assert_eq!(decide(app_url), NavigationDecision::Block);
+        assert_eq!(
+            decide(app_url),
+            if cfg!(target_os = "android") {
+                NavigationDecision::OpenOutside
+            } else {
+                NavigationDecision::Block
+            }
+        );
     }
 }
