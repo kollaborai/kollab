@@ -92,6 +92,8 @@ cross-origin reads and is never cached.
 - The initial phone session hello negotiates app and computer API versions.
   The app shows an update path when either peer is below the other's minimum,
   and only enables optional behavior listed in the computer's `features` field.
+  When the computer is too old, the phone directs the user to press **Update Now**
+  on the computer and offers **Try Again** after the update.
   A host that predates the version fields is API 0; a phone hello without an API
   field is API 1 for the already shipped store app.
 - The engine dispatches allowed app API calls internally. No public engine
