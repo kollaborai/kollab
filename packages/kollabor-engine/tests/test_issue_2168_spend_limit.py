@@ -29,7 +29,10 @@ async def window(monkeypatch):
     app = FastAPI()
     app.include_router(permissions.router)
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
-        yield SimpleNamespace(put=lambda body, name="s-2168": client.put(f"/sessions/{name}/spend-limit", json=body), session=session)
+        def put(body, name="s-2168"):
+            return client.put(f"/sessions/{name}/spend-limit", json=body)
+
+        yield SimpleNamespace(put=put, session=session)
 
 
 @pytest.mark.asyncio
