@@ -34,6 +34,8 @@ export type Session = {
   halted?: string;
   harness?: string;
   provider?: string;
+  /** The negotiated ACP protocol for this live session, or unknown before initialization. */
+  protocol?: string | null;
   acp_waiting?: boolean;
   acp_usage?: { used?: number; size?: number; cost?: { amount?: string | number; currency?: string } };
   acp_plan?: { entries?: Array<{ content: string; priority?: string; status?: string }> };
@@ -313,6 +315,8 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  /** False when this provider cannot start: no key, a sign-in that is gone, a missing address. Not about its model. */
+  ready?: boolean;
   api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */

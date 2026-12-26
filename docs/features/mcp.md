@@ -235,6 +235,7 @@ names the unavailable source, and offers a retry. A missing global definition is
 not evidence that an agent supplied the server; edit and delete controls stay
 disabled until global configuration is known. Connection controls stay available
 when session state is known.
+On a phone, scroll the MCP Servers dialog to reach the edit or add form and its buttons.
 
 Disconnecting a server from the session panel closes it for that session and
 removes its tools from the live agent. The saved MCP settings are unchanged, so
