@@ -1235,7 +1235,7 @@ def collect_pr_data(
     changed_tests = [(path, entry) for path, entry in head_tree.items()
                      if path not in base_tree or (entry.get("sha"), entry.get("mode")) !=
                      (base_tree[path].get("sha"), base_tree[path].get("mode"))]
-    if len(changed_tests) > 256:
+    if len(changed_tests) > 512:
         raise RuntimeError("too many changed test files; failing closed")
     total_bytes = 0
     contents: dict[str, str] = {}
