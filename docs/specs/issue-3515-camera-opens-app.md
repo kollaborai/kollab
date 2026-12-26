@@ -6,7 +6,7 @@ Owner: Mobile
 Priority score: 2 | Blocks go-live: no
 
 ## Problem
-A person who has the app and scans the pairing code with the iPhone's own camera lands on a web page. To pair the app they have to know that the scanner is inside the app. This was seen on an iPhone; how often it happens is not measured.
+A person who has the app and scans the pairing code with the iPhone's own camera lands on a web page. To pair the app they have to know that the scanner is inside the app. The app registers no web address with iOS, so iOS opens the browser. How often it happens is not measured.
 
 ## Goal and non-goals
 Scanning the code with the phone's camera opens it in the app, with the same checks as a scan inside the app. Android is no part of this: its file on the website needs the fingerprint of the key that Google Play signs with, and that key does not exist yet. Codes of a self-hosted relay stay with the browser.
@@ -16,7 +16,7 @@ Scanning the code with the phone's camera opens it in the app, with the same che
 |---|---|---|---|
 | Value | 1 to 5 | 3 | The camera is what most people try first. |
 | Reach | 1 to 5 | 1 | Once for each phone. |
-| Confidence | 1 to 3 | 2 | The way to the web page was seen; the camera with a signed app is not tried yet. |
+| Confidence | 1 to 3 | 2 | It follows from how iOS opens links; the camera with a signed app is not tried yet. |
 | Effort | 1 to 8 | 2 | A right of the app, a hand-over to the page and one dialog. |
 | Upkeep | 0 to 2 | 1 | The file on the website and the right of the app id have to stay. |
 
@@ -53,7 +53,7 @@ Core of the phone app. A plugin can not open links for an app.
 ## Security and privacy
 - A link from outside is treated like a scanned code: it pairs nothing by itself. The person still compares the fingerprint, and the computer still has to approve the phone.
 - A paired phone keeps its computer, so a foreign link can not move it to another one.
-- An address that is no pairing link is dropped. The link is not written to a log.
+- An address that is no pairing link is dropped. Kollab does not write the link to a log.
 - Nothing new leaves the phone, and the relay sees the same as before.
 
 ## Scenarios
@@ -66,8 +66,8 @@ Core of the phone app. A plugin can not open links for an app.
 - If the app is not installed, then the link opens in the browser as before.
 
 ## Failure modes
-- The link is too old: it is dropped, as an old code is in the app.
-- The link belongs to another address: it is dropped, and the app stays where it was.
+- The code is older than about five minutes: the app says **This QR code has expired. Create a new one on your computer.** and offers to scan the new one.
+- The link is no pairing link: it is dropped, and the app stays where it was.
 - The page has not loaded when the link comes in: the link waits in the session storage and is taken at the start.
 - The file on the website is missing or wrong: iOS opens the browser, as today.
 - The app id does not have the right: a store build can not be signed. For this reason the pull request waits.

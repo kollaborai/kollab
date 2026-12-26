@@ -5,6 +5,7 @@ import { launchDirectory, parseInvite } from "./invite.js";
 const DIRECTORY = "kollab.phone.directory";
 const AI_CONSENT = "kollab.phone.ai-consent";
 const NOT_PHONELINK = "This is not a PhoneLink link. Copy it from Settings\u00a0→\u00a0PhoneLink on your computer.";
+const EXPIRED = "This QR code has expired. Create a new one on your computer.";
 
 const root = document.getElementById("app");
 const scanner = (command, args) => window.__TAURI_INTERNALS__.invoke("plugin:barcode-scanner|" + command, args);
@@ -212,8 +213,15 @@ async function reachable(directory) {
 const cantReach = (directory) =>
   `Kollab can't reach ${new URL(directory).host}. Check this phone's internet connection, then try again.`;
 
+// An invite that only its age rules out. A code is good for about five minutes.
+function hasExpired(text) {
+  const expires = Number(/[#&]expires=(\d+)/.exec(String(text ?? ""))?.[1]);
+  return expires <= Date.now() / 1000 && !!parseInvite(text, expires - 1);
+}
+
 async function openInvite(text) {
   const invite = parseInvite(text, Date.now() / 1000);
+  if (!invite && hasExpired(text)) return pasteScreen("", EXPIRED);
   if (!invite) return pasteScreen(String(text ?? "").trim(), NOT_PHONELINK);
   if (navigator.onLine !== false) {
     const reachableDirectory = await reachable(invite.directory);
@@ -251,9 +259,8 @@ function hasLink() {
   }
 }
 
-function openedLink(text) {
-  const invite = parseInvite(text, Date.now() / 1000);
-  if (!invite) return;
+function openedLink(link) {
+  if (!parseInvite(link, Date.now() / 1000) && !hasExpired(link)) return;
   if (hasLink()) {
     window.__KOLLAB_APP__ ||= {};
     window.__KOLLAB_APP__.keptLink = true;
@@ -265,15 +272,15 @@ function openedLink(text) {
     void scanner("cancel").catch(() => {});
   }
   if (storeBuild && new URLSearchParams(location.search).has("demo")) {
-    try { sessionStorage.setItem(OPENED_LINK, invite.url); } catch { return; }
+    try { sessionStorage.setItem(OPENED_LINK, link); } catch { return; }
     location.replace("./index.html");
     return;
   }
   if (!agreed) {
-    pendingInvite = invite.url;
+    pendingInvite = link;
     consentScreen();
   } else {
-    void openInvite(invite.url);
+    void openInvite(link);
   }
 }
 
