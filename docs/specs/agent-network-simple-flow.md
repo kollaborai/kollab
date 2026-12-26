@@ -1455,8 +1455,8 @@ Registered room members may send a `push` frame with a 32-character hex `id`,
 hexadecimal `replace` collapse identifier. The relay answers with `push_result`
 and the same ID: `sent`, `gone`, `limited`, `unavailable`, or `failed`. Invalid
 frames receive `invalid_frame`. The status endpoint lists configured platforms
-under `push`, in iOS then Android order. This is relay capability only; no app
-currently sends these frames.
+under `push`, in iOS then Android order. A computer sends these frames for each
+of its phones that has notifications switched on (#3534).
 
 Each worker permits at most 100 pending deliveries. Shared backend limits are
 20 per room and 300 per address block per ten-minute bucket. Deliveries time out
