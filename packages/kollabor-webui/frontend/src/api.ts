@@ -2386,7 +2386,7 @@ export class EngineApi {
   }
 
   connectMcp(sessionId: string, serverName: string) {
-    return this.json<{ ok: boolean; status?: string }>(
+    return this.json<{ ok: boolean; status?: string; error?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/connect`,
       { method: "POST" },
     );

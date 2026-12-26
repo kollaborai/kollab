@@ -452,7 +452,7 @@ export function AddProviderDialog({
   };
 
   return <Dialog open={open} onOpenChange={close}>
-    <DialogContent data-step={step} className="data-[step=connect]:h-[760px] flex h-[640px] max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-[min(760px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px]">
+    <DialogContent data-step={step} className="data-[step=connect]:h-[760px] flex h-[640px] max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-[min(760px,var(--dialog-room))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px]">
       <DialogHeader className="shrink-0 px-6 pt-6 pb-3 text-left">
         <DialogTitle>{editing ? "Edit Provider" : "Add Provider"}</DialogTitle>
         <DialogDescription className="sr-only">Choose a provider, name it when available, and connect.</DialogDescription>

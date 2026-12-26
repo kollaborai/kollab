@@ -112,6 +112,10 @@ async def _single(frame):
 # -- engine ---------------------------------------------------------------------
 
 
+# The Engine is on this computer, where a proxy does not lead (#3575).
+_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class EnginePoster:
     """Bearer HTTP posts to the Engine; failures are logged, never raised."""
 
@@ -131,7 +135,7 @@ class EnginePoster:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=5):
+            with _NO_PROXY.open(request, timeout=5):
                 return True
         except Exception as exc:  # status only: the URL and headers hold secrets
             log.warning("Engine post %s failed: %s", path, type(exc).__name__)

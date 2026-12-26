@@ -64,7 +64,7 @@ jobs:
           APPROVER_LOGINS: ${{ vars.PR_GATES_APPROVER_LOGINS }}
           HOLD_LABELS: ${{ vars.PR_GATES_HOLD_LABELS || 'merge/hold,hold,do-not-merge,status/blocked' }}
           OPT_IN_LABEL: ${{ vars.PR_GATES_OPT_IN_LABEL }}
-          MANUAL_PATHS: ${{ vars.PR_GATES_MANUAL_PATHS || '.github/' }}
+          MANUAL_PATHS: ${{ vars.PR_GATES_MANUAL_PATHS || '.github/,desktop/src-tauri/,Dockerfile,scripts/review_computer/Dockerfile,tests/docker/kill_switch/Dockerfile' }}
         run: |
           set -euo pipefail
           default_branch="$(gh api "repos/$REPO" --jq .default_branch)"

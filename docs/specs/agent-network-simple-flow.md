@@ -521,7 +521,8 @@ never from one side's word: Marco's device declares Ana's key when he accepts,
 and Ana's declares Marco's when the accept reaches her. The declaration is
 refreshed while each device is online and withdrawn by `/connect revoke` or
 `/connect leave`. The relay still sees sealed frames only, and now also which
-two keys agreed to be linked.
+two keys agreed to be linked. The directory batches linked-device presence
+lookups during room updates and checks each recipient's live lease before routing.
 
 What each side sees. Ana's roster lists exactly the agents Marco allowed, as
 `ops@laptop-kollab`; a message to any other agent on his device does not resolve.

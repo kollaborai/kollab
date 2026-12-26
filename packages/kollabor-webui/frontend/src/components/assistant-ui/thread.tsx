@@ -74,7 +74,7 @@ import {
 import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-room";
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
 import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
-import { PermissionResponseContext, type PermissionArgs } from "@/components/PermissionTool";
+import { PermissionResponseContext, permissionSummary, type PermissionArgs } from "@/components/PermissionTool";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -714,6 +714,15 @@ const Composer: FC<{
   const [busySubmitError, setBusySubmitError] = useState<string | null>(null);
   const [queuedForApproval, setQueuedForApproval] = useState(false);
   const pendingApprovalSeen = useRef(false);
+  const [visibleApproval, setVisibleApproval] = useState<string | null>(null);
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; visible: boolean }>).detail;
+      setVisibleApproval((current) => detail.visible ? detail.id : current === detail.id ? null : current);
+    };
+    window.addEventListener("permission-card-visibility", listener);
+    return () => window.removeEventListener("permission-card-visibility", listener);
+  }, []);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -1780,7 +1789,7 @@ const Composer: FC<{
             {busySubmitError}
           </p>
         ) : null}
-        {pendingApproval.length === 1 ? (
+        {pendingApproval.length === 1 && (queuedForApproval || visibleApproval !== pendingApproval[0].id) ? (
           <section
             data-slot="pending-approval-dock"
             aria-label="Pending approval"
@@ -1788,7 +1797,7 @@ const Composer: FC<{
           >
             <div className="min-w-[11rem] flex-1 text-xs">
               <p className="font-medium text-foreground">
-                Permission required: {pendingApproval[0].args.tool_name || "tool"}
+                Permission required: {permissionSummary(pendingApproval[0].args)}
               </p>
               {queuedForApproval ? (
                 <p role="status" aria-live="polite" className="text-muted-foreground">

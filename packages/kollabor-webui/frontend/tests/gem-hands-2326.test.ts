@@ -75,7 +75,7 @@ describe("gem routines never give a gem four hands (#2326)", () => {
       });
     }
     expect(wrong).toEqual([]);
-  }, 30_000);
+  });
 
   it("with its hands full, a gem only picks routines that draw none", () => {
     for (const mode of ROUTINE_MODES) {

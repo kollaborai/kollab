@@ -287,6 +287,44 @@
       ]
     },
     {
+      "name": "Code and Git pages on a phone and a tablet",
+      "controls": [
+        "Files sidebar button",
+        "file list",
+        "code editor"
+      ],
+      "states": [
+        "list open over the empty editor",
+        "list closed",
+        "list beside the editor",
+        "tap on the text of an open file"
+      ],
+      "status": "automated",
+      "suites": [
+        "code-phone-3427"
+      ],
+      "coverage": [
+        "tests/acceptance/code-phone-3427.browser.mjs"
+      ]
+    },
+    {
+      "name": "Empty chat",
+      "controls": [
+        "Start Session",
+        "Guided Setup"
+      ],
+      "states": [
+        "no session at phone, tablet and desktop width"
+      ],
+      "status": "automated",
+      "suites": [
+        "empty-chat-3043"
+      ],
+      "coverage": [
+        "tests/issue-3043-empty-chat.browser.mjs"
+      ]
+    },
+    {
       "name": "Terminal over the request transport",
       "controls": [
         "Code panel Terminal screen in a proxied web UI",
@@ -915,7 +953,6 @@
       "src/App.tsx:Button:1",
       "src/App.tsx:Button:2",
       "src/App.tsx:Button:3",
-      "src/App.tsx:Button:4",
       "src/App.tsx:ChatRuntime:1",
       "src/App.tsx:ChatSession:1",
       "src/App.tsx:ChatStoreProvider:1",
@@ -1650,6 +1687,7 @@
       "src/components/code/editor-config.tsx:button:6",
       "src/components/code/editor-config.tsx:button:7",
       "src/components/code/editor-pane.tsx:Button:1",
+      "src/components/code/editor-pane.tsx:DiffEditor:1",
       "src/components/code/editor-pane.tsx:EmptyEditorState:1",
       "src/components/code/editor-pane.tsx:Markdown:1",
       "src/components/code/editor-pane.tsx:MetaballLoader:1",
@@ -2163,6 +2201,11 @@
       "src/components/panels/AgentTypeAssignment.tsx:DialogHeader:1",
       "src/components/panels/AgentTypeAssignment.tsx:DialogTitle:1",
       "src/components/panels/AgentTypeAssignment.tsx:MetaballLoader:1",
+      "src/components/panels/AgentTypeAssignment.tsx:Select:1",
+      "src/components/panels/AgentTypeAssignment.tsx:SelectContent:1",
+      "src/components/panels/AgentTypeAssignment.tsx:SelectItem:1",
+      "src/components/panels/AgentTypeAssignment.tsx:SelectTrigger:1",
+      "src/components/panels/AgentTypeAssignment.tsx:SelectValue:1",
       "src/components/panels/AgentTypeAssignment.tsx:button:1",
       "src/components/panels/AgentTypeAssignment.tsx:button:2",
       "src/components/panels/AgentTypeAssignment.tsx:button:3",
@@ -3176,6 +3219,7 @@
       "src/components/shell/SessionPanel.tsx:div:2",
       "src/components/shell/SessionPanel.tsx:input:1",
       "src/components/shell/SessionPanel.tsx:p:1",
+      "src/components/shell/SessionPanel.tsx:p:2",
       "src/components/shell/SessionPanel.tsx:span:1",
       "src/components/shell/SessionPanel.tsx:textarea:1",
       "src/components/shell/SettingsShell.tsx:ArrowLeft3Filled:1",

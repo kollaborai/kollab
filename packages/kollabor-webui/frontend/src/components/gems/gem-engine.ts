@@ -38,7 +38,7 @@ import {
 import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type CoatStyle } from "./gem-fur";
 import { drawn } from "./gem-look";
 import { drawGemCrownPart, isGemCrownPart, type GemCrownPart } from "./gem-parts";
-import { HOLDS, LEAVE, drawHeld, drawKeyHands, drawProps, handsTaken } from "./gem-props";
+import { HOLDS, LAPTOP_SHOWS, LEAVE, drawHeld, drawKeyHands, drawProps, handsTaken } from "./gem-props";
 import { MODE_OF, ROUTINES, plainLook, rotate, type Rotation, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
 import { GEM_PAD, gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
 import {
@@ -875,8 +875,8 @@ class GemEngine {
     }
     // Thinking between two tool calls stays at the laptop instead of turning away and back.
     avatar.atDesk = activity === "thinking" && (avatar.desk > 0.5 || workPhase(was).laptop);
-    // Sitting down at the laptop afresh: some days it is on the right, some on the left.
-    if (workPhase(activity, avatar.atDesk).laptop && avatar.desk < 0.1) {
+    // Sitting down at the laptop afresh: some days it is on the right, some on the left. One that still shows stays put.
+    if (workPhase(activity, avatar.atDesk).laptop && avatar.desk < LAPTOP_SHOWS) {
       avatar.sideGoal = Math.random() < 0.5 ? 1 : -1;
       avatar.side = avatar.sideGoal;
     }
@@ -1445,6 +1445,7 @@ class GemEngine {
       mouthShape: avatar.mouth.map((spring) => spring.x),
       mouthOpen: avatar.mouthOpen,
       deskSide: avatar.side,
+      laptopSide: avatar.sideGoal,
       dual: avatar.dual,
       hands: { drawn: 0 },
       ...(avatar.play
