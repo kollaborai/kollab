@@ -1511,9 +1511,12 @@ class LocalStateService(StateService):
                 logger.warning("Expired MCP attach cleanup could not finish")
                 try:
                     integration._mcp_mutations.remaining(operation)
+                except ValueError:
+                    return
+                try:
                     self._schedule_mcp_attach_timer(integration, operation, 30)
-                except (ValueError, RuntimeError):
-                    pass
+                except Exception:
+                    logger.warning("Expired MCP attach cleanup could not schedule a retry")
 
         handle = _schedule_mcp_attach_callback(delay, expire)
         self._cancel_mcp_attach_timer(integration, operation)

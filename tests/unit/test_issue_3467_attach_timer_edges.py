@@ -79,7 +79,6 @@ async def test_failed_initial_schedule_does_not_leave_a_watch(agent, monkeypatch
     assert "server" not in integration.session_servers
 
 
-@pytest.mark.xfail(strict=True, raises=OSError, reason="Retry scheduling failure escapes the cleanup callback")
 @pytest.mark.asyncio
 async def test_retry_scheduling_failure_keeps_cleanup_record(agent, monkeypatch, caplog):
     state, integration, clock, scheduled = agent

@@ -236,10 +236,12 @@ reconnections, and report conflicting servers instead of restoring them.
 Expired records can be reaped locally, and a connect that completes after expiry
 attempts cleanup before returning. Failed close and grant removal retain their
 record for retry. A local timer now triggers cleanup for an expired idle
-operation and retries a failed cleanup. The engine still uses the older
-snapshot and restore RPCs. Do not treat the agent-local methods as the
-completed transaction until the RPC, cancellation, cross-thread and
-installed-daemon paths are fenced and verified.
+operation and retries a failed cleanup. If scheduling the retry itself fails,
+the record remains and the agent logs the failure; an actionable user-facing
+recovery path is still needed. The engine still uses the older snapshot and
+restore RPCs. Do not treat the agent-local methods as the completed transaction
+until the RPC, cancellation, cross-thread and installed-daemon paths are fenced
+and verified.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,
