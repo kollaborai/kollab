@@ -1,3 +1,5 @@
+import { answerNotedPermission } from "@/permission-respond";
+import { whenPhoneUnlocked } from "@/phonelink/biometric";
 import { nativeNotifications, notificationTapQueue } from "@/phonelink/notifications";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
@@ -815,6 +817,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const { stamp: stampHidden, sync: syncHidden } = hiddenAgents;
   const { stamp: stampOrder, sync: syncOrder } = sidebarOrder;
+  const [notificationNotice, setNotificationNotice] = useState<{ session: string; text: string } | null>(null);
   const notificationQueue = useRef<ReturnType<typeof notificationTapQueue> | null>(null);
   const [sessionGate] = useState(createSessionRefreshGate);
   const loadSessions = useCallback(async (signal?: AbortSignal) => {
@@ -1677,6 +1680,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setSessions(nextSessions);
       // The error notice describes the chat that was open when it happened; opening another clears it.
       setActiveId(sessionId);
+      setNotificationNotice(null);
       setError(null);
       setOpening(null);
       return true;
@@ -1859,18 +1863,28 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
-    const queue = notificationTapQueue((sessionId) => {
+    const queue = notificationTapQueue((opened) => {
+      const sessionId = opened.session;
       if (disposed) return;
       pluginHostActions.current.returnToChat();
       closePages();
       window.dispatchEvent(new Event("kollab:close-drawers"));
       setSessionView("chat");
-      void pluginHostActions.current.selectSession(sessionId);
+      setNotificationNotice(null);
+      void (async () => {
+        if (!await pluginHostActions.current.selectSession(sessionId)) return;
+        if (!opened.approval || !opened.answer || typeof opened.at !== "number" || Date.now() - opened.at > 60000 || opened.at > Date.now()) return;
+        await whenPhoneUnlocked();
+        try {
+          const result = await answerNotedPermission({ api, sessionId, permissionId: opened.approval, decision: opened.answer === "allow" ? "approve" : "deny" });
+          if (result !== "answered") setNotificationNotice({ session: sessionId, text: result });
+        } catch { /* Authentication was cancelled; leave the card open. */ }
+      })();
     });
     notificationQueue.current = queue;
     const onOpen = nativeNotifications()?.onOpen;
-    if (onOpen) void onOpen((sessionId) => {
-      queue.receive(sessionId);
+    if (onOpen) void onOpen((opened) => {
+      queue.receive(opened);
       void loadSessions().catch(() => undefined);
     }).then((stop) => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => undefined);
     return () => { disposed = true; notificationQueue.current = null; unsubscribe?.(); };
@@ -2081,6 +2095,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
           {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}
           <div className={whatsNewActive || pluginPage ? "hidden" : "contents"}>
+          {notificationNotice?.session === activeId ? <NoticeBar onDismiss={() => setNotificationNotice(null)}>{notificationNotice.text === "stale" ? `${activeSession?.identity || activeSession?.agent || "Agent"} no longer waits for this approval.` : "Your computer is offline. Nothing was approved."}</NoticeBar> : null}
           {welcomeGuideNotice ? (
             <NoticeBar onDismiss={() => setWelcomeGuideNotice(false)}>
               {WELCOME_GUIDE_DISMISSED_NOTICE}

@@ -1,6 +1,8 @@
 import type { EngineApi } from "@/api";
 
 /** What the native phone app puts on the page (#3536, #3537). An app without it cannot get a notification. */
+export type NotificationOpen = { session: string; approval?: string | null; answer?: "allow" | "deny" | null; at?: number | null };
+
 export type NativeNotifications = {
   platform: "ios" | "android";
   /** Android only: false without Google's services or without the project's values in the build (#3537). The page hides its row then. */
@@ -9,7 +11,7 @@ export type NativeNotifications = {
   enable(): Promise<{ token: string; key: string } | null>;
   openSettings?(): Promise<void>;
   forget?(): Promise<void>;
-  onOpen?(callback: (session: string) => void): Promise<() => void>;
+  onOpen?(callback: (opened: NotificationOpen) => void): Promise<() => void>;
 };
 
 export type NotificationsApi = Pick<EngineApi, "phoneNotifications" | "savePhoneNotifications">;
@@ -35,8 +37,8 @@ export function nativeNotifications(): NativeNotifications | null {
       let pending = Promise.resolve();
       const consume = () => {
         pending = pending.then(async () => {
-          const { session } = await invoke<{ session: string | null }>("plugin:kollab-notifications|take_opened");
-          if (session) callback(session);
+          const opened = await invoke<NotificationOpen | null>("plugin:kollab-notifications|take_opened");
+          if (opened?.session) callback(opened);
         }).catch(() => undefined);
       };
       const listener = await addPluginListener<{ session: string }>("kollab-notifications", "opened", consume);
@@ -60,14 +62,14 @@ export async function renewNotifications(api: NotificationsApi): Promise<void> {
 }
 
 /** Hold a tap across failed session-list requests; a successful list settles it. */
-export function notificationTapQueue(open: (session: string) => void) {
-  let pending: string | null = null;
+export function notificationTapQueue(open: (opened: NotificationOpen) => void) {
+  let pending: NotificationOpen | null = null;
   return {
-    receive(session: string) { pending = session; },
+    receive(opened: NotificationOpen) { pending = opened; },
     resolve(sessions: { session_id: string }[]) {
       const session = pending;
       pending = null;
-      if (session && sessions.some((item) => item.session_id === session)) open(session);
+      if (session && sessions.some((item) => item.session_id === session.session)) open(session);
     },
   };
 }

@@ -50,7 +50,7 @@ it("consumes a notification received before the listener is ready only once", as
   const stop = await nativeNotifications()!.onOpen!(opened);
   signal!();
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
-  expect(opened).toHaveBeenCalledExactlyOnceWith("sess_1");
+  expect(opened).toHaveBeenCalledExactlyOnceWith({ session: "sess_1" });
   stop();
 });
 
@@ -79,12 +79,12 @@ it("keeps a tap until sessions load and ignores unknown sessions", async () => {
   const { notificationTapQueue } = await import("@/phonelink/notifications");
   const open = vi.fn();
   const queue = notificationTapQueue(open);
-  queue.receive("chat-1");
+  queue.receive({ session: "chat-1" });
   expect(open).not.toHaveBeenCalled();
   queue.resolve([{ session_id: "chat-1" }]);
   queue.resolve([{ session_id: "chat-1" }]);
-  expect(open).toHaveBeenCalledExactlyOnceWith("chat-1");
-  queue.receive("missing");
+  expect(open).toHaveBeenCalledExactlyOnceWith({ session: "chat-1" });
+  queue.receive({ session: "missing" });
   queue.resolve([{ session_id: "chat-1" }]);
   queue.resolve([{ session_id: "missing" }]);
   expect(open).toHaveBeenCalledTimes(1);

@@ -268,3 +268,13 @@ export function createPhoneAppLockController({
     },
   };
 }
+
+let phoneLocked = false;
+let unlockWaiters: Array<() => void> = [];
+export function setPhoneLocked(locked: boolean): void {
+  phoneLocked = locked;
+  if (!locked) { const waiters = unlockWaiters; unlockWaiters = []; waiters.forEach((resolve) => resolve()); }
+}
+export function whenPhoneUnlocked(): Promise<void> {
+  return phoneLocked ? new Promise((resolve) => { unlockWaiters.push(resolve); }) : Promise.resolve();
+}

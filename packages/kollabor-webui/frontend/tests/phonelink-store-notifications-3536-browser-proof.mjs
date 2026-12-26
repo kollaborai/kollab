@@ -66,11 +66,11 @@ try {
     await page.getByRole("button", { name: "Trajectory", exact: true }).click();
     const records = page.getByText("Waterfall", { exact: true });
     await records.waitFor();
-    await page.evaluate(() => window.__tap("gone"));
+    await page.evaluate(() => window.__tap({ session: "gone" }));
     await page.waitForTimeout(1_000);
     assert.ok(await records.isVisible(), "a tap for a chat that is gone left the page");
     assert.equal(await page.getByRole("alert").count(), 0, "a tap for a chat that is gone showed an error");
-    await page.evaluate(() => window.__tap("demo-session"));
+    await page.evaluate(() => window.__tap({ session: "demo-session" }));
     await composer.waitFor();
     assert.equal(await records.isVisible(), false, "the tap did not open the chat");
 
@@ -79,12 +79,12 @@ try {
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
     await settings.waitFor();
-    await page.evaluate(() => window.__tap("demo-session"));
+    await page.evaluate(() => window.__tap({ session: "demo-session" }));
     await settings.waitFor({ state: "hidden", timeout: 15_000 });
     await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
     await settings.click();
     await dialog.waitFor();
-    await page.evaluate(() => window.__tap("demo-session"));
+    await page.evaluate(() => window.__tap({ session: "demo-session" }));
     await dialog.waitFor({ state: "hidden", timeout: 15_000 });
 
     // After a no the page says where to change it.
