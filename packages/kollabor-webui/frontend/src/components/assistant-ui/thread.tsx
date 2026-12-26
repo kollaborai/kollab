@@ -30,6 +30,7 @@ import {
   ReasoningText,
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
+import { OpenPanelContext, ProviderUnavailableNotice } from "@/components/assistant-ui/provider-unavailable";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import {
   ToolGroupContent,
@@ -50,6 +51,7 @@ import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-mode
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { cn } from "@/lib/utils";
+import { beforeProviderUnavailable } from "@/provider-readiness";
 import {
   loadComposerAttachments,
   loadComposerDraft,
@@ -74,7 +76,7 @@ import {
 import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-room";
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
 import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
-import { PermissionResponseContext, type PermissionArgs } from "@/components/PermissionTool";
+import { PermissionResponseContext, permissionSummary, type PermissionArgs } from "@/components/PermissionTool";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -380,19 +382,21 @@ export const Thread: FC<ThreadProps> = ({
 
   return (
     <ThreadComponentsContext.Provider value={components}>
-      <ThreadRoot
-        isEmpty={isEmpty}
-        agents={agents}
-        commands={commands}
-        commandCatalogStatus={commandCatalogStatus}
-        onRetryCommands={onRetryCommands}
-        onOpenPanel={onOpenPanel}
-        onOpenWelcome={onOpenWelcome}
-        attachmentsEnabled={attachmentsEnabled}
-        draftKey={draftKey}
-        queuePanel={queuePanel}
-        composerNotice={composerNotice}
-      />
+      <OpenPanelContext.Provider value={onOpenPanel}>
+        <ThreadRoot
+          isEmpty={isEmpty}
+          agents={agents}
+          commands={commands}
+          commandCatalogStatus={commandCatalogStatus}
+          onRetryCommands={onRetryCommands}
+          onOpenPanel={onOpenPanel}
+          onOpenWelcome={onOpenWelcome}
+          attachmentsEnabled={attachmentsEnabled}
+          draftKey={draftKey}
+          queuePanel={queuePanel}
+          composerNotice={composerNotice}
+        />
+      </OpenPanelContext.Provider>
     </ThreadComponentsContext.Provider>
   );
 };
@@ -704,6 +708,15 @@ const Composer: FC<{
   const [busySubmitError, setBusySubmitError] = useState<string | null>(null);
   const [queuedForApproval, setQueuedForApproval] = useState(false);
   const pendingApprovalSeen = useRef(false);
+  const [visibleApproval, setVisibleApproval] = useState<string | null>(null);
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; visible: boolean }>).detail;
+      setVisibleApproval((current) => detail.visible ? detail.id : current === detail.id ? null : current);
+    };
+    window.addEventListener("permission-card-visibility", listener);
+    return () => window.removeEventListener("permission-card-visibility", listener);
+  }, []);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -1770,7 +1783,7 @@ const Composer: FC<{
             {busySubmitError}
           </p>
         ) : null}
-        {pendingApproval.length === 1 ? (
+        {pendingApproval.length === 1 && (queuedForApproval || visibleApproval !== pendingApproval[0].id) ? (
           <section
             data-slot="pending-approval-dock"
             aria-label="Pending approval"
@@ -1778,7 +1791,7 @@ const Composer: FC<{
           >
             <div className="min-w-[11rem] flex-1 text-xs">
               <p className="font-medium text-foreground">
-                Permission required: {pendingApproval[0].args.tool_name || "tool"}
+                Permission required: {permissionSummary(pendingApproval[0].args)}
               </p>
               {queuedForApproval ? (
                 <p role="status" aria-live="polite" className="text-muted-foreground">
@@ -2179,7 +2192,7 @@ const AssistantMessage: FC = () => {
       >
         {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
           <p data-slot="aui_empty-reply-notice" role="status" className="text-muted-foreground">
-            The model sent an empty reply.
+            {rowStatus === "cancelled" ? "Stopped before the agent answered." : "The model sent an empty reply."}
           </p>
         ) : null}
         <MessagePrimitive.GroupedParts
@@ -2242,11 +2255,21 @@ const AssistantMessage: FC = () => {
                   );
                 }
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "text");
-                const renderText = (text: string) => (
+                const plainText = (text: string) => (
                   <TextMessagePartProvider text={text}>
                     <PluginTaggedText text={text} />
                   </TextMessagePartProvider>
                 );
+                const withNotice = (text: string) => {
+                  const before = rowStatus === "failed" ? beforeProviderUnavailable(text) : null;
+                  return before === null ? null : (
+                    <>
+                      {before ? plainText(before) : null}
+                      <ProviderUnavailableNotice />
+                    </>
+                  );
+                };
+                const renderText = (text: string) => withNotice(text) ?? plainText(text);
                 return preview && rowStatus === "streaming" ? (
                   <ChatStreamStreamingContent
                     marker={preview}
@@ -2258,7 +2281,7 @@ const AssistantMessage: FC = () => {
                   <ChatStreamContentPreview key={chatStreamContentIdentity(preview)} marker={preview}>
                     {renderText}
                   </ChatStreamContentPreview>
-                ) : <PluginTaggedText text={part.text} />;
+                ) : withNotice(part.text) ?? <PluginTaggedText text={part.text} />;
               }
               case "reasoning": {
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "reasoning");

@@ -304,6 +304,8 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  /** False when this provider cannot start: no key, a sign-in that is gone, a missing address. Not about its model. */
+  ready?: boolean;
   api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
@@ -1051,6 +1053,8 @@ export type AppRow = PanelRow & {
   tags?: string[] | null;
   note?: string | null;
   preview?: string | null;
+  /** The button for a missing program that has an installer of its own ("Get Docker"). */
+  get?: { label: string; url: string } | null;
 };
 
 export type AppsSection = { id: string; title: string; ids: string[] };
@@ -2386,7 +2390,7 @@ export class EngineApi {
   }
 
   connectMcp(sessionId: string, serverName: string) {
-    return this.json<{ ok: boolean; status?: string }>(
+    return this.json<{ ok: boolean; status?: string; error?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/connect`,
       { method: "POST" },
     );
