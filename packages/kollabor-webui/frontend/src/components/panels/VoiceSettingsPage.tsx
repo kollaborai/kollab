@@ -32,6 +32,9 @@ const TONE_SOUNDS = import.meta.glob<string>("../../voice/tones/*.mp3", { eager:
 const toneSound = (voice: string, tone: Tone) => TONE_SOUNDS[`../../voice/tones/${voice.toLowerCase()}-${tone}.mp3`];
 
 const NOTE = "text-muted-foreground text-[13px]";
+/** In light, buttons and fields are as gray as a card. On this one they are darker. */
+const CARD = "bg-muted/50 not-dark:[--secondary:var(--input)] rounded-xl p-4";
+const FIELD = "bg-foreground/[0.08] focus-visible:bg-foreground/[0.14]";
 
 /** One setting: its name, what you change, and More for the parts that most people never need. */
 function Setting({ name, title = name, more, wrong, children }: {
@@ -65,7 +68,7 @@ function Setting({ name, title = name, more, wrong, children }: {
         </Button>
       ) : null}
       {more && open ? (
-        <div id={details} className="bg-foreground/[0.05] col-span-full mt-1.5 rounded-xl p-4">{more}</div>
+        <div id={details} className={cn(CARD, "col-span-full mt-1.5")}>{more}</div>
       ) : null}
     </section>
   );
@@ -149,7 +152,7 @@ function NumberField({ name, help, unit, value, min, max, whole, onSave }: {
           onChange={(event) => setTyped(event.target.value)}
           onBlur={done}
           onKeyDown={(event) => { if (event.key === "Enter") done(); }}
-          className="h-8.5 w-20 pointer-coarse:h-11"
+          className={cn(FIELD, "h-8.5 w-20 pointer-coarse:h-11")}
         />
         {unit}
       </span>
@@ -396,7 +399,7 @@ function Instructions({ value, onSave }: { value: string; onSave: (text: string)
           done();
           setTyped(null);
         }}
-        className="bg-foreground/[0.08] focus-visible:ring-ring w-full resize-y rounded-lg px-3 py-2 text-[13px] leading-normal outline-none focus-visible:ring-2 pointer-coarse:text-base"
+        className={cn(FIELD, "w-full resize-y rounded-lg px-3 py-2 text-[13px] leading-normal outline-none pointer-coarse:text-base")}
       />
     </Detail>
   );
@@ -491,7 +494,7 @@ function OnlyMyVoice({ api, page }: { api: EngineApi; page: Page }) {
         <span className={NOTE}>Helps Kollab ignore the TV and other people.</span>
       </label>
       {!on ? null : going ? (
-        <div className="bg-foreground/[0.05] flex max-w-130 flex-col gap-3 rounded-xl p-4">
+        <div className={cn(CARD, "flex max-w-130 flex-col gap-3")}>
           <h4 className="text-[13px] font-semibold">{reading?.state === "reading" ? "Read This Out Loud" : "Getting Ready"}</h4>
           <p className="text-[15px] leading-relaxed">{reading?.state === "reading" ? PASSAGE : "In a moment you see a text here. Read it out loud, alone in a quiet room."}</p>
           <div className="flex items-center gap-3">
