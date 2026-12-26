@@ -169,3 +169,136 @@ class MCPTrackedDict(dict[str, Any]):
     def __ior__(self, other: Any) -> MCPTrackedDict:
         self.update(other)
         return self
+
+
+def _tracked_value(value: Any, mark: Callable[[], None], memo: dict[int, Any]) -> Any:
+    """Copy JSON-like containers while attaching their parent change observer."""
+    if isinstance(value, dict):
+        if id(value) in memo:
+            return memo[id(value)]
+        result = _TrackedValueDict(mark)
+        memo[id(value)] = result
+        for key, item in value.items():
+            dict.__setitem__(result, key, _tracked_value(item, mark, memo))
+        return result
+    if isinstance(value, list):
+        if id(value) in memo:
+            return memo[id(value)]
+        result = _TrackedValueList(mark)
+        memo[id(value)] = result
+        for item in value:
+            list.append(result, _tracked_value(item, mark, memo))
+        return result
+    return value
+
+
+class _TrackedValueDict(MCPTrackedDict):
+    def __init__(self, mark: Callable[[], None]) -> None:
+        self._value_mark = mark
+        super().__init__(lambda _key: mark())
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        super().__setitem__(key, _tracked_value(value, self._value_mark, {}))
+
+
+class _TrackedValueList(list[Any]):
+    def __init__(self, mark: Callable[[], None]) -> None:
+        super().__init__()
+        self._mark = mark
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        memo: dict[int, Any] = {}
+        wrapped = ([_tracked_value(item, self._mark, memo) for item in value]
+                   if isinstance(key, slice) else _tracked_value(value, self._mark, memo))
+        super().__setitem__(key, wrapped)
+        self._mark()
+
+    def __delitem__(self, key: Any) -> None:
+        super().__delitem__(key)
+        self._mark()
+
+    def append(self, value: Any) -> None:
+        super().append(_tracked_value(value, self._mark, {}))
+        self._mark()
+
+    def extend(self, values: Any) -> None:
+        memo: dict[int, Any] = {}
+        wrapped = [_tracked_value(value, self._mark, memo) for value in values]
+        super().extend(wrapped)
+        if wrapped:
+            self._mark()
+
+    def insert(self, index: int, value: Any) -> None:
+        super().insert(index, _tracked_value(value, self._mark, {}))
+        self._mark()
+
+    def pop(self, index: int = -1) -> Any:
+        value = super().pop(index)
+        self._mark()
+        return value
+
+    def remove(self, value: Any) -> None:
+        super().remove(value)
+        self._mark()
+
+    def clear(self) -> None:
+        if self:
+            super().clear()
+            self._mark()
+
+    def reverse(self) -> None:
+        super().reverse()
+        self._mark()
+
+    def sort(self, *args: Any, **kwargs: Any) -> None:
+        try:
+            super().sort(*args, **kwargs)
+        finally:
+            # A failed comparison can still leave the list reordered.
+            self._mark()
+
+    def __iadd__(self, values: Any) -> _TrackedValueList:
+        self.extend(values)
+        return self
+
+    def __imul__(self, count: int) -> _TrackedValueList:
+        super().__imul__(count)
+        self._mark()
+        return self
+
+
+class MCPTrackedSettings(MCPTrackedDict):
+    """Track assignments and nested dict/list changes to session settings."""
+
+    def __init__(self, mark: Callable[[str], None]) -> None:
+        super().__init__(mark)
+        self._owners: dict[str, object] = {}
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        owner = object()
+
+        def changed() -> None:
+            if self._owners.get(key) is owner:
+                self._mark(key)
+
+        wrapped = _tracked_value(value, changed, {})
+        self._owners[key] = owner
+        super().__setitem__(key, wrapped)
+
+    def __delitem__(self, key: str) -> None:
+        super().__delitem__(key)
+        self._owners.pop(key, None)
+
+    def pop(self, key: str, *default: Any) -> Any:
+        value = super().pop(key, *default)
+        self._owners.pop(key, None)
+        return value
+
+    def popitem(self) -> tuple[str, Any]:
+        key, value = super().popitem()
+        self._owners.pop(key, None)
+        return key, value
+
+    def clear(self) -> None:
+        super().clear()
+        self._owners.clear()

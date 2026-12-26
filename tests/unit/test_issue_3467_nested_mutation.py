@@ -9,7 +9,6 @@ class NestedMutationNotObserved(AssertionError):
     """A later in-place change was invisible to the attach observer."""
 
 
-@pytest.mark.xfail(strict=True, raises=NestedMutationNotObserved, reason="Nested mutations are not yet tracked")
 @pytest.mark.parametrize("field", ["enabled", "environment", "arguments"])
 def test_in_place_changes_invalidate_the_server_watch(monkeypatch, tmp_path, field):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)
