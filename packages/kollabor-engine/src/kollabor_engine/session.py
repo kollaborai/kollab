@@ -1097,7 +1097,14 @@ class EngineSession:
             if isinstance(snapshot, dict)
             else getattr(snapshot, "session_id", "")
         ) or ""
-        if native_session_id and not getattr(self, "conversation_id", ""):
+        # The agent's id changes with New Chat, /resume and /branch and at every restart (#3592).
+        # A chat without a file here cannot be opened again, so it never replaces one that can.
+        saved_id = getattr(self, "conversation_id", "")
+        if (
+            native_session_id
+            and native_session_id != saved_id
+            and (not saved_id or await asyncio.to_thread(self._has_history_file, native_session_id))
+        ):
             self.conversation_id = native_session_id
 
             await self._notify_persistence_changed()
@@ -1163,6 +1170,10 @@ class EngineSession:
         from kollabor_config.config_utils import get_project_data_dir
 
         return Path(get_project_data_dir(Path(self.workspace))) / "conversations"
+
+    def _has_history_file(self, conversation_id: str) -> bool:
+        conversations_dir = self._disk_conversation_dir()
+        return conversations_dir is not None and (conversations_dir / f"{conversation_id}.jsonl").is_file()
 
     def _disk_seed_id(self, conversations_dir: Path) -> str:
         """Return only a validated daemon-provided conversation id.

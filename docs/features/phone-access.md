@@ -84,7 +84,9 @@ the loader immutably; the portal page itself is never cached.
   speaker. Audio travels inside the encrypted PhoneLink session to a bridge on
   the computer; the LiveKit server remains on loopback. Muting stops microphone
   capture while silence frames keep the call active and assistant playback
-  continues. Stop, disconnect and revocation close the call. Reconnecting a
+  continues. Microphone samples are batched locally before conversion into
+  200 ms call frames to reduce mobile audio processing overhead. Stop,
+  disconnect and revocation close the call. Reconnecting a
   phone only stops calls owned by its previous session, so a call on its
   replacement session stays active. A typed `/voice` command controls the
   computer's microphone instead.
