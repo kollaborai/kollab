@@ -30,6 +30,13 @@ class _Watch:
     changed: set[str] = field(default_factory=set)
 
 
+@dataclass(frozen=True)
+class _Receipt:
+    expires_at: float
+    status: str
+    conflicts: tuple[str, ...] = ()
+
+
 @dataclass
 class _Scope:
     operation: str
@@ -54,6 +61,9 @@ class MCPMutationTracker:
         self._limit = limit
         self._lock = threading.RLock()
         self._watches: dict[str, _Watch] = {}
+        self._receipts: dict[str, _Receipt] = {}
+        self._receipt_limit = 1024
+        self._receipt_lifetime = 7200.0
         self._scope: ContextVar[_Scope | None] = ContextVar("mcp_mutation_scope", default=None)
 
     def _expire(self) -> None:
@@ -61,20 +71,28 @@ class MCPMutationTracker:
         for operation, watch in list(self._watches.items()):
             if watch.expires_at <= now and not watch.preserve_expired:
                 del self._watches[operation]
+        for operation, receipt in list(self._receipts.items()):
+            if receipt.expires_at <= now:
+                del self._receipts[operation]
 
     def begin(self, names: list[str], *, lifetime: float, data: Any = None, preserve_expired: bool = False) -> str:
         if (not isinstance(names, list) or not names or len(names) > 128
                 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names)
                 or len(set(names)) != len(names) or isinstance(lifetime, bool)
-                or not isinstance(lifetime, (int, float)) or not math.isfinite(lifetime)
-                or lifetime <= 0 or lifetime > 7200 or not isinstance(preserve_expired, bool)):
+                or not isinstance(lifetime, (int, float)) or lifetime <= 0 or lifetime > 7200
+                or not math.isfinite(lifetime) or not isinstance(preserve_expired, bool)):
             raise ValueError("Invalid MCP attach watch")
         with self._lock:
             self._expire()
             if len(self._watches) >= self._limit:
                 raise ValueError("Too many pending MCP attaches")
+            if preserve_expired and (
+                len(self._receipts) + sum(watch.preserve_expired for watch in self._watches.values())
+                >= self._receipt_limit
+            ):
+                raise ValueError("Too many MCP attach outcomes awaiting expiry")
             operation = secrets.token_hex(32)
-            if operation in self._watches:
+            if operation in self._watches or operation in self._receipts:
                 raise RuntimeError("MCP attach identifier is unavailable")
             self._watches[operation] = _Watch(
                 frozenset(names), self._now() + lifetime, data=data, preserve_expired=preserve_expired,
@@ -200,19 +218,52 @@ class MCPMutationTracker:
                         or (scope.task() if scope.task is not None else None) is not task):
                     watch.changed.add(name)
 
-    def finish(self, operation: str) -> None:
+    def status(self, operation: str) -> dict[str, Any]:
+        """Return bounded outcome evidence without exposing captured settings."""
+        with self._lock:
+            self._expire()
+            receipt = self._receipts.get(operation) if isinstance(operation, str) else None
+            if receipt is not None:
+                result: dict[str, Any] = {"status": receipt.status}
+                if receipt.status in {"rolled_back", "expired"}:
+                    result["conflicts"] = list(receipt.conflicts)
+                return result
+            watch = self._watches.get(operation) if isinstance(operation, str) else None
+            if watch is None:
+                return {"status": "unknown"}
+            return {"status": "cleanup_pending" if watch.expires_at <= self._now() else "pending"}
+
+    def _remember(self, operation: str, watch: _Watch, outcome: str, conflicts: tuple[str, ...]) -> None:
+        if (not watch.preserve_expired or outcome not in {"confirmed", "rolled_back", "expired"}
+                or any(not isinstance(name, str) or name not in watch.names for name in conflicts)
+                or len(set(conflicts)) != len(conflicts)
+                or (outcome == "confirmed" and conflicts)):
+            raise ValueError("Invalid MCP attach outcome")
+        # Each preserved watch reserves a receipt slot at creation, so finishing
+        # it cannot evict an unexpired outcome or fail for lack of capacity.
+        self._receipts[operation] = _Receipt(self._now() + self._receipt_lifetime, outcome, conflicts)
+
+    def finish(
+        self, operation: str, *, outcome: str | None = None, conflicts: tuple[str, ...] = (),
+    ) -> None:
         with self._lock:
             self._expire()
             watch = self._watches.get(operation) if isinstance(operation, str) else None
             if watch is None or watch.expires_at <= self._now() or watch.owners:
                 raise ValueError("MCP attach is no longer available")
+            if outcome is not None:
+                self._remember(operation, watch, outcome, conflicts)
             del self._watches[operation]
 
-    def finish_expired(self, operation: str) -> None:
+    def finish_expired(
+        self, operation: str, *, outcome: str | None = None, conflicts: tuple[str, ...] = (),
+    ) -> None:
         with self._lock:
             watch = self._expired_watch(operation)
             if watch.owners:
                 raise ValueError("Expired MCP attach is still active")
+            if outcome is not None:
+                self._remember(operation, watch, outcome, conflicts)
             del self._watches[operation]
 
 

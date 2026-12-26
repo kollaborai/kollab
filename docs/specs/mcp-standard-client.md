@@ -253,6 +253,13 @@ or querying a completed operation must distinguish a confirmed attach from an
 unknown outcome without reconnecting a server or undoing later work. Bind that
 answer to the daemon image, bound its retention, and provide an actionable
 recovery path if the image changes or the outcome can no longer be verified.
+The agent-local draft retains at most 1,024 terminal outcome receipts for two
+hours after completion, with capacity reserved before a tracked attach starts.
+It reports pending cleanup separately from expiry and returns unknown after a
+receipt expires. A confirmed receipt records a past commit; it does not claim
+the server is still connected. These receipts are in memory, so an agent restart
+loses them. They are not yet exposed or bound to a daemon image over RPC, and
+they do not solve a lost initial begin response.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,

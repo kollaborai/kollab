@@ -88,9 +88,9 @@ async def test_confirmation_and_watch_retirement_are_atomic(monkeypatch, tmp_pat
     finish = tracker.finish
     checked = []
 
-    def guarded_finish(token):
+    def guarded_finish(token, **kwargs):
         checked.append(tracker._lock._is_owned())
-        finish(token)
+        finish(token, **kwargs)
 
     monkeypatch.setattr(tracker, "finish", guarded_finish)
     await state.finish_mcp_attach(operation)

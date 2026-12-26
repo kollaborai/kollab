@@ -1674,7 +1674,7 @@ class LocalStateService(StateService):
                 integration, operation, records, expired=False,
             )
             if not retry_needed:
-                tracker.finish(operation)
+                tracker.finish(operation, outcome="rolled_back", conflicts=tuple(conflicts))
                 self._cancel_mcp_attach_timer(integration, operation)
             return {"conflicts": conflicts}
 
@@ -1691,7 +1691,7 @@ class LocalStateService(StateService):
             if retry_needed:
                 pending += 1
             else:
-                tracker.finish_expired(operation)
+                tracker.finish_expired(operation, outcome="expired", conflicts=tuple(found))
                 self._cancel_mcp_attach_timer(integration, operation)
                 reaped += 1
         return {"reaped": reaped, "pending": pending, "conflicts": conflicts}
@@ -1718,8 +1718,15 @@ class LocalStateService(StateService):
                     if (not record["attempted"] or tracker.changed(operation, name)
                             or connection is not record["expected"] or not connection or not connection.initialized):
                         raise ValueError("MCP attach is not confirmed")
-                tracker.finish(operation)
+                tracker.finish(operation, outcome="confirmed")
             self._cancel_mcp_attach_timer(integration, operation)
+
+    async def get_mcp_attach_status(self, operation: str) -> dict[str, Any]:
+        """Return the bounded agent-local outcome of an attach attempt."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration._mcp_mutations.status(operation)
 
     async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
         if len(names) > 128 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names):
