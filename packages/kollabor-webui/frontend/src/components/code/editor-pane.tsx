@@ -225,7 +225,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   const [cursorColumn, setCursorColumn] = useState(1);
   const [selectionLength, setSelectionLength] = useState(0);
   const [mdPreview, setMdPreview] = useState(true);
-  const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const [mountedEditor, setMountedEditor] = useState<editor.IStandaloneCodeEditor | null>(null);
   const patchDecorationIdsRef = useRef<string[]>([]);
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -366,8 +366,10 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
 
   const handleEditorMount = useCallback(
     (editorInstance: editor.IStandaloneCodeEditor) => {
-      editorRef.current = editorInstance;
-      updatePatchLineColors(editorInstance, file);
+      // The React wrapper keeps the first `onMount` it gets, so nothing here may read the file or the line to show:
+      // both can arrive while the editor still starts. The effects below apply them once it is there.
+      setMountedEditor(editorInstance);
+      editorInstance.onDidDispose(() => setMountedEditor((now) => (now === editorInstance ? null : now)));
       editorInstance.onDidChangeCursorPosition((e) => {
         setCursorLine(e.position.lineNumber);
         setCursorColumn(e.position.column);
@@ -379,36 +381,26 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
           setSelectionLength(text.length);
         }
       });
-
-      // check for pending reveal on mount
-      if (pendingReveal && file && pendingReveal.path === file.path) {
-        editorInstance.revealLineInCenter(pendingReveal.line);
-        editorInstance.setPosition({
-          lineNumber: pendingReveal.line,
-          column: pendingReveal.column,
-        });
-        setPendingReveal(null);
-      }
     },
-    [file, pendingReveal, setPendingReveal, updatePatchLineColors]
+    [],
   );
 
   useEffect(() => {
-    if (editorRef.current) updatePatchLineColors(editorRef.current, file);
-  }, [file?.content, file?.ext, file?.path, file?.virtual, updatePatchLineColors]);
+    if (mountedEditor) updatePatchLineColors(mountedEditor, file);
+  }, [mountedEditor, file?.content, file?.ext, file?.path, file?.virtual, updatePatchLineColors]);
 
-  // handle pending reveal when switching tabs (file path changes)
+  // go to the line a file was opened at, once its editor is there
   useEffect(() => {
     if (!pendingReveal || !file || pendingReveal.path !== file.path) return;
-    if (!editorRef.current) return;
+    if (!mountedEditor) return;
 
-    editorRef.current.revealLineInCenter(pendingReveal.line);
-    editorRef.current.setPosition({
+    mountedEditor.revealLineInCenter(pendingReveal.line);
+    mountedEditor.setPosition({
       lineNumber: pendingReveal.line,
       column: pendingReveal.column,
     });
     setPendingReveal(null);
-  }, [file, file?.path, pendingReveal, setPendingReveal]);
+  }, [mountedEditor, file, file?.path, pendingReveal, setPendingReveal]);
 
   if (!file) {
     return <EmptyEditorState showFilePicker={showFilePicker} onOpenFiles={onOpenFiles} />;
