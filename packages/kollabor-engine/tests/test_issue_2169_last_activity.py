@@ -41,9 +41,9 @@ def test_a_time_without_a_zone_is_local_as_the_log_once_wrote_it(tmp_path):
     assert _last_activity(path) == datetime(2026, 7, 1, 12).timestamp()
 
 
-def test_a_last_message_larger_than_the_first_read_still_counts(tmp_path):
+def test_a_last_message_larger_than_the_scan_window_still_counts(tmp_path):
     path = tmp_path / "large.jsonl"
-    path.write_text(_record("2026-01-01T00:00:00Z") + _record("2026-01-01T00:05:00Z", "x" * 200_000))
+    path.write_text(_record("2026-01-01T00:00:00Z") + _record("2026-01-01T00:05:00Z", "x" * (9 << 20)))
     assert _last_activity(path) == 1767225900
 
 
