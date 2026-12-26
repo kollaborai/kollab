@@ -15,3 +15,32 @@ describe("notification answers", () => {
     expect(JSON.parse(api.request.mock.calls[0][1].body as string)).toMatchObject({ tool_id: "tool", permission_id: "new", scope: "once", option_id: "yes" });
   });
 });
+
+it("denies without authentication", async () => {
+  const api = { getPermissions: vi.fn(async () => ({ pending_prompts: [prompt] })), request: vi.fn(async (_path: string, _init: RequestInit) => ({})) };
+  const authorizeApproval = vi.fn();
+  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny", authorizeApproval })).toBe("answered");
+  expect(authorizeApproval).not.toHaveBeenCalled();
+  expect(JSON.parse(api.request.mock.calls[0][1].body as string).option_id).toBe("no");
+});
+it("does not send after cancelled authentication", async () => {
+  const api = { getPermissions: vi.fn(async () => ({ pending_prompts: [prompt] })), request: vi.fn() };
+  await expect(answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "approve", authorizeApproval: async () => { throw new Error("cancelled"); } })).rejects.toThrow("cancelled");
+  expect(api.request).not.toHaveBeenCalled();
+});
+it("reports a conflict and an unreachable computer", async () => {
+  const api = { getPermissions: vi.fn(async () => ({ pending_prompts: [prompt] })), request: vi.fn(async () => { throw { status: 409 }; }) };
+  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" })).toBe("stale");
+  api.getPermissions.mockRejectedValueOnce(new TypeError("offline"));
+  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" })).toBe("offline");
+});
+it("allows only one concurrent answer", async () => {
+  let release!: (value: { pending_prompts: typeof prompt[] }) => void;
+  const api = { getPermissions: vi.fn(() => new Promise<{ pending_prompts: typeof prompt[] }>((resolve) => { release = resolve; })), request: vi.fn(async () => ({})) };
+  const input = { api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" as const };
+  const first = answerNotedPermission(input);
+  expect(await answerNotedPermission(input)).toBe("stale");
+  release({ pending_prompts: [prompt] });
+  expect(await first).toBe("answered");
+  expect(api.request).toHaveBeenCalledOnce();
+});

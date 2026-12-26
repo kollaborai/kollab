@@ -342,7 +342,12 @@ A notification comes in two cases:
 
 A chat sends at most one in 30 seconds, and a newer one replaces one that still
 waits. With **Show What It Says** off, a notification has only the agent's name
-and `Finished` or `Needs approval`. Every paired phone has its own switches.
+and `Finished` or `Needs approval`. Every paired phone has its own switches. When the words of an approval are shown,
+**Allow once** and **Deny** open that chat and answer only that request. The app
+lock comes first; an approval can also require the phone's biometric check. Deny
+does not require that extra check. After 60 seconds the button only opens the chat.
+If the request has ended or the computer is offline, the chat says so. With
+**Show What It Says** off, neither button appears.
 
 The computer follows the chats its engine has open, which are all chats opened in
 the web UI or on a phone. It does not follow an agent that only runs in a
@@ -357,7 +362,9 @@ hands it to the relay on the connection it keeps for this phone. Without that
 connection a notification waits, for at most five minutes.
 
 The sealed text is AES-256-GCM without associated data: base64 of the 12-byte nonce,
-the ciphertext and its tag. An example for the two apps to test against, with the
+the ciphertext and its tag. For an approval whose text is shown, the JSON also
+contains `approval`, the permission identifier; other notifications omit it.
+An example for the two apps to test against, with the
 key `00` to `1f`, the nonce `00` to `0b` and the compact JSON
 `{"v":1,"title":"Lapis","body":"Finished: Fixed the login test.","session":"sess_1","kind":"finished"}`:
 
