@@ -1,0 +1,518 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "tw-shimmer";
+
+@custom-variant dark (&:is(.dark *));
+
+/* An iPhone draws the page under its status bar (viewport-fit=cover, #1893). A surface that reaches
+   the top of the screen takes `safe-top`: its background still fills the screen, and its content
+   and absolutely placed children start below the status bar. Both are 0 on a computer. */
+.safe-top {
+  border-top: var(--safe-top) solid transparent;
+}
+
+/* The same beside the camera cutout of a phone on its side, for a panel that slides in from that side (#3390). */
+.safe-left {
+  border-left: var(--safe-left) solid transparent;
+}
+
+.safe-right {
+  border-right: var(--safe-right) solid transparent;
+}
+
+.safe-sides {
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
+
+.safe-bottom {
+  padding-bottom: calc(1rem + var(--safe-bottom));
+}
+
+@media (min-width: 768px) {
+  .safe-bottom {
+    padding-bottom: calc(1.5rem + var(--safe-bottom));
+  }
+}
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* The widest a window in the middle may be: both sides keep clear of the camera cutout of a phone on its side. */
+  --dialog-room: calc(100vw - 2 * max(1rem, var(--safe-left), var(--safe-right)));
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.49 0.22 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: transparent;
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: transparent;
+  --sidebar-ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  /* The one accent color (a gem from the roster: peridot). Change it here;
+     every highlight, the active tab line and the main save button follow. */
+  --highlight: #3f6b0c;
+  --highlight-foreground: #ffffff;
+}
+
+/* No lines: sections separate by shade. Page 0.145, chrome (sidebar and
+   headers) 0.18, panels 0.205, popovers 0.269. --border stays in the
+   token set so shadcn parts compile, but it draws nothing. */
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.269 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.371 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: transparent;
+  --input: oklch(1 0 0 / 18%);
+  --ring: oklch(0.556 0 0);
+  --sidebar: oklch(0.18 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--secondary);
+  --highlight: #78be21;
+  --highlight-foreground: #0a0c0f;
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: transparent;
+  --sidebar-ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+}
+
+/* The phone app sets this synchronously on pagehide/visibilitychange so an
+   opaque surface is ready before the browser's app-switcher snapshot. */
+html[data-biometric-cover="snapshot"]::after {
+  content: "";
+  position: fixed;
+  z-index: 2147483647;
+  inset: 0;
+  background: var(--background);
+}
+
+/* Nothing under the app lock can be seen or reached, open dialogs included. */
+body:has(> [data-app-lock]) > :not([data-app-lock]) {
+  visibility: hidden;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  @keyframes collapsible-down {
+  from {
+    height: 0;
+    }
+  to {
+    height: var(--radix-collapsible-content-height, var(--collapsible-panel-height, auto));
+    }
+  }
+  @keyframes collapsible-up {
+  from {
+    height: var(--radix-collapsible-content-height, var(--collapsible-panel-height, auto));
+    }
+  to {
+    height: 0;
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html, body, #root {
+    height: 100%;
+  }
+  /* #1174: scrolling stays native everywhere, the scrollbar chrome does not
+     render. scrollbar-width: none covers Firefox and newer WebKit; the
+     zero-size ::-webkit-scrollbar covers Blink and older WebKit. Content
+     stays reachable by wheel, trackpad, touch, keyboard and script. */
+  * {
+    scrollbar-width: none;
+  }
+  *::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+  *::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  /* Density follows the input, as design systems do: mouse-and-keyboard
+     screens get a denser UI a step under the browser default, touch screens
+     keep 16px for comfortable targets (and iOS zooms into smaller inputs).
+     Same test as Tailwind's pointer-fine: variant, which the chat text uses. */
+  @media (pointer: fine) {
+    html {
+      font-size: 90%;
+    }
+  }
+}
+
+@custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
+
+@custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+/* iOS Safari zooms focused editable controls below 16px. Keep every touch
+   input at that threshold, including controls in sheets and smaller panels. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  [contenteditable="true"] {
+    font-size: 16px !important;
+  }
+}
+
+/* A hidden action bar renders no children; it must not reserve a blank row. */
+[data-slot="aui_assistant-message-footer"]:empty {
+  display: none;
+}
+
+/* A grabbed handle carries the actual drawer, then it settles open or closed. */
+html[data-kollab-drawer-drag^="left"] [data-sidebar="sidebar"][data-mobile="true"],
+html[data-kollab-drawer-drag^="right"] [data-session-controls-sheet],
+[data-kollab-drawer-handled="true"] {
+  animation: none !important;
+}
+html[data-kollab-drawer-drag="left"] [data-sidebar="sidebar"][data-mobile="true"] {
+  transform: translateX(min(0px, calc(var(--kollab-drawer-distance) - 100%))) !important;
+  transition: none !important;
+}
+html[data-kollab-drawer-drag="right"] [data-session-controls-sheet] {
+  transform: translateX(max(0px, calc(100% - var(--kollab-drawer-distance)))) !important;
+  transition: none !important;
+}
+html[data-kollab-drawer-drag="left-open"] [data-sidebar="sidebar"][data-mobile="true"],
+html[data-kollab-drawer-drag="right-open"] [data-session-controls-sheet] {
+  transform: translateX(0) !important;
+  transition: transform 220ms ease-out !important;
+}
+html[data-kollab-drawer-drag="left-closed"] [data-sidebar="sidebar"][data-mobile="true"] {
+  transform: translateX(-100%) !important;
+  transition: transform 220ms ease-out !important;
+}
+html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
+  transform: translateX(100%) !important;
+  transition: transform 220ms ease-out !important;
+}
+
+/* iOS Safari zooms focused editable controls below 16px. Keep controls at
+   that threshold on narrow viewports as well as coarse pointers. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  [contenteditable="true"] {
+    font-size: 16px !important;
+  }
+
+  /* Compact the phone's right-hand session menu, including its context row. */
+  [data-session-controls-sheet] .session-panel-row {
+    min-height: 44px;
+    line-height: 1.2;
+  }
+
+  /* Keep conversation text compact on a phone without shrinking touch targets
+     or the editable composer (iOS zooms controls smaller than 16px). */
+  [data-slot="aui_assistant-message-content"],
+  .aui-user-message-content,
+  [data-slot="kollab_hub-note-content"] {
+    font-size: 14px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  [data-slot="aui_assistant-message-content"] :is(.aui-md-p, .aui-md-li, .aui-md-pre) {
+    line-height: 1.4;
+  }
+
+  .aui-composer-root .aui-composer-input,
+  .aui-composer-root input,
+  .aui-composer-root textarea,
+  .aui-composer-root [contenteditable="true"],
+  .aui-edit-composer-root .aui-edit-composer-input,
+  .aui-edit-composer-root input,
+  .aui-edit-composer-root textarea,
+  .aui-edit-composer-root [contenteditable="true"] {
+    font-size: 16px !important;
+  }
+}
+
+/* #1174: this stylesheet owns native and custom scrollbar chrome. Keep
+   Radix ScrollBar components in the tree: they enable viewport scrolling.
+   Hide only the known drawing elements, including Monaco's separate minimap
+   slider and xterm 6's custom scrollback bar. Unlayered and important to beat
+   utility classes and inline display styles without changing scroll logic. */
+[data-slot="scroll-area-scrollbar"],
+.monaco-editor .monaco-scrollable-element > .scrollbar,
+.monaco-editor .minimap-slider,
+.xterm .xterm-scrollable-element > .scrollbar {
+  display: none !important;
+}
+/* Monaco's own picture of a keyboard for iPhone and iPad (#3122): it has no name and covers text, and a tap on the text
+   opens the keyboard. */
+.monaco-editor .iPadShowKeyboard { display: none; }
+.monaco-editor .kollab-diff-added { color: var(--highlight) !important; }
+.monaco-editor .kollab-diff-removed { color: var(--destructive) !important; }
+/* xterm renders its scrollback in a native-scrolled viewport element. */
+.xterm .xterm-viewport {
+  scrollbar-width: none;
+}
+.xterm .xterm-viewport::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+/* Web plugins (#1028): on a touch screen every control a plugin draws is at least 44 px tall. Unlayered, so
+   it holds over the utility classes of the app components a plugin uses (k.ui). Switches, checkboxes, radios
+   and sliders keep their own shape. */
+@media (pointer: coarse) {
+  [data-plugin] :is(button, [role="button"], [role="tab"], a[href], select, summary, input, textarea):not([role="switch"], [role="checkbox"], [role="radio"], [type="checkbox"], [type="radio"], [type="range"], [type="hidden"]) {
+    min-height: 44px;
+  }
+}
+
+/* Fine triangle lattice rising from the bottom edge: texture behind the sidebar's agent list. Put it first inside
+   a positioned surface; z-index -1 keeps it under the rows. The color is shadcn's stock dark border, which this
+   pattern was drawn for, raised to read on the black sidebar (this theme's --border is transparent). */
+.tri-lattice {
+  --tri-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='23.09' viewBox='0 0 40 23.09'%3E%3Cpath d='M0 23.09 L40 0 M0 0 L40 23.09 M0 0 V23.09 M20 0 V23.09' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
+  --tri-fade: linear-gradient(to top, #000 0%, transparent 85%);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: oklch(1 0 0 / 18%);
+  opacity: 0.4;
+  -webkit-mask-image: var(--tri-tile), var(--tri-fade);
+  mask-image: var(--tri-tile), var(--tri-fade);
+  -webkit-mask-repeat: repeat, no-repeat;
+  mask-repeat: repeat, no-repeat;
+  -webkit-mask-size: 40px 23.09px, 100% 100%;
+  mask-size: 40px 23.09px, 100% 100%;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+/* The left sidebar sits on black in dark mode. Only its own subtree: cards and popovers it opens are portaled to
+   the body and keep --sidebar. */
+.dark [data-slot="sidebar"] {
+  --sidebar: oklch(0 0 0);
+}
+/* Soft mesh of blurred light behind borderless dialog content. */
+.mesh-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 93% 76% at 9% 10%, rgba(200, 200, 215, 0.26), transparent 72%),
+    radial-gradient(ellipse 89% 73% at 80% 24%, rgba(220, 220, 232, 0.3), transparent 74%),
+    radial-gradient(ellipse 86% 71% at 17% 83%, rgba(185, 185, 205, 0.23), transparent 76%),
+    radial-gradient(ellipse 90% 75% at 89% 89%, rgba(212, 212, 225, 0.28), transparent 74%),
+    radial-gradient(ellipse 83% 68% at 50% 50%, rgba(240, 240, 248, 0.18), transparent 78%),
+    linear-gradient(180deg, #f8f8fa 0%, #f3f3f7 100%);
+}
+.dark .mesh-backdrop {
+  background:
+    radial-gradient(ellipse 93% 76% at 9% 10%, rgba(80, 80, 120, 0.33), transparent 66%),
+    radial-gradient(ellipse 89% 73% at 80% 24%, rgba(100, 100, 150, 0.31), transparent 68%),
+    radial-gradient(ellipse 86% 71% at 17% 83%, rgba(70, 70, 110, 0.28), transparent 70%),
+    radial-gradient(ellipse 90% 75% at 89% 89%, rgba(90, 90, 140, 0.32), transparent 68%),
+    radial-gradient(ellipse 83% 68% at 50% 50%, rgba(110, 110, 160, 0.22), transparent 72%),
+    linear-gradient(180deg, #050508 0%, #07070c 100%);
+}
+
+:root { --focus-shade-strength: 10%; }
+.dark { --focus-shade-strength: 16%; }
+
+/* The mixed color of the focus shade. Old web views (113) drop a color-mix() with a var() from a box-shadow and paint the
+   full text color, so typed text cannot be seen (#3417). Mixed in a variable that is registered as a color, it works. */
+@property --focus-shade {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+/* Keyboard focus uses a change in surface shade. Keep selection, validation,
+   and hover styles independent of the focus indicator. The composer textarea
+   delegates focus shading to its enclosing composer shell so autofocus does not
+   paint an inner rectangle inside the rounded composer. */
+:focus-visible:not(html, body, dialog, [role="dialog"], [role="alertdialog"], .aui-composer-input, .aui-edit-composer-input) {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-inset-ring-shadow: 0 0 #0000 !important;
+  --focus-shade: color-mix(in oklab, currentColor var(--focus-shade-strength), transparent);
+  box-shadow: inset 0 0 0 100vmax var(--focus-shade) !important;
+}
+
+[data-slot="aui_composer-shell"]:has(.aui-composer-input:focus-visible),
+.aui-edit-composer-root:has(.aui-edit-composer-input:focus-visible) {
+  --focus-shade: color-mix(in oklab, var(--foreground) calc(var(--focus-shade-strength) * 0.45), transparent);
+  box-shadow: inset 0 0 0 100vmax var(--focus-shade);
+}
+
+/* Join code block body cleanly to its header while letting standalone <pre> keep top corners. */
+.aui-code-header-root + .aui-md-pre {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+/* Subtle inline streaming indicator replacing the oversized stock markdown dot. */
+@keyframes kollab-stream-pulse {
+  0%, 100% { opacity: 0.9; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.82); }
+}
+
+:where(.aui-md[data-status="running"]) {
+  --kollab-stream-dot: inline-block;
+}
+
+/* Keep at most one live activity indicator visible: hide the text streaming dot once
+   a tool/reasoning step or a newer assistant row has taken over below it. */
+[data-role="assistant"]:has(+ [data-role="assistant"]) .aui-md[data-status="running"],
+[data-has-active-activity="true"] .aui-md[data-status="running"],
+.aui-md[data-status="running"]:not(:last-child) {
+  --kollab-stream-dot: none;
+}
+
+:where(.aui-md[data-status="running"]):empty::after,
+:where(.aui-md[data-status="running"]) > :where(:not(ol):not(ul):not(pre):not(div):not(blockquote)):last-child::after,
+:where(.aui-md[data-status="running"]) > blockquote:last-child > :where(p:last-child)::after,
+:where(.aui-md[data-status="running"]) > pre:last-child code::after,
+:where(.aui-md[data-status="running"]) > :where(:is(ol, ul):last-child) > :where(li:last-child:not(:has(* > li)):not(:has(> p)))::after,
+:where(.aui-md[data-status="running"]) > :where(:is(ol, ul):last-child) > :where(li:last-child:not(:has(* > li))) > :where(p:last-child)::after,
+:where(.aui-md[data-status="running"]) > :where(:is(ol, ul):last-child) > :where(li:last-child) > :where(:is(ol, ul):last-child) > :where(li:last-child:not(:has(* > li)))::after {
+  content: "";
+  display: var(--kollab-stream-dot, inline-block);
+  width: 0.42em;
+  height: 0.42em;
+  margin-inline-start: 0.35em;
+  border-radius: 9999px;
+  background-color: var(--highlight);
+  vertical-align: 0.08em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(.aui-md[data-status="running"]):empty::after,
+  :where(.aui-md[data-status="running"]) > :where(:not(ol):not(ul):not(pre):not(div):not(blockquote)):last-child::after,
+  :where(.aui-md[data-status="running"]) > blockquote:last-child > :where(p:last-child)::after,
+  :where(.aui-md[data-status="running"]) > pre:last-child code::after,
+  :where(.aui-md[data-status="running"]) > :where(:is(ol, ul):last-child) > :where(li:last-child:not(:has(* > li)):not(:has(> p)))::after,
+  :where(.aui-md[data-status="running"]) > :where(:is(ol, ul):last-child) > :where(li:last-child:not(:has(* > li))) > :where(p:last-child)::after,
+  :where(.aui-md[data-status="running"]) > :where(:is(ol, ul):last-child) > :where(li:last-child) > :where(:is(ol, ul):last-child) > :where(li:last-child:not(:has(* > li)))::after {
+    animation: kollab-stream-pulse 1.3s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-in,
+  .animate-out {
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* #3046: a text field that declares `bg-transparent` has no surface of its own: it sits
+   inside a rounded wrapper (the composer shell, a filter box) that owns the look, so a
+   shade on the field itself shows as a square patch inside that wrapper. Such a field
+   paints no shade; its wrapper shows focus with `focus-within:` (or the field itself with
+   `focus-visible:bg-`) using the same --focus-shade-strength. `:is` keeps this rule above the
+   global one by specificity, not just by order.
+   tests/composer-focus-shade-3046.test.ts checks every such field for one of those classes on itself or on the wrapper right above it. */
+:is(input, textarea).bg-transparent:focus-visible {
+  box-shadow: none !important;
+}
+
+@media (forced-colors: active) {
+  :focus-visible:not(html, body, dialog, [role="dialog"], [role="alertdialog"], .aui-composer-input, .aui-edit-composer-input) {
+    background: Highlight !important;
+    color: HighlightText !important;
+    forced-color-adjust: none;
+  }
+
+  [data-slot="aui_composer-shell"]:has(.aui-composer-input:focus-visible),
+  .aui-edit-composer-root:has(.aui-edit-composer-input:focus-visible) {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+}
