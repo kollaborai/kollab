@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import ipaddress
 import logging
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import anyio
 import httpx
-from fastapi import FastAPI, Request  # type: ignore[import-not-found]
+from fastapi import FastAPI, Request, WebSocket  # type: ignore[import-not-found]
 from fastapi.openapi.utils import get_openapi  # type: ignore[import-not-found]
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse  # type: ignore[import-not-found]
 from starlette.background import BackgroundTask
@@ -210,6 +211,50 @@ def create_app(
     page_cache: dict[Path, tuple[int, int, str | None]] = {}
     page_cache_lock = asyncio.Lock()
 
+    def boundary_denial(request, *, sensitive: bool, websocket: bool = False):
+        """Return the shared private WebUI boundary denial, if any."""
+        if not host_is_allowed(request.headers.get("host", ""), trusted_hosts):
+            return (
+                "Open Kollab using its configured localhost or private-interface address.",
+                400,
+            )
+        if has_forwarded_client_headers(request.headers):
+            return (
+                "Forwarded client headers are unsupported; connect directly to Kollab.",
+                400,
+            )
+        client_host = request.client.host if request.client else ""
+        if sensitive and not client_in_networks(client_host, interface_networks):
+            return "This Kollab WebUI is available only on configured private networks.", 403
+        origin = request.headers.get("origin")
+        if websocket and not _is_local(request) and not origin:
+            return "WebSocket access requires the allowed WebUI origin.", 403
+        if sensitive and not request_origin_is_safe(request, trusted_hosts):
+            return "API access must use the same allowed WebUI origin.", 403
+        return None
+
+    def engine_route_denial(request, routed: str, method: str = "GET"):
+        """Shared local-only and plugin route guards for HTTP and WebSocket proxying."""
+        first = routed.lstrip("/").split("/", 1)[0]
+        if first == "plugins" and not _is_local(request):
+            from kollabor_engine.routes.plugins import remote_plugin_route_allowed
+
+            if not remote_plugin_route_allowed(method, routed):
+                return "Plugin management is available only on this computer."
+        if first.lower() == "phonelink" and not _is_local(request):
+            return "Phones can only be managed on the computer running Kollab."
+        return None
+
+    def valid_websocket_close_code(code: int) -> int:
+        if (
+            code < 1000
+            or code >= 5000
+            or code in {1004, 1005, 1006, 1015}
+            or 1016 <= code < 3000
+        ):
+            return 1011
+        return code
+
     @app.middleware("http")
     async def private_webui_boundary(request: Request, call_next):
         path = request.url.path
@@ -225,22 +270,9 @@ def create_app(
                 {"detail": detail}, status_code=status_code, headers=NO_STORE_HEADERS
             )
 
-        if not host_is_allowed(request.headers.get("host", ""), trusted_hosts):
-            return deny(
-                "Open Kollab using its configured localhost or private-interface address.",
-                400,
-            )
-        # The supported contract is a direct private bind. Never reinterpret a
-        # client-supplied forwarding chain as a private/loopback source address.
-        if has_forwarded_client_headers(request.headers):
-            return deny(
-                "Forwarded client headers are unsupported; connect directly to Kollab.", 400
-            )
-        client_host = request.client.host if request.client else ""
-        if sensitive and not client_in_networks(client_host, interface_networks):
-            return deny("This Kollab WebUI is available only on configured private networks.")
-        if sensitive and not request_origin_is_safe(request, trusted_hosts):
-            return deny("API access must use the same allowed WebUI origin.")
+        denial = boundary_denial(request, sensitive=sensitive)
+        if denial:
+            return deny(*denial)
 
         try:
             response = await call_next(request)
@@ -302,6 +334,126 @@ def create_app(
             "kollab_version": kollab_version,
         }
 
+    @app.websocket("/engine/{path:path}")
+    async def engine_websocket_proxy(websocket: WebSocket, path: str):
+        denial = boundary_denial(websocket, sensitive=True, websocket=True)
+        if denial:
+            await websocket.close(code=1008, reason=denial[0][:120])
+            return
+
+        engine = websocket.app.state.engine
+        query = f"?{websocket.url.query}" if websocket.url.query else ""
+        routed_request = engine.build_request("GET", f"/{path}{query}")
+        routed = posixpath.normpath(routed_request.url.path or "/")
+        base = posixpath.normpath(engine.base_url.path or "/")
+        if base != "/" and (routed == base or routed.startswith(base + "/")):
+            routed = routed[len(base) :] or "/"
+        route_denial = engine_route_denial(websocket, routed)
+        if route_denial:
+            await websocket.close(code=1008, reason=route_denial[:120])
+            return
+
+        connection_tokens = {
+            token.strip().lower()
+            for value in websocket.headers.getlist("connection")
+            for token in value.split(",")
+            if token.strip()
+        }
+        forwarded_headers = [
+            (name.decode("latin-1"), value.decode("latin-1"))
+            for name, value in websocket.headers.raw
+            if name.decode("latin-1").lower() not in _HOP_BY_HOP
+            and name.decode("latin-1").lower() not in connection_tokens
+            and not is_forwarded_client_header(name.decode("latin-1"))
+            and not name.decode("latin-1").lower().startswith("x-kollab-")
+            and not name.decode("latin-1").lower().startswith("sec-websocket-")
+        ]
+        if (
+            routed.lstrip("/").split("/", 1)[0] == "plugins"
+            and not _is_local(websocket)
+        ):
+            forwarded_headers.append(("x-kollab-plugin-remote", "1"))
+        client_protocols = websocket.headers.get("sec-websocket-protocol", "")
+        offered_protocols = [
+            item.strip() for item in client_protocols.split(",") if item.strip()
+        ]
+        upstream_url = str(routed_request.url).replace("http://", "ws://", 1).replace(
+            "https://", "wss://", 1
+        )
+
+        try:
+            from websockets.asyncio.client import connect
+
+            upstream = await connect(
+                upstream_url,
+                additional_headers=forwarded_headers,
+                subprotocols=offered_protocols or None,
+                max_size=16 * 1024 * 1024,  # the engine's own frame limit
+                max_queue=8,
+                close_timeout=2,  # a device that left mid-stream must not hold the engine side open
+                compression=None,
+                proxy=None,  # the engine is on this computer; never send this through an outside proxy
+            )
+        except Exception as exc:
+            logger.warning("engine WebSocket proxy unavailable: %s", type(exc).__name__)
+            await websocket.close(code=1011, reason="Kollab Engine is unavailable.")
+            return
+
+        await websocket.accept(subprotocol=upstream.subprotocol)
+
+        async def client_to_engine():
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    code = message.get("code") or 1000
+                    # 1005: a browser closed without giving a code.
+                    return (1000 if code == 1005 else code), message.get("reason") or ""
+                if message.get("text") is not None:
+                    await upstream.send(message["text"])
+                elif message.get("bytes") is not None:
+                    await upstream.send(message["bytes"])
+
+        async def engine_to_client():
+            from websockets.exceptions import ConnectionClosed
+
+            try:
+                async for message in upstream:
+                    if isinstance(message, str):
+                        await websocket.send_text(message)
+                    else:
+                        await websocket.send_bytes(message)
+            except ConnectionClosed:
+                pass
+            return upstream.close_code or 1000, upstream.close_reason or ""
+
+        client_task = asyncio.create_task(client_to_engine())
+        engine_task = asyncio.create_task(engine_to_client())
+        try:
+            done, pending = await asyncio.wait(
+                {client_task, engine_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            finished = client_task if client_task in done else engine_task
+            try:
+                code, reason = finished.result()
+            except Exception:
+                code, reason = 1011, "WebSocket relay ended unexpectedly."
+            code = valid_websocket_close_code(code)
+            await upstream.close(code=code, reason=reason)
+            if finished is engine_task:
+                # The browser may have left while a frame was on its way to it.
+                with contextlib.suppress(Exception):
+                    await websocket.close(code=code, reason=reason)
+        finally:
+            for task in (client_task, engine_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(client_task, engine_task, return_exceptions=True)
+            if not upstream.close_code:
+                await upstream.close()
+
     # One route answers five methods, so it has one operation id; the engine's own
     # schema documents what this forwards, and /openapi.json only has to carry the title.
     @app.api_route(
@@ -326,21 +478,10 @@ def create_app(
         base = posixpath.normpath(engine.base_url.path or "/")
         if base != "/" and (routed == base or routed.startswith(base + "/")):
             routed = routed[len(base) :] or "/"
-        first = routed.lstrip("/").split("/", 1)[0]
-        if first == "plugins" and not _is_local(request):
-            from kollabor_engine.routes.plugins import remote_plugin_route_allowed
-
-            if not remote_plugin_route_allowed(request.method, routed):
-                return JSONResponse(
-                    {"detail": "Plugin management is available only on this computer."},
-                    status_code=403,
-                    headers=NO_STORE_HEADERS,
-                )
-        if first.lower() == "phonelink" and not _is_local(request):
+        route_denial = engine_route_denial(request, routed, request.method)
+        if route_denial:
             return JSONResponse(
-                {
-                    "detail": "Phones can only be managed on the computer running Kollab."
-                },
+                {"detail": route_denial},
                 status_code=403,
                 headers=NO_STORE_HEADERS,
             )
@@ -359,6 +500,7 @@ def create_app(
             ],
             content=request.stream(),
         )
+        first = routed.lstrip("/").split("/", 1)[0]
         if first == "plugins" and not _is_local(request):
             upstream.headers["x-kollab-plugin-remote"] = "1"
         try:
