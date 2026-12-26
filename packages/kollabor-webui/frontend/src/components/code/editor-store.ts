@@ -41,6 +41,8 @@ export type SplitNode =
 export type SidebarView = "files" | "search" | "config" | "git";
 
 export interface PendingReveal {
+  /** The pane that opened the file. Another pane can show the same one. */
+  paneId: string;
   path: string;
   line: number;
   column: number;
