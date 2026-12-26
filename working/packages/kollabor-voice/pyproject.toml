@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kollabor-voice"
+version = "0.36.0"
+description = "Shared local voice service with automatic setup, durable transcription and sentence playback"
+# Lower than the rest: the voice service runs this code in its own runtime,
+# prepared on Python 3.12 or 3.13 for its ML wheels (bootstrap.py).
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = []
+
+[project.optional-dependencies]
+# Optional for contributors running real audio tests in their own environment.
+# Production setup follows the pinned runtime manifest in the isolated service.
+full = [
+    "faster-whisper==1.2.1",
+    "kokoro-onnx==0.6.1",
+    "sounddevice==0.5.6",
+    "numpy==2.5.5",
+    "onnxruntime==1.32.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kollabor_voice"]
+
+[tool.black]
+# Used when black runs on this package's files; the root config skips them.
+line-length = 88
+target-version = ["py312"]
