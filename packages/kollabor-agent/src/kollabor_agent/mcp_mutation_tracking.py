@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterator
 class _Watch:
     names: frozenset[str]
     expires_at: float
+    data: Any = None
     changed: set[str] = field(default_factory=set)
 
 
@@ -58,7 +59,7 @@ class MCPMutationTracker:
             if watch.expires_at <= now:
                 del self._watches[operation]
 
-    def begin(self, names: list[str], *, lifetime: float) -> str:
+    def begin(self, names: list[str], *, lifetime: float, data: Any = None) -> str:
         if (not isinstance(names, list) or not names or len(names) > 128
                 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names)
                 or len(set(names)) != len(names) or isinstance(lifetime, bool)
@@ -72,8 +73,16 @@ class MCPMutationTracker:
             operation = secrets.token_hex(32)
             if operation in self._watches:
                 raise RuntimeError("MCP attach identifier is unavailable")
-            self._watches[operation] = _Watch(frozenset(names), self._now() + lifetime)
+            self._watches[operation] = _Watch(frozenset(names), self._now() + lifetime, data)
             return operation
+
+    def data(self, operation: str) -> Any:
+        with self._lock:
+            self._expire()
+            watch = self._watches.get(operation) if isinstance(operation, str) else None
+            if watch is None:
+                raise ValueError("MCP attach is no longer available")
+            return watch.data
 
     def _watch(self, operation: str, name: str) -> _Watch:
         self._expire()

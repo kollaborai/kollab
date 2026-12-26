@@ -13,7 +13,6 @@ class AttachRollbackRace(AssertionError):
     """A rollback changed state that a later agent action owns."""
 
 
-@pytest.mark.xfail(strict=True, raises=(AttributeError, AttachRollbackRace), reason="Owned attach is not implemented")
 @pytest.mark.asyncio
 async def test_failed_attach_preserves_later_direct_disconnect(monkeypatch, tmp_path):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)
@@ -46,7 +45,6 @@ async def test_failed_attach_preserves_later_direct_disconnect(monkeypatch, tmp_
         await integration.shutdown()
 
 
-@pytest.mark.xfail(strict=True, raises=(AttributeError, AttachRollbackRace), reason="Owned attach is not implemented")
 @pytest.mark.asyncio
 async def test_failed_attach_preserves_later_reconnect_with_same_setting(monkeypatch, tmp_path):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)
