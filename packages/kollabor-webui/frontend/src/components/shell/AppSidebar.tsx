@@ -31,7 +31,7 @@ import { sidebarAgentKey } from "@/components/shell/hidden-agents";
 import type { HiddenAgents } from "@/hooks/use-hidden-agents";
 import type { SidebarOrder } from "@/hooks/use-sidebar-order";
 import { HaltedLine } from "@/components/shell/HaltedLine";
-import { buildLocalOrderRows, groupByFolder, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName, groupCount, isPluginGroup } from "@/components/shell/sidebar-order";
+import { buildLocalOrderRows, groupByFolder, newestFirst, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName, groupCount, isPluginGroup } from "@/components/shell/sidebar-order";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { MENU_CARDS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
 import { KNOCK_CARDS } from "@/components/shell/SessionKnocks";
@@ -48,6 +48,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { agentName, formatSessionName, sessionHeading } from "@/utils/session-display";
 import { cliHarness } from "@/utils/cli-harness";
+import { inPhoneApp } from "@/utils/page-route";
 
 import {
   AlertDialog,
@@ -279,7 +280,9 @@ export function AppSidebar({
   /** A session's Agent Settings: its row menu or a right-click (long press) for Session, a double-click on its gem for Appearance. */
   onProperties: (id: string, tab?: "chat") => void;
 }) {
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, openMobile, isMobile } = useSidebar();
+  // Older checks draw the sidebar without a page.
+  const phoneApp = typeof window !== "undefined" && inPhoneApp(window.location.pathname);
   const onOpenContact = (contact: ContactPeer) => {
     setOpenMobile(false);
     onOpenKnocks(contact.folder);
@@ -391,10 +394,32 @@ export function AppSidebar({
   // Duplicate live sessions have distinct session/conversation keys; persona
   // anchors keep order stable when a session becomes offline or its id rotates.
   const dock = useDockSettings(sharedDock);
-  const folderGroups = useMemo(
+  const savedGroups = useMemo(
     () => groupByFolder<LocalRow>(buildLocalOrderRows(visibleSessions, visibleOffline, [...sidebarOrder.order, ...dock.pins]), sidebarOrder.order),
     [visibleSessions, visibleOffline, sidebarOrder.order, dock.pins],
   );
+  // The phone app starts with the agent who did something last. The order is taken when the list opens and stays until it closes, so no row
+  // moves under a finger. A list that is always open takes it again with the first news after the app came back.
+  const taken = useRef<Map<string, string[]> | null>(null);
+  const known = useRef(savedGroups);
+  const before = useRef<typeof savedGroups | null>(null);
+  known.current = savedGroups;
+  useEffect(() => {
+    const onVisibility = () => { if (!isMobile && document.visibilityState === "visible") before.current = known.current; };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [isMobile]);
+  if ((isMobile && !openMobile) || (before.current && before.current !== savedGroups)) taken.current = before.current = null;
+  if (phoneApp && !taken.current && (!isMobile || openMobile) && savedGroups.some((group) => group.rows.length)) {
+    taken.current = new Map(newestFirst(savedGroups, (row) => row.session?.last_activity ?? row.offline?.last_activity)
+      .map((group) => [group.folder, group.rows.map((row) => row.key)]));
+  }
+  const folderGroups = !taken.current ? savedGroups : savedGroups.map((group) => {
+    const keys = taken.current!.get(group.folder) ?? [];
+    keys.push(...group.rows.map((row) => row.key).filter((key) => !keys.includes(key))); // who came since then is at the end
+    taken.current!.set(group.folder, keys);
+    return { ...group, rows: [...group.rows].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key)) };
+  });
   const pickedAgent = launchChoices.find((choice) => choice.ref === selectedIdentity);
   const identityLabel = pickedAgent ? choiceLabel(pickedAgent) : "Next Free Agent";
   const modelLabel =
@@ -442,10 +467,12 @@ export function AppSidebar({
       const action = roomId ? roomActivity?.get(id) : null;
       const task = currentTask(agent) || (action ? "Working" : recent?.last);
       const status = !live ? "Offline" : task || cliHarness(session)?.label || agentStatus(agent?.state || "idle");
+      const idle = live && !action && (!agent || agent.state === "idle");
+      const line = phoneApp && idle ? (session.last_activity != null ? `Idle · ${since(session.last_activity)}` : "Idle") : status;
       const details = metadata(resolveSidebarAgentType(look, session.agent), location);
       entries.set(key, {
         key, name: heading, location, ...details, provider: providerKey(session, profiles), model: session.model,
-        activity: [agent?.solo ? "Off Hub" : "", status].filter(Boolean).join(" · "),
+        activity: [agent?.solo ? "Off Hub" : "", line].filter(Boolean).join(" · "),
         title: [heading, formatSessionName(session.name, id), session.harness, location, task].filter(Boolean).join(" · "),
         member: live && !session.halted ? { id, name: heading, gem, location, instance: session.instance } : undefined,
         waiting: session.acp_waiting, unread: recent?.unread, active: id === activeId,
@@ -801,7 +828,7 @@ export function AppSidebar({
                   count={groupCount(group.folder, group.rows.length)} previews={members}
                   collapsed={!!folded[id]} onToggle={toggle(id)} folderCount={members.length}>
                   <AgentSidebarList id={id} beginDrag={sidebarOrder.beginDrag} onReorder={moveRow} onDockDrop={drop} pinRows={rows}>
-                    {members.map((agent, index) => dockRow(agent, index, false, actions))}
+                    {members.map((agent, index) => dockRow(agent, index, false, actions, undefined, undefined, phoneApp))}
                   </AgentSidebarList>
                 </DockFolder>;
               })}
@@ -851,7 +878,7 @@ export function AppSidebar({
                         const next = reorderWithinFolder(ws.orderRows, key, target, sidebarOrder.order);
                         if (next) void sidebarOrder.save(next);
                       }}>
-                      {members.map((agent, index) => dockRow(agent, index, false, actions))}
+                      {members.map((agent, index) => dockRow(agent, index, false, actions, undefined, undefined, phoneApp))}
                     </AgentSidebarList>
                   </DockFolder>;
                 })}

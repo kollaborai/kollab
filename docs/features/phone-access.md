@@ -42,6 +42,8 @@ cross-origin reads and is never cached. The portal sends the loader compressed
 when the browser supports it. A matching content revision lets the browser cache
 the loader immutably; the portal page itself is never cached.
 
+In the phone app, pinned agents appear first and each project lists the most recently active agent first. The order stays still while the list is open and updates the next time it opens, or when an always-open tablet app returns to the foreground.
+
 ## PhoneLink contract
 
 - Pairing uses a fresh private relay room per phone, separate from the agent
