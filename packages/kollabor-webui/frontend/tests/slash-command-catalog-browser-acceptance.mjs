@@ -2,9 +2,10 @@
 // Uses the real Web UI with a synthetic engine API; no model provider or agent is needed.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { preview } from "vite";
+import { build, preview } from "vite";
 
 import {
   launchAcceptanceBrowser,
@@ -307,16 +308,26 @@ async function runSessionSwitchStaleResponse(browser, baseUrl) {
 }
 
 async function main() {
-  const builtIndex = path.join(frontendRoot, "dist", "index.html");
-  if (!fs.existsSync(builtIndex)) throw new Error("Built frontend is missing; run `npm run build` before this acceptance test.");
-  const server = await preview({
-    root: frontendRoot,
-    configFile: path.join(frontendRoot, "vite.config.ts"),
-    configLoader: "native",
-    preview: { host: "127.0.0.1", port: 0, strictPort: false },
-  });
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "kollab-slash-command-catalog-"));
+  const buildDir = path.join(tempDir, "dist");
+  let server;
   let browser;
   try {
+    const configFile = path.join(frontendRoot, "vite.config.ts");
+    await build({
+      root: frontendRoot,
+      configFile,
+      configLoader: "native",
+      logLevel: "error",
+      build: { outDir: buildDir, emptyOutDir: true },
+    });
+    server = await preview({
+      root: frontendRoot,
+      configFile,
+      configLoader: "native",
+      build: { outDir: buildDir },
+      preview: { host: "127.0.0.1", port: 0, strictPort: false },
+    });
     const address = server.httpServer.address();
     if (!address || typeof address === "string") throw new Error("Vite preview did not expose a local listener.");
     const baseUrl = `http://127.0.0.1:${address.port}`;
@@ -332,7 +343,8 @@ async function main() {
     await runSessionSwitchStaleResponse(browser, baseUrl);
   } finally {
     await browser?.close();
-    await server.close();
+    await server?.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 }
 
