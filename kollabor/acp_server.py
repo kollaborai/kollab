@@ -24,6 +24,7 @@ from acp.experimental.negotiation import AgentProtocolRouter
 from acp.schema import (
     AgentCapabilities,
     AgentMessageChunk,
+    AgentPlanUpdate,
     AgentThoughtChunk,
     AllowedOutcome,
     CloseSessionResponse,
@@ -36,6 +37,7 @@ from acp.schema import (
     PromptResponse,
     RequestPermissionResponse,
     ResumeSessionResponse,
+    SessionInfoUpdate,
     SessionMode,
     SessionModeState,
     SessionNotification,
@@ -65,6 +67,9 @@ class ClientSession:
     attached: bool
     requests: list[str] = field(default_factory=list)
     permission_tasks: dict[tuple[str, str, str], asyncio.Task] = field(default_factory=dict)
+    # v2 turns: each task with the future that settles once its prompt is accepted or refused.
+    turns: dict[asyncio.Task, asyncio.Future] = field(default_factory=dict)
+    turn_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 @dataclass
@@ -361,7 +366,9 @@ class KollabACPAgent:
         session.engine.approval_mode = mode_id
         return SetSessionModeResponse()
 
-    async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> PromptResponse:
+    async def prompt(self, session_id: str, prompt: list[Any], *, accepted: Any = None,
+                     **kwargs: Any) -> PromptResponse:
+        """Run one turn to its end; *accepted* is awaited once its message is in the conversation."""
         session = self._session(session_id)
         if any(getattr(block, "type", "text") != "text" for block in prompt):
             raise RequestError.invalid_params({"reason": "Kollab ACP prompts currently accept text"})
@@ -389,6 +396,11 @@ class KollabACPAgent:
                 if event.get("request_id") != request_id:
                     continue
                 kind = event.get("type")
+                # The daemon queues a message behind another client's turn; its first event says the turn began,
+                # except the one that drops it from the queue.
+                if accepted is not None and not (kind == "turn_complete" and event.get("queued")):
+                    await accepted()
+                    accepted = None
                 if event.get("acp_passthrough"):
                     continue
                 if kind == "token":
@@ -587,6 +599,14 @@ class KollabACPAgent:
     async def close_session(self, session_id: str, **kwargs: Any) -> CloseSessionResponse:
         session = self._session(session_id)
         first_error = None
+        turns = dict(session.turns)
+        for task, inserted in turns.items():
+            inserted.cancel()
+            task.cancel()
+        try:
+            await asyncio.gather(*turns, return_exceptions=True)
+        except BaseException as exc:
+            first_error = exc
         for request_id in tuple(session.requests):
             try:
                 await session.engine.daemon.rpc.call("state.acp_cancel", {"request_id": request_id})
@@ -716,8 +736,19 @@ class _ACPServerV2Connection:
             converted = acp_v2.schema.UsageUpdate.model_validate(
                 update.model_dump(mode="json", by_alias=True, exclude_none=True)
             )
+        elif isinstance(update, SessionInfoUpdate):
+            # exclude_unset, not exclude_none: an explicit null clears the title.
+            converted = acp_v2.schema.SessionInfoUpdate.model_validate(
+                update.model_dump(mode="json", by_alias=True, exclude_unset=True)
+            )
+        elif isinstance(update, AgentPlanUpdate):
+            payload = update.model_dump(mode="json", by_alias=True, exclude_none=True)
+            # v1 has one plan per session and always sends it whole.
+            converted = acp_v2.schema.SessionPlanUpdate.model_validate({
+                "plan": {"type": "items", "planId": "plan", "entries": payload["entries"]},
+            })
         else:
-            # An update v2 has no shape for (a v1 plan, for one) is left out; it must not end the turn.
+            # An update v2 has no shape for (a mode change, for one) is left out; it must not end the turn.
             logger.warning("ACP v2 has no update for %s; not sent to the editor", type(update).__name__)
             return
         await self.connection.session_update(session_id, converted)
@@ -883,46 +914,76 @@ class _KollabACPAgentV2:
     async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> Any:
         if self.connection is None:
             raise RequestError.invalid_params({"reason": "initialize is required"})
-        self.agent._session(session_id)
+        session = self.agent._session(session_id)
         if any(getattr(block, "type", "text") != "text" for block in prompt):
             raise RequestError.invalid_params({"reason": "Kollab ACP prompts currently accept text"})
         text = "".join(str(getattr(block, "text", "")) for block in prompt)
         if not text.strip():
             raise RequestError.invalid_params({"reason": "prompt is empty"})
 
+        # v2 answers a prompt when its message is in the conversation; the idle state ends the turn.
+        inserted = asyncio.get_running_loop().create_future()
         message_id = uuid.uuid4().hex
-        self.connection.begin_prompt(session_id)
-        content = acp_v2.schema.TextContentBlock(type="text", text=text)
-        await self.connection.connection.session_update(
-            session_id,
-            acp_v2.schema.UserMessageChunk(message_id=message_id, content=content),
-        )
-        await self.connection.connection.session_update(
-            session_id, acp_v2.schema.RunningSessionStateUpdate()
-        )
+        task = asyncio.create_task(self._turn(session, message_id, prompt, text, inserted))
+        session.turns[task] = inserted
+        task.add_done_callback(lambda done: session.turns.pop(done, None))
         try:
-            response = await self.agent.prompt(session_id, prompt, **kwargs)
+            await asyncio.wait({inserted})
         except asyncio.CancelledError:
-            with contextlib.suppress(Exception):
-                await self.connection.connection.session_update(
-                    session_id,
-                    acp_v2.schema.IdleSessionStateUpdate(stop_reason="cancelled"),
-                )
+            self._withdraw(task, inserted)
             raise
-        except BaseException:
-            with contextlib.suppress(Exception):
-                await self.connection.connection.session_update(
-                    session_id,
-                    acp_v2.schema.IdleSessionStateUpdate(stop_reason="error"),
-                )
-            raise
-        await self.connection.connection.session_update(
-            session_id,
-            acp_v2.schema.IdleSessionStateUpdate(stop_reason=response.stopReason),
-        )
+        if inserted.cancelled():
+            raise RequestError(-32800, "Request cancelled")
+        inserted.result()
         return acp_v2.schema.PromptResponse(message_id=message_id)
 
+    async def _turn(self, session: ClientSession, message_id: str, prompt: list[Any], text: str,
+                    inserted: asyncio.Future) -> None:
+        wire = self.connection
+
+        async def accepted() -> None:
+            wire.begin_prompt(session.id)
+            await wire.connection.session_update(session.id, acp_v2.schema.UserMessageChunk(
+                message_id=message_id, content=acp_v2.schema.TextContentBlock(type="text", text=text)))
+            await wire.connection.session_update(session.id, acp_v2.schema.RunningSessionStateUpdate())
+            if not inserted.done():
+                inserted.set_result(None)
+
+        async with session.turn_lock:
+            try:
+                stop_reason = (await self.agent.prompt(session.id, prompt, accepted=accepted)).stopReason
+            except asyncio.CancelledError:
+                if inserted.cancelled():
+                    raise
+                stop_reason = "cancelled"
+            except Exception as exc:
+                if not inserted.done():
+                    inserted.set_exception(exc)
+                    return
+                logger.warning("ACP turn failed after its prompt was accepted: %s", exc)
+                stop_reason = "error"
+                # The prompt is already answered, so the reason can only reach the editor as text.
+                data = getattr(exc, "data", None)
+                reason = data.get("reason") if isinstance(data, dict) else None
+                with contextlib.suppress(Exception):
+                    await self.agent._text(session.id, str(reason or exc))
+            if not inserted.done():  # dropped from the daemon's queue before its turn began
+                inserted.cancel()
+                return
+            with contextlib.suppress(Exception):  # the editor may be gone
+                await wire.connection.session_update(
+                    session.id, acp_v2.schema.IdleSessionStateUpdate(stop_reason=stop_reason))
+
+    @staticmethod
+    def _withdraw(task: asyncio.Task, inserted: asyncio.Future) -> None:
+        """Drop a prompt that is not in the conversation yet; one that is keeps running."""
+        if inserted.cancel():
+            task.cancel()
+
     async def cancel_session(self, session_id: str, **kwargs: Any) -> None:
+        session = self.agent._session(session_id)
+        for task, inserted in tuple(session.turns.items()):
+            self._withdraw(task, inserted)
         await self.agent.cancel(session_id, **kwargs)
 
 

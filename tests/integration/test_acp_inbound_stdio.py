@@ -254,6 +254,19 @@ class StdioClient:
             ]
             raise AssertionError(f"{method} timed out; protocol trace shapes: {shapes}") from exc
 
+    async def turn(self, params, timeout=45):
+        """Send a prompt and wait for the idle state that ends its turn; return the prompt's own response."""
+        session_id = params["sessionId"]
+        seen = len(self.idle_updates.get(session_id, []))
+        response = await self.rpc("session/prompt", params, timeout)
+
+        async def idle():
+            while len(self.idle_updates.get(session_id, [])) <= seen:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(idle(), timeout)
+        return response
+
     async def initialize(self):
         return await self.rpc("initialize", {
             "protocolVersion": 2,
@@ -644,8 +657,7 @@ async def test_real_owned_native_prompt_permission_tools_restore_and_eof(tmp_pat
             session_id = opened["sessionId"]
             assert len(owned_daemons(home, workspace)) == 1
             daemon_pid = owned_daemons(home, workspace)[0]["pid"]
-            result = await connection.rpc(
-                "session/prompt",
+            result = await connection.turn(
                 {
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Write owned.txt and report the result."}],
@@ -698,8 +710,7 @@ async def test_real_owned_native_prompt_permission_tools_restore_and_eof(tmp_pat
                 if entry["update"]["sessionUpdate"] == "agent_message_chunk"
             )
             before = len(restored.updates)
-            response = await restored.rpc(
-                "session/prompt",
+            response = await restored.turn(
                 {
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Append another owned native tool turn."}],
@@ -749,8 +760,7 @@ async def test_real_xml_terminal_source_id_reuse_is_unique_on_wire_and_in_histor
             session_id = (await connection.rpc("session/new", {"cwd": str(workspace), "mcpServers": []}))["sessionId"]
             daemon_pid = owned_daemons(home, workspace)[0]["pid"]
             for _ in range(2):
-                result = await connection.rpc(
-                    "session/prompt",
+                result = await connection.turn(
                     {
                         "sessionId": session_id,
                         "prompt": [{"type": "text", "text": "Run the owned XML terminal fixture."}],
@@ -781,8 +791,7 @@ async def test_real_xml_terminal_source_id_reuse_is_unique_on_wire_and_in_histor
             await restored.resume(session_id, workspace, replay_from_start=True)
             assert v2_tool_updates(restored.updates[before:]) == replayed
             before = len(restored.updates)
-            result = await restored.rpc(
-                "session/prompt",
+            result = await restored.turn(
                 {
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Run another owned XML terminal fixture."}],
@@ -837,8 +846,7 @@ async def test_real_native_file_edit_diff_is_retained_after_restore(tmp_path):
         async with client(workspace, home, "owned-native") as connection:
             await connection.initialize()
             session_id = (await connection.rpc("session/new", {"cwd": str(workspace), "mcpServers": []}))["sessionId"]
-            response = await connection.rpc(
-                "session/prompt",
+            response = await connection.turn(
                 {"sessionId": session_id, "prompt": [{"type": "text", "text": "Make the owned file edit."}]},
             )
             assert_turn(connection, session_id, response, "end_turn")
@@ -881,8 +889,7 @@ async def test_attached_queued_cancel_and_eof_preserve_the_other_client_turn(tmp
             opened = await owner.rpc("session/new", {"cwd": str(workspace), "mcpServers": []})
             own_id = opened["sessionId"]
             own_prompt = asyncio.create_task(
-                owner.rpc(
-                    "session/prompt",
+                owner.turn(
                     {"sessionId": own_id, "prompt": [{"type": "text", "text": "Write the owned file and report."}]},
                 )
             )
@@ -903,8 +910,7 @@ async def test_attached_queued_cancel_and_eof_preserve_the_other_client_turn(tmp
                     await attached.set_config_option(attached_id, "trust_all")
                 assert failure.value.error["code"] == -32602
                 queued = asyncio.create_task(
-                    attached.rpc(
-                        "session/prompt",
+                    attached.turn(
                         {
                             "sessionId": attached_id,
                             "prompt": [{"type": "text", "text": "This queued request must not run."}],
@@ -915,8 +921,10 @@ async def test_attached_queued_cancel_and_eof_preserve_the_other_client_turn(tmp
                 await attached._write(
                     {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": attached_id}}
                 )
-                result = await asyncio.wait_for(queued, 5)
-                assert_turn(attached, attached_id, result, "cancelled")
+                with pytest.raises(ProtocolFailure) as failure:  # it never got into the conversation
+                    await asyncio.wait_for(queued, 5)
+                assert failure.value.error["code"] == -32800
+                assert attached.updates == []
                 assert not own_prompt.done()
                 assert psutil.pid_exists(daemon_pid)
             assert psutil.pid_exists(daemon_pid)
@@ -957,8 +965,7 @@ async def test_queued_acp_cancel_preserves_native_state_rpc_owner(tmp_path):
                         "sessionId"
                     ]
                     queued = asyncio.create_task(
-                        attached.rpc(
-                            "session/prompt",
+                        attached.turn(
                             {
                                 "sessionId": attached_id,
                                 "prompt": [{"type": "text", "text": "This queued ACP input must not run."}],
@@ -969,8 +976,9 @@ async def test_queued_acp_cancel_preserves_native_state_rpc_owner(tmp_path):
                     await attached._write(
                         {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": attached_id}}
                     )
-                    result = await asyncio.wait_for(queued, 5)
-                    assert_turn(attached, attached_id, result, "cancelled")
+                    with pytest.raises(ProtocolFailure) as failure:
+                        await asyncio.wait_for(queued, 5)
+                    assert failure.value.error["code"] == -32800
                     assert (await rpc.call("state.get_processing_state"))["is_processing"] is True
                     assert len(calls) == 2 and process_alive(record["pid"])
                 assert process_alive(record["pid"])
@@ -1034,8 +1042,7 @@ async def test_attached_native_permission_never_offers_always_and_eof_preserves_
                 with pytest.raises(ProtocolFailure) as failure:
                     await attached.rpc("session/new", {"cwd": str(workspace), "mcpServers": []})
                 assert failure.value.error["code"] == -32602
-                result = await attached.rpc(
-                    "session/prompt",
+                result = await attached.turn(
                     {"sessionId": attached_id, "prompt": [{"type": "text", "text": "Run the owned terminal command."}]},
                 )
                 assert_turn(attached, attached_id, result, "end_turn")
@@ -1063,8 +1070,7 @@ async def test_active_native_cancel_stops_owned_tool_children(tmp_path, terminat
             await connection.initialize()
             session_id = (await connection.rpc("session/new", {"cwd": str(workspace), "mcpServers": []}))["sessionId"]
             prompt = asyncio.create_task(
-                connection.rpc(
-                    "session/prompt",
+                connection.turn(
                     {"sessionId": session_id, "prompt": [{"type": "text", "text": "Run the owned blocking tool."}]},
                 )
             )
@@ -1128,8 +1134,7 @@ async def test_real_sdk_harness_opaque_permission_diff_cards_and_restore(tmp_pat
         await connection.initialize()
         session_id = (await connection.rpc("session/new", {"cwd": str(workspace), "mcpServers": []}))["sessionId"]
         adapter_pid = int((workspace / "owned-adapter-pid.txt").read_text())
-        response = await connection.rpc(
-            "session/prompt",
+        response = await connection.turn(
             {"sessionId": session_id, "prompt": [{"type": "text", "text": "Make the owned SDK edit."}]},
         )
         assert_turn(connection, session_id, response, "end_turn")
@@ -1176,8 +1181,7 @@ async def test_real_sdk_harness_opaque_permission_diff_cards_and_restore(tmp_pat
         repeated = v2_tool_updates(connection.updates[before:])
         assert repeated == restored
         before = len(connection.updates)
-        response = await connection.rpc(
-            "session/prompt",
+        response = await connection.turn(
             {"sessionId": session_id, "prompt": [{"type": "text", "text": "Repeat the owned SDK edit."}]},
         )
         assert_turn(connection, session_id, response, "end_turn")
@@ -1233,8 +1237,7 @@ async def test_real_sdk_active_cancel_partial_history_survives_close_and_reopen(
         daemon_pid = owned_daemons(home, workspace)[0]["pid"]
         adapter_pid = int((workspace / "owned-adapter-pid.txt").read_text())
         prompt = asyncio.create_task(
-            connection.rpc(
-                "session/prompt",
+            connection.turn(
                 {
                     "sessionId": session_id,
                     "prompt": [{"type": "text", "text": "Start the owned SDK tool and wait for cancellation."}],
@@ -1347,8 +1350,7 @@ async def test_real_sdk_attached_harness_permission_filters_always_and_detaches(
         async with client(workspace, home, attach=f"acp-{own_id[:8]}") as attached:
             await attached.initialize()
             attached_id = (await attached.rpc("session/new", {"cwd": str(workspace), "mcpServers": []}))["sessionId"]
-            result = await attached.rpc(
-                "session/prompt",
+            result = await attached.turn(
                 {"sessionId": attached_id, "prompt": [{"type": "text", "text": "Make this attached SDK edit."}]},
             )
             assert_turn(attached, attached_id, result, "end_turn")
@@ -1373,8 +1375,7 @@ async def test_real_sdk_harness_denied_or_nonoffered_choice_never_writes(tmp_pat
     async with client(workspace, home, "owned-acp", permission_choice=choice) as connection:
         await connection.initialize()
         session_id = (await connection.rpc("session/new", {"cwd": str(workspace), "mcpServers": []}))["sessionId"]
-        response = await connection.rpc(
-            "session/prompt",
+        response = await connection.turn(
             {"sessionId": session_id, "prompt": [{"type": "text", "text": "This edit must be refused."}]},
             timeout=10,
         )
@@ -1418,14 +1419,13 @@ async def test_real_sdk_harness_expired_login_fails_prompt_without_output(tmp_pa
     async with client(workspace, home, "owned-acp") as connection:
         await connection.initialize()
         session_id = (await connection.rpc("session/new", {"cwd": str(workspace), "mcpServers": []}))["sessionId"]
-        with pytest.raises(ProtocolFailure) as failure:
-            await connection.rpc(
-                "session/prompt",
-                {"sessionId": session_id, "prompt": [{"type": "text", "text": "The login has expired."}]},
-                timeout=15,
-            )
-        assert failure.value.error["code"] == -32603
-        assert "authentication required" in json.dumps(failure.value.error).lower()
+        response = await connection.turn(
+            {"sessionId": session_id, "prompt": [{"type": "text", "text": "The login has expired."}]},
+            timeout=15,
+        )
+        # The prompt was accepted before the login failed, so the reason arrives as text and an error state.
+        assert_turn(connection, session_id, response, "error")
+        assert "authentication required" in json.dumps(connection.updates).lower()
         assert not (workspace / "vendor.txt").exists()
     await wait_no_daemons(home, workspace)
     assert connection.bad_lines == [] and connection.process.returncode == 0
