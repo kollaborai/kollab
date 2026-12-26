@@ -47,7 +47,7 @@ Settings > Voice > Runs On has a second group under the person's computers.
    that it hears and speaks, and voice goes there from now on.
 4. You press the microphone. The first time, this computer brings 0.1 GB for the room of a talk.
 
-- Loading: the button says Testing until the answer is there, 30 seconds at most for each half.
+- Loading: the button says Testing until the answer is there, 50 seconds at most. A phone gives up on an answer after 60.
 - Failure: the page says what is wrong in one line. Nothing is saved, and voice stays where it was.
 - Remote budget over PhoneLink: one request of under 1 KB for a test. Nothing is asked again and again.
 - Accessibility: every field has a label. The result of a test is announced.
@@ -67,31 +67,41 @@ Settings > Voice > Runs On has a second group under the person's computers.
 
 ![An online service](issue-3685-voice-on-a-server/online-service.png)
 
-Two things are not on the boards, because it does not work without them:
+What is not on the boards:
 
 - **Voice**, a field next to the models. A server has its own voices, and most refuse to speak without a name.
 - LiveKit needs the two models and the voice too.
+- **Remove**, and the line "Kollab uses it once the test passes."
+- For an online service, the line "You get an API key on the website of the service, and pay there for what you use."
+- One panel is open at a time. A row whose panel is closed names its server.
 
 | Connects with | Fields |
 |---|---|
 | API | Address, API Key, Hearing Model, Speaking Model, Voice |
 | WebSocket | Address for Hearing, Address for Speaking, API Key, Voice |
 | LiveKit | Address, API Key, API Secret, Hearing Model, Speaking Model, Voice |
-| Online Service | Address, API Key, Hearing Model, Speaking Model, Voice. The fields start with OpenAI's |
+| Online Service | Address, API Key, Hearing Model, Speaking Model, Voice. The fields start with OpenRouter's address, Parakeet and Kokoro |
 
 | State | What the person reads |
 |---|---|
 | Nothing saved yet | Not set up, at the end of the row |
-| The fields are open and voice goes somewhere else | Voice stays on devbox until the test passes. |
+| Something is typed that was not tested yet | Kollab uses it once the test passes. |
 | Test passed | It hears and speaks |
-| No answer | voice.example.com does not answer. |
+| No answer | voice.example.com does not answer. At 127.0.0.1 and localhost: That is this computer itself. |
+| Too slow | voice.example.com takes too long to answer. |
 | Wrong key | voice.example.com does not accept this API key. |
 | Wrong address | voice.example.com has nothing at /v1/audio/speech. Check the address. |
 | The server says what is wrong, for example with a model | voice.example.com says: model not found |
-| MP3 instead of plain sound | voice.example.com sends sound that Kollab cannot play. It needs WAV or PCM. |
+| MP3 instead of plain sound | voice.example.com sends sound that Kollab cannot play. It needs WAV or PCM, 16-bit mono. |
+| A redirect | voice.example.com sends Kollab to another address. Type the one that it has now. |
+| A certificate that is not good | This computer does not trust the certificate of voice.example.com. |
+| https:// where the server has only http:// | voice.example.com does not take an encrypted connection. In your own network its address may begin with http://. |
+| http:// outside of the person's network | voice.example.com is outside of your network, so its address begins with https://. Anybody on the way could listen otherwise. |
+| Another host or port, and the key not typed again | Type the API key for voice.example.com. |
+| The keyring does not give the key | Kollab cannot read its API key for voice.example.com. Type it again. |
 | It wrote down something else | It speaks, but it heard "..." |
 | The same during a talk | The same line at the microphone. The talk goes on. |
-| Settings > Voice, Agent Voice | alloy, from your own server |
+| Settings > Voice, Agent Voice | alloy, from voice.example.com. Without a name: Its own, from voice.example.com |
 | Settings > Voice, Only My Voice | Works when one of your computers hears you. |
 | Last line of the page | Your voice goes to voice.example.com, your own server. / Your voice goes to api.example.com, a company's service. |
 
@@ -115,14 +125,20 @@ A saved server has a Remove button. It deletes the key too.
 ```
 
 - `POST /voice/servers/{server|online}` with the fields, and `key` and `secret` as null when they did not change: tests it,
-  saves it and uses it. Answers as `GET /voice/computers`, or with a 4xx or 502 that says what is wrong.
+  saves it and uses it. Answers as `GET /voice/computers`, or with a 4xx that says what is wrong.
+- `GET /voice/setup` and `GET /voice/settings` have `server`, the same record, while one hears and speaks. The settings then
+  have no `preferences`, `voices`, `own_voice`, `voiceprint` and `models`.
+- `company` is true for an online service and for LiveKit Cloud, so that the page says whose server it is.
+- The computer that hands out the settings of all takes a server with the question `server`, before this one saves it. A null
+  server forgets it.
 - `PUT /voice/computers {"id": "server"}` goes back to a server that is saved. `DELETE /voice/servers/{kind}` forgets it.
 
 ### API
 
 As at OpenAI. `POST {address}/audio/transcriptions` with a WAV file (16 bit, 16 kHz, mono) and `model`, answer
 `{"text": "..."}`. `POST {address}/audio/speech` with `model`, `input`, `voice` and `response_format: "pcm"`. Sound that begins
-with a WAV header is taken with its own rate, all other as 16 bit, 24 kHz, mono. The key goes as `Authorization: Bearer`.
+with a WAV header is taken with its own rate, all other as 16 bit, mono, with the rate of its content type or 24 kHz. A server
+that refuses `pcm` is asked for `wav`. The key goes as `Authorization: Bearer`.
 
 ### WebSocket
 
@@ -145,7 +161,8 @@ of LiveKit Cloud (`wss://name.livekit.cloud`) leads to its gateway. Without a he
 ## Configuration
 
 - `voice.servers.server` and `voice.servers.online` in the global `config.json`. `key` and `secret` hold a reference to the
-  keyring or the vault, as the keys of Providers do, and travel to the person's other computers the same way.
+  keyring or the vault, as the keys of Providers do, and travel to the person's other computers the same way: there the key
+  itself is in that computer's `config.json`, which only its owner can read.
 - `voice.runs_on`: `{"id": "server", "name": "voice.example.com"}`.
 - Fixed in code: the time limits, and the shape of the sound. Nobody can judge them by ear or name.
 
@@ -156,7 +173,8 @@ Core. No new package: `aiohttp` is there on both sides.
 ## Security and privacy
 
 - Lines that the person speaks and sentences of the agent go to the address that the person typed. The page names it.
-- The key goes only to the address it was typed for: with another host the key must be typed again. Redirects are not followed.
+- The key goes only to the address it was typed for: with another host or port the key must be typed again. Redirects are not
+  followed.
 - `http://` and `ws://` are taken only for this computer and a private network. Elsewhere anybody on the way could listen.
 - A page never gets a key back. No key is in a log, in an error or in the state of a talk.
 - What a server says is shown as plain text, 200 characters at most. Answers are limited in size and time.
@@ -169,6 +187,7 @@ Core. No new package: `aiohttp` is there on both sides.
 - If the server stops during a talk, then the page says so with the next line or sentence, and the talk goes on when it is back.
 - If a line gets lost with the connection, then it is sent once more.
 - If a second talk starts on this computer, then the first one ends and its page says so.
+- If the person presses another row during a test, then that press counts, and the server is saved for later when it passes.
 - If the person talks over the agent, then the connection of that sentence is closed.
 - If the main computer of the network holds the settings, then it gets the server and the key first, over the sealed channel.
 
@@ -176,15 +195,20 @@ Core. No new package: `aiohttp` is there on both sides.
 
 1. The server is off: the line of the table above, after 10 seconds at most.
 2. The key was changed there: "does not accept this API key", in the test and in a talk.
-3. A server that answers forever: a sentence ends after 60 seconds without new sound, and at two minutes of sound.
+3. A server that answers forever: a sentence ends after 30 seconds without new sound, and at two minutes of sound.
 4. A server that sends a web page: "sends sound that Kollab cannot play".
-5. The keyring is locked: "Type the API key again."
+5. The keyring is locked: "Type it again.", with a button that opens the fields.
+6. Four sentences in a row that could not be spoken: LiveKit ends the talk, and Start Again begins a new one.
+7. An address such as 127.0.0.1 on several computers: each asks itself. The line that fails says so.
 
 ## Decisions
 
 - One request for each line, after the person has stopped, as with Kollab's own service. Sound that is sent while the person
   talks would be faster and is possible later without a change for the person.
 - Test is the only way to save. A server that was never heard would fail in the middle of the first talk.
+- The fields of an online service start with one that has both halves for one key, and open models that others offer too.
+  OpenAI switches off every model behind its `/audio/speech` on January 6, 2027
+  ([its list](https://developers.openai.com/api/docs/deprecations)), so its address would stop working soon.
 - LiveKit means its hearing and speaking. A LiveKit server alone only carries sound.
 
 ## Build plan

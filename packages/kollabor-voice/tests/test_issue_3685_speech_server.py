@@ -6,9 +6,11 @@ import contextlib
 import dataclasses
 import io
 import json
+import re
 import socket
 import struct
 import wave
+from pathlib import Path
 
 import aiohttp
 import pytest
@@ -177,6 +179,25 @@ def ways(at):
         "websocket": SpeechServer("websocket", f"ws://{at}/hearing", f"ws://{at}/speaking", voice="anna", key="k1"),
         "livekit": SpeechServer("livekit", f"ws://{at}", secret="s1", **models),
     }
+
+
+def of_the_guide():
+    """The example of docs/guides/voice-server.md, with models that need no graphics card."""
+    guide = (Path(__file__).parents[3] / "docs/guides/voice-server.md").read_text()
+    [code] = re.findall(r"```python\n(.*?)```", guide, re.DOTALL)
+    example = {"__name__": "voice_server"}
+    exec(code, example)
+
+    async def write_down(sound):
+        example["heard"] = sound
+        return SENTENCE
+
+    async def read_aloud(text, voice):
+        example["asked"] = text, voice
+        yield SOUND
+
+    example |= {"write_down": write_down, "read_aloud": read_aloud}
+    return example
 
 
 async def spoken(http, server, text="Hi there."):
@@ -606,3 +627,20 @@ def test_another_rate_keeps_the_length_and_the_shape():
     ramp = struct.pack("<5h", 0, 300, 600, 900, 1200)
     assert struct.unpack("<3h", resampled(ramp, 24_000, 16_000)) == (0, 450, 900)
     assert len(resampled(LINE, 16_000, 24_000)) == len(LINE) * 3 // 2
+
+
+@pytest.mark.asyncio
+async def test_the_example_of_the_guide_is_a_server_that_works():
+    example = of_the_guide()
+    runner = web.AppRunner(example["app"], shutdown_timeout=0.1)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    at = f"ws://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+    server = SpeechServer("websocket", f"{at}/hear", f"{at}/speak", voice="anna", key=example["KEY"])
+    try:
+        await try_out(server)
+        assert "does not accept this API key" in str(await wrong(try_out(dataclasses.replace(server, key="k2"))))
+    finally:
+        await runner.cleanup()
+    assert example["asked"] == (SENTENCE, "anna") and len(example["heard"]) == len(SOUND) * 2 // 3
