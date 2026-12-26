@@ -46,6 +46,14 @@ blocked. In Kollab.app that button opens the Mac's microphone settings. The line
 away when you start to type. While the first start installs and downloads, a line says so
 too.
 
+Voice waits while you think: a pause ends your turn after 0.7 to 4 seconds, and it learns
+from how you talk where in that range to wait.
+
+Speech leaves out what nobody says aloud. A path is "a file" or "a folder", a web address is
+"a link", a commit id is "a commit", v0.36.1 is "version zero point thirty-six point one" and
+85% is "eighty-five percent". Code blocks, emoji and struck-out text are not said. The chat
+still shows the reply as it was written.
+
 Brief event-stream interruptions reconnect automatically, and healthy voice
 events reset the retry delay. PhoneLink calls stay active while the phone bridge
 is in the LiveKit room, even if its event stream reconnects.

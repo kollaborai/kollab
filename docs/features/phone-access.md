@@ -63,7 +63,7 @@ the loader immutably; the portal page itself is never cached.
 - A phone runs the app and reaches the engine roots that app calls:
   `sessions`, `agents`, `profiles`, `workspaces`, `mcp`, `hub`, `sidebar`,
   `rosters`, `teams`, `prompts`, `update`, `phone-app`, `agent-types`,
-  `device-settings`, `jobs`, `loadouts`, `media`, `skills`, `tools`, selected voice
+  `device-settings`, `open-on-computer`, `jobs`, `loadouts`, `media`, `skills`, `tools`, selected voice
   call routes, and
   the management roots `phonelink`, `setup` and `network` through the routes the
   app calls (`API_ROOTS` and `management_route_allowed` in
@@ -84,7 +84,9 @@ the loader immutably; the portal page itself is never cached.
   speaker. Audio travels inside the encrypted PhoneLink session to a bridge on
   the computer; the LiveKit server remains on loopback. Muting stops microphone
   capture while silence frames keep the call active and assistant playback
-  continues. Stop, disconnect and revocation close the call. Reconnecting a
+  continues. Microphone samples are batched locally before conversion into
+  200 ms call frames to reduce mobile audio processing overhead. Stop,
+  disconnect and revocation close the call. Reconnecting a
   phone only stops calls owned by its previous session, so a call on its
   replacement session stays active. A typed `/voice` command controls the
   computer's microphone instead.
@@ -94,6 +96,8 @@ the loader immutably; the portal page itself is never cached.
 - The initial phone session hello negotiates app and computer API versions.
   The app shows an update path when either peer is below the other's minimum,
   and only enables optional behavior listed in the computer's `features` field.
+  When the computer is too old, the phone directs the user to press **Update Now**
+  on the computer and offers **Try Again** after the update.
   A host that predates the version fields is API 0; a phone hello without an API
   field is API 1 for the already shipped store app.
 - The engine dispatches allowed app API calls internally. No public engine
@@ -282,6 +286,12 @@ served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
 
+### The Android back button
+
+One press closes one thing: a menu or dialog, the sidebar, **Settings** (first back to its list of areas), then the
+terminal, editor, Git or gallery, which leads to the chat. On the first screens it goes one screen back. With nothing
+open, or on the lock screen, the app goes to the background and keeps its connection (#3401).
+
 ### Consent before the first pairing
 
 Before the scan and paste screen, the store app says where messages go: to the
@@ -343,3 +353,16 @@ the token only to allowed clients and every success/error response is `no-store`
 The WebUI applies local-only engine route checks before consuming uploads, streams
 proxy request and response bodies, preserves repeated response headers, and bounds
 the engine version probe so a stalled engine does not hold up startup configuration.
+
+### Links to the computer in chat
+
+A phone opens ordinary web links in its browser. When an answer links to a
+computer-local HTTP or HTTPS address, the phone instead shows the address with
+**Open on Computer** and **Copy Link**. Opening it uses the paired computer's
+browser; the dialog reports a failure if the browser cannot open it. For a chat
+running on another computer, only copying is offered, because the address refers
+to that other computer. Computer browsers keep their usual link behavior.
+
+Computer-local means `localhost`, a name ending in `.localhost`, an address in
+`127.0.0.0/8`, `0.0.0.0`, `[::]`, or `[::1]`, with any port. The authenticated
+engine's `POST /open-on-computer` checks this restriction before opening the URL.

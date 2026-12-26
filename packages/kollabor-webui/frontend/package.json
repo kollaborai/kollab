@@ -1,6 +1,6 @@
 {
   "name": "kollabor-webui-frontend",
-  "version": "0.35.0",
+  "version": "0.36.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -35,6 +35,7 @@
     "test:e2e:composer-clear": "node tests/acceptance/composer-clear-1617.browser.mjs",
     "test:e2e:composer-touch-slot": "node tests/acceptance/composer-touch-slot-1908.browser.mjs",
     "test:e2e:voice-microphone-3627": "node tests/acceptance/voice-microphone-3627.browser.mjs",
+    "test:e2e:chat-file-links": "node tests/acceptance/chat-file-links-3304.browser.mjs",
     "test:e2e:chat-follow": "node tests/acceptance/chat-follow-2035.browser.mjs",
     "test:e2e:failed-turn-label": "node tests/acceptance/failed-turn-label-2043.browser.mjs",
     "test:e2e:mascot-host": "node tests/acceptance/mascot-host-2630.browser.mjs",
