@@ -51,7 +51,7 @@
         "kind": "image",
         "src": "/learn/voice/overview.webp",
         "alt": "Kollab Settings showing Voice: the seven voices, the microphone, How It Talks and Only My Voice",
-        "caption": "Settings → Voice: how it sounds, what it hears with and how it talks. Nothing here turns the microphone on."
+        "caption": "Settings → Voice: how it sounds, what it hears with and how it talks. Every choice saves by itself."
       },
       "success": "Your final transcript becomes a normal turn in the selected chat; /voice off stops capture.",
       "recovery": [
