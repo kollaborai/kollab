@@ -15,7 +15,7 @@ async function requestsOf(closed = false) {
   await openPage({ newContext: async () => context } as never, BASE, { respond: async () => "the engine" } as never);
   return async (path: string, resourceType: string, fetch = async (): Promise<string> => "the file") => {
     const route = {
-      request: () => ({ url: () => BASE + path, resourceType: () => resourceType }),
+      request: () => ({ url: () => new URL(path, BASE).href, resourceType: () => resourceType }),
       continue: vi.fn(async () => "browser"), fulfill: vi.fn(async () => "test"), abort: vi.fn(), fetch: vi.fn(fetch),
     };
     return { answer: await handle(route), route };
@@ -38,8 +38,8 @@ describe("the files of a test's page", () => {
     expect(route.fetch).not.toHaveBeenCalled();
   });
 
-  it("still answers the engine's calls itself", async () => {
-    expect((await (await requestsOf())("/sessions", "fetch")).answer).toBe("the engine");
+  it.each(["/sessions", "http://127.0.0.1:7433/sessions", "http://127.0.0.1:8080/sessions"])("still answers the engine's calls itself: %s", async (url) => {
+    expect((await (await requestsOf())(url, "fetch")).answer).toBe("the engine");
   });
 
   it("says when a file cannot be had, but not after the page was closed", async () => {
