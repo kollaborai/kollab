@@ -808,11 +808,12 @@ class MCPIntegration:
                 if server_name in getattr(self, "_pending_mcp_cleanup", {}):
                     raise ValueError("MCP server did not stop")
 
-    async def disconnect_mcp_identity(self, server_name: str, identity: str, scope: str) -> str:
+    async def disconnect_mcp_identity(self, server_name: str, identity: str, scope: str, operation_id: str) -> str:
         """Stop only live work belonging to one credential identity and owner."""
         if (not isinstance(server_name, str) or not server_name or len(server_name) > 64
                 or not isinstance(identity, str) or re.fullmatch(r"mcp-oauth-[0-9a-f]{64}", identity) is None
-                or not isinstance(scope, str) or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope) is None):
+                or not isinstance(scope, str) or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope) is None
+                or not isinstance(operation_id, str) or re.fullmatch(r"[0-9a-f]{64}", operation_id) is None):
             raise ValueError("MCP connection identity is unavailable")
         async with self._mcp_reload_lock():
             attempts = [(attempt_id, attempt) for attempt_id, attempt in self._oauth_attempts.items()
@@ -851,12 +852,13 @@ class MCPIntegration:
                 raise ValueError("MCP credential ownership is unavailable")
             if not secrets.compare_digest(f"{info.st_dev}:{info.st_ino}", scope):
                 return "unrelated"
-            for attempt_id, _attempt in attempts:
-                await self.cancel_mcp_authorization(attempt_id)
-            async with self._server_connection_lock(server_name):
-                await self._disconnect_mcp_server_unlocked(server_name, allow_missing=True)
-                if server_name in self._pending_mcp_cleanup:
-                    raise ValueError("MCP server did not stop")
+            async with registry.stop_guard(operation_id):
+                for attempt_id, _attempt in attempts:
+                    await self.cancel_mcp_authorization(attempt_id)
+                async with self._server_connection_lock(server_name):
+                    await self._disconnect_mcp_server_unlocked(server_name, allow_missing=True)
+                    if server_name in self._pending_mcp_cleanup:
+                        raise ValueError("MCP server did not stop")
             return "stopped"
 
     async def _disconnect_mcp_server_unlocked(self, server_name: str, *, allow_missing: bool = False) -> None:

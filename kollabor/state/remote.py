@@ -887,6 +887,22 @@ class RemoteStateService(StateService):
             raise ValueError("Agent could not confirm MCP disconnect")
         return McpSnapshot.from_dict(result)
 
+    async def disconnect_mcp_identity(self, name: str, identity: str, scope: str, operation_id: str) -> str:
+        if (not isinstance(self._daemon_image, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self._daemon_image) is None):
+            raise ValueError("Agent cannot confirm MCP connection stop")
+        result = await self._rpc.call(
+            "state.disconnect_mcp_identity",
+            {"name": name, "identity": identity, "scope": scope, "operation_id": operation_id,
+             "daemon_image": self._daemon_image}, timeout=self._timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error") or result.get("status") not in ("stopped", "unrelated")
+                or result.get("operation_id_confirmed") != operation_id or result.get("identity_confirmed") != identity
+                or result.get("scope_confirmed") != scope
+                or result.get("daemon_image_confirmed") != self._daemon_image):
+            raise ValueError("Agent cannot confirm MCP connection stop")
+        return result["status"]
+
     async def connect_mcp_server(self, name: str) -> McpSnapshot:
         result = await self._rpc.call("state.connect_mcp_server", {"name": name}, timeout=45)
         if not isinstance(result, dict):

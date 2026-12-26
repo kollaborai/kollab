@@ -647,6 +647,10 @@ class StateService(Protocol):
         """
         ...
 
+    async def disconnect_mcp_identity(self, name: str, identity: str, scope: str, operation_id: str) -> str:
+        """Stop only the specified credential identity under its removal fence."""
+        ...
+
     async def connect_mcp_server(self, name: str) -> McpSnapshot:
         """Connect one server for this session without reloading its siblings."""
         ...

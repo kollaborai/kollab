@@ -576,6 +576,26 @@ def register_state_handlers(
             result["stop_confirmed"] = True
         return result
 
+    async def _disconnect_mcp_identity(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if (caller is None or not caller.is_local_operator or not caller.principal_id
+                or not _matches_fenced_image(params)):
+            return {"error": "MCP connection stop is unavailable"}
+        name, identity, scope, operation = (params.get(key) for key in ("name", "identity", "scope", "operation_id"))
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(identity, str) or re.fullmatch(r"mcp-oauth-[0-9a-f]{64}", identity) is None
+                or not isinstance(scope, str) or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope) is None
+                or not isinstance(operation, str) or re.fullmatch(r"[0-9a-f]{64}", operation) is None):
+            return {"error": "MCP connection stop is unavailable"}
+        try:
+            status = await state_service.disconnect_mcp_identity(name, identity, scope, operation)
+            if status not in ("stopped", "unrelated"):
+                raise ValueError
+            return {"status": status, "operation_id_confirmed": operation, "identity_confirmed": identity,
+                    "scope_confirmed": scope, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP connection stop is unavailable"}
+
     async def _connect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
         if not isinstance(name, str) or not name.strip() or len(name) > 64:
@@ -1290,6 +1310,7 @@ def register_state_handlers(
         "state.mcp_fenced_authorization_capabilities": _mcp_fenced_authorization_capabilities,
         "state.fenced_mcp_server_identity": _fenced_mcp_server_identity,
         "state.disconnect_mcp_server": _disconnect_mcp_server,
+        "state.disconnect_mcp_identity": _disconnect_mcp_identity,
         "state.connect_mcp_server": _connect_mcp_server,
         "state.capture_mcp_overrides": _capture_mcp_overrides,
         "state.restore_mcp_overrides": _restore_mcp_overrides,

@@ -269,7 +269,11 @@ class MCPConnectionRegistry:
         if gate is None:
             raise MCPConnectionBusy("MCP connection settings are busy")
         slots: list[int] = []
+        stop = None
         try:
+            stop = self._try_open_locked("stop.lock")
+            if stop is None:
+                raise MCPConnectionBusy("MCP connection settings are busy")
             for number in range(self.MAX_CONNECTIONS):
                 try:
                     fd = self._try_open_locked(f"slot-{number:02d}.lock", create=False)
@@ -282,7 +286,63 @@ class MCPConnectionRegistry:
         finally:
             for fd in slots:
                 os.close(fd)
+            if stop is not None:
+                os.close(stop)
             os.close(gate)
+
+    @contextmanager
+    def _drain_operation(self) -> Iterator[str]:
+        """Publish a fresh owner-held nonce while excluding any older stop."""
+        stop = self._try_open_locked("stop.lock")
+        if stop is None:
+            raise MCPConnectionBusy("MCP connection settings are busy")
+        owner = None
+        try:
+            owner = self._try_open_locked("stop-owner.lock")
+            if owner is None:
+                raise MCPConnectionBusy("MCP connection settings are busy")
+            nonce = secrets.token_hex(32)
+            os.ftruncate(owner, 0)
+            if os.write(owner, nonce.encode("ascii")) != 64:
+                raise OSError("MCP stop operation could not be saved")
+            os.fsync(owner)
+        except BaseException:
+            if owner is not None:
+                os.close(owner)
+            raise
+        finally:
+            os.close(stop)
+        try:
+            yield nonce
+        finally:
+            os.close(owner)
+
+    @asynccontextmanager
+    async def stop_guard(self, operation_id: str) -> AsyncIterator[None]:
+        """Permit a stop only while its owner and operation are still current."""
+        if not isinstance(operation_id, str) or re.fullmatch(r"[0-9a-f]{64}", operation_id) is None:
+            raise ValueError("Invalid MCP stop operation")
+        await asyncio.to_thread(self._prepare)
+        stop = self._try_open_locked("stop.lock")
+        if stop is None:
+            raise MCPConnectionBusy("MCP connection settings are busy")
+        owner = None
+        try:
+            try:
+                owner = self._open("stop-owner.lock", create=False)
+            except FileNotFoundError:
+                raise ValueError("MCP stop operation expired") from None
+            if try_lock(owner):
+                raise ValueError("MCP stop operation expired")
+            os.lseek(owner, 0, os.SEEK_SET)
+            token = os.read(owner, 65)
+            if not secrets.compare_digest(token, operation_id.encode("ascii")):
+                raise ValueError("MCP stop operation expired")
+            yield
+        finally:
+            if owner is not None:
+                os.close(owner)
+            os.close(stop)
 
     @asynccontextmanager
     async def _gate(self, *, wait: bool = True) -> AsyncIterator[None]:
@@ -301,13 +361,19 @@ class MCPConnectionRegistry:
         slot = None
         try:
             async with self._gate(wait=False):
-                for number in range(self.MAX_CONNECTIONS):
-                    fd = self._try_open_locked(f"slot-{number:02d}.lock")
-                    if fd is not None:
-                        slot = fd
-                        break
-                if slot is None:
-                    raise MCPConnectionBusy("Too many active MCP connections")
+                stop = self._try_open_locked("stop.lock")
+                if stop is None:
+                    raise MCPConnectionBusy("MCP connection settings are busy")
+                try:
+                    for number in range(self.MAX_CONNECTIONS):
+                        fd = self._try_open_locked(f"slot-{number:02d}.lock")
+                        if fd is not None:
+                            slot = fd
+                            break
+                    if slot is None:
+                        raise MCPConnectionBusy("Too many active MCP connections")
+                finally:
+                    os.close(stop)
             lease = MCPConnectionLease(slot)
             slot = None
             return lease
@@ -325,29 +391,34 @@ class MCPConnectionRegistry:
             lease.close()
 
     @asynccontextmanager
-    async def forget_guard(self, *, drain: Callable[[], Awaitable[None]] | None = None) -> AsyncIterator[None]:
+    async def forget_guard(
+        self, *, drain: Callable[[str], Awaitable[None]] | None = None, wait: bool = True,
+    ) -> AsyncIterator[None]:
         """Block new connections, optionally drain old ones, then claim every slot."""
         slots: list[int] = []
-        async with self._gate():
+        async with self._gate(wait=wait):
             if drain is not None:
-                task = asyncio.ensure_future(drain())
-                try:
-                    await asyncio.shield(task)
-                except asyncio.CancelledError:
-                    # A cancelled caller must not release the gate while a
-                    # stop operation can still affect a later connection.
-                    while not task.done():
-                        try:
-                            await asyncio.shield(task)
-                        except asyncio.CancelledError:
-                            continue
-                        except Exception:
-                            break
+                with self._drain_operation() as operation_id:
+                    task = asyncio.ensure_future(drain(operation_id))
                     try:
-                        task.result()
-                    except (Exception, asyncio.CancelledError):
-                        pass
-                    raise
+                        await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        # Keep the gate until the coordinator finishes.
+                        while not task.done():
+                            try:
+                                await asyncio.shield(task)
+                            except asyncio.CancelledError:
+                                continue
+                            except Exception:
+                                break
+                        try:
+                            task.result()
+                        except (Exception, asyncio.CancelledError):
+                            pass
+                        raise
+            stop = self._try_open_locked("stop.lock")
+            if stop is None:
+                raise MCPConnectionBusy("MCP connection settings are busy")
             try:
                 for number in range(self.MAX_CONNECTIONS):
                     fd = self._try_open_locked(f"slot-{number:02d}.lock")
@@ -358,3 +429,4 @@ class MCPConnectionRegistry:
             finally:
                 for fd in slots:
                     os.close(fd)
+                os.close(stop)

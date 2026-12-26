@@ -43,9 +43,9 @@ async def test_matching_connection_stops_before_removal_guard_enters(monkeypatch
     integration, connection = await connected(monkeypatch, tmp_path, url)
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", url)
     try:
-        async def drain():
+        async def drain(operation_id):
             assert await integration.disconnect_mcp_identity("fixture", MCPTokenStorage._identity("fixture", url),
-                                                             scope(tmp_path)) == "stopped"
+                                                             scope(tmp_path), operation_id) == "stopped"
 
         async with registry.forget_guard(drain=drain):
             assert "fixture" not in integration.server_connections
@@ -60,9 +60,9 @@ async def test_same_name_other_endpoint_is_not_disconnected(monkeypatch, tmp_pat
     integration, connection = await connected(monkeypatch, tmp_path, project_url)
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", global_url)
     try:
-        async def drain():
+        async def drain(operation_id):
             result = await integration.disconnect_mcp_identity(
-                "fixture", MCPTokenStorage._identity("fixture", global_url), scope(tmp_path),
+                "fixture", MCPTokenStorage._identity("fixture", global_url), scope(tmp_path), operation_id,
             )
             assert result == "unrelated"
 
@@ -83,9 +83,9 @@ async def test_same_endpoint_other_storage_owner_is_not_disconnected(monkeypatch
     registry.ensure_ownership()
     integration, connection = await connected(monkeypatch, second, url)
     try:
-        async def drain():
+        async def drain(operation_id):
             assert await integration.disconnect_mcp_identity("fixture", MCPTokenStorage._identity("fixture", url),
-                                                             scope(first)) == "unrelated"
+                                                             scope(first), operation_id) == "unrelated"
 
         async with registry.forget_guard(drain=drain):
             assert integration.server_connections["fixture"] is connection
@@ -105,9 +105,9 @@ async def test_mixed_pending_authorization_refuses_to_stop_either_identity(monke
     integration._oauth_attempts["attempt"] = ("fixture", authorization, pending)
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", url)
     try:
-        async def drain():
+        async def drain(operation_id):
             await integration.disconnect_mcp_identity("fixture", MCPTokenStorage._identity("fixture", url),
-                                                      scope(tmp_path))
+                                                      scope(tmp_path), operation_id)
 
         with pytest.raises(ValueError, match="identity changed"):
             async with registry.forget_guard(drain=drain):
@@ -129,13 +129,36 @@ async def test_unknown_connection_identity_fails_closed(monkeypatch, tmp_path):
     connection.url = None
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", url)
     try:
-        async def drain():
+        async def drain(operation_id):
             await integration.disconnect_mcp_identity("fixture", MCPTokenStorage._identity("fixture", url),
-                                                      scope(tmp_path))
+                                                      scope(tmp_path), operation_id)
 
         with pytest.raises(ValueError, match="identity is unavailable"):
             async with registry.forget_guard(drain=drain):
                 pytest.fail("Removal entered without a verified connection identity")
+        connection.close.assert_not_awaited()
+    finally:
+        await integration.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_late_stop_cannot_disconnect_a_new_connection(monkeypatch, tmp_path):
+    url = "https://fixture.invalid/mcp"
+    registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", url)
+    operation = []
+
+    async def drain(operation_id):
+        operation.append(operation_id)
+
+    async with registry.forget_guard(drain=drain):
+        pass
+    integration, connection = await connected(monkeypatch, tmp_path, url)
+    try:
+        with pytest.raises(ValueError, match="expired"):
+            await integration.disconnect_mcp_identity(
+                "fixture", MCPTokenStorage._identity("fixture", url), scope(tmp_path), operation[0],
+            )
+        assert integration.server_connections["fixture"] is connection
         connection.close.assert_not_awaited()
     finally:
         await integration.shutdown()
@@ -147,9 +170,9 @@ async def test_failed_close_refuses_removal(monkeypatch, tmp_path):
     integration, connection = await connected(monkeypatch, tmp_path, url, fail=True)
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", url)
     try:
-        async def drain():
+        async def drain(operation_id):
             await integration.disconnect_mcp_identity("fixture", MCPTokenStorage._identity("fixture", url),
-                                                      scope(tmp_path))
+                                                      scope(tmp_path), operation_id)
 
         with pytest.raises(ValueError, match="did not stop"):
             async with registry.forget_guard(drain=drain):

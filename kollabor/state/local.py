@@ -3573,6 +3573,12 @@ class LocalStateService(StateService):
         logger.info("MCP server %r disconnected for this session", name)
         return await self.get_mcp_state()
 
+    async def disconnect_mcp_identity(self, name: str, identity: str, scope: str, operation_id: str) -> str:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.disconnect_mcp_identity(name, identity, scope, operation_id)
+
     async def connect_mcp_server(self, name: str) -> McpSnapshot:
         integration = getattr(self._llm_service, "mcp_integration", None)
         if integration is None:

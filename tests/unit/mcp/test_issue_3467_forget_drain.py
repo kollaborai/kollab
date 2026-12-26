@@ -15,7 +15,7 @@ async def test_forget_gate_blocks_new_connections_while_drain_releases_old_ones(
     old = await registry.acquire()
     called = []
 
-    async def drain():
+    async def drain(_operation_id):
         called.append(True)
         with pytest.raises(MCPConnectionBusy):
             await registry.acquire()
@@ -36,7 +36,7 @@ async def test_forget_refuses_removal_when_drain_leaves_a_connection(tmp_path):
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", "https://fixture.invalid/mcp")
     old = await registry.acquire()
     try:
-        async def drain():
+        async def drain(_operation_id):
             pass
 
         with pytest.raises(MCPConnectionBusy):
@@ -52,7 +52,7 @@ async def test_forget_refuses_removal_when_drain_leaves_a_connection(tmp_path):
 async def test_failed_drain_does_not_enter_removal_and_releases_gate(tmp_path):
     registry = MCPConnectionRegistry(tmp_path / "oauth", "fixture", "https://fixture.invalid/mcp")
 
-    async def drain():
+    async def drain(_operation_id):
         raise ValueError("fixture stop failed")
 
     with pytest.raises(ValueError, match="fixture stop failed"):
@@ -84,7 +84,7 @@ asyncio.run(main())
     try:
         assert await asyncio.wait_for(process.stdout.readline(), 30) == b"connected\n"
 
-        async def drain():
+        async def drain(_operation_id):
             with pytest.raises(MCPConnectionBusy):
                 await registry.acquire()
             process.stdin.write(b"stop\n")
@@ -108,7 +108,7 @@ async def test_cancelled_drain_releases_gate_without_removing_credentials(tmp_pa
     finish = asyncio.Event()
     finished = asyncio.Event()
 
-    async def drain():
+    async def drain(_operation_id):
         entered.set()
         await finish.wait()
         finished.set()

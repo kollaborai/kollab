@@ -1084,11 +1084,38 @@ streams, or a real provider; the keyring in the process fixture is simulated.
   The agent can now compare a live connection's existing credential identity
   and OAuth-directory device/inode against a requested owner before stopping it;
   it refuses mixed or unidentifiable work. Offline fixtures cover same-name
-  endpoint shadows, separate storage roots and failed stops. This check is not
-  exposed over daemon RPC yet. RPC timeouts can leave a stop request in flight,
-  so a durable operation fence and confirmed cleanup are needed before the
-  engine can safely supply the callback. The experimental removal route remains
-  disabled.
+  endpoint shadows, separate storage roots and failed stops. A local-operator
+  RPC binds the stop to the daemon image and rejects mismatched replies. RPC
+  timeouts can leave a stop request in flight.
+  Fence each drain with a fresh operation nonce and an owner-held lock. A stop
+  must hold an identity-specific stop lock while checking that the owner lock
+  and nonce still match, and while stopping the connection. New connections,
+  definition changes and credential removal must refuse while that stop lock is
+  held. Issuing a new nonce also takes the stop lock, preventing an old request
+  from observing a new owner with the previous nonce. If the owner exits before
+  a delayed request starts, the request must stop without touching a connection;
+  if it exits while a stop is running, new connections remain blocked until the
+  stop ends. Never delete or recreate these coordination files while in use.
+  Verify separate-process exit, late delivery, replacement, cancellation and
+  owner changes before enabling this mechanism. The experimental
+  removal route remains disabled.
+  The local guard now issues a fresh nonce under an owner lock and holds a
+  separate stop lock during identity-checked shutdown. New connections,
+  definition changes and removal refuse while that stop is in progress. Offline
+  fixtures cover an expired request, a replacement owner and a stop held in a
+  separate process after the initiating operation exits. Abrupt process loss,
+  installed daemons, Windows lock behavior and the real daemon RPC handoff
+  still need independent verification; this is not an enabled removal flow.
+  The engine coordinator must hold the identity gate before visiting local
+  sessions, bind each request to the same daemon image, and recheck session
+  identity after the reply. Remote-device sessions are not local owners. It
+  must re-read the saved server revision and effective URL under the settings
+  lock immediately before deletion. An unavailable or replaced local session,
+  failed stop, changed settings, or any remaining slot prevents deletion.
+  The experimental route now uses that coordinator. Fixtures exercise matching
+  and same-name unrelated sessions, changed settings or daemon image,
+  cancellation, remote-device exclusion, and a timed-out RPC delivered later.
+  They do not establish installed-daemon, abrupt-crash or real-keyring behavior.
 - Delete only the inventoried generations and their legacy records. Keep the
   inventory and active pointer until all corresponding secret removals have been
   confirmed in every applicable store; an unavailable keyring, locked vault,

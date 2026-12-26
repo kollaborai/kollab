@@ -44,6 +44,7 @@ from kollabor_agent.mcp_url_secret import (
     resolve_url_query,
 )
 from kollabor_config.config_utils import get_config_directory
+from kollabor_rpc.errors import RpcTimeoutError
 
 from ..session_context import SESSION_READ_CONTEXT_SCOPE_KEY
 
@@ -593,53 +594,95 @@ async def forget_authorization(server_name: str, request: Request) -> JSONRespon
             status_code=400, detail="Invalid MCP removal request", headers={"Cache-Control": "no-store"}
         ) from None
 
-    def remove():
+    def checked_server():
+        config = _load_mcp_config()
+        servers = config.get("servers", {})
+        server = servers.get(server_name) if isinstance(servers, dict) else None
+        if not isinstance(server, dict) or server.get("type") != "http":
+            raise HTTPException(status_code=404, detail="Remote MCP server is not configured")
+        if not hmac.compare_digest(data["revision"], _connection_revision(server)):
+            raise HTTPException(status_code=409, detail="MCP server settings changed. Reload and try again.")
+        url = resolve_url_query(server).get("url")
+        if not isinstance(url, str) or not url:
+            raise ValueError("MCP server identity is unavailable")
+        return config, servers, server, url
+
+    def prepare():
+        with mcp_config_lock(GLOBAL_MCP_DIR):
+            return checked_server()[3]
+
+    def remove(expected_url):
         from kollabor_agent.mcp_oauth_storage import delete_credential_checked
 
         with mcp_config_lock(GLOBAL_MCP_DIR):
-            config = _load_mcp_config()
-            servers = config.get("servers", {})
-            server = servers.get(server_name) if isinstance(servers, dict) else None
-            if not isinstance(server, dict) or server.get("type") != "http":
-                raise HTTPException(status_code=404, detail="Remote MCP server is not configured")
-            if not hmac.compare_digest(data["revision"], _connection_revision(server)):
+            config, servers, server, url = checked_server()
+            if not hmac.compare_digest(url.encode("utf-8"), expected_url.encode("utf-8")):
                 raise HTTPException(status_code=409, detail="MCP server settings changed. Reload and try again.")
-            try:
-                url = resolve_url_query(server).get("url")
-                if not isinstance(url, str) or not url:
-                    raise ValueError
-                registry = MCPConnectionRegistry(get_config_directory() / "oauth", server_name, url)
-                storage = MCPTokenStorage(server_name, url)
+            storage = MCPTokenStorage(server_name, url)
+            asyncio.run(storage.forget(delete_credential_checked, lease_timeout=2))
+            updated = {key: value for key, value in server.items() if key != "client_registration_ref"}
+            servers[server_name] = updated
+            _save_mcp_config(config)
+            MCPConnectionRegistry(get_config_directory() / "oauth", server_name, url).mark_credentials_clean()
+            return updated
 
-                async def guarded_remove():
-                    guard = registry.forget_guard()
-                    await asyncio.wait_for(guard.__aenter__(), timeout=2)
-                    try:
-                        await storage.forget(delete_credential_checked, lease_timeout=2)
-                        updated = {key: value for key, value in server.items() if key != "client_registration_ref"}
-                        servers[server_name] = updated
-                        _save_mcp_config(config)
-                        registry.mark_credentials_clean()
-                        return updated
-                    finally:
-                        await guard.__aexit__(None, None, None)
+    async def drain_sessions(operation_id, identity, scope):
+        from ..server import get_session_registry
 
-                return asyncio.run(guarded_remove())
-            except (MCPConnectionBusy, TimeoutError):
-                raise HTTPException(
-                    status_code=409, detail="Disconnect active MCP sessions before removing sign-in"
-                ) from None
-            except MCPConnectionOwnershipChanged:
-                raise HTTPException(status_code=503, detail="MCP credential ownership changed") from None
-            except Exception:
-                raise HTTPException(status_code=503, detail="MCP credentials could not be removed") from None
+        sessions = get_session_registry()
+        for session_id, session in list(sessions.items()):
+            if getattr(session, "device", None):
+                continue
+            if not await asyncio.to_thread(lambda: session.alive):
+                continue
+            async with session._mcp_lock:
+                if sessions.get(session_id) is not session or getattr(session, "device", None):
+                    raise ValueError("MCP session changed during removal")
+                daemon = session.daemon
+                state = session.state
+                if daemon is None or daemon.state is not state:
+                    raise ValueError("MCP session stop is unconfirmed")
+                image = getattr(daemon, "_daemon_image", None)
+                pid = getattr(daemon, "pid", None)
+                started = getattr(daemon, "process_started_at", None)
+                result = await state.disconnect_mcp_identity(server_name, identity, scope, operation_id)
+                if (result not in ("stopped", "unrelated") or sessions.get(session_id) is not session
+                        or getattr(session, "device", None) or session.daemon is not daemon or daemon.state is not state
+                        or getattr(daemon, "_daemon_image", None) != image or getattr(daemon, "pid", None) != pid
+                        or getattr(daemon, "process_started_at", None) != started):
+                    raise ValueError("MCP session stop is unconfirmed")
+                if result == "stopped":
+                    session.mcp_server_names = [name for name in session.mcp_server_names or [] if name != server_name]
 
     try:
         async with _mutation_lock_for_current_loop():
-            saved = await _run_mcp_operation_off_thread(remove)
+            url = await _run_mcp_operation_off_thread(prepare)
+            registry = MCPConnectionRegistry(get_config_directory() / "oauth", server_name, url)
+
+            async def drain(operation_id):
+                info = await asyncio.to_thread(registry._root.lstat)
+                if not info.st_ino:
+                    raise ValueError("MCP credential ownership is unavailable")
+                await drain_sessions(operation_id, MCPTokenStorage._identity(server_name, url),
+                                     f"{info.st_dev}:{info.st_ino}")
+
+            async with registry.forget_guard(drain=drain, wait=False):
+                saved = await _run_mcp_operation_off_thread(lambda: remove(url))
     except HTTPException as exc:
         exc.headers = {**(exc.headers or {}), "Cache-Control": "no-store"}
         raise
+    except (MCPConnectionBusy, TimeoutError):
+        raise HTTPException(status_code=409, detail="Disconnect active MCP sessions before removing sign-in",
+                            headers={"Cache-Control": "no-store"}) from None
+    except RpcTimeoutError:
+        raise HTTPException(status_code=409, detail="MCP session stop could not be confirmed",
+                            headers={"Cache-Control": "no-store"}) from None
+    except MCPConnectionOwnershipChanged:
+        raise HTTPException(status_code=503, detail="MCP credential ownership changed",
+                            headers={"Cache-Control": "no-store"}) from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="MCP credentials could not be removed",
+                            headers={"Cache-Control": "no-store"}) from None
     return JSONResponse({"ok": True, "config": _redact_server(saved)}, headers={"Cache-Control": "no-store"})
 
 
