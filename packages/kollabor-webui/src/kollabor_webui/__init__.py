@@ -129,7 +129,16 @@ def main() -> None:
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     rebuild_stale_bundle()
-    sockets = _listen(bind_hosts, port)
+    import errno
+
+    try:
+        sockets = _listen(bind_hosts, port)
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
+        # Signal a bind race to the supervising CLI (EX_TEMPFAIL).
+        print(f"Web UI port {port} is already in use. Choose another KOLLAB_WEBUI_PORT.")
+        raise SystemExit(75) from None
     active_hosts = [str(sock.getsockname()[0]) for sock in sockets]
 
     print("\n  kollabor-webui starting...")

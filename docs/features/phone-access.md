@@ -332,7 +332,10 @@ and shows the exposure warning in its own window before opening the UI.
 Whenever the WebUI binds any address other than `127.0.0.1`, startup prints an
 exposure warning (#674).
 
-The WebUI port defaults to `8080` and can be changed with `KOLLAB_WEBUI_PORT`.
+The WebUI port defaults to `8080` for Stable and `8081` for Nightly. When the
+default is occupied, `kollab --web-ui` tries the next available port in that
+channel's range. Set `KOLLAB_WEBUI_PORT` to request a fixed port; if it is
+occupied, stop its owner or choose another value.
 The engine remains on loopback; browser requests reach it through the WebUI proxy.
 `KOLLAB_WEBUI_HOSTS` accepts literal loopback, RFC1918, IPv6 ULA, and link-local
 addresses only. Wildcards, unspecified/public addresses, and DNS names fail at

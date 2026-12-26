@@ -290,7 +290,7 @@ hub runtime as the terminal app. From a source checkout or installed workspace:
 
 ```bash
 kollab --web-ui
-# browser: http://127.0.0.1:8080
+# browser: http://127.0.0.1:8080 (or the next available port if occupied)
 # engine:  http://127.0.0.1:7433
 ```
 
