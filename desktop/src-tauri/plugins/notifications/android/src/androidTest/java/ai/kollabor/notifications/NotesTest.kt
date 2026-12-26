@@ -75,6 +75,7 @@ class NotesTest {
         val opened = Notes.tapped(context, tap)!!
         assertEquals("permission-1", opened.approval)
         assertEquals("deny", opened.answer)
+        assertEquals(0L, opened.at) // Missing action timestamp must never acquire a fresh approval window.
         assertNull(Notes.tapped(context, Intent(tap)))
     }
     @Test fun aTapCountsOnce() {
