@@ -98,7 +98,8 @@ are listed below once voice is there.
 | State | What the person reads |
 |---|---|
 | Nothing here or on the network can run voice, microphone pressed | Voice cannot run on this computer. / Choose Where It Runs |
-| The picked computer is off, microphone pressed | studio is off. Voice runs there. / Change |
+| The picked computer is off, microphone pressed. Also with Automatic, when this one cannot run voice and studio has it | studio is off. Voice runs there. / Change |
+| The microphone is pressed before the page knows that voice is missing | The setup opens, as with every other first press |
 | The same, Settings > Voice | Voice Cannot Run on This Computer / It needs a Mac with an Apple chip. Another of your computers can hear you and speak. / Choose Where It Runs |
 | No computer that is on can run voice, Runs On | Voice needs a Mac with an Apple chip that is on. You can add one in Network. / Open Network |
 | The picked computer is off, Settings > Voice | studio Is Off / Voice runs there. Turn it on, or pick another computer. / Choose Where It Runs |
@@ -123,9 +124,12 @@ said, and speaking a sentence. A room asks for them in one place (`SpeechAdapter
 - `plugins/hub/secure_conversation.py`: a sealed message crosses in pieces, and each waits for its answer. A piece is now 11 KiB,
   as much as every Kollab takes, and was 4. A line of four seconds is one piece.
 - `relay.agent_settings`, operation `voice`, data `{"ask": "status", "with": {}}`: asks another computer about its voice, and
-  changes it. It runs in that computer's own network process, so no web UI has to be open there. Questions that only read are
-  `status`, `settings` and `wake`. Those that change something are `start`, `pause`, `pick_voice`, `save`, `bring`,
-  `forget_own_voice`, `record`, `read`, `cancel`, `forget` and `runs_on`.
+  changes it. It runs in that computer's own network process, so no web UI has to be open there. Questions that change no
+  setting are `status`, `settings`, `wake` (the voice service runs) and `load` (its models are in memory too). Those that change
+  something are `start`, `pause`, `pick_voice`, `save`, `bring`, `forget_own_voice`, `record`, `read`, `cancel`, `forget` and
+  `runs_on`.
+- A link is opened first and `wake` is asked only when that fails, so a talk with a Mac whose voice runs needs one question less.
+  While this computer still brings its own part, the other one already loads its models.
 - `kollabor_engine/voice_here.py`, class `HereVoice`: one computer's voice, asked the same way from here and from elsewhere.
 - `kollabor_engine/voice_computers.py`, class `VoiceComputers`: the list, the choice, and who hears and speaks now.
 - `GET /voice/computers`, `PUT /voice/computers {"id": ""}`. An empty `id` is Automatic. The `id` is the one that a computer has
@@ -143,6 +147,8 @@ said, and speaking a sentence. A room asks for them in one place (`SpeechAdapter
 - `GET /voice/setup` and `GET /voice/settings` are about the computer that hears and speaks. `here` says whether it is this one.
   While it does not answer, the setup's `state` is `away` and its `problem.kind` is `off`, `closed` or `old`.
 - `POST /voice/sessions/{id}/link`: the room's process asks for a new link. Only for the engine's own token.
+- `POST /voice/sessions` answers 409 `voice_not_set_up`, "Voice is not set up yet.", when a part is missing here or there. The
+  page then opens the setup.
 - `kollabor_voice/manifest.json`, `room`: the packages that a room needs on a computer that neither hears nor speaks. No
   model and nothing that opens a sound device, so it works on Linux without system packages.
 
@@ -151,7 +157,8 @@ said, and speaking a sentence. A room asks for them in one place (`SpeechAdapter
 - `voice.runs_on` in the global `config.json`: `{"id": "3f0c", "name": "studio"}`, the name for the messages while it is off.
   Empty, the default, is Automatic. It travels with the settings that the network's main computer hands out. A change on another
   computer is sent to the main one first, and refused with a reason when that one would put the old choice back.
-- `voice-computers.json` beside it: the names of the computers that were seen in the last 30 days, for the rows that say Off.
+- `voice-computers.json` beside it: the computers that were seen in the last 30 days, with name, system and whether they had
+  voice, for the rows that say Off and for the message that names the one with voice.
 - Voice, speed, models and Only My Voice stay on the computer that hears and speaks (`~/.kollab/voice/preferences.json` there).
   How the agent talks stays in `config.json`.
 - Fixed in code: how long a lost link is looked for (20 s) and the bit rates. Nobody can judge these by ear or name.
@@ -177,6 +184,9 @@ Core. It is part of voice, and the network part is a few lines in a channel that
 - If this computer cannot run voice and another one that is on has it, then that one hears and speaks.
 - If two can, then this computer is preferred, and a setup that runs here is not left for another computer.
 - If the picked computer is off, then no other one takes over, because the person chose it, and the message names it.
+- If a computer is off when a talk starts, then the microphone says so after a second or two. Only a talk that has begun waits
+  20 seconds for it.
+- If a computer comes back, then the next press finds it: an answer without any voice counts for three seconds only.
 - If the link breaks while a line is written down, then the line is sent again and is heard once.
 - If the link breaks while a sentence is spoken, then that sentence ends there and the next one is spoken in full.
 - If somebody at that computer starts a talk, then the newest talk wins, as on one computer.
