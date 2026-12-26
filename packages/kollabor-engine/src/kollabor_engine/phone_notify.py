@@ -69,7 +69,10 @@ def first_sentence(answer: str) -> str:
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)  # a link keeps its words
     text = re.sub(r"(?<!\w)(\*\*|__|\*|_|~~)(\S|\S.*?\S)\1(?!\w)", r"\2", text, flags=re.S)
     text = text.replace("`", "")
-    return _one_line(re.split(r"(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+", text, maxsplit=1)[0])
+    boundary = re.search(r"(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"'”’»)\]}]*(?=\s)", text)
+    if boundary:
+        text = text[: boundary.end()]
+    return _one_line(text)
 
 
 def _what_it_asks(event: dict[str, Any]) -> str:
