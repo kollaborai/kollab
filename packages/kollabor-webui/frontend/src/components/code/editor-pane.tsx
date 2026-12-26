@@ -212,6 +212,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
   const setActiveFileAction = useEditorStore((s) => s.setActiveFile);
   const pendingReveal = useEditorStore((s) => s.pendingReveal);
   const setPendingReveal = useEditorStore((s) => s.setPendingReveal);
+  const isActivePane = useEditorStore((s) => s.activePaneId === paneId);
   const editorConfig = useEditorStore((s) => s.editorConfig);
 
   const file = activeFile;
@@ -389,10 +390,11 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
     if (mountedEditor) updatePatchLineColors(mountedEditor, file);
   }, [mountedEditor, file?.content, file?.ext, file?.path, file?.virtual, updatePatchLineColors]);
 
-  // go to the line a file was opened at, once its editor is there
+  // go to the line a file was opened at, once its editor is there. Files open in the active pane, and another pane
+  // can show the same one.
   useEffect(() => {
     if (!pendingReveal || !file || pendingReveal.path !== file.path) return;
-    if (!mountedEditor) return;
+    if (!mountedEditor || !isActivePane) return;
 
     mountedEditor.revealLineInCenter(pendingReveal.line);
     mountedEditor.setPosition({
@@ -400,7 +402,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
       column: pendingReveal.column,
     });
     setPendingReveal(null);
-  }, [mountedEditor, file, file?.path, pendingReveal, setPendingReveal]);
+  }, [mountedEditor, isActivePane, file, file?.path, pendingReveal, setPendingReveal]);
 
   if (!file) {
     return <EmptyEditorState showFilePicker={showFilePicker} onOpenFiles={onOpenFiles} />;
