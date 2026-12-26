@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { ownViteServer, viteBundled } from "./vite-bundled.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(scriptDir, "..");
@@ -380,26 +381,26 @@ async function json(route, body, status = 200) {
 }
 
 export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
-  // Keep helper-only subprocesses light; browser suites load Vite on demand.
-  const { createServer } = await import("vite");
-  const server = await createServer({
+  const server = await (cacheDir ? (await import("vite")).createServer : ownViteServer)({
     configFile: path.join(frontendRoot, "vite.config.ts"),
     ...(configLoader ? { configLoader } : {}),
     root: frontendRoot,
     logLevel: "error",
     clearScreen: false,
-    // Each suite gets its own cache dir (the runner provisions a unique TMPDIR
-    // per suite) so concurrent suites never share the dep-optimizer cache in
-    // node_modules/.vite, which serializes cold starts and can trigger
-    // outdated-optimize-dep reloads mid-suite (#1022).
-    cacheDir: cacheDir ?? path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-vite-cache"),
+    ...(cacheDir ? { cacheDir } : {}),
     ...(optimizeDeps ? { optimizeDeps } : {}),
     server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
-  await server.listen();
-  const address = server.httpServer?.address();
-  if (!address || typeof address === "string") throw new Error("Vite did not expose its local listener address.");
-  return { server, baseUrl: `http://127.0.0.1:${address.port}` };
+  try {
+    await server.listen();
+    await viteBundled(server);
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Vite did not expose its local listener address.");
+    return { server, baseUrl: `http://127.0.0.1:${address.port}` };
+  } catch (error) {
+    await server.close();
+    throw error;
+  }
 }
 
 export async function openPage(browser, baseUrl, fixtures, options = {}) {
@@ -419,6 +420,7 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
   }, { state: initialGuideState, version: frontendVersion });
 
   const page = await context.newPage();
+  page.setDefaultTimeout(120_000); // a busy computer is slow, not wrong
   const pageErrors = [];
   const consoleErrors = [];
   const externalRequests = [];

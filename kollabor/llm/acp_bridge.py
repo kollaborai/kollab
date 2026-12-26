@@ -88,10 +88,12 @@ class ACPProfile:
     BUILTIN_PROFILES: ClassVar[dict[str, dict[str, Any]]] = {
         "claude-code": {
             "command": ["claude-agent-acp"],
-            "managed_dir": "claude-0.89.0",
+            "managed_dir": "claude-0.119.2",
+            # Existing device-local installs may still only have this adapter.
+            "previous_managed_dirs": ("claude-0.89.0",),
             "install": (
-                "npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save "
-                "@agentclientprotocol/claude-agent-acp@0.89.0"
+                "npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.119.2 --no-save "
+                "@agentclientprotocol/claude-agent-acp@0.119.2"
             ),
         },
         "codex-cli": {
@@ -104,6 +106,17 @@ class ACPProfile:
                 "@agentclientprotocol/codex-acp@2.5.0"
             ),
         },
+    }
+    # Releases that may take over a session saved by a previous managed pin.
+    _RESUMABLE_ADAPTERS: ClassVar[dict[str, tuple[tuple[str, str], ...]]] = {
+        "claude-code": (
+            ("@agentclientprotocol/claude-agent-acp", "0.89.0"),
+            ("@agentclientprotocol/claude-agent-acp", "0.119.2"),
+        ),
+        "codex-cli": (
+            ("@agentclientprotocol/codex-acp", "2.1.1"),
+            ("@agentclientprotocol/codex-acp", "2.5.0"),
+        ),
     }
     _PROVIDER_KEYS: ClassVar[frozenset[str]] = frozenset({
         "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY",
@@ -218,8 +231,8 @@ class ACPProfile:
     def _retargets_previous_binding(
         self, binding: ACPBinding, cwd: str, command: tuple[str, ...]
     ) -> bool:
-        """Identify an old managed Codex binding whose executable changed."""
-        if (self._builtin_name() != "codex-cli" or binding.profile != self.name
+        """Identify an old managed binding whose executable changed."""
+        if (binding.profile != self.name
                 or binding.workspace != os.path.realpath(cwd)
                 or not binding.command or not command):
             return False
@@ -236,13 +249,11 @@ class ACPProfile:
     def _matches_managed_upgrade(
         self, binding: ACPBinding, cwd: str, command: tuple[str, ...]
     ) -> bool:
-        """Allow only identified Codex adapters to try the old session."""
+        """Allow only identified adapters to try the old session."""
         return (self._retargets_previous_binding(binding, cwd, command)
                 and binding.command[1:] == command[1:]
-                and _adapter_package_identity(command[0]) in {
-                    ("@agentclientprotocol/codex-acp", "2.1.1"),
-                    ("@agentclientprotocol/codex-acp", "2.5.0"),
-                })
+                and _adapter_package_identity(command[0]) in
+                self._RESUMABLE_ADAPTERS.get(self._builtin_name(), ()))
 
     def resolve(
         self, *, persist_cache: bool = True
@@ -641,6 +652,7 @@ def _known_prompt_usage(executable: str) -> bool:
     return _adapter_package_identity(executable) in {
         ("@agentclientprotocol/codex-acp", "2.5.0"),
         ("@agentclientprotocol/claude-agent-acp", "0.89.0"),
+        ("@agentclientprotocol/claude-agent-acp", "0.119.2"),
     }
 
 
@@ -802,6 +814,7 @@ class ACPRunner:
         self.session_modes: dict[str, Any] = {}
         self.session_mode: str | None = None
         self.session_mode_callback: Callable[["ACPRunner"], Awaitable[None]] | None = None
+        self.session_mode_lock = asyncio.Lock()
         self._connection: Any = None
         self._process: Any = None
         self._group_anchor: socket.socket | None = None
@@ -1100,7 +1113,7 @@ class ACPRunner:
             # Do not execute an unidentified replacement merely to discover
             # whether an existing managed session could be resumed.
             raise ACPError(
-                "The selected Codex adapter could not be identified for this saved session. "
+                "The selected adapter could not be identified for this saved session. "
                 "The existing binding was kept; select the previous adapter or start a new session."
             )
         self.protocol_version = None
@@ -1143,7 +1156,7 @@ class ACPRunner:
                     result = loaded
                     self.resume_mode = "loaded"
                 elif managed_upgrade:
-                    raise ACPError("the updated Codex adapter does not offer session resume or load")
+                    raise ACPError("the updated adapter does not offer session resume or load")
             except BaseException as exc:
                 if identity is not self._worker_identity:
                     raise asyncio.CancelledError from exc
@@ -1154,7 +1167,7 @@ class ACPRunner:
                     if not isinstance(exc, Exception):
                         raise
                     raise ACPError(
-                        "The updated Codex adapter could not resume the saved session. "
+                        "The updated adapter could not resume the saved session. "
                         "The existing binding was kept; select the previous adapter or start a new session."
                     ) from exc
                 if not isinstance(exc, Exception):
@@ -2202,6 +2215,10 @@ class ACPRunner:
             self.available_commands = [
                 dict(command) for command in payload.get("availableCommands") or [] if isinstance(command, dict)
             ]
+        if (kind == "current_mode_update" and self.session_id == session_id
+                and not self._replaying and payload.get("currentModeId")):
+            # The adapter switched by itself (between turns too); narrow from here.
+            self.session_mode = str(payload["currentModeId"])
         if self._replaying or session_id != self.session_id or self._active_generation != self.generation:
             return
         if (kind in {"agent_message_chunk", "agent_thought_chunk"}

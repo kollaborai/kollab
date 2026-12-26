@@ -1737,7 +1737,7 @@ async def test_profile_resolution_uses_cache_and_strips_provider_keys(tmp_path, 
 def test_builtin_profile_and_missing_adapter_guidance(tmp_path, monkeypatch):
     profile = ACPProfile.builtin("claude-code", cwd=str(tmp_path))
     assert profile.command == ("claude-agent-acp",)
-    assert "claude-agent-acp@0.89.0" in profile.install_guidance
+    assert "claude-agent-acp@0.119.2" in profile.install_guidance
     monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setattr(bridge_mod.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(ACPProfile, "_login_shell_path", lambda self: "")
