@@ -252,6 +252,13 @@ describe("one line and one button when something is wrong", () => {
     expect(voiceNotice(state)).toMatchObject({ line: "Voice is on in another chat.", button: "Use It Here", does: "start" });
   });
 
+  it("is off at once when another chat takes voice, before the old room has closed", () => {
+    const taken = { code: "not_owner", message: "Voice is active in another chat", retryable: false };
+    const state = reduceVoiceEvent(live(), event("voice.error", taken));
+    expect(microphoneLook(state)).toBe("off");
+    expect(voiceNotice(state)).toMatchObject({ line: "Voice is on in another chat.", button: "Use It Here" });
+  });
+
   it("shows a hiccup while voice stays on, and drops it when the talk goes on", () => {
     const hurt = reduceVoiceEvent(live(), event("voice.error", { message: "The assistant went quiet.", retryable: true }));
     expect(voiceNotice(hurt)).toMatchObject({ line: "The assistant went quiet.", button: null });
