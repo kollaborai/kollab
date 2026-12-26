@@ -221,6 +221,12 @@ failure, cancellation and abandoned clients; a timed-out or delayed request
 must not reconnect or alter a later session. Exercise concurrent attaches, a
 direct disconnect followed by reconnect, connection loss, cancellation,
 timeouts and daemon replacement before treating this transaction as complete.
+The local draft now observes top-level session-setting and connection-map
+mutations with bounded, expiring watches. An attach scope belongs only to the
+initiating task and thread; a child task's write is treated as a separate
+change. This observer is not yet connected to attach RPCs, does not fence a
+late operation, and does not observe nested mutations inside a stored value.
+Audit or protect those paths before relying on it for rollback.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,

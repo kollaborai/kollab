@@ -79,7 +79,6 @@ async def test_foreign_write_during_an_owned_step_remains_visible():
     assert tracker.changed(operation, "server")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Child tasks inherit the active owner scope")
 @pytest.mark.asyncio
 async def test_child_task_cannot_claim_its_parents_active_scope():
     tracker = MCPMutationTracker()

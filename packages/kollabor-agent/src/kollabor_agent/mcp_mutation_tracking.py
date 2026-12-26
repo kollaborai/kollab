@@ -6,9 +6,12 @@ must still serialize mutations and reject expired operations before acting.
 
 from __future__ import annotations
 
+import asyncio
 import math
 import secrets
+import threading
 import time
+import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -26,7 +29,16 @@ class _Watch:
 class _Scope:
     operation: str
     name: str
+    thread: int
+    task: weakref.ReferenceType[asyncio.Task[Any]] | None
     active: bool = True
+
+
+def _current_task() -> asyncio.Task[Any] | None:
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
 
 
 class MCPMutationTracker:
@@ -35,6 +47,7 @@ class MCPMutationTracker:
     def __init__(self, *, now: Callable[[], float] = time.monotonic, limit: int = 32) -> None:
         self._now = now
         self._limit = limit
+        self._lock = threading.RLock()
         self._watches: dict[str, _Watch] = {}
         self._scope: ContextVar[_Scope | None] = ContextVar("mcp_mutation_scope", default=None)
 
@@ -51,14 +64,15 @@ class MCPMutationTracker:
                 or not isinstance(lifetime, (int, float)) or not math.isfinite(lifetime)
                 or lifetime <= 0 or lifetime > 7200):
             raise ValueError("Invalid MCP attach watch")
-        self._expire()
-        if len(self._watches) >= self._limit:
-            raise ValueError("Too many pending MCP attaches")
-        operation = secrets.token_hex(32)
-        if operation in self._watches:
-            raise RuntimeError("MCP attach identifier is unavailable")
-        self._watches[operation] = _Watch(frozenset(names), self._now() + lifetime)
-        return operation
+        with self._lock:
+            self._expire()
+            if len(self._watches) >= self._limit:
+                raise ValueError("Too many pending MCP attaches")
+            operation = secrets.token_hex(32)
+            if operation in self._watches:
+                raise RuntimeError("MCP attach identifier is unavailable")
+            self._watches[operation] = _Watch(frozenset(names), self._now() + lifetime)
+            return operation
 
     def _watch(self, operation: str, name: str) -> _Watch:
         self._expire()
@@ -68,37 +82,46 @@ class MCPMutationTracker:
         return watch
 
     def changed(self, operation: str, name: str) -> bool:
-        return name in self._watch(operation, name).changed
+        with self._lock:
+            return name in self._watch(operation, name).changed
 
     @contextmanager
     def own(self, operation: str, name: str) -> Iterator[None]:
-        watch = self._watch(operation, name)
-        if name in watch.changed:
-            raise ValueError("MCP server changed during attach")
-        scope = _Scope(operation, name)
+        with self._lock:
+            watch = self._watch(operation, name)
+            if name in watch.changed:
+                raise ValueError("MCP server changed during attach")
+        task = _current_task()
+        scope = _Scope(operation, name, threading.get_ident(), weakref.ref(task) if task is not None else None)
         token = self._scope.set(scope)
         try:
             yield
         finally:
-            scope.active = False
+            with self._lock:
+                scope.active = False
             self._scope.reset(token)
 
     def mark(self, name: str) -> None:
-        if not self._watches:
-            return
-        self._expire()
-        scope = self._scope.get()
-        for operation, watch in self._watches.items():
-            if name not in watch.names:
-                continue
-            if (scope is None or not scope.active or scope.operation != operation
-                    or scope.name != name):
-                watch.changed.add(name)
+        with self._lock:
+            if not self._watches:
+                return
+            self._expire()
+            scope = self._scope.get()
+            thread = threading.get_ident()
+            task = _current_task()
+            for operation, watch in self._watches.items():
+                if name not in watch.names:
+                    continue
+                if (scope is None or not scope.active or scope.operation != operation
+                        or scope.name != name or scope.thread != thread
+                        or (scope.task() if scope.task is not None else None) is not task):
+                    watch.changed.add(name)
 
     def finish(self, operation: str) -> None:
-        self._expire()
-        if self._watches.pop(operation, None) is None:
-            raise ValueError("MCP attach is no longer available")
+        with self._lock:
+            self._expire()
+            if self._watches.pop(operation, None) is None:
+                raise ValueError("MCP attach is no longer available")
 
 
 class MCPTrackedDict(dict[str, Any]):
