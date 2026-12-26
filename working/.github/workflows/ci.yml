@@ -1,0 +1,948 @@
+name: CI
+
+on:
+  # integration/** too: lane PRs merge there first, and none may reach
+  # Marco for approval without its own checks.
+  pull_request:
+    branches: [main, "release/**", "integration/**"]
+  push:
+    branches: [main, "release/**", "integration/**"]
+  # A push performed with GITHUB_TOKEN cannot trigger another workflow. The
+  # post-auto-merge gate uses this explicit event to run CI against main.
+  workflow_dispatch:
+  # The merge queue (#857) tests each queued PR merged onto the latest main, so
+  # the required checks must also report on the queue's merge-group commits.
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels that PR's older run, so superseded shards free their
+# runners. Push, workflow_dispatch and merge_group runs get a per-commit group and
+# are never cancelled: main and the merge queue need every commit's result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    name: ci/tests (${{ matrix.shard.gem }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.14 is the floor and the launch runtime. Three gem-named shards
+        # split the unit run (#1022); the names are cosmetic (the hash split
+        # below decides content), the index feeds it, and SHARD_COUNT must
+        # match the list length.
+        python-version: ["3.14"]
+        shard:
+          - { index: 0, gem: amber }
+          - { index: 1, gem: beryl }
+          - { index: 2, gem: coral }
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          # Matrix legs need separate caches; otherwise they race to save one key.
+          cache-suffix: ${{ github.job }}-${{ matrix.shard.gem }}
+
+      # Wheel/editable builds fail instead of substituting an older WebUI.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install workspace
+        run: uv sync --locked --all-packages --extra dev
+
+      # Hash test files across the matrix. Files whose tests run multi-second
+      # each are hashed by test item so one file can't dominate a shard (#1022).
+      # Keep the two parallel-sensitive tests serial in the support job (#470).
+      - name: Run unit test shard
+        env:
+          SHARD: ${{ matrix.shard.index }}
+          SHARD_COUNT: 3
+        run: |
+          set -euo pipefail
+          selected_files=$(find tests/unit -type f -name 'test_*.py' -print |
+            LC_ALL=C sort |
+            python -c '
+          import hashlib
+          import os
+          import sys
+
+          # Files whose tests run multi-second each: hashed by test item so no
+          # one of them can land whole in one shard and bound the run (#1022).
+          # test_network_members.py is skipped here and absent from the
+          # item-split below: its revocation tests run minutes each and own
+          # the dedicated heavy job, so no shard picks the file up whole.
+          SLOW_FILES = {
+              b"tests/unit/test_network_members.py",
+              b"tests/unit/test_mesh_network.py",
+              b"tests/unit/test_kill_switch_f13.py",
+              b"tests/unit/test_crystal_store_cache.py",
+              b"tests/unit/test_config_hooks.py",
+              b"tests/unit/test_ghost_response.py",
+          }
+          shard = int(sys.argv[1])
+          shard_count = int(sys.argv[2])
+          for path in sys.stdin.buffer:
+              path = path.rstrip(b"\n")
+              if path == b"tests/unit/test_issue_1037_agent_shell_os_sandbox.py":
+                  continue
+              if path in SLOW_FILES:
+                  continue
+              digest = hashlib.sha256(b"kollab-ci-tests:" + path).digest()
+              if int.from_bytes(digest[:4], "big") % shard_count == shard:
+                  print(os.fsdecode(path))
+          ' "$SHARD" "$SHARD_COUNT")
+          test_files=()
+          if [ -n "$selected_files" ]; then
+            mapfile -t test_files <<< "$selected_files"
+          fi
+
+          slow_tests=()
+          selected_slow_tests=$(
+              uv run python -m pytest \
+                tests/unit/test_mesh_network.py \
+                tests/unit/test_kill_switch_f13.py \
+                tests/unit/test_crystal_store_cache.py \
+                tests/unit/test_config_hooks.py \
+                tests/unit/test_ghost_response.py --collect-only -q |
+                python -c '
+          import hashlib
+          import os
+          import sys
+
+          shard = int(sys.argv[1])
+          shard_count = int(sys.argv[2])
+          for nodeid in sys.stdin.buffer:
+              nodeid = nodeid.rstrip(b"\n")
+              if b"::" not in nodeid:
+                  continue
+              digest = hashlib.sha256(b"kollab-ci-tests:" + nodeid).digest()
+              if int.from_bytes(digest[:4], "big") % shard_count == shard:
+                  print(os.fsdecode(nodeid))
+          ' "$SHARD" "$SHARD_COUNT"
+            )
+          if [ -z "$selected_slow_tests" ]; then
+            echo "Slow-file shard $SHARD discovered no test items" >&2
+            exit 1
+          fi
+          mapfile -t slow_tests <<< "$selected_slow_tests"
+
+          test_targets=("${test_files[@]}" "${slow_tests[@]}")
+          if [ "${#test_targets[@]}" -eq 0 ]; then
+            echo "Unit-test shard $SHARD discovered no test targets" >&2
+            exit 1
+          fi
+          printf 'Shard %s selected %s files and %s slow-file test items\n' \
+            "$SHARD" "${#test_files[@]}" "${#slow_tests[@]}"
+          # --durations surfaces the real CI-runner hot spots in every shard log,
+          # so a slow shard can be rebalanced from evidence instead of guesses.
+          uv run python -m pytest "${test_targets[@]}" -q -n auto --durations=25 \
+            --allow-host-process-enumeration \
+            -m "not quarantine" \
+            --deselect=tests/unit/test_hub_email_bridge.py::test_disconnect_ends_a_poll_blocked_in_idle \
+            --deselect=tests/unit/test_relay_build_allowlist.py::test_packaged_relay_imports_and_help_from_allowlist_alone || [ "$?" -eq 5 ]
+
+  # agent_shell_sandbox: keep Linux and macOS jobs separate inside ci/tests.
+  agent_shell_sandbox_linux:
+    name: ci/agent-shell-sandbox-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install sandbox and shell dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap zsh
+          bwrap --unshare-user --ro-bind / / true
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install workspace
+        run: uv sync --locked --all-packages --extra dev
+
+      - name: Run sandbox tests under bash, zsh, and sh
+        run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
+
+  agent_shell_sandbox_macos:
+    name: ci/agent-shell-sandbox-macos
+    # The project has one Mac and release builds wait for it too, so a PR uses it only when
+    # mac_sandbox_needed in scripts/ci_changed_lanes.py picks this job (#3294). Every push to main
+    # runs it. Only an explicit "false" skips it.
+    needs: [supporting_tests]
+    if: ${{ !cancelled() && needs.supporting_tests.outputs.mac_sandbox != 'false' }}
+    # Run repository-owned PRs and trusted events on the configured Mac. Forks use GitHub's
+    # hosted runners because they execute outside contributors' code. The hosted fallback is
+    # Intel on purpose: GitHub often has no free Apple silicon machine, cancels the job after
+    # 15 minutes, and the required ci/tests goes red with no test run (#3202).
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","kollab-ci-macos-arm64"]') || 'macos-15-intel' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - name: Prepare temporary checkout
+        id: checkout_path
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          mkdir "$RUNNER_TEMP/$name"
+          test ! -e "$GITHUB_WORKSPACE/$name"
+          test ! -L "$GITHUB_WORKSPACE/$name"
+          ln -s "$RUNNER_TEMP/$name" "$GITHUB_WORKSPACE/$name"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          clean: false
+          set-safe-directory: false
+          path: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+      - uses: actions/setup-python@v7
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: "3.14"
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Isolate the self-hosted job
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/kollab-home"
+          echo "HOME=$RUNNER_TEMP/kollab-home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$RUNNER_TEMP/kollab-home/.config/gh" >> "$GITHUB_ENV"
+          echo "UV_CACHE_DIR=$RUNNER_TEMP/kollab-uv-cache" >> "$GITHUB_ENV"
+          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/kollab-python" >> "$GITHUB_ENV"
+          echo "UV_PYTHON=3.14" >> "$GITHUB_ENV"
+          echo "UV_MANAGED_PYTHON=1" >> "$GITHUB_ENV"
+
+      - name: Install workspace
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+        run: uv sync --locked --all-packages --extra dev
+
+      - name: Run Seatbelt sandbox tests under zsh, bash, and sh
+        working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+        run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1915_agent_shell_zsh_macos.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
+
+      - name: Remove temporary checkout link
+        if: ${{ always() && steps.checkout_path.outputs.created == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          link="$GITHUB_WORKSPACE/$name"
+          if [ -L "$link" ] && [ "$(readlink "$link")" = "$RUNNER_TEMP/$name" ]; then
+            unlink "$link"
+          elif [ -e "$link" ] || [ -L "$link" ]; then
+            echo "::error::Checkout link changed; preserving it."
+            exit 1
+          fi
+
+  # The network-membership revocation tests run minutes each (one is ~140s on
+  # a runner); hashed into shards they made whichever shard drew them the
+  # slowest job of the run. These two dedicated lanes isolate them so the
+  # shards stay flat (#1022); each lane hashes the file's test items across
+  # itself, so the one ~140s test cannot stack with the other revocation
+  # tests behind a single job.
+  heavy_tests:
+    name: ci/tests (heavy ${{ matrix.lane }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [a, b]
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}-${{ matrix.lane }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install workspace
+        run: uv sync --locked --all-packages --extra dev
+
+      - name: Run this lane's network membership tests
+        env:
+          HEAVY_LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          lane=0
+          [ "$HEAVY_LANE" = "b" ] && lane=1
+          selected=$(
+            uv run python -m pytest tests/unit/test_network_members.py --collect-only -q |
+            python -c '
+          import hashlib
+          import os
+          import sys
+
+          lane = int(sys.argv[1])
+          for nodeid in sys.stdin.buffer:
+              nodeid = nodeid.rstrip(b"\n")
+              if b"::" not in nodeid:
+                  continue
+              digest = hashlib.sha256(b"kollab-ci-heavy:" + nodeid).digest()
+              if int.from_bytes(digest[:4], "big") % 2 == lane:
+                  print(os.fsdecode(nodeid))
+          ' "$lane"
+          )
+          mapfile -t targets <<< "$selected"
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "Heavy lane $HEAVY_LANE discovered no test items" >&2
+            exit 1
+          fi
+          printf 'Heavy lane %s selected %s test items\n' "$HEAVY_LANE" "${#targets[@]}"
+          uv run python -m pytest "${targets[@]}" -q -n auto --durations=25 -m "not quarantine" || [ "$?" -eq 5 ]
+
+  # The support lanes are independent of each other, so they run as parallel
+  # jobs instead of serial steps inside one job (#1020): the web UI browser
+  # acceptance used to serialize behind the python and voice lanes.
+  supporting_tests:
+    name: ci/tests (support, python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      webui: ${{ steps.pick.outputs.webui }}
+      voice: ${{ steps.pick.outputs.voice }}
+      ui_stack: ${{ steps.pick.outputs.ui_stack }}
+      mac_sandbox: ${{ steps.pick.outputs.mac_sandbox }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Pick lanes from the changed paths
+        id: pick
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed_paths="$(mktemp)"
+          lanes="$(mktemp)"
+          trap 'rm -f "$changed_paths" "$lanes"' EXIT
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if git diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA" > "$changed_paths"; then
+              python scripts/ci_changed_lanes.py < "$changed_paths" > "$lanes"
+            else
+              python scripts/ci_changed_lanes.py --all > "$lanes"
+            fi
+          else
+            python scripts/ci_changed_lanes.py --all > "$lanes"
+          fi
+          cat "$lanes" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}
+
+      # Wheel/editable builds fail instead of substituting an older WebUI.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install workspace
+        run: uv sync --locked --all-packages --extra dev
+
+      - name: Run telemetry default-off structural baseline
+        run: uv run python -m pytest tests/integration/test_telemetry_default_off*.py -q -m "not quarantine" -n auto || [ "$?" -eq 5 ]
+
+      # These two tests have failed only under parallel load; keep them serial
+      # until fixed (#470).
+      - name: Run isolation-sensitive unit tests
+        run: >-
+          uv run python -m pytest -q
+          -m "not quarantine"
+          --allow-host-process-enumeration
+          tests/unit/test_hub_email_bridge.py::test_disconnect_ends_a_poll_blocked_in_idle
+          tests/unit/test_relay_build_allowlist.py::test_packaged_relay_imports_and_help_from_allowlist_alone || [ "$?" -eq 5 ]
+
+      # The engine and rpc packages have their own tests that tests/unit never
+      # collected, so engine changes merged without them.
+      - name: Run engine and rpc package tests
+        run: uv run python -m pytest -o asyncio_mode=auto packages/kollabor-engine/tests packages/kollabor-rpc/tests -q -m "not quarantine" || [ "$?" -eq 5 ]
+
+      - name: Validate bundled Agent Skills layout
+        run: uv run python scripts/validate_bundled_agent_skills.py
+
+  # The voice package runs on its own 3.12/3.13 runtime and needs numpy,
+  # which the workspace venv lacks, so tests/unit never collected it.
+  # The LiveKit pins match the runtime in kollabor_voice/manifest.json;
+  # without them test_livekit_worker.py skips itself (#403). uv fetches the
+  # runtime itself (--no-project), so this lane needs no workspace install.
+  support_voice_tests:
+    name: ci/tests (support, voice)
+    needs: [supporting_tests]
+    if: needs.supporting_tests.outputs.voice == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - name: Run voice package tests
+        run: >-
+          uv run --no-project --python 3.12 --with numpy==2.5.3
+          --with pytest --with pytest-asyncio
+          --with livekit==1.1.20 --with livekit-agents==1.8.8
+          --with livekit-plugins-silero==1.8.8 --with onnxruntime==1.30.0
+          --with livekit-local-inference==0.2.7
+          python -m pytest packages/kollabor-voice/tests -q -m "not quarantine" || [ "$?" -eq 5 ]
+
+  # The web UI's own tests never ran in CI: four vitest files and the
+  # node:test files (Node 24 strips the types). Node-only lane: no python,
+  # uv or workspace install.
+  support_webui_tests:
+    name: ci/tests (support, webui ${{ matrix.lane }})
+    needs: [supporting_tests]
+    if: needs.supporting_tests.outputs.webui == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The browser suites fan out across four lane jobs so no single suite
+        # bounds the run (#1022). Every lane runs its slice through the same
+        # parallel runner; the core lane also owns the static web UI checks,
+        # the runner unit tests, the controls inventory and the dist build
+        # (team-launch and chat-file-links need the built frontend).
+        lane: [core, learn, topics, notices]
+        include:
+          - lane: core
+            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,first-profile-3352,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,issue-944-update-check,first-run-whats-new-2750,issue-2410-hats,chat-file-links
+          - lane: learn
+            suites: learn,learn-loadouts,agent-model-restore-2312,home-provider-3353
+          - lane: topics
+            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,chat-follow,trajectory-records,failed-turn-label,failed-turn-error
+          - lane: notices
+            suites: learn-notices,learn-retries,prompts-overlay,mascot-host,gem-crown,empty-chat-3043,code-phone-3427
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: packages/kollabor-webui/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: packages/kollabor-webui/frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Chromium for browser acceptance
+        working-directory: packages/kollabor-webui/frontend
+        run: bash ../../../scripts/install-playwright-chromium.sh
+
+      - name: Run web UI tests
+        if: matrix.lane == 'core'
+        working-directory: packages/kollabor-webui/frontend
+        run: |
+          npx tsc --noEmit
+          node scripts/check-test-discovery.mjs
+          npx vitest run
+          node --test $(node scripts/node-test-files.mjs)
+
+      - name: Install virtual display for headed browser acceptance
+        if: matrix.lane == 'core'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth
+
+      # The runner supports 1-4 workers and every suite gets an isolated
+      # HOME/TMPDIR and its own Chromium. KOLLAB_BROWSER_SUITES names this
+      # lane's slice; the runner fails fast on an unknown name.
+      - name: Run web UI browser acceptance
+        working-directory: packages/kollabor-webui/frontend
+        env:
+          # The core lane has thirteen suites; cap its concurrent Chromium load.
+          KOLLAB_BROWSER_WORKERS: ${{ matrix.lane == 'core' && '2' || '4' }}
+          KOLLAB_BROWSER_SUITES: ${{ matrix.suites }}
+          KOLLAB_BROWSER_RESULTS_DIR: ${{ runner.temp }}/kollab-browser-results
+        run: |
+          mkdir -p "$KOLLAB_BROWSER_RESULTS_DIR"
+          if [ "${{ matrix.lane }}" = "core" ]; then
+            npm run build
+            node scripts/no-loadout-bundle-2349.mjs dist
+            npm run test:e2e:runner
+            npm run inventory:controls -- "$KOLLAB_BROWSER_RESULTS_DIR/control-candidates.json"
+          fi
+          if [ "${{ matrix.lane }}" = "core" ]; then
+            KOLLAB_BROWSER_XVFB=1 xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+              sh -c 'test -n "$DISPLAY" && test -s "$XAUTHORITY" || { echo "xvfb-run did not provide DISPLAY/XAUTHORITY" >&2; exit 1; }; npm run test:e2e:parallel'
+          else
+            npm run test:e2e:parallel
+          fi
+
+      - name: Upload browser acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-acceptance-results-${{ matrix.lane }}
+          path: ${{ runner.temp }}/kollab-browser-results
+          if-no-files-found: ignore
+
+  repeat_changed_tests:
+    name: ci/tests (repeat changed tests)
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install sandbox and shell dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap zsh
+          bwrap --unshare-user --ro-bind / / true
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install workspace
+        run: uv sync --locked --all-packages --extra dev
+
+      - name: Repeat changed Python test files
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)"
+
+      # The voice suite needs its own pinned environment (as in support_voice_tests);
+      # it is installed only when a voice test changed.
+      - name: Repeat changed voice test files
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --name-only --diff-filter=ACMR "$BASE_REF...HEAD" -- packages/kollabor-voice/tests | grep -q .; then
+            uv run --no-project --python 3.12 --with numpy==2.5.3 \
+              --with pytest --with pytest-asyncio \
+              --with livekit==1.1.20 --with livekit-agents==1.8.8 \
+              --with livekit-plugins-silero==1.8.8 --with onnxruntime==1.30.0 \
+              --with livekit-local-inference==0.2.7 \
+              python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)" --suites packages/kollabor-voice/tests
+          else
+            echo "No changed voice test files; nothing to repeat."
+          fi
+
+  quarantine:
+    name: ci/quarantine
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install workspace
+        run: uv sync --locked --all-packages --extra dev
+
+      - name: Run quarantined tests
+        run: uv run python -m pytest tests -m quarantine -q -rs -p no:cacheprovider
+
+      # Exit 5 = nothing quarantined in that suite, which is the normal case.
+      - name: Run quarantined engine and rpc package tests
+        if: ${{ !cancelled() }}  # a failing earlier suite must not skip this one
+        run: >-
+          uv run python -m pytest -o asyncio_mode=auto
+          packages/kollabor-engine/tests packages/kollabor-rpc/tests
+          -m quarantine -q -rs -p no:cacheprovider || [ $? -eq 5 ]
+
+      - name: Run quarantined voice package tests
+        if: ${{ !cancelled() }}  # a failing earlier suite must not skip this one
+        run: >-
+          uv run --no-project --python 3.12 --with numpy==2.5.3
+          --with pytest --with pytest-asyncio
+          --with livekit==1.1.20 --with livekit-agents==1.8.8
+          --with livekit-plugins-silero==1.8.8 --with onnxruntime==1.30.0
+          --with livekit-local-inference==0.2.7
+          python -m pytest packages/kollabor-voice/tests -m quarantine -q -rs -p no:cacheprovider || [ $? -eq 5 ]
+
+  # The throwaway UI review stack (scripts/readme_shots/ui_stack.py) must come up from this checkout and pass the
+  # browser checks in tests/integration/test_issue_3160_ui_stack_e2e.py (#3160). Lanes the change does not touch are
+  # skipped, and the ci/tests gate accepts that skip.
+  ui_stack:
+    name: ci/ui-stack
+    needs: [supporting_tests]
+    if: needs.supporting_tests.outputs.ui_stack == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      KOLLAB_NO_KEYRING: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      # The stack isolates its hub folders with bubblewrap. Ubuntu 24.04 blocks the user namespaces bubblewrap needs, so
+      # allow them on this throwaway runner, then prove it starts. If it cannot start, this step fails, and the stack
+      # never runs without isolation.
+      - name: Install bubblewrap and check that it starts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --dev-bind / / true
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: packages/kollabor-webui/frontend/package-lock.json
+
+      - name: Install workspace
+        run: uv sync --locked --all-packages --extra dev
+
+      - name: Install frontend dependencies
+        working-directory: packages/kollabor-webui/frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Chromium for the browser checks
+        run: >-
+          uv run --with-requirements scripts/readme_shots/requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Boot the stack and check it in Chromium
+        env:
+          KOLLAB_UI_STACK_E2E: "1"
+          KOLLAB_UI_STACK_DIR: ${{ runner.temp }}/ui-stack
+        run: >-
+          uv run --with-requirements scripts/readme_shots/requirements.txt
+          python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -m "not quarantine" -q -rs -p no:cacheprovider
+
+      # The repeat job has no Chromium or bubblewrap, so a change to this file is repeated here.
+      - name: Repeat the browser checks when they change
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
+          KOLLAB_UI_STACK_E2E: "1"
+          KOLLAB_UI_STACK_DIR: ${{ runner.temp }}/ui-stack
+        run: |
+          if git diff --name-only --diff-filter=ACMR "$BASE_REF...HEAD" -- tests/integration/test_issue_3160_ui_stack_e2e.py | grep -q .; then
+            for i in $(seq 20); do
+              echo "run $i of 20"
+              uv run --with-requirements scripts/readme_shots/requirements.txt \
+                python -m pytest tests/integration/test_issue_3160_ui_stack_e2e.py -m "not quarantine" -q -rs -p no:cacheprovider
+            done
+          else
+            echo "The browser checks did not change; nothing to repeat."
+          fi
+
+      - name: Upload the stack logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-stack-logs
+          path: ${{ runner.temp }}/ui-stack/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Runs outside pytest's process guard. No process may still name the stack folder in its command line or environment.
+      - name: Check that nothing from the stack is still running
+        if: always()
+        run: |
+          python3 - "$RUNNER_TEMP/ui-stack" <<'PY'
+          import os
+          import sys
+
+          root = sys.argv[1]
+          me = {os.getpid(), os.getppid()}
+          left = []
+          for entry in os.listdir("/proc"):
+              if not entry.isdigit() or int(entry) in me:
+                  continue
+              try:
+                  cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+                  env = open(f"/proc/{entry}/environ", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+              except OSError:
+                  continue
+              if root in cmd or root in env:
+                  left.append(f"{entry}: {cmd[:160]}")
+          if left:
+              print("still running from the stack:\n" + "\n".join(left))
+              sys.exit(1)
+          print("nothing from the stack is still running")
+          PY
+
+  # Keep the exact required "ci/tests" check name expected by branch
+  # protection. It succeeds only when change detection, every unit shard, the
+  # PR repeat check, and every needed support lane pass; skipped lanes are allowed.
+  # !cancelled() makes the aggregate run after upstream failures or skips so
+  # the required check cannot resolve green without all tests running.
+  required_tests:
+    # The job ID cannot contain '/' (GitHub id charset), but the DISPLAY name
+    # is free-form: this resolves as the check "ci/tests", which is the exact
+    # name the required rule expects.
+    name: ci/tests
+    needs:
+      - tests
+      - heavy_tests
+      - supporting_tests
+      - support_voice_tests
+      - support_webui_tests
+      - repeat_changed_tests
+      - agent_shell_sandbox_linux
+      - agent_shell_sandbox_macos
+      - ui_stack
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every required test job passed
+        env:
+          CHANGES_RESULT: ${{ needs.supporting_tests.result }}
+          UNIT_RESULT: ${{ needs.tests.result }}
+          HEAVY_RESULT: ${{ needs.heavy_tests.result }}
+          SUPPORT_PYTHON_RESULT: ${{ needs.supporting_tests.result }}
+          RUN_VOICE: ${{ needs.supporting_tests.outputs.voice }}
+          SUPPORT_VOICE_RESULT: ${{ needs.support_voice_tests.result }}
+          RUN_WEBUI: ${{ needs.supporting_tests.outputs.webui }}
+          SUPPORT_WEBUI_RESULT: ${{ needs.support_webui_tests.result }}
+          REPEAT_RESULT: ${{ needs.repeat_changed_tests.result }}
+          SANDBOX_LINUX_RESULT: ${{ needs.agent_shell_sandbox_linux.result }}
+          SANDBOX_MACOS_RESULT: ${{ needs.agent_shell_sandbox_macos.result }}
+          RUN_SANDBOX_MACOS: ${{ needs.supporting_tests.outputs.mac_sandbox }}
+          UI_STACK_RESULT: ${{ needs.ui_stack.result }}
+          RUN_UI_STACK: ${{ needs.supporting_tests.outputs.ui_stack }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # A support lane passes when it succeeded, or when the change skipped it.
+          voice_ok=no
+          case "$SUPPORT_VOICE_RESULT:$RUN_VOICE" in
+            success:*|skipped:false) voice_ok=yes ;;
+          esac
+          webui_ok=no
+          case "$SUPPORT_WEBUI_RESULT:$RUN_WEBUI" in
+            success:*|skipped:false) webui_ok=yes ;;
+          esac
+          repeat_ok=no
+          case "$REPEAT_RESULT:$EVENT_NAME" in
+            success:pull_request|skipped:*) repeat_ok=yes ;;
+          esac
+          sandbox_macos_ok=no
+          case "$SANDBOX_MACOS_RESULT:$RUN_SANDBOX_MACOS" in
+            success:*|skipped:false) sandbox_macos_ok=yes ;;
+          esac
+          ui_stack_ok=no
+          case "$UI_STACK_RESULT:$RUN_UI_STACK" in
+            success:*|skipped:false) ui_stack_ok=yes ;;
+          esac
+          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$sandbox_macos_ok" = yes ] && [ "$ui_stack_ok" = yes ]; then
+            echo "ci/tests: all required test jobs succeeded"
+            exit 0
+          fi
+          echo "ci/tests: changes '$CHANGES_RESULT'; unit shards '$UNIT_RESULT'; heavy '$HEAVY_RESULT'; support python '$SUPPORT_PYTHON_RESULT'; support voice '$SUPPORT_VOICE_RESULT'; support webui '$SUPPORT_WEBUI_RESULT'; repeat '$REPEAT_RESULT'; agent shell sandbox Linux '$SANDBOX_LINUX_RESULT'; macOS '$SANDBOX_MACOS_RESULT'; ui stack '$UI_STACK_RESULT'"
+          exit 1
+
+  standards-check:
+    name: ci/standards-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Depth 2 keeps the PR merge commit's parents, so the changelog check can diff against the base.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        # launch runtime: standards checks gate on 3.14 (operator directive)
+        with:
+          python-version: "3.14"
+
+      - name: Check hook payloads and tmux assertions
+        run: |
+          python scripts/verification/check_hook_results.py
+          python scripts/verification/tmux_map.py > /dev/null
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install workspace
+        run: uv sync --locked --all-packages --extra dev
+
+      - name: Check lint rules
+        run: |
+          uv run python -m ruff check kollabor packages plugins
+          uv run python -m ruff check --select E9,F63,F7,F82 tests
+
+      - name: Compile public entry points
+        run: uv run python -m py_compile kollabor/cli.py kollabor_cli_main.py plugins/hub/plugin.py
+
+      - name: Check release version parity
+        # The engine, every workspace package, the web frontend bundle, and the
+        # desktop Tauri config must sit at one release version. Drift fails the
+        # PR here instead of surfacing as a false version-mismatch warning in
+        # the web UI or a broken desktop release later.
+        run: uv run python scripts/check_version_parity.py
+
+      - name: Check changelog entries
+        # Entries live in changes/<issue>.<section>.md, so two PRs never conflict on CHANGELOG.md
+        # (#855). Release and repair branches may edit the changelog copies; generated merge-flow
+        # batch branches preserve that allowance only when the root project version changes. On a PR the
+        # checkout is the merge commit, so HEAD^1 is the base.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            uv run python scripts/changelog.py check --diff-base HEAD^1 --branch "$HEAD_BRANCH"
+          else
+            uv run python scripts/changelog.py check
+          fi
+
+  security-scan:
+    name: ci/security-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # it reads the history of every branch; 10 cut passing scans off (#3264)
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Gitleaks
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks-bin"
+          tar -xzf "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -C "$RUNNER_TEMP/gitleaks-bin" gitleaks
+          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+
+      - name: Run Gitleaks
+        run: gitleaks detect --source . --redact --verbose
+
+  # One quick Linux binary build per run: proves scripts/build_binary.py and
+  # the packaging deps still work on every PR and main push, without paying
+  # the full 4-platform + desktop matrix (that runs only for release tags,
+  # via publish.yml -> binaries.yml).
+  binary-smoke:
+    name: ci/binary-smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-suffix: ${{ github.job }}  # one cache per job, see ci.yml
+
+      # build_binary.py verifies its own output before exiting: it runs the
+      # binary with --version, kollab's imports and an HTTPS request.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Build the Linux binary and check that it runs
+        env:
+          # science, the scie builder pex runs, reads the Python Standalone Builds
+          # release from the GitHub API; unauthenticated, runner IPs hit the rate limit.
+          SCIENCE_AUTH_API_GITHUB_COM_BEARER: ${{ github.token }}
+        run: python scripts/build_binary.py --out dist/bin
