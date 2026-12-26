@@ -102,3 +102,15 @@ it("does not go back to an old line in a file that was opened without one", asyn
   await expectLine(1);
   expect(useEditorStore.getState().pendingReveal).toBeNull();
 });
+
+it("goes to the line in the pane that opened the file, not in another pane that shows it too", async () => {
+  await open("a.ts");
+  await expectLine(1);
+  const { panes } = useEditorStore.getState();
+  useEditorStore.setState({ panes: [...panes, { id: "second", openPaths: [], activePath: null }], activePaneId: "second" });
+  root.render(["pane", "second"].map((id) => (
+    <EditorPane key={id} paneId={id} rootPath="/work" showFilePicker={false} onOpenFiles={() => {}} />
+  )));
+  await open("a.ts", 42);
+  await vi.waitFor(() => expect(shownLine().sort()).toEqual([1, 42]), { timeout: 3_000 });
+});
