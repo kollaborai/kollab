@@ -156,8 +156,8 @@ async def test_a_guest_names_one_agent_and_a_second_agent_is_refused(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_guest_is_removed_when_its_conversation_turn_ends(tmp_path):
-    """A one-time guest is removed as soon as its conversation ends."""
+async def test_a_guest_keeps_its_hour_after_a_turn_ends(tmp_path):
+    """The button, the card and the docs promise an hour, not one exchange."""
     from tests.unit.test_issue_3071_contact_trust import AGENT, wire
 
     plugin, bridge = _bridge(tmp_path)
@@ -177,9 +177,11 @@ async def test_a_guest_is_removed_when_its_conversation_turn_ends(tmp_path):
     record = bridge.store.task(payload["id"])
     await bridge._deliver_open_message(record)
 
-    assert _SENDER not in _disk(tmp_path).guests
-    assert _SENDER not in bridge.commands.client.state.approvals
-    assert _grants(bridge) == []
+    assert _SENDER in _disk(tmp_path).guests
+    # Its next message inside the hour still reaches the agent.
+    again = wire(bridge, _SENDER, 702, agent=AGENT, agent_id="local-agent")
+    await bridge._receive(_SENDER, "message", again, _secure=True)
+    assert bridge.store.task(again["id"])["state"] == "queued"
     await bridge.close()
 
 
