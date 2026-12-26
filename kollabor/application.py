@@ -212,11 +212,7 @@ class TerminalLLMChat:
             if not self._attach_socket:
                 # List available agents
                 available = []
-                from plugins.hub.presence import (
-                    _presence_files,
-                    get_presence_dir,
-                    pid_alive,
-                )
+                from plugins.hub.presence import _presence_files, get_presence_dir, pid_alive
 
                 presence_dir = get_presence_dir()
                 if presence_dir.exists():
@@ -252,9 +248,7 @@ class TerminalLLMChat:
             plugins_dir = package_dir / "plugins"
             logger.info(f"Using installed package plugins directory: {plugins_dir}")
 
-            self.plugin_registry = PluginRegistry(
-                plugins_dir, no_plugins=getattr(args, "no_plugins", False)
-            )
+            self.plugin_registry = PluginRegistry(plugins_dir, no_plugins=getattr(args, "no_plugins", False))
             self.plugin_registry.load_all_plugins()
 
         # Initialize configuration service with plugin registry
@@ -339,8 +333,8 @@ class TerminalLLMChat:
                 default_job_profile = get_jobs(self.config)["default"].use
                 loadout = resolve(self.config, self.profile_manager, "default")
                 if loadout:
-                    loadout_profile = self.profile_manager.get_profile(
-                        loadout.provider_profile
+                    loadout_profile = (
+                        self.profile_manager.get_profile(loadout.provider_profile)
                     )
                     if loadout and getattr(loadout_profile, "provider", "") == "acp":
                         validate_acp_loadout(loadout)
@@ -352,8 +346,7 @@ class TerminalLLMChat:
                         if applied:
                             self._startup_acp_loadout = (
                                 loadout.provider_profile,
-                                acp_loadout_model(loadout, loadout_profile),
-                                loadout.effort,
+                                acp_loadout_model(loadout, loadout_profile), loadout.effort,
                             )
                     elif loadout:
                         update_kwargs = {
@@ -457,8 +450,7 @@ class TerminalLLMChat:
                         if is_acp_loadout:
                             self._startup_acp_loadout = (
                                 loadout.provider_profile,
-                                acp_loadout_model(loadout, loadout_profile),
-                                loadout.effort,
+                                acp_loadout_model(loadout, loadout_profile), loadout.effort,
                             )
                         self.profile_manager.active_loadout_name = loadout.name
                         activated_via_loadout = True
@@ -509,10 +501,7 @@ class TerminalLLMChat:
         # the user's saved profile (R3).
         # The engine sets KOLLAB_LAUNCH_CLEAR_EFFORT for an agent whose saved pick has no level: the model's own
         # default, which must beat a level the profile configures (#2312). No CLI flag can say "none".
-        clear_effort = (
-            os.environ.pop("KOLLAB_LAUNCH_CLEAR_EFFORT", "") == "1"
-            and not effort_override
-        )
+        clear_effort = os.environ.pop("KOLLAB_LAUNCH_CLEAR_EFFORT", "") == "1" and not effort_override
         if model_override or effort_override or clear_effort:
             target = self.profile_manager.active_profile_name
             active_profile = self.profile_manager.get_profile(target)
@@ -789,11 +778,7 @@ class TerminalLLMChat:
                 if is_acp_prompt:
                     response = await self._try_attach_permission_prompt(details)
                     if response is None:
-                        response = (
-                            await self.renderer.layout_manager.show_permission_prompt(
-                                details
-                            )
-                        )
+                        response = await self.renderer.layout_manager.show_permission_prompt(details)
                 else:
                     response = await self._try_attach_permission_prompt(details)
                     if response is None:
@@ -805,12 +790,8 @@ class TerminalLLMChat:
                 if details.get("source") == "acp" and isinstance(response, str):
                     details["acp_selected_option_id"] = response
                     selected_option = next(
-                        (
-                            item
-                            for item in details.get("options", ())
-                            if isinstance(item, dict)
-                            and str(item.get("optionId")) == response
-                        ),
+                        (item for item in details.get("options", ())
+                         if isinstance(item, dict) and str(item.get("optionId")) == response),
                         None,
                     )
                     if selected_option is None:
@@ -822,10 +803,9 @@ class TerminalLLMChat:
                         "reject_once": "DENY",
                         "reject_always": "DENY",
                     }
-                    response = getattr(
-                        ConfirmationResponse,
-                        kind_to_name.get(str(selected_option.get("kind")), "DENY"),
-                    )
+                    response = getattr(ConfirmationResponse, kind_to_name.get(
+                        str(selected_option.get("kind")), "DENY"
+                    ))
                 decision = await handle_confirmation_response(
                     self.permission_manager, details, response
                 )
@@ -842,10 +822,7 @@ class TerminalLLMChat:
                         "reject_always": "reject_always",
                     }
                     selected = choice_by_kind.get(selected, selected)
-                    scope = {
-                        "approve_session": "session",
-                        "approve_project": "project",
-                    }.get(selected)
+                    scope = {"approve_session": "session", "approve_project": "project"}.get(selected)
                     decision.confirmation_details = {
                         "acp_grant_scope": scope,
                         "acp_choice": selected,
@@ -853,23 +830,17 @@ class TerminalLLMChat:
                     }
                 return decision
 
-            def cancel_confirmations(
-                request_id: str | None = None,
-            ) -> None:  # an ACP Stop
+            def cancel_confirmations(request_id: str | None = None) -> None:  # an ACP Stop
                 if not request_id:
                     return
                 self._attach_permission_bridge.cancel_pending(request_id)
-                self.renderer.layout_manager.cancel_permission_prompt(
-                    request_id=request_id
-                )
+                self.renderer.layout_manager.cancel_permission_prompt(request_id=request_id)
 
             def park_confirmation(tool_id: str, permission_id: str) -> None:
                 # Its turn went on: the terminal's prompt would answer the next
                 # message's keys, so it closes; the card stays open.
                 self._attach_permission_bridge.park(tool_id, permission_id)
-                self.renderer.layout_manager.cancel_permission_prompt(
-                    tool_id=tool_id, permission_id=permission_id
-                )
+                self.renderer.layout_manager.cancel_permission_prompt(tool_id=tool_id, permission_id=permission_id)
 
             self.permission_manager.set_confirmation_callback(
                 confirmation_callback_wrapper,
@@ -1339,10 +1310,7 @@ class TerminalLLMChat:
                 if self.running:
                     raise
 
-            if (
-                self._startup_exit_code is not None
-                and deferred_startup_task is not None
-            ):
+            if self._startup_exit_code is not None and deferred_startup_task is not None:
                 exit_code = self._startup_exit_code
                 await deferred_startup_task
                 cleanup_error = self._startup_exit_cleanup_error
@@ -1397,20 +1365,14 @@ class TerminalLLMChat:
             return None
 
         # Reuse an exact ACP grant without opening a second native prompt.
-        valid_operation = isinstance(request.operation, dict) and bool(
-            request.operation
-        )
-        allow_once = [
-            option for option in options if str(option.get("kind")) == "allow_once"
-        ]
+        valid_operation = isinstance(request.operation, dict) and bool(request.operation)
+        allow_once = [option for option in options if str(option.get("kind")) == "allow_once"]
         has_grant = getattr(manager, "has_acp_grant", None)
-        if (
-            valid_operation
-            and len(allow_once) == 1
-            and callable(has_grant)
-            and has_grant(request.operation, request.workspace, request.profile)
+        if valid_operation and len(allow_once) == 1 and callable(has_grant) and has_grant(
+            request.operation, request.workspace, request.profile
         ):
             return str(allow_once[0].get("optionId"))
+
 
         # Native automatic modes approve the first one-shot option offered.
         # Never synthesize a vendor option or choose an ``always`` option (that
@@ -1475,9 +1437,7 @@ class TerminalLLMChat:
             "approval_scope": "once",
             "generation": request.generation,
         }
-        active = getattr(
-            getattr(self.acp_orchestrator, "runner", None), "_active_context", None
-        )
+        active = getattr(getattr(self.acp_orchestrator, "runner", None), "_active_context", None)
         if active is not None:
             details["request_id"] = active.request_id
             details["turn_id"] = active.turn_id
@@ -1494,7 +1454,7 @@ class TerminalLLMChat:
             details["thread_id"] = active.thread_id
         try:
             decision = await callback(details)
-        except asyncio.CancelledError, TimeoutError:
+        except (asyncio.CancelledError, TimeoutError):
             return None
         except Exception:
             logger.exception("ACP permission confirmation failed")
@@ -1509,7 +1469,9 @@ class TerminalLLMChat:
             "acp_selected_option_id"
         )
         if selected_id is not None:
-            offered_ids = {str(option.get("optionId")) for option in options}
+            offered_ids = {
+                str(option.get("optionId")) for option in options
+            }
             if str(selected_id) not in offered_ids:
                 return None
             return str(selected_id)
@@ -1536,9 +1498,7 @@ class TerminalLLMChat:
             and callable(grant_acp)
             and scope in ("session", "project")
         ):
-            grant_acp(
-                request.operation, request.workspace, request.profile, scope=scope
-            )
+            grant_acp(request.operation, request.workspace, request.profile, scope=scope)
         if allowed and choice in ("approve_session", "approve_project"):
             if len(allow_once) != 1:
                 return None
@@ -1547,20 +1507,13 @@ class TerminalLLMChat:
             # Native ``A`` is an edit-mode control for ACP edit operations,
             # not permission to persist a vendor allow_always option. Keep the
             # ACP result one-shot while enabling the native edit mode.
-            if (
-                isinstance(request.operation, dict)
-                and request.operation.get("kind") == "edit"
-            ):
+            if isinstance(request.operation, dict) and request.operation.get("kind") == "edit":
                 try:
                     from kollabor_agent.permissions.manager import ApprovalMode
 
-                    manager.set_approval_mode(
-                        ApprovalMode.AUTO_APPROVE_EDITS, persist=False
-                    )
+                    manager.set_approval_mode(ApprovalMode.AUTO_APPROVE_EDITS, persist=False)
                 except Exception:
-                    logger.debug(
-                        "Unable to enable ACP edit approval mode", exc_info=True
-                    )
+                    logger.debug("Unable to enable ACP edit approval mode", exc_info=True)
                 wanted = "allow_once"
             else:
                 wanted = "allow_always"
@@ -1574,6 +1527,7 @@ class TerminalLLMChat:
         # A human can explicitly choose always/reject-always only when that
         # opaque option was actually offered; never synthesize an option.
         return None
+
 
     async def _initialize_acp_orchestrator(self) -> None:
         """Start the daemon-owned ACP runner for an ACP-selected profile."""
@@ -1603,11 +1557,7 @@ class TerminalLLMChat:
             picked = self._seed_acp_launch_pick(
                 orchestrator,
                 profile.name,
-                (
-                    (loadout[1], loadout[2])
-                    if loadout and loadout[0] == profile.name
-                    else None
-                ),
+                (loadout[1], loadout[2]) if loadout and loadout[0] == profile.name else None,
             )
             if loadout and loadout[0] == profile.name and not picked:
                 await orchestrator.start(profile, loadout=(loadout[1], loadout[2]))
@@ -1641,9 +1591,7 @@ class TerminalLLMChat:
             self.acp_orchestrator = None
             raise
         self.acp_orchestrator = orchestrator
-        logger.info(
-            "ACP runner started for identity=%s profile=%s", identity, profile.name
-        )
+        logger.info("ACP runner started for identity=%s profile=%s", identity, profile.name)
 
     @staticmethod
     def _seed_acp_launch_pick(
@@ -1652,8 +1600,7 @@ class TerminalLLMChat:
         """A harness refuses --model/--effort, so the engine hands a saved pick over in KOLLAB_ACP_LAUNCH_PICK (#2312).
         It becomes this session's options for the profile, which the harness takes while it starts, before it is
         ready for a turn: a mesh message cannot reach it on its default first. A refusal is announced as a restore
-        notice. The variable is spent so a restart of this process does not replay a stale pick. True when seeded.
-        """
+        notice. The variable is spent so a restart of this process does not replay a stale pick. True when seeded."""
         raw = os.environ.pop("KOLLAB_ACP_LAUNCH_PICK", "")
         if not raw:
             return False
@@ -1664,11 +1611,7 @@ class TerminalLLMChat:
             return False
         if not isinstance(pick, dict) or pick.get("profile") != profile_name:
             return False  # picked for another profile: it is not this harness's
-        options = {
-            key: pick[key]
-            for key in ("model", "effort")
-            if isinstance(pick.get(key), str) and pick[key]
-        }
+        options = {key: pick[key] for key in ("model", "effort") if isinstance(pick.get(key), str) and pick[key]}
         if options and loadout:
             # A pick that names only one of the two keeps the startup loadout's other one, as a launch flag would
             # over a loadout (the explicit field wins, the rest is inherited): never silently the harness default.
@@ -1685,7 +1628,9 @@ class TerminalLLMChat:
             message, source=UserInputSource.CLI_INITIAL
         )
 
-    async def _exit_after_turn_settles(self, turn_grace_seconds: float = 120.0) -> None:
+    async def _exit_after_turn_settles(
+        self, turn_grace_seconds: float = 120.0
+    ) -> None:
         """Exit the app once the initial turn is done (schedule run instance).
 
         Watches ``is_processing`` flip up (the run started) and back down
@@ -1700,7 +1645,9 @@ class TerminalLLMChat:
             if busy:
                 started = True
             elif started or bool(getattr(self.llm_service, "turn_completed", False)):
-                logger.info("initial turn settled; exiting (schedule run instance)")
+                logger.info(
+                    "initial turn settled; exiting (schedule run instance)"
+                )
                 self.running = False
                 return
             elif time.monotonic() >= deadline:
@@ -1717,9 +1664,7 @@ class TerminalLLMChat:
         error = getattr(self, "_startup_error", "")
         if error:
             return "failed", error
-        return (
-            "ready" if getattr(self, "_startup_complete", False) else "starting"
-        ), ""
+        return ("ready" if getattr(self, "_startup_complete", False) else "starting"), ""
 
     @staticmethod
     def _parent_process_alive(parent_pid: int, create_time: float | None) -> bool:
@@ -1824,7 +1769,9 @@ class TerminalLLMChat:
                 and not self._attach_to
                 and not self.pipe_mode
             ):
-                self.create_background_task(self._goal_driver.watch(), "goal_watchdog")
+                self.create_background_task(
+                    self._goal_driver.watch(), "goal_watchdog"
+                )
 
             # Load config-based hooks EARLY (before LLM/MCP init so connect events fire)
             await self._load_config_hooks()
@@ -1859,8 +1806,7 @@ class TerminalLLMChat:
                 hub_plugins = [
                     plugin
                     for plugin in self.plugin_instances.values()
-                    if hasattr(plugin, "wait_until_ready")
-                    and getattr(plugin, "enabled", True)
+                    if hasattr(plugin, "wait_until_ready") and getattr(plugin, "enabled", True)
                 ]
                 for hub_plugin in {
                     id(plugin): plugin for plugin in hub_plugins
@@ -2051,12 +1997,7 @@ class TerminalLLMChat:
             self._startup_error = str(e) or type(e).__name__
             from kollabor_tui.display_tap import publish_semantic
 
-            publish_semantic(
-                getattr(self, "event_bus", None),
-                "error",
-                message=self._startup_error,
-                phase="startup",
-            )
+            publish_semantic(getattr(self, "event_bus", None), "error", message=self._startup_error, phase="startup")
             logger.exception("Error during deferred startup: %s", e)
             self._startup_complete = False
             self.running = False
@@ -2143,7 +2084,9 @@ class TerminalLLMChat:
                 from kollabor.pipe_json import PipeBudget
                 from kollabor_events import Hook, HookPriority
 
-                price_table = self.config.get("plugins.usage_ledger.price_table", {})
+                price_table = self.config.get(
+                    "plugins.usage_ledger.price_table", {}
+                )
                 pipe_budget = PipeBudget(
                     max_tokens=max_tokens,
                     max_cost=max_cost,
@@ -2160,24 +2103,20 @@ class TerminalLLMChat:
                     self._pipe_budget_error = preflight_error
                     print(f"Error: {preflight_error}", file=sys.stderr)
                     sys.exit(3)
-                await self.event_bus.register_hook(
-                    Hook(
-                        name="pipe_budget_usage",
-                        plugin_name="pipe_budget",
-                        event_type=EventType.LLM_REQUEST_POST,
-                        priority=HookPriority.POSTPROCESSING.value,
-                        callback=pipe_budget.usage_hook,
-                    )
-                )
-                await self.event_bus.register_hook(
-                    Hook(
-                        name="pipe_budget_response",
-                        plugin_name="pipe_budget",
-                        event_type=EventType.LLM_RESPONSE,
-                        priority=HookPriority.POSTPROCESSING.value,
-                        callback=pipe_budget.response_hook,
-                    )
-                )
+                await self.event_bus.register_hook(Hook(
+                    name="pipe_budget_usage",
+                    plugin_name="pipe_budget",
+                    event_type=EventType.LLM_REQUEST_POST,
+                    priority=HookPriority.POSTPROCESSING.value,
+                    callback=pipe_budget.usage_hook,
+                ))
+                await self.event_bus.register_hook(Hook(
+                    name="pipe_budget_response",
+                    plugin_name="pipe_budget",
+                    event_type=EventType.LLM_RESPONSE,
+                    priority=HookPriority.POSTPROCESSING.value,
+                    callback=pipe_budget.response_hook,
+                ))
 
             # Check if provider has configuration error - exit early in pipe mode
             api_service = self.llm_service.api_service
@@ -2243,9 +2182,7 @@ class TerminalLLMChat:
                 logger.warning(
                     "Pipe input was not submitted (%s)", submission["status"]
                 )
-                self._pipe_json_error = (
-                    "Piped input was not accepted by the input pipeline"
-                )
+                self._pipe_json_error = "Piped input was not accepted by the input pipeline"
                 print(
                     "Error: piped input was not accepted by the input pipeline.",
                     file=sys.stderr,
@@ -2599,7 +2536,7 @@ class TerminalLLMChat:
                 data = _json.loads(record.read_text())
                 if str(data.get("socket_path", "")) == str(self._attach_socket):
                     return int(data.get("pid") or 0)
-            except OSError, ValueError, TypeError, AttributeError:
+            except (OSError, ValueError, TypeError, AttributeError):
                 continue
         try:  # the window that started the daemon keeps its pid
             return int(os.environ.get("KOLLAB_DAEMON_PID") or 0)
@@ -2685,9 +2622,7 @@ class TerminalLLMChat:
                 if isinstance(runtime, dict):
                     runtime.update(connected_at=time.time(), last_heartbeat_at=0.0)
                 if new_ack.get("agent_id") != agent_id:
-                    self.renderer.update_thinking(
-                        False, ""
-                    )  # the new image runs no turn
+                    self.renderer.update_thinking(False, "")  # the new image runs no turn
                     version = new_ack.get("version")
                     line = f"Restarted on {version}" if version else "Restarted"
                 else:
@@ -2861,7 +2796,7 @@ class TerminalLLMChat:
                 msg = _json.dumps({"type": "input", "text": message}) + "\n"
                 self._attach_writer.write(msg.encode())
                 await self._attach_writer.drain()
-            except ConnectionError, OSError:
+            except (ConnectionError, OSError):
                 self.renderer.message_coordinator.display_message_sequence(
                     [
                         (
@@ -2973,7 +2908,7 @@ class TerminalLLMChat:
             while self.running:
                 try:
                     line = await stream.readline()
-                except ConnectionError, OSError:
+                except (ConnectionError, OSError):
                     line = b""
                 if not line:
                     # The connection ended. A restart in place keeps the daemon's
@@ -2993,7 +2928,7 @@ class TerminalLLMChat:
 
                 try:
                     event = _json.loads(line.decode().strip())
-                except ValueError, UnicodeDecodeError:
+                except (ValueError, UnicodeDecodeError):
                     continue
 
                 # RPC replies are routed to the client (phase 1 of daemon
@@ -3137,11 +3072,7 @@ class TerminalLLMChat:
                             ]
                         )
 
-                elif etype in (
-                    "permission_granted",
-                    "permission_denied",
-                    "permission_parked",
-                ):
+                elif etype in ("permission_granted", "permission_denied", "permission_parked"):
                     # Another window (the web UI, a second terminal) answered, or
                     # its turn went on and only its card stays open.
                     self._attach_permission_bridge.handle_client_resolution(
@@ -3319,12 +3250,11 @@ class TerminalLLMChat:
         rpc_server = self.event_bus.get_service("rpc_server")
         if not display_tap or not rpc_server:
             return None
-        local_layout = self.renderer.layout_manager if is_acp and not detached else None
-        if (
-            local_layout is None
-            and not await self._attach_permission_bridge.wait_for_visible_attach_client(
-                display_tap
-            )
+        local_layout = (
+            self.renderer.layout_manager if is_acp and not detached else None
+        )
+        if local_layout is None and not await self._attach_permission_bridge.wait_for_visible_attach_client(
+            display_tap
         ):
             return None
         return await self._attach_permission_bridge.request_confirmation(
@@ -3958,9 +3888,7 @@ class TerminalLLMChat:
                 await asyncio.wait({guide})
                 if guide.cancelled():
                     return  # Kollab is closing
-            stack = (
-                event_bus.get_service("altview_stack_manager") if event_bus else None
-            )
+            stack = event_bus.get_service("altview_stack_manager") if event_bus else None
             while True:
                 while stack is not None and stack.is_in_altview:
                     waited = True
@@ -4490,9 +4418,7 @@ class TerminalLLMChat:
             return False
 
         acp_orchestrator = getattr(self, "acp_orchestrator", None)
-        client_turn_broker = (
-            self.event_bus.get_service("client_turn_broker") if self.event_bus else None
-        )
+        client_turn_broker = self.event_bus.get_service("client_turn_broker") if self.event_bus else None
         if client_turn_broker is not None:
             await client_turn_broker.close()
         if acp_orchestrator is not None:
@@ -4505,12 +4431,7 @@ class TerminalLLMChat:
             except BaseException as exc:
                 if isinstance(
                     exc,
-                    (
-                        asyncio.CancelledError,
-                        GeneratorExit,
-                        KeyboardInterrupt,
-                        SystemExit,
-                    ),
+                    (asyncio.CancelledError, GeneratorExit, KeyboardInterrupt, SystemExit),
                 ):
                     logger.info(
                         "ACP runner cleanup interrupted during shutdown (%s)",
