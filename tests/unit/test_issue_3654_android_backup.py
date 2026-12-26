@@ -31,5 +31,15 @@ def test_a_new_phone_gets_nothing_from_the_old_one() -> None:
         }
         assert left_out == {
             (folder, ".")
-            for folder in ("root", "file", "database", "sharedpref", "external")
+            for folder in (
+                "root",
+                "file",
+                "database",
+                "sharedpref",
+                "external",
+                "device_root",
+                "device_file",
+                "device_database",
+                "device_sharedpref",
+            )
         }
