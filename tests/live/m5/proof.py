@@ -340,13 +340,17 @@ def prove() -> None:
 
 
 def on_signals(handler) -> None:
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
         signal.signal(number, handler)
 
 
 def end(number: int, _frame) -> None:
     """The first signal ends the proof through its cleanup, and a later one does not cut that short."""
     on_signals(signal.SIG_IGN)
+    # Python drops an exception that comes while it runs a finalizer, and every `subprocess.run` leaves one behind. So
+    # this comes again each second until the cleanup has begun.
+    signal.signal(signal.SIGALRM, lambda *_: end(number, None))
+    signal.alarm(1)
     sys.exit(128 + number)
 
 
@@ -358,6 +362,7 @@ def main() -> int:
         finally:
             on_signals(signal.SIG_IGN)  # a signal that comes before this line still leads to the cleanup below
     finally:
+        on_signals(signal.SIG_IGN)  # again, for a signal that came right before the line above
         if "--keep" not in sys.argv:
             down()
     failed = [name for name, passed, _ in ROWS if not passed]
