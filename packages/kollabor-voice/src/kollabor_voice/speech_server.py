@@ -32,6 +32,7 @@ SPEAK_RATE = 24_000  # of sound that does not say its own, as at OpenAI
 CONNECT_S = 10.0
 CLOSE_S = 1.0  # a sentence that nobody listens to any more waits this long for the server's goodbye
 PATIENCE_S = 30.0  # for the words of a line, for the next sound of a sentence, and for each half of a test
+TEST_S = 50.0  # for both halves: a phone gives up on an answer after 60
 MOST_S = 120.0  # of sound for one sentence
 MOST_ANSWER = 1024 * 1024  # what is not sound is small
 PIECE = 32_000  # one second for the server
@@ -83,6 +84,15 @@ def _at_home(host: str) -> bool:
         return "." not in host or host.endswith((".localhost", ".local", ".lan", ".internal", ".home.arpa", ".test"))
     shared = address.version == 4 and address in ipaddress.ip_network("100.64.0.0/10")  # Tailscale's
     return shared or (address.is_private and not address.is_link_local)
+
+
+def _mine(host: str) -> str:
+    """The settings go to all of the person's computers, and on each of them such an address is another one."""
+    try:
+        mine = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        mine = host == "localhost" or host.endswith(".localhost")
+    return " That is this computer itself." if mine else ""
 
 
 def _tidy(address: str, schemes: tuple[str, str]) -> str:
@@ -171,11 +181,11 @@ def _plainly(server: SpeechServer, address: str):
         hint = f"In your own network its address may begin with {plain}://."
         raise ServerError(f"{host} does not take an encrypted connection. {hint}") from None
     except aiohttp.ServerTimeoutError:
-        raise ServerError(f"{host} does not answer.", retryable=True) from None
+        raise ServerError(f"{host} does not answer.{_mine(host)}", retryable=True) from None
     except TimeoutError:
         raise ServerError(f"{host} takes too long to answer.", retryable=True) from None
     except (aiohttp.ClientError, OSError):
-        raise ServerError(f"{host} does not answer.", lost=True) from None
+        raise ServerError(f"{host} does not answer.{_mine(host)}", lost=True) from None
     except ValueError:
         raise ServerError(f"{host} sends something that Kollab does not understand.") from None
 
@@ -465,13 +475,14 @@ def resampled(sound: bytes, source: int, target: int) -> bytes:
 
 async def try_out(server: SpeechServer) -> None:
     """Have a sentence spoken there, send it back there, and compare."""
-    async with session() as http:
-        sounds = []
-        with _plainly(server, server.speak_address or server.address):
-            async with asyncio.timeout(PATIENCE_S):
-                async for rate, sound in speak(http, server, SENTENCE):
-                    sounds.append(sound)
-        text, _language = await hear(http, server, resampled(b"".join(sounds), rate, HEAR_RATE))
+    sounds = []
+    with _plainly(server, server.address):
+        async with asyncio.timeout(TEST_S), session() as http:
+            with _plainly(server, server.speak_address or server.address):
+                async with asyncio.timeout(PATIENCE_S):
+                    async for rate, sound in speak(http, server, SENTENCE):
+                        sounds.append(sound)
+            text, _language = await hear(http, server, resampled(b"".join(sounds), rate, HEAR_RATE))
     said, heard = (re.sub(r"\W", "", it.lower()) for it in (SENTENCE, text))
     if SequenceMatcher(None, said, heard, autojunk=False).ratio() < SAME:
         raise ServerError(f"It speaks, but it heard “{text[:80]}”." if text else "It speaks, but it heard nothing.")

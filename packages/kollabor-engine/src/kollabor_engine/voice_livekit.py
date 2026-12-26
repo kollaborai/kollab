@@ -24,7 +24,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -624,6 +624,7 @@ class LiveKitRuntime:
             "engine_url": self._engine_url(),
             "engine_token": self._engine_token(),
             "computer": binding.computer.name if binding.computer else "",
+            "server": asdict(binding.computer.server) if binding.computer and binding.computer.server else None,
         }
         env = self._child_env(cmd_env)
         env.pop("KOLLAB_VOICE_WORKER_CONFIG", None)

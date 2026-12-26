@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
+from kollabor_voice.speech_server import SpeechServer
 from pydantic import BaseModel, ConfigDict, Field
 
 OwnerId = Annotated[str, Field(min_length=1)]
@@ -92,10 +93,11 @@ class VoiceSessionView(_FrozenModel):
 
 
 class Computer(_FrozenModel):
-    """One of the person's computers (voice_computers.py)."""
+    """One of the person's computers (voice_computers.py), or a server in its place (voice_servers.py)."""
 
     id: str
     name: str
+    server: SpeechServer | None = Field(default=None, exclude=True, repr=False)  # it holds a key
 
 
 class VoiceSessionBinding(_FrozenModel):
@@ -110,7 +112,7 @@ class VoiceSessionBinding(_FrozenModel):
     voice_tool_policy: VoiceToolPolicy
     generation: Generation
     service_lease_epoch: ServiceLeaseEpoch
-    computer: Computer | None = None  # the one that hears and speaks, when it is not this one
+    computer: Computer | None = None  # what hears and speaks, when it is not this one
 
 
 class VoiceSessionTicket(_FrozenModel):

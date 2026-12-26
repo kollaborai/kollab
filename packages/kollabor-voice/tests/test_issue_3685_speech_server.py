@@ -440,7 +440,25 @@ async def test_nobody_is_there(way):
         server = ways(f"127.0.0.1:{closed_port()}")[way]
         for doing in (hear(http, server, LINE), spoken(http, server)):
             exc = await wrong(doing)
-            assert str(exc) == "127.0.0.1 does not answer." and exc.lost
+            assert str(exc) == "127.0.0.1 does not answer. That is this computer itself." and exc.lost
+
+
+@pytest.mark.parametrize(("host", "mine"), [
+    ("localhost", True), ("voice.localhost", True), ("::1", True), ("127.0.0.5", True),
+    ("10.0.0.5", False), ("studio", False), ("localhost.example.com", False),
+])
+def test_an_address_that_is_another_computer_on_each_of_them(host, mine):
+    assert bool(speech_server._mine(host)) is mine
+
+
+@pytest.mark.asyncio
+async def test_a_test_as_a_whole_ends_too(monkeypatch):
+    """A phone that waits for it gives up after a minute."""
+    monkeypatch.setattr(speech_server, "TEST_S", 0.2)
+    server = Server()
+    async with running(server) as at:
+        exc = await wrong(try_out(SpeechServer("api", f"http://{at}/endless")))
+    assert str(exc) == "127.0.0.1 takes too long to answer."
 
 
 @pytest.mark.asyncio

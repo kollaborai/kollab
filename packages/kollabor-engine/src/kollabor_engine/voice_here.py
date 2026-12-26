@@ -34,6 +34,7 @@ from kollabor_voice.speech_settings import (
 
 from .voice_livekit import LiveKitRuntime
 from .voice_runtime_host import RuntimeHostError
+from .voice_servers import VoiceServers, received
 from .voice_settings import VoiceSettingsService, invalid
 from .voice_setup import ModelSetup, VoiceSetup, computer_name
 
@@ -53,6 +54,7 @@ WAKE_S = 5.0  # another computer asks again when the voice service takes longer 
 
 # What another computer may ask, each with what it sends along. A change also needs this computer's consent to those.
 READS: dict[str, tuple[str, ...]] = {"status": (), "settings": (), "wake": (), "load": ()}
+FOR_ALL = {"runs_on": ("choice",), "server": ("kind", "server")}  # this computer hands out the settings of all
 CHANGES: dict[str, tuple[str, ...]] = {
     "start": (),
     "pause": (),
@@ -64,7 +66,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "read": ("sound",),
     "cancel": (),
     "forget": (),
-    "runs_on": ("choice",),
+    **FOR_ALL,
 }
 
 
@@ -260,6 +262,15 @@ class HereVoice:
         return {"state": state, "detail": speaker["detail"], **seconds}
 
 
+def _save_for_all(choice: Any = None, kind: Any = None, server: Any = None) -> None:
+    """The pick, or a server. Without its fields, that server is forgotten."""
+    settings = VoiceSettingsService()
+    if choice is not None:
+        return settings.save_runs_on(choice)
+    servers, wanted = VoiceServers(settings), received(kind, server)
+    return servers.save(kind, wanted) if wanted else servers.forget(kind)
+
+
 _here: HereVoice | None = None
 
 
@@ -272,13 +283,13 @@ async def answer(question: dict[str, Any], *, writable: bool) -> dict[str, Any]:
         raise HTTPException(400, "This computer does not know this question about voice.")
     if what in CHANGES and not writable:
         raise HTTPException(403, "This computer lets nobody change its voice from another one.")
-    if what == "runs_on":
-        await asyncio.to_thread(VoiceSettingsService().save_runs_on, data["choice"])
-        return {}
-    if _here is None:
-        _here = HereVoice(LiveKitRuntime.ensure_service)
-        await _here.resume()
     try:
+        if what in FOR_ALL:
+            await asyncio.to_thread(_save_for_all, **data)
+            return {}
+        if _here is None:
+            _here = HereVoice(LiveKitRuntime.ensure_service)
+            await _here.resume()
         if what == "read":
             data = {"sound": adpcm.unpack(base64.b64decode(data["sound"], validate=True))}
         return await _here.ask(what, **data) or {}

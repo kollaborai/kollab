@@ -1,8 +1,8 @@
-"""Which of the person's computers hears and speaks (#904).
+"""Which of the person's computers hears and speaks (#904), or that a server does (#3685).
 
 The room of a talk is always on this computer, where the page is. Hearing and speaking can be on another one. Then what
 the pages ask about voice goes there too, through Kollab's network: an agent here asks an agent there.
-docs/specs/issue-904-voice-runs-on.md
+docs/specs/issue-904-voice-runs-on.md, docs/specs/issue-3685-voice-on-a-server.md
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import logging
 import time
 from collections.abc import Callable
 from contextlib import aclosing
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from .network_aggregate import local_machine_id
 from .routes.device_settings import ask_device
 from .voice_here import CHANGES, HereVoice
 from .voice_runtime_host import CANNOT_RUN, RuntimeHostError
+from .voice_servers import KINDS, ServerVoice, VoiceServers
 from .voice_settings import VoiceSettingsService, invalid
 from .voice_setup import RoomSetup
 from .voice_types import Computer
@@ -136,6 +138,7 @@ class VoiceComputers:
         chats: Callable[[], dict[str, Any]],
     ) -> None:
         self.here, self.room, self.settings, self._chats = here, room, settings, chats
+        self.servers = VoiceServers(settings)
         self._others: dict[str, FarVoice] = {}  # those that are on, by id
         self._rows: list[dict[str, Any]] = []  # and what they said about their voice
         self._looked, self._looking = float("-inf"), asyncio.Lock()
@@ -226,10 +229,13 @@ class VoiceComputers:
 
     # --- which one ---
 
-    async def now(self, fresh: float = FRESH_S) -> HereVoice | FarVoice:
-        """The computer that hears and speaks. A picked one that is off is not replaced: the person picked it."""
+    async def now(self, fresh: float = FRESH_S) -> HereVoice | FarVoice | ServerVoice:
+        """What hears and speaks. A picked computer that is off is not replaced: the person picked it."""
         choice = await asyncio.to_thread(self.settings.runs_on)
-        if choice["id"]:
+        if choice["id"] in KINDS:
+            if server := await asyncio.to_thread(self.servers.saved, choice["id"]):
+                return ServerVoice(choice["id"], server)
+        elif choice["id"]:
             return self.here if choice["id"] == self._me() else await self._far(choice["id"], choice["name"], fresh)
         return await self._automatic(fresh)
 
@@ -260,7 +266,8 @@ class VoiceComputers:
         return self._others.get(id) or FarVoice(id, name)
 
     async def list(self) -> dict[str, Any]:
-        """`now` hears and speaks, and `automatic` would if Kollab picked. Empty when that one cannot."""
+        """`now` hears and speaks, and `automatic` would if Kollab picked. Empty when that one cannot. The first two can
+        also be one of `servers`, which Kollab never picks."""
         choice = await asyncio.to_thread(self.settings.runs_on)
         now, automatic = await self.now(), await self._automatic()
         others = await self._look(AWAY_FRESH_S)
@@ -268,61 +275,87 @@ class VoiceComputers:
         here = {"id": self._me() or "here", "name": mine["computer"], "here": True, **_about(mine)}
         on = {row["id"] for row in others} | {here["id"]}
         off = {id: row for id, row in (await asyncio.to_thread(self._known)).items() if id not in on}
-        if choice["id"] and choice["id"] not in on:
+        if choice["id"] not in ("", *KINDS, *on):
             off.setdefault(choice["id"], {"name": choice["name"]})
         away = [{"id": id, "here": False, "state": "off", **row} for id, row in off.items()]
         rows = [here, *others, *sorted(away, key=lambda row: row["name"].lower())]
         works = {row["id"] for row in rows if row["state"] in STATES[1:]}
 
-        def id_of(voice: HereVoice | FarVoice) -> str:
+        def id_of(voice: HereVoice | FarVoice | ServerVoice) -> str:
             id = here["id"] if voice.here else voice.id
-            return id if id in works else ""
+            return id if id in works or id in KINDS else ""
 
-        return {"choice": choice["id"], "now": id_of(now), "automatic": id_of(automatic), "computers": rows}
+        return {
+            "choice": choice["id"],
+            "now": id_of(now),
+            "automatic": id_of(automatic),
+            "computers": rows,
+            "servers": await asyncio.to_thread(self.servers.all),
+        }
 
     async def choose(self, id: str) -> None:
         """Another one hears and speaks from now on, for all of the person's computers. No id: Kollab picks."""
         choice = {"id": "", "name": ""}
-        if id and id != "here":  # "here": no network yet, so nothing to choose from
+        if id in KINDS:
+            server = await asyncio.to_thread(self.servers.saved, id)
+            if server is None:
+                raise invalid("Type the address of the server first.")
+            choice = {"id": id, "name": ServerVoice(id, server).name}
+        elif id and id != "here":  # "here": no network yet, so nothing to choose from
             row = next((row for row in (await self.list())["computers"] if row["id"] == id), None)
             if row is None or row["state"] == "unsupported":
                 raise invalid("Voice cannot run on that computer.")
             choice = {"id": id, "name": row["name"]}
-        await self._tell_the_main_one(choice)
+        await self._tell_the_main_one("runs_on", choice=choice)
         await asyncio.to_thread(self.settings.save_runs_on, choice)
 
-    async def _tell_the_main_one(self, choice: dict[str, str]) -> None:
-        """One computer hands out the settings of all. Without it, its own pick would come back here."""
+    async def add_server(self, kind: str, payload: Any) -> None:
+        """Try a server. If it hears and speaks, it does so from now on, for all of the person's computers."""
+        server = await self.servers.tried(kind, payload)
+        kept_there = await self._tell_the_main_one("server", kind=kind, server=asdict(server))
+        await asyncio.to_thread(self.servers.save, kind, server, plain=kept_there)
+
+    async def forget_server(self, kind: str) -> None:
+        await self._tell_the_main_one("server", kind=kind, server=None)
+        await asyncio.to_thread(self.servers.forget, kind)
+
+    async def _tell_the_main_one(self, what: str, **data: Any) -> bool:
+        """One computer hands out the settings of all. Without it, its own would come back here. True: it took this."""
         main = await asyncio.to_thread(read_managed_config)
         if main is None:
-            return
+            return False
         await self._look()
         names = {route[1].rpartition("@")[2]: far for far in self._others.values() for route in far.routes}
         far = names.get(main.primary_name) or FarVoice("", main.primary_name)
         try:
-            await far.ask("runs_on", choice=choice)
+            await far.ask(what, **data)
+            return True
         except RuntimeHostError as exc:
-            if ("voice", "runs_on", "id") in main.keys:
-                hint = "Try again when it is on." if exc.code == "computer_away" else "Pick it there."
+            if {path[:2] for path in main.keys} & {("voice", "runs_on"), ("voice", "servers")}:
+                hint = "Try again when it is on." if exc.code == "computer_away" else "Change it there."
                 keeps = f"{far.name} keeps the settings of all your computers, and did not take this one."
                 raise RuntimeHostError("computer_away", 409, f"{keeps} {hint}") from exc
+            return False
 
     # --- for the pages and for each talk ---
 
     async def for_talk(self) -> Computer | None:
-        """The other computer that hears and speaks for a new talk. None: this one does."""
+        """What hears and speaks for a new talk: another computer, or a server. None: this computer does."""
         voice = await self.now(TALK_FRESH_S)
         if voice.here:
             return None
-        room = (await self.room.status())["state"]
+        room, there, server = (await self.room.status())["state"], "ready", None
         if room == "unsupported":
             raise RuntimeHostError("unsupported_platform", 422, CANNOT_RUN)
-        if not voice.routes:
+        if isinstance(voice, ServerVoice):
+            server = await asyncio.to_thread(self.servers.ready, voice.id)
+        elif not voice.routes:
             raise voice._away()
-        there = next(row["state"] for row in self._rows if row["id"] == voice.id)
+        else:
+            there = next(row["state"] for row in self._rows if row["id"] == voice.id)
         if room != "ready" or there in ("needed", "running", "paused", "error"):
             raise RuntimeHostError("voice_not_set_up", 409, NOT_SET_UP)
-        return Computer(id=voice.id, name=voice.name)
+        return Computer(id=voice.id, name=voice.name, server=server)
 
     async def link(self, computer: Computer) -> str:
         far = await self._far(computer.id, computer.name, TALK_FRESH_S)
@@ -356,7 +389,7 @@ class VoiceComputers:
         else:
             if (await voice.ask("status"))["state"] != "ready":
                 await voice.ask("start")
-            elif voice.id not in self._warming:
+            elif voice.id not in self._warming and isinstance(voice, FarVoice):
                 self._warming[voice.id] = asyncio.create_task(self._warm(voice), name="voice-warm")
             await self.room.start()
         return await self.setup()

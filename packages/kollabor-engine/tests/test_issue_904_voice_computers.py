@@ -328,7 +328,7 @@ async def test_a_pick_that_would_come_back_is_not_pretended(world):
         await world.computers.choose(STUDIO)
     world.add(ATTIC, "attic").refuse = {"runs_on": (403, "Nobody changes it from another computer.")}
     world.computers._looked = float("-inf")
-    with pytest.raises(RuntimeHostError, match="^attic keeps the settings of all .* Pick it there.$"):
+    with pytest.raises(RuntimeHostError, match="^attic keeps the settings of all .* Change it there.$"):
         await world.computers.choose(STUDIO)
     assert not world.config.values
 
