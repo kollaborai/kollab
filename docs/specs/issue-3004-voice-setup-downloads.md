@@ -215,7 +215,7 @@ understood every word. The first sound came after 1.6 s for the first sentence a
 
 - `docs/features/voice-mode.md`: setup, engines, what is local.
 - In the app: the Learn topic about voice follows with #2333.
-- kollabor.ai: N/A: it does not describe the setup.
+- kollabor.ai: its voice page names Kokoro as the default; that sentence changes with the release that has this.
 - `changes/3004.changed.md`.
 
 ## Open questions
