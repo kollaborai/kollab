@@ -4,6 +4,7 @@ import { KollabLogo } from "@/components/icons/kollab-logo";
 import { inStoreDemo } from "@/utils/page-route";
 import {
   createPhoneAppLockController,
+  setPhoneLocked,
   readBiometricSettings,
   requireUnlock,
   shouldLockOnPhoneAppStart,
@@ -17,7 +18,7 @@ export function PhoneAppSecurityBoundary({ children }: { children: ReactNode }) 
 }
 
 function PhoneAppSecurityBoundaryContent({ children }: { children: ReactNode }) {
-  const [locked, setLocked] = useState(() => shouldLockOnPhoneAppStart());
+  const [locked, setLocked] = useState(() => { const initial = shouldLockOnPhoneAppStart(); setPhoneLocked(initial); return initial; });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const controller = useRef<ReturnType<typeof createPhoneAppLockController> | null>(null);
@@ -45,16 +46,16 @@ function PhoneAppSecurityBoundaryContent({ children }: { children: ReactNode }) 
     const appLock = createPhoneAppLockController({
       appLockEnabled: () => readBiometricSettings(true).requireAppUnlock,
       onCover,
-      onLock: setLocked,
+      onLock: (value) => { setPhoneLocked(value); setLocked(value); },
       initiallyLocked: initiallyLocked.current,
     });
     controller.current = appLock;
-    const onHidden = () => appLock.onHidden();
+    const onHidden = () => { setPhoneLocked(true); appLock.onHidden(); };
     const onVisible = () => {
       if (document.visibilityState !== "hidden") appLock.onVisible();
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") appLock.onHidden();
+      if (document.visibilityState === "hidden") onHidden();
       else appLock.onVisible();
     };
 
@@ -62,7 +63,7 @@ function PhoneAppSecurityBoundaryContent({ children }: { children: ReactNode }) 
     window.addEventListener("pagehide", onHidden);
     window.addEventListener("pageshow", onVisible);
     window.addEventListener("focus", onVisible);
-    if (document.visibilityState === "hidden") appLock.onHidden();
+    if (document.visibilityState === "hidden") onHidden();
     else appLock.onVisible();
 
     return () => {

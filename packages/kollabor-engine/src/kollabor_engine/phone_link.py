@@ -100,13 +100,15 @@ from .phone_mux import (
     open_mux_packet,
     session_keys_pq,
 )
+from .phone_notify import SWITCHES, PhoneNotifier, chat_title, seal, valid_entry
 from .phonelink_events import (
     PhoneLinkEventLog,
     normalize_phone_diagnostic,
     safe_event_label,
 )
 from .runtime_version import get_engine_runtime_version
-from .session_context import SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
+from .session import EngineSession
+from .session_context import SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext, current_phone
 
 PHONE_PROTOCOL = "kollab-phonelink/1"
 PHONE_APP_API_VERSION = 1
@@ -117,6 +119,8 @@ _TIMEZONE_SHAPE = re.compile(r"^[A-Za-z][A-Za-z0-9._+-]*(?:/[A-Za-z0-9._+-]+)*$"
 _LANGUAGE_SHAPE = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
 _IANA_TIMEZONES = available_timezones()
 MAX_PHONES = 8
+NOTE_LIFE = 300  # seconds a notification may wait for the relay
+NOTE_LABELS = {"finished": "Finished", "approval": "Needs approval"}
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
 # A relayed reply is sealed twice (phone session, then device) and base64-encoded three times
@@ -537,6 +541,7 @@ _PHONE_MANAGEMENT_ROOTS = frozenset({"phonelink", "setup", "network"})
 _PHONE_MANAGEMENT_ROUTES = (
     ("GET", re.compile(r"/phonelink")),
     ("GET", re.compile(r"/phonelink/events")),
+    *((method, re.compile(r"/phonelink/notifications")) for method in ("GET", "PUT", "DELETE")),
     ("POST", re.compile(r"/phonelink/refresh")),
     ("POST", re.compile(r"/phonelink/phones")),
     ("POST", re.compile(r"/phonelink/phones/[^/]+/approve")),
@@ -572,7 +577,15 @@ class PhoneLink:
         review_token: str | None = None,
     ):
         self.port = port
-        self.app = app
+
+        async def as_phone(scope, receive, send):
+            # Each request runs in its own task: whatever it does, its phone did.
+            context = scope["state"].get(SESSION_READ_CONTEXT_SCOPE_KEY)
+            if context is not None:
+                current_phone.set(context.phone_id)
+            await app(scope, receive, send)
+
+        self.app = as_phone
         self.review_token = (
             review_token
             if review_token is not None
@@ -596,6 +609,11 @@ class PhoneLink:
         self._owner_fd: int | None = None
         self._network_cache: tuple[float, dict | None] = (0, None)
         self._capabilities: dict[str, tuple[float, bool, float]] = {}
+        self._push_platforms: dict[str, list[str]] = {}
+        self._notifier = PhoneNotifier()
+        self._notify_task: asyncio.Task | None = None
+        # The newest note of each (phone, chat) on its way: made at, due at, what it says.
+        self._notes: dict[tuple[str, str], tuple[float, float, dict]] = {}
         self._http_client: aiohttp.ClientSession | None = None
         self._static_cache: dict[Path, tuple[int, int, int, bytes]] = {}
         self._manifest_cache: dict[tuple[Path, str, bool], tuple[tuple, bytes]] = {}
@@ -724,6 +742,8 @@ class PhoneLink:
                 raw = await response.content.read(2049)
                 data = strict_json(raw, limit=2048)
                 ready = data.get("protocol") == PHONE_PROTOCOL and data.get("ready") is True
+                push = data.get("push")
+                self._push_platforms[origin] = push if isinstance(push, list) else []
         self._capabilities[origin] = (time.monotonic(), ready, 30.0)
         return ready
 
@@ -812,6 +832,8 @@ class PhoneLink:
                         raise ValueError()
                     if type(row.setdefault("seen", 0)) is not int:
                         raise ValueError()
+                    if not valid_entry(row.get("notify")):
+                        row.pop("notify", None)  # never at the cost of the pairing
                     row["timezone"], row["language"] = normalize_phone_locale(row)
                 self.records = records
                 self._read_contexts = {
@@ -868,6 +890,8 @@ class PhoneLink:
                     record_state=record_state,
                 )
             self._task = asyncio.create_task(self._maintain(), name="kollab-phonelink")
+            EngineSession.phone_notifier = self._notifier
+            self._notify_task = asyncio.create_task(self._notify_loop(), name="kollab-phone-notify")
 
     def _persist_write(self, payload_text: str, generation: int) -> None:
         with self._save_lock:
@@ -1133,6 +1157,96 @@ class PhoneLink:
                 await asyncio.sleep(5)
         except asyncio.CancelledError:
             pass
+
+    def _asking_phone(self) -> dict:
+        row = self.records.get(current_phone.get())
+        if row is None:
+            raise PhoneLinkError("Open this on a paired phone.")
+        return row
+
+    async def notifications(self) -> dict:
+        """The asking phone's switches and what its relay can reach, never its token or key."""
+        row = self._asking_phone()
+        await self.directory_ready(row["origin"])
+        entry = row.get("notify") or {}
+        return {
+            "platforms": self._push_platforms.get(row["origin"], []),
+            "on": bool(entry),
+            **{name: entry.get(name, True) for name in SWITCHES},
+        }
+
+    async def set_notifications(self, entry: dict | None) -> dict:
+        """Tell the asking phone from now on, with its token and key; None turns it off."""
+        if entry is not None and not valid_entry(entry):
+            raise PhoneLinkError("Your computer could not read these notification settings.")
+        async with self._lock:
+            row = self._asking_phone()
+            before, row["notify"] = row.get("notify"), entry
+            try:
+                self._persist()
+            except BaseException:
+                row["notify"] = before
+                raise
+        return {"on": bool(entry)}
+
+    async def _notify_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                await self._send_notes()
+            except Exception as error:
+                self._report_error("notify", error)
+
+    async def _send_notes(self) -> None:
+        """Hand each note that is due to every phone that wants it."""
+        now = self._notifier.clock()
+        for session, kind, text, approval in self._notifier.due():
+            phones = [key for key, row in self.records.items() if (row.get("notify") or {}).get(kind)]
+            if phones:
+                title = await asyncio.to_thread(chat_title, session)
+                note = {"title": title, "kind": kind, "text": text, "approval": approval}
+                self._notes.update({(phone, session.session_id): (now, now, note) for phone in phones})
+        waiting = [key for key, (_, due, _) in self._notes.items() if due <= now]
+        for error in await asyncio.gather(*map(self._send_note, waiting), return_exceptions=True):
+            if isinstance(error, Exception):
+                self._report_error("notify", error)
+
+    async def _send_note(self, key: tuple[str, str]) -> None:
+        """Push one note, or keep it while the relay is out of reach."""
+        made, due, note = held = self._notes[key]
+        phone, chat = key
+        row, client, result = self.records.get(phone, {}), self.clients.get(phone), ""
+        entry = row.get("notify")
+        if entry and self._notifier.clock() - made < NOTE_LIFE:
+            if client is None or client.status()["state"] != "online":
+                return
+            if not await self.directory_ready(row["origin"]):
+                return
+            if entry["platform"] in self._push_platforms.get(row["origin"], ()):
+                body = NOTE_LABELS[note["kind"]]
+                if note["text"] and entry["show_text"]:
+                    body += ": " + note["text"]
+                payload = {"title": note["title"], "body": body, "session": chat, "kind": note["kind"]}
+                if note["kind"] == "approval" and note["text"] and entry["show_text"] and note["approval"]:
+                    payload["approval"] = note["approval"]
+                result = await client.push(
+                    platform=entry["platform"],
+                    token=entry["token"],
+                    sealed=seal(
+                        base64.b64decode(entry["key"]),
+                        payload,
+                    ),
+                    replace=hashlib.sha256(chat.encode()).hexdigest()[:32],
+                )
+        if self._notes.get(key) is held:
+            del self._notes[key]
+        if result in ("limited", "busy") and due == made:
+            self._notes.setdefault(key, (made, self._notifier.clock() + 30, note))  # once more
+        elif result == "gone":
+            async with self._lock:
+                if row.get("notify") is entry:
+                    row["notify"] = None
+                    self._persist()
 
     async def status(self, *, refresh: bool = False, actor: dict | None = None) -> dict:
         await self.start()
@@ -2897,9 +3011,11 @@ class PhoneLink:
         async with self._lock:
             self._closed = True
             try:
-                if self._task:
-                    self._task.cancel()
-                    await asyncio.gather(self._task, return_exceptions=True)
+                if EngineSession.phone_notifier is self._notifier:
+                    EngineSession.phone_notifier = None
+                for task in filter(None, (self._task, self._notify_task)):
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
                 for identifier in tuple(self.clients):
                     self._invalidate(identifier, cause="shutdown")
                 # Each invalidation's call stop (and the bridge close it runs) must finish
@@ -2915,6 +3031,7 @@ class PhoneLink:
                 self._http_client = None
             finally:
                 self.clients.clear()
+                self._notes.clear()
                 self.records.clear()
                 self._static_cache.clear()
                 self._manifest_cache.clear()

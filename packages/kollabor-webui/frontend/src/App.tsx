@@ -1,3 +1,6 @@
+import { answerNotedPermission } from "@/permission-respond";
+import { isBiometricApprovalRequiredError, whenPhoneUnlocked } from "@/phonelink/biometric";
+import { nativeNotifications, notificationTapQueue, answerFromNotification } from "@/phonelink/notifications";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { shouldShowUpdateNotice } from "./update-notice";
@@ -354,6 +357,13 @@ function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, 
   </>;
 }
 
+/** What the chat says when a button on a notification did not answer the command. */
+const ANSWER_NOTICES: Record<string, (agent: string) => string> = {
+  stale: (agent) => `${agent} no longer waits for this approval.`,
+  unsent: () => "Couldn't send the decision. If the command still waits, answer it here.",
+  offline: () => "Your computer is offline. Nothing was approved.",
+};
+
 function RuntimeShell({
   session,
   profiles,
@@ -375,6 +385,8 @@ function RuntimeShell({
   onViewChange: setView,
   locked,
   composerNotice,
+  notificationNotice,
+  onDismissNotificationNotice,
   knocks,
 }: {
   session: Session;
@@ -406,6 +418,8 @@ function RuntimeShell({
   locked: string;
   /** Shown just above the composer, or atop the pane when another view is open (#3037). */
   composerNotice?: ReactNode;
+  notificationNotice?: string;
+  onDismissNotificationNotice: () => void;
   /** What rings and was missed on this chat's folder's device, for the session panel's Knocks row (#3075). */
   knocks?: { ringing: number; missed: number } | null;
 }) {
@@ -511,6 +525,11 @@ function RuntimeShell({
         </span>
         <SessionControlsButton onClick={() => setPanelSheetOpen(true)} />
       </ShellHeader>
+      {notificationNotice ? (
+        <NoticeBar onDismiss={onDismissNotificationNotice}>
+          {ANSWER_NOTICES[notificationNotice]?.(sessionLabel) ?? notificationNotice}
+        </NoticeBar>
+      ) : null}
       <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {session.harness && Boolean(session.acp_plan?.entries?.length) && (
@@ -686,17 +705,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [agentSettingsTarget, setAgentSettingsTarget] = useState<Session | null>(null);
   const [appSettingsTarget, setAppSettingsTarget] = useState<Session | null>(null);
 
+  /** Close the pages that lie on top of the chat. */
+  const closePages = useCallback(() => {
+    setStudioOpen(false);
+    setAppsOpen(false);
+    setAgentsOpen(false);
+    setSetupGuideOpen(false);
+    setSettingsOpen(false);
+  }, []);
   useEffect(() => {
     const syncPageRoute = () => {
       const nextRoute = readMainPageRoute(window.location);
       setPageRoute(nextRoute);
-      if (nextRoute.kind !== "chat") {
-        setStudioOpen(false);
-        setAppsOpen(false);
-        setAgentsOpen(false);
-        setSetupGuideOpen(false);
-        setSettingsOpen(false);
-      }
+      if (nextRoute.kind !== "chat") closePages();
     };
     window.addEventListener("popstate", syncPageRoute);
     return () => window.removeEventListener("popstate", syncPageRoute);
@@ -846,6 +867,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const { stamp: stampHidden, sync: syncHidden } = hiddenAgents;
   const { stamp: stampOrder, sync: syncOrder } = sidebarOrder;
+  const [notificationNotice, setNotificationNotice] = useState<{ session: string; text: string } | null>(null);
+  const notificationQueue = useRef<ReturnType<typeof notificationTapQueue> | null>(null);
   const [sessionGate] = useState(createSessionRefreshGate);
   const loadSessions = useCallback(async (signal?: AbortSignal) => {
     const hiddenStamp = stampHidden();
@@ -854,6 +877,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const result = await api.listSessions(signal);
     const next = result.sessions || [];
     if (!isCurrent() || signal?.aborted) return next;
+    notificationQueue.current?.resolve(next);
     setSessions((current) => reuseIfEqual(current, next));
     const network = result.network ?? { device: "", remote: [] };
     const offline = result.offline ?? [];
@@ -1687,6 +1711,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       // The error notice describes the chat that was open when it happened; opening another clears it.
       setActiveId(sessionId);
       setError(null);
+      setNotificationNotice(null);
       setOpening(null);
       return true;
     } catch (reason) {
@@ -1863,6 +1888,46 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
   const pluginHostActions = useRef({ returnToChat, selectSession });
   pluginHostActions.current = { returnToChat, selectSession };
+
+  // The phone can deliver a tap before this page has finished loading its sessions.
+  useEffect(() => {
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
+    const queue = notificationTapQueue((opened) => {
+      const sessionId = opened.session;
+      if (disposed) return;
+      pluginHostActions.current.returnToChat();
+      closePages();
+      window.dispatchEvent(new Event("kollab:close-drawers"));
+      setSessionView("chat");
+      setNotificationNotice(null);
+      void (async () => {
+        if (!await pluginHostActions.current.selectSession(sessionId)) return;
+        if (!opened.approval || !opened.answer) return;
+        try {
+          const permissionId = opened.approval;
+          const decision = opened.answer === "allow" ? "approve" : "deny";
+          const result = await answerFromNotification(opened, whenPhoneUnlocked, Date.now, () =>
+            answerNotedPermission({ api, sessionId, permissionId, decision }));
+          if (result && result !== "answered" && activeIdRef.current === sessionId) {
+            setNotificationNotice({ session: sessionId, text: result });
+          }
+        } catch (reason) {
+          // Nothing was sent. The card stays open and says the same after a tap on its own button.
+          if (isBiometricApprovalRequiredError(reason) && activeIdRef.current === sessionId) {
+            setNotificationNotice({ session: sessionId, text: reason.message });
+          }
+        }
+      })();
+    });
+    notificationQueue.current = queue;
+    const onOpen = nativeNotifications()?.onOpen;
+    if (onOpen) void onOpen((opened) => {
+      queue.receive(opened);
+      void loadSessions().catch(() => undefined);
+    }).then((stop) => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => undefined);
+    return () => { disposed = true; notificationQueue.current = null; unsubscribe?.(); };
+  }, []);
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
   useEffect(() => startPluginRuntime(api), []);
@@ -2276,6 +2341,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   onViewChange={setSessionView}
                   locked={busy ? busyMessage || "Loading…" : ""}
                   composerNotice={knockCard}
+                  notificationNotice={notificationNotice?.session === activeId ? notificationNotice.text : undefined}
+                  onDismissNotificationNotice={() => setNotificationNotice(null)}
                   knocks={knockCounts(network, activeSession.workspace)}
                 />
               </ChatSession>
