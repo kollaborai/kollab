@@ -1796,10 +1796,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       await refreshAgentPool();
     },
   } : undefined;
-  const speaker = agents.find((agent) => agent.name === activeSession?.identity) ?? nextGem ?? agents[0];
-  const voiceFace = speaker ? (
-    <MascotAvatar spot="voice-setup" gem={speaker.name} avatar={speaker.avatar} displayName={speaker.display_name} caste={speaker.caste} color={speaker.color}
-      folder={activeSession?.workspace ?? workspacePath.trim()} live animationPriority="active" season="auto" label={agentName(speaker.name, speaker.display_name)} />
+  // The open chat's agent speaks the samples, also when the pool does not list it.
+  const speakerName = activeSession?.identity ?? (nextGem ?? agents[0])?.name;
+  const speaker = agents.find((agent) => agent.name === speakerName);
+  const voiceFace = speakerName ? (
+    <MascotAvatar spot="voice-setup" gem={speakerName} avatar={speaker?.avatar} displayName={speaker?.display_name} caste={speaker?.caste} color={speaker?.color}
+      where={activeSession?.device || activeSession?.workspace} folder={activeSession?.workspace ?? workspacePath.trim()} live animationPriority="active"
+      season="auto" label={agentName(speakerName, speaker?.display_name)} />
   ) : undefined;
   const settingsAppearance = settingsSession?.identity && settingsAreas.appearance ? {
     agents,

@@ -113,6 +113,7 @@ try {
       await inside(button("Close").last(), "Close");
       await page.locator("canvas[aria-label], canvas").last().waitFor();
       await page.waitForTimeout(600); // the face is drawn a moment later
+      assert.equal(await page.locator("[data-mascot-spot=voice-setup]").getAttribute("data-gem"), "sapphire", `${where}: the chat's own agent speaks`);
       await shoot("1-setup");
       await button("Emma").click();
       await page.getByText("This is how I sound. What are we building today?").waitFor();
@@ -131,6 +132,10 @@ try {
       await inside(card, "the card");
       const at = await inside(ring, "the ring");
       assert.ok(at.y < 80 && at.x > size.width / 2, `${where}: the ring is at the top right`);
+      const drawn = await ring.locator(".voice-ring").boundingBox();
+      for (const [side, length] of [["x", "width"], ["y", "height"]]) {
+        assert.ok(Math.abs(drawn[side] + drawn[length] / 2 - at[side] - at[length] / 2) <= 0.5, `${where}: the ring is around its icon (${side})`);
+      }
       await card.hover();
       await shoot("4-card");
       await page.keyboard.press("Escape");

@@ -69,7 +69,7 @@ export function VoiceSetupRing({ className }: { className?: string }) {
             : status.state === "error" ? <Warning2Filled className="size-5" aria-hidden="true" />
             : (
               <>
-                <ShareRing share={share} quiet={!!stopped} className="absolute inset-0.5 size-7" />
+                <ShareRing share={share} quiet={!!stopped} className="absolute inset-0 m-auto size-7" />
                 <Import3Filled className="size-3.5" aria-hidden="true" />
               </>
             )}
