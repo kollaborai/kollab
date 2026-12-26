@@ -128,7 +128,9 @@ def say(monkeypatch):
         left, sounds, came = list(enumerate(tries, 1)), [], threading.Semaphore(0)
         layer, others = Attention(), [SimpleNamespace(self_attn=None)] * (layers - 1)
 
-        def generate(*, audio_streamer, stop_check_fn, tts_text_ids, **_):
+        def generate(*, audio_streamer, stop_check_fn, tts_text_ids, show_progress_bar=True, **_):
+            if show_progress_bar:
+                print("3%|▎         | 233/8192", file=sys.stderr)
             number, looks = left.pop(0)
             run.steps.append(0)
             layer.keys, words = layer.keys[:RECORDING], 0
@@ -184,6 +186,12 @@ def test_nobody_hears_the_recording(say):
     assert say.steps == [6, 30]  # it took less than a second to notice
     # The word in front keeps it from being pulled over once more: it does not begin like the recording now.
     assert say.texts == [SENTENCE, f"Sorry, {SENTENCE}"]
+
+
+def test_the_log_tells_of_the_new_start_and_of_nothing_else(say, capsys):
+    """What the worker writes to stderr goes to the voice's log. The model's progress bar filled it, 4 KB a sentence."""
+    say(13, strays(130), reads(30, 0, 12))
+    assert capsys.readouterr().err == "VibeVoice left its sentence, and starts it again\n"
 
 
 def test_it_starts_again_when_it_leaves_in_the_middle(say):
