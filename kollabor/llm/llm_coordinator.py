@@ -2897,12 +2897,25 @@ class LLMService:
                     )
 
     def _hub_name(self) -> str:
-        """The name people know this agent by. Empty without a hub."""
+        """The name people know this agent by, including local agents without a hub."""
         service = self.event_bus.get_service if self.event_bus else lambda _name: None
         # The state service hears the name first: a restarted agent opens its chat before the hub is ready.
-        name = getattr(service("state_service"), "_context_identity", "") or getattr(
+        state_service = service("state_service")
+        name = getattr(state_service, "_context_identity", "") or getattr(
             getattr(service("hub_plugin"), "_identity", None), "identity", ""
         )
+        if isinstance(name, str) and name:
+            return name
+
+        # A local agent still has a stable manager name when Hub is disabled.
+        manager = getattr(state_service, "_agent_manager", None)
+        name = getattr(manager, "active_agent_name", None)
+        if isinstance(name, str) and name:
+            return name
+        try:
+            name = getattr(manager.get_active_agent(), "name", "")
+        except (AttributeError, RuntimeError):
+            name = ""
         return name if isinstance(name, str) else ""
 
     def _next_model_has_price(self) -> bool:
