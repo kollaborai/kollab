@@ -68,7 +68,7 @@ class Stack:
         }))
         env = ui_stack.stack_env(base / "home", REPO)
         env["KOLLAB_HUB_SOCKET_ROOT"] = str(ui_stack.hub_dir(base))
-        self.port = ui_stack.free_port(7500)
+        self.port = ui_stack.free_port()
         self.log = base / "engine.log"
         with self.log.open("w") as log:
             subprocess.Popen(
