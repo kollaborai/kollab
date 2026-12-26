@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { FocusScope } from "radix-ui/internal";
 import { Button } from "@/components/ui/button";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { inStoreDemo } from "@/utils/page-route";
@@ -96,10 +98,17 @@ function PhoneAppSecurityBoundaryContent({ children }: { children: ReactNode }) 
       <div className="contents" aria-hidden={locked || undefined} inert={locked || undefined}>
         {children}
       </div>
-      {locked ? <BiometricLockScreen busy={busy} error={error} onUnlock={() => void unlock()} /> : null}
+      {/* Next to the app, where dialogs and drawers open too: from inside the app the lock can not cover them (#3630). */}
+      {locked ? createPortal(<BiometricLockScreen busy={busy} error={error} onUnlock={() => void unlock()} />, document.body) : null}
     </>
   );
 }
+
+// The screen takes the keyboard, not its button: that would draw a ring around the button.
+const takeFocus = (event: Event) => {
+  event.preventDefault();
+  (event.currentTarget as HTMLElement).focus();
+};
 
 export function BiometricLockScreen({
   busy = false,
@@ -111,22 +120,29 @@ export function BiometricLockScreen({
   onUnlock: () => void;
 }) {
   return (
-    <section
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="phone-biometric-lock-title"
-      className="fixed inset-0 z-[2147483646] flex min-h-dvh items-center justify-center bg-background px-6 pt-[calc(1.5rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] text-center"
-    >
-      <div className="flex w-full max-w-sm flex-col items-center gap-6">
-        <KollabLogo className="h-16 w-28 text-highlight" />
-        <h1 id="phone-biometric-lock-title" className="text-lg font-semibold">
-          Kollab is locked.
-        </h1>
-        <Button type="button" className="min-h-11 min-w-28" disabled={busy} onClick={onUnlock}>
-          {busy ? "Unlocking…" : "Unlock"}
-        </Button>
-        {error ? <p role="status" className="text-destructive text-sm">{error}</p> : null}
-      </div>
-    </section>
+    // An open dialog takes the keyboard back from everything that is not in Radix's stack of focus scopes.
+    <FocusScope.Root asChild trapped loop onMountAutoFocus={takeFocus}>
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="phone-biometric-lock-title"
+        data-app-lock
+        // An open dialog hides the page beside it from screen readers, switches off touches there, and closes on one.
+        data-radix-aria-hidden-exclude
+        onPointerDown={(event) => event.stopPropagation()}
+        className="pointer-events-auto fixed inset-0 z-[2147483646] flex min-h-dvh items-center justify-center bg-background px-6 pt-[calc(1.5rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] text-center outline-none"
+      >
+        <div className="flex w-full max-w-sm flex-col items-center gap-6">
+          <KollabLogo className="h-16 w-28 text-highlight" />
+          <h1 id="phone-biometric-lock-title" className="text-lg font-semibold">
+            Kollab is locked.
+          </h1>
+          <Button type="button" className="min-h-11 min-w-28" disabled={busy} onClick={onUnlock}>
+            {busy ? "Unlocking…" : "Unlock"}
+          </Button>
+          {error ? <p role="status" className="text-destructive text-sm">{error}</p> : null}
+        </div>
+      </section>
+    </FocusScope.Root>
   );
 }
