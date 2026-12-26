@@ -26,10 +26,12 @@ describe("the agent list of the phone app (#2169)", () => {
     window.history.pushState({}, "", path);
     vi.stubGlobal("matchMedia", () => ({ matches: drawer, addEventListener() {}, removeEventListener() {} }));
   }
-  const show = (times: Times) => act(async () => {
+  const OTHER = ["First", "Second"].map((name) => (
+    { name, device: "Laptop", workspace: "/two", network: "home", handle: `${name.toLowerCase()}@laptop`, state: "idle", online: true }));
+  const show = (times: Times, remote: typeof OTHER = []) => act(async () => {
     const props = {
       sessions: agents(times), offline: [], agents: [], liveAgents: [], launchChoices: [], profiles: [], bundles: [],
-      api: { listProfiles: async () => ({ profiles: [] }), listAgentBundles: async () => ({ bundles: [] }) }, network: { networks: [], device: "Local", remote: [] },
+      api: { listProfiles: async () => ({ profiles: [] }), listAgentBundles: async () => ({ bundles: [] }) }, network: { networks: [], device: "Local", remote },
       hiddenAgents: { hidden: [], error: null, hide() {}, show() {}, showAll() {} },
       sidebarOrder: { order: [], warning: null, error: null, save() {}, beginDrag() {} },
       selectedProfile: "", selectedIdentity: "", selectedBundle: "", workspacePath: "", selectedModel: "", selectedEffort: "",
@@ -109,6 +111,23 @@ describe("the agent list of the phone app (#2169)", () => {
     await tapMenu();
     expect(names()).toEqual(["Newer", "Older"]);
     expect(lines()).toEqual([]);
+  });
+
+  /** A row that can be moved has a drag handle. */
+  const movable = () => [...document.querySelectorAll("[data-rfd-drag-handle-draggable-id] .dock-name")].map((node) => node.textContent);
+
+  it("lets no finger move a row, also not one of another computer", async () => {
+    start(PHONE, true);
+    await show({ Older: ago(9), Newer: ago(5) }, OTHER);
+    await tapMenu();
+    expect(names()).toEqual(["Newer", "Older", "First", "Second"]);
+    expect(movable()).toEqual([]);
+  });
+
+  it("lets a person on the computer move all of them", async () => {
+    start(COMPUTER, false);
+    await show({ Older: ago(9), Newer: ago(5) }, OTHER);
+    expect(movable()).toEqual(["Older", "Newer", "First", "Second"]);
   });
 
   it("leaves the computer's list as it was", async () => {
