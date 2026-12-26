@@ -165,6 +165,7 @@ export function AddProviderDialog({
   const [showInstallCommand, setShowInstallCommand] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [signInRetrying, setSignInRetrying] = useState(false);
   const [status, setStatus] = useState("");
   const connectionResultRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLInputElement | null>(null);
@@ -229,6 +230,7 @@ export function AddProviderDialog({
     setCommandError("");
     setInstallCommand("");
     setError("");
+    setSignInRetrying(false);
     setStatus("");
   }, [open, profile, initialStep]);
 
@@ -240,6 +242,7 @@ export function AddProviderDialog({
       timer = window.setTimeout(() => {
         void api.panelAction("", "setup", "oauth_poll", { flow_id: flowId }).then((result) => {
           if (!active) return;
+          setSignInRetrying(false);
           if (!result.ok && !result.poll) {
             setFlowId("");
             setOauthContext({});
@@ -253,8 +256,10 @@ export function AddProviderDialog({
           setStatus(String(context.oauth_message ?? context.oauth_status ?? "Waiting for sign-in"));
         }).catch((reason: unknown) => {
           if (!active) return;
-          setError(errorText(reason));
-          if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) {
+          const ended = reason instanceof ApiError && reason.status >= 400 && reason.status < 500;
+          setSignInRetrying(!ended);
+          if (ended) {
+            setError(errorText(reason));
             setFlowId("");
             setOauthContext({});
             setStatus("");
@@ -280,10 +285,10 @@ export function AddProviderDialog({
   };
 
   useEffect(() => {
-    if (status || error || installCommand || modelCount !== null) {
+    if (status || error || signInRetrying || installCommand || modelCount !== null) {
       connectionResultRef.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [status, error, installCommand, modelCount]);
+  }, [status, error, signInRetrying, installCommand, modelCount]);
 
   useEffect(() => {
     if (modelCount === 0 && (choice.kind === "key" || choice.kind === "custom")) {
@@ -299,7 +304,7 @@ export function AddProviderDialog({
     onOpenChange(next);
   };
   const startSignIn = async () => {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setSignInRetrying(false);
     try {
       const result = await api.panelAction("", "setup", "oauth_start", {
         values: { provider: CHATGPT_SETUP_PROVIDER }, step: "oauth_sign_in",
@@ -507,6 +512,7 @@ export function AddProviderDialog({
           <div ref={connectionResultRef} data-recovery-group className="space-y-3">
             {modelCount !== null && !error ? <p role="status" className="flex items-center gap-1 text-sm text-highlight"><TickCircleFilled aria-hidden="true" className="size-4" />Connected · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
             {status && modelCount === null && choice.kind !== "signin" ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
+            {signInRetrying && flowId && choice.kind === "signin" ? <p role="status" className="text-sm text-muted-foreground">Connection interrupted. Retrying…</p> : null}
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
             {installable ? <AdapterInstall api={api} adapter={installable} disabled={busy} onInstalled={checkConnection}>
               {installCommand ? <div className="space-y-2"><button type="button" aria-expanded={showInstallCommand} className="text-xs text-muted-foreground underline" onClick={() => setShowInstallCommand((shown) => !shown)}>Show Command</button>{showInstallCommand ? <div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div> : null}</div> : null}
