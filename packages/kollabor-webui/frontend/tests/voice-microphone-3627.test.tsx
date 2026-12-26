@@ -221,6 +221,22 @@ describe("the ring and the glow", () => {
   });
 });
 
+const event = (name: string, payload: Record<string, unknown>) => ({
+  schema_version: 1, event_id: "1", event: name, voice_session_id: "v1", turn_id: null,
+  generation: 1, sequence: 1, occurred_at_utc_ms: 0, payload,
+}) as never;
+
+const engine = {
+  create: async () => ({ voice_session_id: "v1", generation: 1, state: "ready", detail: null, retryable: false }),
+  join: async () => ({ livekit_url: "ws://x", participant_token: "t" }),
+  stop: async () => ({}),
+  events: () => new Promise<void>(() => undefined),
+};
+const roomThat = (setMicrophoneEnabled: (on: boolean) => Promise<unknown>) => async () => ({
+  connect: async () => undefined, setMicrophoneEnabled, disconnect: () => undefined,
+  onLocalSpeaking: () => undefined, onDisconnected: () => undefined, level: () => 0.4,
+});
+
 describe("one line and one button when something is wrong", () => {
   const failed = (error: string, over: Partial<VoiceRoomState> = {}) => voiceNotice(room({ state: "error", error, ...over }));
   it.each([
@@ -249,11 +265,6 @@ describe("one line and one button when something is wrong", () => {
     expect(voiceNotice(room({ state: "stopped" }))).toBeNull();
   });
 
-  const event = (name: string, payload: Record<string, unknown>) => ({
-    schema_version: 1, event_id: "1", event: name, voice_session_id: "v1", turn_id: null,
-    generation: 1, sequence: 1, occurred_at_utc_ms: 0, payload,
-  }) as never;
-
   it("says where to allow the microphone, on a computer and on a phone", () => {
     const denied = { ...initialRoomState, trouble: "denied" as const };
     expect(voiceNotice(denied)?.line).toBe("Press the icon next to the address, then switch the microphone on.");
@@ -278,17 +289,6 @@ describe("one line and one button when something is wrong", () => {
     expect(voiceNotice(hurt)).toMatchObject({ line: "The assistant went quiet.", button: null });
     expect(voiceNotice(reduceVoiceEvent(hurt, event("voice.state", { state: "listening" })))).not.toBeNull();
     expect(voiceNotice(reduceVoiceEvent(hurt, event("voice.state", { state: "hearing" })))).toBeNull();
-  });
-
-  const engine = {
-    create: async () => ({ voice_session_id: "v1", generation: 1, state: "ready", detail: null, retryable: false }),
-    join: async () => ({ livekit_url: "ws://x", participant_token: "t" }),
-    stop: async () => ({}),
-    events: () => new Promise<void>(() => undefined),
-  };
-  const roomThat = (setMicrophoneEnabled: (on: boolean) => Promise<unknown>) => async () => ({
-    connect: async () => undefined, setMicrophoneEnabled, disconnect: () => undefined,
-    onLocalSpeaking: () => undefined, onDisconnected: () => undefined, level: () => 0.4,
   });
 
   it.each([
@@ -327,6 +327,68 @@ describe("one line and one button when something is wrong", () => {
     expect(voiceNotice(controller.getState())).not.toBeNull();
     controller.forget();
     expect(voiceNotice(controller.getState())).toBeNull();
+  });
+});
+
+describe("a press while the last talk still closes", () => {
+  /** Like the real engine: until a talk is gone, asking for a new one hands out the old one. */
+  const slowEngine = () => {
+    let talk: string | null = null;
+    let made = 0;
+    let gone: () => void = () => undefined;
+    let say: (e: never) => void = () => undefined;
+    const api = {
+      ...engine,
+      create: async () => ({ ...(await engine.create()), voice_session_id: (talk ??= `v${++made}`) }),
+      stop: () => new Promise<void>((done) => { gone = () => { talk = null; done(); }; }),
+      events: (_id: string, _cursor: string | null, _signal: AbortSignal, on: (e: never) => void) => {
+        say = on;
+        return engine.events();
+      },
+    };
+    const controller = new VoiceRoomController(api as never, roomThat(async () => undefined));
+    return { controller, made: () => made, gone: () => gone(), say: (e: never) => say(e), look: () => microphoneLook(controller.getState()) };
+  };
+  const everythingRan = () => new Promise((done) => setTimeout(done));
+
+  it("starts the next talk as soon as the last one is gone", async () => {
+    const { controller, made, gone, look } = slowEngine();
+    await controller.start("s1", null);
+    const off = controller.stop();
+    expect(look()).toBe("off");
+    const again = controller.start("s1", null);
+    expect(look()).toBe("starting");
+    await everythingRan();
+    expect(made()).toBe(1);
+    gone();
+    await Promise.all([off, again]);
+    expect(made()).toBe(2);
+    expect(look()).toBe("on");
+  });
+
+  it("takes voice back from another chat right away", async () => {
+    const { controller, made, gone, say, look } = slowEngine();
+    await controller.start("s1", null);
+    say(event("voice.error", { code: "not_owner", message: "Voice is active in another chat" }));
+    const back = controller.start("s1", null);
+    await everythingRan();
+    gone();
+    await back;
+    expect(made()).toBe(2);
+    expect(look()).toBe("on");
+    expect(voiceNotice(controller.getState())).toBeNull();
+  });
+
+  it("the X also ends a start that still waits", async () => {
+    const { controller, made, gone, look } = slowEngine();
+    await controller.start("s1", null);
+    const presses = [controller.stop(), controller.start("s1", null), controller.stop()];
+    expect(look()).toBe("off");
+    await everythingRan();
+    gone();
+    await Promise.all(presses);
+    expect(made()).toBe(1);
+    expect(controller.getState().state).toBe("stopped");
   });
 });
 
