@@ -87,15 +87,21 @@ try {
     const card = page.locator("[data-slot=popover-content]");
     const engine = (now) => page.evaluate((next) => { window.__setup.now = { ...window.__setup.now, ...next }; }, now);
     const calls = () => page.evaluate(() => window.__setup.calls.splice(0));
+    const still = () => page.evaluate(() => Promise.all(document.getAnimations()
+      .filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished.catch(() => null))));
     const shoot = async (name) => {
+      await still();
       const at = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, width: innerWidth }));
       assert.equal(at.page, at.width, `${where}, ${name}: the page does not scroll sideways`);
       await page.screenshot({ path: path.join(outputDir, `${name}-${size.width}${theme === "light" ? "-light" : ""}.png`) });
     };
+    // Settings and the card slide in, so this waits until the thing stands where a person can press it.
     const inside = async (thing, what) => {
-      const box = await thing.boundingBox();
-      assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width + 0.5 && box.y + box.height <= size.height + 0.5, `${where}: ${what} is on the screen`);
-      return box;
+      await page.waitForFunction(([one, width, height]) => {
+        const box = one.getBoundingClientRect();
+        return box.width > 0 && box.left >= 0 && box.top >= 0 && box.right <= width + 0.5 && box.bottom <= height + 0.5;
+      }, [await thing.elementHandle(), size.width, size.height]).catch(() => assert.fail(`${where}: ${what} is on the screen`));
+      return thing.boundingBox();
     };
 
     try {

@@ -77,9 +77,9 @@ function PickVoice({ picked, onPick, face }: { picked: string | null; onPick: (v
           );
         })}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 sm:pt-2">
         {face ? <span className="-ml-3 flex shrink-0 sm:-ml-5">{cloneElement(face, { size: mobile ? 96 : 184, state: playing ? "speaking" : "idle" })}</span> : null}
-        <p role="status" className={cn("bg-card min-w-0 rounded-2xl px-4 py-3 text-[15px]", !playing && "text-muted-foreground")}>
+        <p role="status" className={cn("bg-foreground/[0.06] min-w-0 rounded-2xl px-4 py-3 text-[15px]", !playing && "text-muted-foreground")}>
           {failed ? "This sample cannot play here." : playing ? SAMPLE_LINE : "Press a name to hear it."}
         </p>
       </div>
