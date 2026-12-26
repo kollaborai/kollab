@@ -24,6 +24,8 @@ from .module_runtime import isolated_env, module_command
 
 # A setup nobody waits for ends after this long. A busy computer may delay the sign of a waiting chat by seconds.
 SETUP_WANTED_SECONDS = 10.0
+# A setup that shows no new step for this long is over. One that moves may take hours: the connection decides.
+SETUP_STILL_SECONDS = 1000.0
 
 
 @contextlib.asynccontextmanager
@@ -120,6 +122,8 @@ class VoiceClient:
             "SSL_CERT_FILE",
             "SSL_CERT_DIR",
             "UV_CACHE_DIR",
+            "HF_HOME",  # model files that Hugging Face tools downloaded are used again
+            "HF_HUB_CACHE",
         }
         env = isolated_env(
             {key: value for key, value in os.environ.items() if key in allowed}
@@ -183,8 +187,9 @@ class VoiceClient:
         self.launch()
         # Cancelling this wait ends the setup, unless another chat waits too.
         # Only an explicit claim can open the mic.
-        launched = started = time.time()
-        while time.time() - launched < 1000:
+        launched = started = moved = time.time()
+        last = None
+        while time.time() - moved < SETUP_STILL_SECONDS:
             want_setup(self.root)
             if time.time() - started > SETUP_WANTED_SECONDS and not (self.root / "setup.json").exists():
                 # The setup another chat had cancelled ended just as this one began. The lock keeps a second one out.
@@ -201,6 +206,8 @@ class VoiceClient:
                         )
                     # An earlier run's failure: this one has not written yet.
                     state = {"state": "starting", "detail": "Starting the voice service"}
+                if state != last:
+                    last, moved = state, time.time()
                 progress(state)
                 await asyncio.sleep(0.3)
         raise VoiceError("setup_timeout", "Voice setup timed out")

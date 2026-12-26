@@ -26,7 +26,7 @@
           "action": "Speak a request; the final transcript is sent to that chat as a normal turn."
         },
         {
-          "action": "Run /voice off or press the stop control to release the microphone and cancel unplayed speech."
+          "action": "Run /voice off, or press the X beside the microphone in the Web UI, to release the microphone and cancel unplayed speech."
         }
       ],
       "commands": [
@@ -56,8 +56,8 @@
       "success": "Your final transcript becomes a normal turn in the selected chat; /voice off stops capture.",
       "recovery": [
         {
-          "symptom": "Voice setup or a model download is not ready",
-          "action": "Run /voice status for the named missing dependency or setup state, install the stated prerequisite and use /voice retry."
+          "symptom": "Voice is still setting up, or its download stopped",
+          "action": "On the Web UI, press the ring at the top right. It shows how far the download is, what stopped it and the button that helps. In the terminal, /voice status says the same and /voice retry tries again."
         },
         {
           "symptom": "The wrong chat responds or the microphone remains active",
@@ -111,7 +111,7 @@
       "recovery": [
         {
           "symptom": "An engine is not installed or ready",
-          "action": "Check /voice status for the setup or download detail, then retry setup after resolving the named issue."
+          "action": "On the Web UI, Settings → Voice shows the setup until voice is ready. In the terminal, /voice status names the step."
         },
         {
           "symptom": "You expected settings to enable voice",

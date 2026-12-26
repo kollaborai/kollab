@@ -15,6 +15,7 @@ from kollabor.state.remote import ReloadNeededError
 from ..voice_control import VoiceControl, WorkerEvent, encode_cursor
 from ..voice_runtime_host import RuntimeHostError
 from ..voice_session_router import MAX_FINAL_TRANSCRIPT_BYTES
+from ..voice_setup import VoiceSetup
 from ..voice_types import (
     CreateVoiceSessionRequest,
     JoinVoiceSessionRequest,
@@ -78,6 +79,10 @@ class InterruptedReply(BaseModel):
     text: str
 
 
+class PickedVoice(BaseModel):
+    voice: str
+
+
 def _control(request: Request) -> VoiceControl:
     control = getattr(request.app.state, "voice", None)
     if control is None:
@@ -122,6 +127,13 @@ def _settings(request: Request):
     return settings
 
 
+def _setup(request: Request) -> VoiceSetup:
+    setup = getattr(request.app.state, "voice_setup", None)
+    if setup is None:
+        raise RuntimeHostError("runtime_unavailable", 503, "Voice is not available in this engine.")
+    return setup
+
+
 def _prompt_agent(request: Request, session_id: str | None, thread_id: str | None):
     """Agent whose voice prompt is addressed; None addresses the default prompt."""
     if session_id is None:
@@ -135,6 +147,40 @@ def _prompt_agent(request: Request, session_id: str | None, thread_id: str | Non
         )
     daemon = getattr(session, "daemon", None)
     return session.agent or getattr(daemon, "agent_name", "") or "default"
+
+
+@router.get("/voice/setup")
+async def get_voice_setup(request: Request):
+    """How far this computer's voice setup is (voice_setup.py)."""
+
+    async def run():
+        return JSONResponse(await _setup(request).status())
+
+    return await _guard(run)
+
+
+@router.post("/voice/setup/start")
+async def start_voice_setup(request: Request):
+    async def run():
+        return JSONResponse(await _setup(request).start())
+
+    return await _guard(run)
+
+
+@router.post("/voice/setup/pause")
+async def pause_voice_setup(request: Request):
+    async def run():
+        return JSONResponse(await _setup(request).pause())
+
+    return await _guard(run)
+
+
+@router.post("/voice/setup/voice")
+async def pick_voice(request: Request, body: PickedVoice):
+    async def run():
+        return JSONResponse(await _setup(request).pick_voice(body.voice))
+
+    return await _guard(run)
 
 
 @router.get("/voice/settings")

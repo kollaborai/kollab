@@ -32,7 +32,14 @@ GET    /voice/settings/prompt
        -> 200 VoicePrompt
 PUT    /voice/settings/prompt
        JSON VoicePromptPatch -> 200 VoicePrompt
+GET    /voice/setup
+POST   /voice/setup/start | /voice/setup/pause
+POST   /voice/setup/voice
+       JSON {voice} -> 200, the setup's state, from all four
 ```
+
+The setup belongs to the computer, not to an owner or a chat. Its state is described in
+[one-page voice setup](../../../issue-2976-voice-setup-page.md#contract).
 
 Names may change in the final route-owner contract; owner checks, generation,
 cursor, and DTO semantics must remain.

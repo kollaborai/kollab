@@ -40,7 +40,8 @@ logger = logging.getLogger(__name__)
 WORKER_READY_PREFIX = "WORKER_READY"  # the worker prints "WORKER_READY -" once joined
 WORKER_ERROR_PREFIX = "WORKER_ERROR"  # or "WORKER_ERROR <reason>" when it cannot start
 WORKER_SHORTAGE_PREFIX = "WORKER_SHORTAGE"  # "WORKER_SHORTAGE <reason>": out of memory
-# The worker waits up to 1200 s for its models (a first-run download), then joins.
+# The worker waits up to 1200 s for a new step of its models and says each one (WORKER_WAITING), then joins.
+# So this counts from its last line, not from the start: a slow connection may need hours (#3004).
 WORKER_READY_TIMEOUT_S = 1260.0
 SERVER_READY_TIMEOUT_S = 15.0
 SERVER_START_ATTEMPTS = 5
@@ -648,7 +649,7 @@ class LiveKitRuntime:
             await process.stdin.drain()
             process.stdin.close()
             await process.stdin.wait_closed()
-            await asyncio.wait_for(self._read_ready(process), WORKER_READY_TIMEOUT_S)
+            await self._read_ready(process)
         except BaseException:
             await self._kill_group(process)
             raise
@@ -721,7 +722,7 @@ class LiveKitRuntime:
     async def _read_ready(process: asyncio.subprocess.Process) -> None:
         assert process.stdout is not None
         while True:
-            line = await process.stdout.readline()
+            line = await asyncio.wait_for(process.stdout.readline(), WORKER_READY_TIMEOUT_S)
             if not line:
                 raise RuntimeHostError(
                     "runtime_unavailable",

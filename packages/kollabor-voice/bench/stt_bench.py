@@ -26,7 +26,6 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from kollabor_voice.assets import ensure_models
 from kollabor_voice.audio import LocalModels
 from kollabor_voice.control import manifest, service_root
 from kollabor_voice.transcription import ParakeetWorker
@@ -161,8 +160,8 @@ def main():
     args.clips.mkdir(parents=True, exist_ok=True)
     quiet = lambda **_: None  # noqa: E731
 
-    whisper = LocalModels(ensure_models(args.root, quiet))
-    whisper.warmup()
+    whisper = LocalModels(args.root)
+    whisper.prepare("whisper-base")
     started = time.monotonic()
     parakeet = ParakeetWorker(args.root, quiet)
     parakeet_cold = time.monotonic() - started

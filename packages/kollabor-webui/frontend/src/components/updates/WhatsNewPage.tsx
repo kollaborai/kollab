@@ -4,6 +4,7 @@ import { ExportFilled, RefreshFilled, CloseCircleFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { VoiceSetupRing } from "@/voice/setup-ring";
 import { CHANGELOG_URL, loadCanonicalWhatsNew, type WhatsNewResult } from "@/learn/changelog";
 
 export function WhatsNewPage({ onExit }: { onExit: () => void }) {
@@ -23,6 +24,7 @@ export function WhatsNewPage({ onExit }: { onExit: () => void }) {
       <header className="flex shrink-0 items-center gap-3 px-4 py-3 sm:px-6">
         <SidebarTrigger className="-ml-1 lg:hidden" />
         <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 text-lg font-semibold outline-none">What’s New</h1>
+        <VoiceSetupRing />
         <TooltipIconButton tooltip="Close What’s New" className="size-8" onClick={onExit}><CloseCircleFilled className="size-4" aria-hidden="true" /></TooltipIconButton>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">

@@ -468,7 +468,7 @@ jobs:
           - lane: topics
             suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,chat-follow,trajectory-records,failed-turn-label,failed-turn-error
           - lane: notices
-            suites: learn-notices,learn-retries,prompts-overlay,mascot-host,gem-crown,empty-chat-3043,code-phone-3427
+            suites: learn-notices,learn-retries,prompts-overlay,mascot-host,gem-crown,empty-chat-3043,code-phone-3427,voice-microphone-3627,voice-setup-2976
 
     steps:
       - uses: actions/checkout@v7

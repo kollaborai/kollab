@@ -138,9 +138,9 @@ describe("voice mode toggle through props", () => {
     await toggle();
 
     expect(latest.pending).toBe(false);
-    expect(latest.error).toBe("Could not change voice mode. Try again.");
+    expect(latest.error).toBe("Could not change voice mode.");
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe("Could not change voice mode. Try again.");
+      .toBe("Could not change voice mode.");
   });
 
   it("after the run ends, on is set from voice_requested and getHistory is never called", async () => {
