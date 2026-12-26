@@ -190,7 +190,7 @@ describe("chat UI polish", () => {
     expect(markup).toContain("bg-muted");
     expect(markup).toContain("dark:bg-card");
     expect(markup).toContain("wrap-anywhere");
-    expect(markup).toContain("Permission required: run_shell");
+    expect(markup).toContain("Permission required: Run · npm run build");
   });
 
   it("formats resolved permission scopes without raw snake_case", () => {
