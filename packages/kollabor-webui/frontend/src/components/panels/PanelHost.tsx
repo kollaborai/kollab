@@ -25,6 +25,7 @@ import type {
   PanelDescription,
   PanelField,
   PanelForm,
+  PanelPoll,
   PanelReveal,
   PanelRow,
   Profile,
@@ -41,9 +42,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
-import { inPhoneApp } from "@/utils/page-route";
+import { inPhoneApp, inStoreDemo } from "@/utils/page-route";
 import { phoneAppLinkBridge } from "@/phonelink/loader/app-shell";
-import { SESSIONLESS_PANELS } from "@/api";
+import { ApiError, SESSIONLESS_PANELS } from "@/api";
 import { confirmedPayload } from "./confirm";
 import { serializeDraft, type Draft } from "./FieldRenderer";
 import { FormPanel } from "./FormPanel";
@@ -73,7 +74,6 @@ import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { BiometricSettingsPanel } from "./BiometricSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
-import { isPhoneSecuritySettingsVisible } from "@/phonelink/biometric";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
@@ -131,6 +131,14 @@ type Poll = {
   payload: Record<string, unknown>;
   everyMs: number;
 };
+
+const toPoll = (tab: PanelTab, name: string, poll: PanelPoll): Poll => ({
+  tab,
+  name,
+  action: poll.action,
+  payload: poll.payload ?? {},
+  everyMs: Math.max(500, (poll.every_s ?? 2) * 1000),
+});
 
 const IDLE: TabState = { status: "idle", views: [], error: null };
 const freshTabs = (): TabMap => ({
@@ -397,6 +405,8 @@ export function PanelHost({
               views: [newView(panel)],
               error: null,
             }));
+            // Work that went on while this panel was closed.
+            if (panel.poll) setPoll(toPoll(target, panel.panel, panel.poll));
           },
           (error) => {
             if (mine !== epoch.current || sessionIdRef.current !== sessionId) return;
@@ -590,18 +600,8 @@ export function PanelHost({
           expiresAt: parseExpiry(result.reveal.expires_at),
         });
       }
-      const next = result.poll ?? null;
-      setPoll(
-        next
-          ? {
-              tab: target,
-              name,
-              action: next.action,
-              payload: next.payload ?? {},
-              everyMs: Math.max(500, (next.every_s ?? 2) * 1000),
-            }
-          : null,
-      );
+      const next = result.poll ?? result.panel?.poll ?? null;
+      setPoll(next ? toPoll(target, name, next) : null);
       if (result.ok && !next) onChangedRef.current();
     },
     [patchTab],
@@ -643,7 +643,9 @@ export function PanelHost({
             : { errors: {} }),
           message: { ok: false, text: errorText(error) },
         }));
-        setPoll(null);
+        // The work goes on when one answer is lost (a busy daemon), so ask again.
+        const lost = opts.poll && !(error instanceof ApiError && error.status < 500);
+        setPoll((now) => (lost && now ? { ...now } : null));
       } finally {
         if (!opts.poll && mine === epoch.current) {
           busyRef.current = false;
@@ -910,6 +912,7 @@ export function PanelHost({
             errors={top.errors}
             busy={busy}
             onDraftChange={(draft) => patchTop(tab, (view) => ({ ...view, draft }))}
+            onFieldAction={onToolbarAction}
             onAction={(action, target) =>
               void runAction(
                 tab,
@@ -1067,11 +1070,10 @@ export function PanelHost({
     </SettingsShell>
   );
 
-  const showPhoneSecurity = isPhoneSecuritySettingsVisible(__KOLLAB_STORE_BUILD__, window.location.pathname);
   const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
   const appAreas = SETTINGS_TABS.filter((item) =>
     item.id === "security"
-      ? showPhoneSecurity && !session.device
+      ? __KOLLAB_STORE_BUILD__ && !session.device
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||
@@ -1086,7 +1088,12 @@ export function PanelHost({
   }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
   const selectedAppAreaLabel = appAreas.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea;
-  const appContent = selectedAppArea === "sidebar" ? (
+  // The store demo has no computer behind it, so a page that reads one would only show errors (#3362).
+  const demoNeedsComputer = inStoreDemo(window.location.search) &&
+    !["agent-types", "sidebar", "security"].includes(selectedAppArea);
+  const appContent = demoNeedsComputer ? (
+    <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Pair a computer to use {selectedAppAreaLabel}.</p>
+  ) : selectedAppArea === "sidebar" ? (
     <div ref={sidebarSettingsRef} className="flex min-h-0 flex-1 flex-col" />
   ) : selectedAppArea === "security" ? (
     <BiometricSettingsPanel />
@@ -1132,7 +1139,7 @@ export function PanelHost({
       {isMobile ? (
         <SheetContent
           side="right"
-          className="h-dvh w-full max-w-full gap-0 overflow-hidden p-0 sm:max-w-full"
+          className="h-dvh w-full max-w-full gap-0 overflow-hidden p-0 pl-(--safe-left) sm:max-w-full"
         >
           {body}
         </SheetContent>

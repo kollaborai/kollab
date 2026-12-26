@@ -6,15 +6,18 @@ import argparse
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 from . import file_lock
-from .control import atomic_json, manifest, prepare_root, service_root
+from .control import SetupWanted, atomic_json, end_setup_processes, manifest, prepare_root, service_root
 from .module_runtime import isolated_env, module_command
+from .tools import ensure_tool, find_tool
+
+RUNTIME_PYTHONS = {(3, 12), (3, 13)}  # the versions the pinned packages are built for
 
 
 def ensure_runtime(
@@ -42,17 +45,20 @@ def ensure_runtime(
     if not ready:
         progress("installing", detail)
         runtime.parent.mkdir(exist_ok=True)
-        uv = shutil.which("uv")
+        uv = find_tool("uv", root)
+        interpreter = sys.executable
+        if sys.version_info[:2] not in RUNTIME_PYTHONS:
+            uv = uv or ensure_tool("uv", root)
+            interpreter = "3.12"
+        if uv and Path(uv).is_relative_to(root):
+            # Kollab's own uv keeps the Python it gets, and its cache, in Kollab's folder.
+            child_env = {
+                "UV_PYTHON_INSTALL_DIR": str(root / "tools/python"),
+                "UV_CACHE_DIR": str(root / "tools/uv-cache"),
+                **child_env,
+            }
         repair_existing = python.exists()
         if not python.exists():
-            interpreter = sys.executable
-            if sys.version_info[:2] not in {(3, 12), (3, 13)}:
-                if not uv:
-                    raise RuntimeError(
-                        "uv is not installed. Install it with brew install uv, "
-                        "then try again."
-                    )
-                interpreter = "3.12"
             cmd = (
                 [uv, "venv", "--python", interpreter, str(runtime)]
                 if uv
@@ -93,6 +99,15 @@ def prepared_runtime_python(root=None):
     return python if ready.get("requirements") == pins and python.exists() else None
 
 
+def end_when_unwanted(root: Path, seconds: float) -> None:
+    """Cancel leaves no installer running, unless another chat still waits for the same setup (#2975)."""
+    wanted = SetupWanted(root, seconds)
+    while wanted():
+        time.sleep(0.5)
+    (root / "setup.json").unlink(missing_ok=True)
+    end_setup_processes()
+
+
 def main() -> None:
     # client.launch refuses off POSIX too: the service serves on AF_UNIX, and on Windows os.execve
     # starts a new process, which would drop the setup lock taken below (#268).
@@ -100,6 +115,7 @@ def main() -> None:
         raise SystemExit("The local voice service currently requires macOS or Linux")
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=service_root())
+    parser.add_argument("--while-wanted", type=float)
     args = parser.parse_args()
     root = args.root
     prepare_root(root)
@@ -118,6 +134,8 @@ def main() -> None:
             },
         )
 
+    if args.while_wanted:
+        threading.Thread(target=end_when_unwanted, args=(root, args.while_wanted), daemon=True).start()
     try:
         pins = manifest()["runtime"]
         python = ensure_runtime(
@@ -139,11 +157,15 @@ def main() -> None:
                 root,
                 "--lock-fd",
                 lock.fileno(),
+                *(["--while-wanted", args.while_wanted] if args.while_wanted else []),
             ),
             isolated_env(os.environ),
         )
     except Exception as exc:
-        progress("error", f"Voice setup failed: {exc}")
+        reason = str(exc)
+        if isinstance(exc, subprocess.SubprocessError):  # its text is the command; service.log has the output
+            reason = "Kollab could not install voice support. Check the internet connection, then try again."
+        progress("error", f"Voice setup failed: {reason}")
         raise
 
 

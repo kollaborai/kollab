@@ -88,6 +88,7 @@ try {
     });
     try {
       await context.addInitScript(() => {
+        localStorage.setItem("kollab.phone.ai-consent", "1"); // asked before the link screen (#3380)
         localStorage.setItem("kollab.setup-guide.v1", JSON.stringify({ step: "done", dismissed: true }));
       });
       const page = await context.newPage();
@@ -208,13 +209,13 @@ try {
         await page.getByRole("dialog").waitFor({ state: "detached" });
       }
 
-      // The store app lists plugins without their code; the demo has none to list (#3297).
+      // The demo has no computer to list plugins from, and the page says so (#3297, #3362).
       await page.getByRole("button", { name: "Open Builder Properties" }).click();
       await page.getByText("App Settings", { exact: true }).click();
       await page.getByRole("button", { name: "Plugins", exact: true }).click();
-      const plugins = page.getByRole("region", { name: "Plugins" });
-      await plugins.getByText("This is not in the demo. Pair a computer to use it.").waitFor();
-      assert.equal(await plugins.getByText("Loading plugins…").count(), 0, "Settings > Plugins never finishes loading");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings.getByText("Pair a computer to use Plugins.").waitFor();
+      assert.equal(await settings.getByText("Loading plugins…").count(), 0, "Settings > Plugins never finishes loading");
       await page.evaluate(() => {
         const { unhandledFetches } = window.__KOLLAB_DEMO_DIAGNOSTICS__;
         unhandledFetches.splice(0, unhandledFetches.length, ...unhandledFetches.filter((request) => !["GET /plugins", "GET /sessions/demo-session/panels/config"].includes(request)));

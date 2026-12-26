@@ -38,7 +38,9 @@ capability endpoint before offering a QR code.
 The native phone app checks the status endpoint for a fresh online invite. A
 saved directory opens the bundled loader directly, so its signature-verified
 cached app can start without a network connection. The status response allows
-cross-origin reads and is never cached.
+cross-origin reads and is never cached. The portal sends the loader compressed
+when the browser supports it. A matching content revision lets the browser cache
+the loader immutably; the portal page itself is never cached.
 
 ## PhoneLink contract
 
@@ -60,7 +62,9 @@ cross-origin reads and is never cached.
   an approval or revocation made from a phone with the client kind `phone`.
 - A phone runs the app and reaches the engine roots that app calls:
   `sessions`, `agents`, `profiles`, `workspaces`, `mcp`, `hub`, `sidebar`,
-  `rosters`, `teams`, `prompts`, `update`, `phone-app`, selected voice routes, and
+  `rosters`, `teams`, `prompts`, `update`, `phone-app`, `agent-types`,
+  `device-settings`, `open-on-computer`, `jobs`, `loadouts`, `media`, `skills`, `tools`, selected voice
+  call routes, and
   the management roots `phonelink`, `setup` and `network` through the routes the
   app calls (`API_ROOTS` and `management_route_allowed` in
   `kollabor_engine/phone_link.py`). From a phone you check for updates, close or
@@ -68,7 +72,7 @@ cross-origin reads and is never cached.
   open the setup and connect panels, join a network, and use the Halt and Resume
   panels, the same as on the computer (#3081). A plugin route allow-list also
   permits plugin API calls, change events, settings, usage and redacted service
-  logs; plugin management and voice settings remain computer-only for now (#3082).
+  logs; plugin management remains computer-only for now (#3082).
   The operator-only review invite (`POST /phonelink/review-invite`) stays on the
   computer. The store phone app also shows its Paired Computer section, where its
   owner unpairs that phone.
@@ -80,7 +84,9 @@ cross-origin reads and is never cached.
   speaker. Audio travels inside the encrypted PhoneLink session to a bridge on
   the computer; the LiveKit server remains on loopback. Muting stops microphone
   capture while silence frames keep the call active and assistant playback
-  continues. Stop, disconnect and revocation close the call. Reconnecting a
+  continues. Microphone samples are batched locally before conversion into
+  200 ms call frames to reduce mobile audio processing overhead. Stop,
+  disconnect and revocation close the call. Reconnecting a
   phone only stops calls owned by its previous session, so a call on its
   replacement session stays active. A typed `/voice` command controls the
   computer's microphone instead.
@@ -90,6 +96,8 @@ cross-origin reads and is never cached.
 - The initial phone session hello negotiates app and computer API versions.
   The app shows an update path when either peer is below the other's minimum,
   and only enables optional behavior listed in the computer's `features` field.
+  When the computer is too old, the phone directs the user to press **Update Now**
+  on the computer and offers **Try Again** after the update.
   A host that predates the version fields is API 0; a phone hello without an API
   field is API 1 for the already shipped store app.
 - The engine dispatches allowed app API calls internally. No public engine
@@ -122,9 +130,10 @@ cross-origin reads and is never cached.
   app labels the same Settings area Computers and can unpair itself.
 - In the store app, online unpair sends an authenticated `phone_unpair` request;
   the computer derives the phone identity from that relay session and reuses
-  its revoke path. The phone then deletes its identity and pending invitation,
-  Kollab IndexedDB databases, session storage, and Cache Storage before
-  returning to its first screen. Offline erasure clears the same local data;
+  its revoke path. The phone then deletes everything the app saved on it: local
+  and session storage (its link, drafts and settings), Kollab IndexedDB
+  databases, and Cache Storage. Then it returns to its first screen. Offline
+  erasure clears the same local data;
   the computer keeps the saved phone entry until it is removed in Settings >
   PhoneLink. Relinking from the first screen creates a fresh pairing.
 - The QR display preserves the SVG's full drawing frame when resized, including
@@ -277,6 +286,21 @@ served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
 
+### The Android back button
+
+One press closes one thing: a menu or dialog, the sidebar, **Settings** (first back to its list of areas), then the
+terminal, editor, Git or gallery, which leads to the chat. On the first screens it goes one screen back. With nothing
+open, or on the lock screen, the app goes to the background and keeps its connection (#3401).
+
+### Consent before the first pairing
+
+Before the scan and paste screen, the store app says where messages go: to the
+paired computer, and from there to the AI provider set up on it. **Agree and
+Continue** opens the scan screen and is remembered on the phone. **Not Now**
+goes back to the start screen, and nothing is sent. **Back** on the scan screen
+leads there too, or to the paired app on a phone that has a link. Unpairing
+erases the answer with everything else, so the next pairing asks again (#3380).
+
 ### Demo mode
 
 The store app start screen offers **Pair a Computer** and **Try the Demo**.
@@ -329,3 +353,16 @@ the token only to allowed clients and every success/error response is `no-store`
 The WebUI applies local-only engine route checks before consuming uploads, streams
 proxy request and response bodies, preserves repeated response headers, and bounds
 the engine version probe so a stalled engine does not hold up startup configuration.
+
+### Links to the computer in chat
+
+A phone opens ordinary web links in its browser. When an answer links to a
+computer-local HTTP or HTTPS address, the phone instead shows the address with
+**Open on Computer** and **Copy Link**. Opening it uses the paired computer's
+browser; the dialog reports a failure if the browser cannot open it. For a chat
+running on another computer, only copying is offered, because the address refers
+to that other computer. Computer browsers keep their usual link behavior.
+
+Computer-local means `localhost`, a name ending in `.localhost`, an address in
+`127.0.0.0/8`, `0.0.0.0`, `[::]`, or `[::1]`, with any port. The authenticated
+engine's `POST /open-on-computer` checks this restriction before opening the URL.

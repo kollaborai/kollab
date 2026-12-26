@@ -19,8 +19,9 @@ a tool mid-call (the gem's tool animation).
 park-two-ran) shows only if they ran. A message that carries the note a yes or
 an Allow on a parked card adds gets the approved call again.
 
-usage: fake_llm.py <port file>
-Binds a free port on 127.0.0.1 and writes it to <port file> once listening.
+usage: fake_llm.py <port file> [port]
+Binds the port (a free one when none is given) on 127.0.0.1 and writes it to
+<port file> once listening.
 """
 
 import json
@@ -202,6 +203,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2]) if len(sys.argv) > 2 else 0), Handler)
     Path(sys.argv[1]).write_text(str(server.server_address[1]))
     server.serve_forever()

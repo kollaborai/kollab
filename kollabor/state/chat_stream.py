@@ -77,6 +77,15 @@ def _parse_chat_timestamp(value: Any) -> datetime | None:
     return stamp.astimezone(timezone.utc)
 
 
+def _failed_result(error: Any, output: Any) -> Any:
+    """What a failed call shows: its reason first, then any output the reason does not already hold."""
+    if not error:
+        return output
+    if not isinstance(output, str) or output.strip() in str(error):
+        return str(error)
+    return f"{error}\n\n{output}"
+
+
 def _public_chat_stream_row(row: dict[str, Any]) -> dict[str, Any]:
     """Remove manager-only persistence metadata before exposing a row."""
     return {
@@ -1698,18 +1707,20 @@ class ChatStreamService:
         turn_error = self._turn_errors.get(key)
         if turn_error and turn_error not in reply_text:
             reply_text = f"{reply_text}\n\n{turn_error}" if reply_text else turn_error
-        self._upsert_reply(
-            uid,
-            turn_id,
-            reply_text,
-            status=outcome,
-            history_key=self._turn_history_key(
-                uid, turn_id, event=event, input_ids=input_ids
-            ),
-        )
-        for row_id in self._reply_row_ids.get(key, [])[:-1]:
+        only_tools = key in self._reply_after_tool and key not in self._reply_rows
+        if reply_text or not only_tools:
+            self._upsert_reply(
+                uid,
+                turn_id,
+                reply_text,
+                status=outcome,
+                history_key=self._turn_history_key(
+                    uid, turn_id, event=event, input_ids=input_ids
+                ),
+            )
+        for row_id in self._reply_row_ids.get(key, []):
             row = self._rows.get(uid, {}).get(row_id)
-            if row is not None:
+            if row is not None and row_id != self._reply_rows.get(key):
                 self._upsert(uid, {**row, "status": outcome})
         self._reconcile_silent_reply(uid, turn_id)
         for input_id in input_ids:
@@ -1718,9 +1729,10 @@ class ChatStreamService:
                 continue
             # An agent may accidentally choose both destinations. Any
             # ordinary answer (even before the tool call) wins over the post.
+            # A turn that ends on its tool call has no reply row at all.
             rows = self._rows.get(uid, {})
             replies = self._reply_row_ids.get(key, ())
-            if not replies or any(
+            if any(
                 row_id not in rows or any(
                     part.get("type") == "text" and part["text"].strip() not in {"", ROOM_IDLE}
                     for part in rows[row_id]["parts"]
@@ -1946,8 +1958,15 @@ class ChatStreamService:
         turn_id = self._event_turn_id(event) or self._active_turns.get(uid)
         if event.get("type") == "tool_start" and turn_id is not None:
             key = (uid, turn_id)
-            if key in self._reply_rows:
-                self._reply_after_tool.add(key)
+            if key in self._reply_rows and not self._reply_text.get(key, "").strip():
+                # The reply was only tool calls: their cards are the reply (#3326). The row gives its place back, so
+                # the next text gets the id that the saved history gives it (skip_empty_tool_reply).
+                row_id = self._reply_rows.pop(key)
+                self._reply_row_ids[key].remove(row_id)
+                self._reply_text.pop(key, None)
+                if self._rows.setdefault(uid, {}).pop(row_id, None) is not None:
+                    self._log(uid).publish("row.delete", {"id": row_id})
+            self._reply_after_tool.add(key)
         history_key = self._turn_history_key(
             uid, turn_id, event=event, input_ids=self._event_input_ids(event)
         )
@@ -1992,6 +2011,8 @@ class ChatStreamService:
                 result = acp_data.get("content")
             if result is None:
                 result = event.get("output")
+                if status == "failed":
+                    result = _failed_result(event.get("error"), result)
             if result is not None:
                 part["result"] = copy.deepcopy(result)
             part["is_error"] = status == "failed"
@@ -2021,7 +2042,7 @@ class ChatStreamService:
             prompt_id = uuid.uuid4().hex
         prompt_data = copy.deepcopy(details)
         prompt_data.setdefault(
-            "title", details.get("tool_name") or "Permission requested"
+            "title", details.get("tool_name") or details.get("tool_type") or "Action"
         )
         self._upsert(
             uid,
@@ -4282,6 +4303,10 @@ class ChatStreamService:
             elif kind == "reply":
                 explicit_reply_id = metadata.get("reply_id")
                 segment_index = None
+                if display_calls and not any(
+                    part["type"] != "text" or part["text"].strip() for part in parts
+                ):
+                    parts = []  # blank text around tool calls is no reply (#3326)
                 skip_empty_tool_reply = (
                     source_role == "assistant"
                     and not parts
@@ -4595,6 +4620,8 @@ class ChatStreamService:
                 parts.append({"type": "text", "text": str(raw_part)})
                 continue
             part_type = raw_part.get("type")
+            if part_type in {"text", "reasoning"} and not isinstance(raw_part.get("text"), str):
+                continue  # a row with such a part would stop the whole chat from loading
             if part_type in supported:
                 parts.append(copy.deepcopy(raw_part))
                 continue

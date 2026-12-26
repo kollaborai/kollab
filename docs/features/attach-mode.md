@@ -72,7 +72,7 @@ Read methods (phase 2-4.5):
 - get_conversation, save_conversation
 - get_session_stats, get_active_profile, list_profiles
 - get_permission_state, get_mcp_state, get_hub_state
-- get_processing_state, get_system_info
+- get_processing_state, get_system_info, is_provider_available
 - get_active_agent, list_agents, list_skills
 - get_system_prompt, list_contexts, get_active_context
 

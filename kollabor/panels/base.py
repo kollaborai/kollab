@@ -234,7 +234,8 @@ def make_poll(
 ) -> dict[str, Any]:
     """Ask the browser to re-send ``action`` every ``every_s`` seconds.
 
-    It stops when the panel's response carries no ``poll``.
+    It goes in an ``act()`` result, or in ``describe()`` as ``poll`` for work that
+    goes on while the panel is closed. It stops when a response carries neither.
     """
     return {"action": action, "payload": dict(payload or {}), "every_s": every_s}
 
@@ -258,6 +259,9 @@ def make_field(
     action: Optional[str] = None,
     save_path: Optional[str] = None,
     group: Optional[str] = None,
+    actions: Optional[list[dict[str, Any]]] = None,
+    progress: Optional[float] = None,
+    body: Optional[str] = None,
 ) -> dict[str, Any]:
     """One field in the wire format.
 
@@ -268,7 +272,10 @@ def make_field(
     with no label shows as itself). A picker control sets ``action``: the browser
     posts ``{path: value}`` to that action. ``save_path`` names the file a field
     saves to when that is not the panel's own save target. ``group`` splits a
-    long section into named parts in the web UI.
+    long section into named parts in the web UI. A ``label`` row can carry
+    ``actions``, buttons that run at once and send no unsaved edits
+    (``{id, label, confirm}``; a ``confirm`` text is shown before the second
+    press runs it), ``progress`` (0 to 1) and ``body``, a text to read.
     """
     field = {
         "path": path,
@@ -293,6 +300,12 @@ def make_field(
         field["save_path"] = save_path
     if group:
         field["group"] = group
+    if actions:
+        field["actions"] = actions
+    if progress is not None:
+        field["progress"] = progress
+    if body:
+        field["body"] = body
     return field
 
 

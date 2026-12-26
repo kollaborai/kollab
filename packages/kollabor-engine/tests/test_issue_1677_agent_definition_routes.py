@@ -180,9 +180,10 @@ async def test_project_scope_writes_only_to_selected_workspace(client):
 
 
 @pytest.mark.asyncio
-async def test_rejects_path_traversal_names(client):
+@pytest.mark.parametrize("name", ["%2E%2E", "..%5Cevil"])
+async def test_rejects_path_traversal_names(client, name):
     response = await client.put(
-        "/agents/bundles/%2E%2Eevil/prompt",
+        f"/agents/bundles/{name}/prompt",
         json={"text": "outside", "scope": "global"},
     )
 

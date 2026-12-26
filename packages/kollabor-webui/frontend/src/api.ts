@@ -304,6 +304,8 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  /** False when this provider cannot start: no key, a sign-in that is gone, a missing address. Not about its model. */
+  ready?: boolean;
   api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
@@ -638,9 +640,9 @@ export type NetworkAgent = {
 };
 
 /** An accepted knock contact (#158): a peer device this one linked across rooms.
- * Nothing is permitted with one until `/connect allow` — the section is
- * display-only in the web UI. */
-export type ContactPeer = { key: string; label: string; device?: string; trust?: string };
+ * Nothing is permitted with one until an agent is allowed on the Knocks card,
+ * which its sidebar row opens in `folder` (#3075). */
+export type ContactPeer = { key: string; label: string; device?: string; trust?: string; folder?: string };
 
 /** One workspace's agents on one device, one network (#158). */
 export type NetworkWorkspaceGroup = { label: string; agents: NetworkAgent[] };
@@ -941,6 +943,17 @@ export type PanelFieldType =
   | "textarea"
   | "label";
 
+export type PanelAction = {
+  id: string;
+  label?: string | null;
+  /** Save-style actions get one button per target (`local`, `global`). */
+  targets?: string[] | null;
+  /** Ask once more before sending (true, or the question to show). */
+  confirm?: boolean | string | null;
+  /** Row actions: payload key that carries the row id, besides `id`. */
+  payload_key?: string | null;
+};
+
 /** One setting, as built by the daemon's `make_field`. */
 export type PanelField = {
   /** Config path (forms) or payload key (wizards, picker controls). */
@@ -966,21 +979,16 @@ export type PanelField = {
   is_set?: boolean;
   /** Picker controls only: action to send on change (default: `path`). */
   action?: string | null;
+  /** Label rows only: buttons that run at once and send no unsaved edits. */
+  actions?: PanelAction[] | null;
+  /** Label rows only: how far the running work is, 0 to 1. */
+  progress?: number | null;
+  /** Label rows only: a text to read, larger than the help text. */
+  body?: string | null;
 };
 
 /** `open`: starts expanded even in a long form. */
 export type PanelSection = { id: string; title: string; open?: boolean; fields: PanelField[] };
-
-export type PanelAction = {
-  id: string;
-  label?: string | null;
-  /** Save-style actions get one button per target (`local`, `global`). */
-  targets?: string[] | null;
-  /** Ask once more before sending (true, or the question to show). */
-  confirm?: boolean | string | null;
-  /** Row actions: payload key that carries the row id, besides `id`. */
-  payload_key?: string | null;
-};
 
 export type PanelRow = {
   id: string;
@@ -1006,6 +1014,8 @@ type PanelBase = {
   notice?: string | null;
   /** Opaque state the daemon wants back unchanged in every form action. */
   context?: Record<string, unknown> | null;
+  /** Work is running: send this action, as an answer's own `poll` asks for. */
+  poll?: PanelPoll | null;
 };
 
 export type PanelForm = PanelBase & {
@@ -1043,6 +1053,8 @@ export type AppRow = PanelRow & {
   tags?: string[] | null;
   note?: string | null;
   preview?: string | null;
+  /** The button for a missing program that has an installer of its own ("Get Docker"). */
+  get?: { label: string; url: string } | null;
 };
 
 export type AppsSection = { id: string; title: string; ids: string[] };
@@ -1431,6 +1443,7 @@ export class EngineApi {
       order?: string[];
       order_revision?: number;
       order_warning?: string | null;
+      dock_revision?: number | null;
     }>("/sessions", signal ? { signal } : undefined);
   }
 
@@ -2377,7 +2390,7 @@ export class EngineApi {
   }
 
   connectMcp(sessionId: string, serverName: string) {
-    return this.json<{ ok: boolean; status?: string }>(
+    return this.json<{ ok: boolean; status?: string; error?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/connect`,
       { method: "POST" },
     );

@@ -738,6 +738,11 @@ class LLMProfile:
     # Bumped by ProfileManager.update_profile on every edit. Not serialized: a
     # caller that awaits (such as a model lookup) compares it to see an edit.
     revision: int = field(default=0, compare=False, repr=False)
+    # What was chosen for this session only (a pick, a launch flag, a Profile it started with), where
+    # that is not what the config said. Not serialized; a save ends it.
+    session_choice: Dict[str, Any] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     # Runtime history is persisted separately from profile values so recording
     # a turn never runs the profile/keyring save path.
     last_completed_turn: Optional[Dict[str, str]] = field(
@@ -1417,8 +1422,8 @@ class ProfileManager:
             "description": "Claude Code over ACP",
             "install_guidance": (
                 "Install with: npm install --prefix "
-                "~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save "
-                "@agentclientprotocol/claude-agent-acp@0.89.0"
+                "~/.local/share/kollab/acp-adapters/claude-0.119.2 --no-save "
+                "@agentclientprotocol/claude-agent-acp@0.119.2"
             ),
         },
         "codex-cli": {
@@ -1510,6 +1515,26 @@ class ProfileManager:
         self._detect_env_provider()
         self._load_profile_runtime_state()
         logger.info("Profiles reloaded from config")
+
+    def as_saved(self) -> "ProfileManager":
+        """The profiles as the config has them now. Nothing this manager holds changes."""
+        return ProfileManager(self.config, local_folder=self._local_folder)
+
+    def hold_profile(self, profile: LLMProfile) -> None:
+        """Use this version of a profile from now on, in memory only."""
+        self._profiles[profile.name] = profile
+
+    def saved_profile_names(self) -> set[str]:
+        """Names of the profiles in the shared config file right now.
+
+        Read from the file, so a profile another window saved since this
+        manager loaded is among them. The manager's own state stays as it is.
+        """
+        data = self._read_profile_runtime_config(
+            self._profile_runtime_config_paths()[0]
+        )
+        profiles = self._profile_runtime_llm_config(data or {}).get("profiles")
+        return set(profiles) if isinstance(profiles, dict) else set()
 
     def _profile_runtime_config_paths(self) -> tuple[Path, Optional[Path]]:
         """Return the shared and selected workspace config paths."""
@@ -2421,6 +2446,9 @@ class ProfileManager:
             KOLLAB_{NAME}_SUPPORTS_TOOLS - Enable tool calling (true/false)
             KOLLAB_{NAME}_DESCRIPTION    - Human-readable description
             KOLLAB_{NAME}_EXTRA_HEADERS  - JSON object of extra headers
+            KOLLAB_{NAME}_AZURE_ENDPOINT - Azure OpenAI resource URL
+            KOLLAB_{NAME}_API_VERSION    - Azure OpenAI or Anthropic API version
+            KOLLAB_{NAME}_DEPLOYMENT_ID  - Azure OpenAI deployment name
 
         Args:
             name: Profile name to create
@@ -2457,6 +2485,10 @@ class ProfileManager:
         description = os.environ.get(f"{prefix}DESCRIPTION", "").strip()
         if description:
             set_fields["description"] = description
+        for field_name in ("azure_endpoint", "api_version", "deployment_id"):
+            value = os.environ.get(f"{prefix}{field_name.upper()}", "").strip()
+            if value:
+                set_fields[field_name] = value
 
         # Parse numeric fields
         max_tokens = None
@@ -2555,6 +2587,9 @@ class ProfileManager:
             supports_tools=supports_tools,
             description=description or "Created from env vars",
             extra_headers=extra_headers,
+            azure_endpoint=set_fields.get("azure_endpoint"),
+            api_version=set_fields.get("api_version"),
+            deployment_id=set_fields.get("deployment_id"),
         )
 
         self._profiles[name] = profile
@@ -2612,6 +2647,8 @@ class ProfileManager:
     def save_profile_values_to_config(
         self,
         profile: "LLMProfile",
+        *,
+        new: bool = False,
     ) -> bool:
         """
         Save a profile's values to config.json.
@@ -2621,12 +2658,18 @@ class ProfileManager:
 
         Args:
             profile: Profile to save
+            new: Refuse a name that is already in the global config. Another
+                window may have saved a profile under it since this one read
+                the file.
 
         Returns:
             True if saved successfully
         """
         if profile.is_provisioned:
-            return self._persist_provisioned_profile(profile)
+            saved = self._persist_provisioned_profile(profile)
+            if saved:
+                profile.session_choice = {}
+            return saved
         try:
             # Look up auto-profile metadata if this profile is an
             # env-sourced auto-profile (openrouter-auto, anthropic-auto,
@@ -2779,9 +2822,10 @@ class ProfileManager:
                     if "profiles" not in config_data["kollabor"]["llm"]:
                         config_data["kollabor"]["llm"]["profiles"] = {}
 
-                    config_data["kollabor"]["llm"]["profiles"][
-                        profile.name
-                    ] = _build_profile_dict(secret_name)
+                    saved_profiles = config_data["kollabor"]["llm"]["profiles"]
+                    if new and location == "global" and profile.name in saved_profiles:
+                        raise ValueError(f"'{profile.name}' was saved in the meantime")
+                    saved_profiles[profile.name] = _build_profile_dict(secret_name)
 
                     write_text_atomic(
                         config_path,
@@ -2818,6 +2862,7 @@ class ProfileManager:
                 except Exception as e:
                     logger.debug(f"Skipping local config update: {e}")
 
+            profile.session_choice = {}
             return True
 
         except Exception as e:
@@ -2856,7 +2901,9 @@ class ProfileManager:
 
         previous_error = self._invalid_profile_errors.pop(profile.name, None)
         self._profiles[profile.name] = profile
-        if save_to_config and not self.save_profile_values_to_config(profile):
+        if save_to_config and not self.save_profile_values_to_config(
+            profile, new=previous_error is None
+        ):
             self._profiles.pop(profile.name, None)
             if previous_error:
                 self._invalid_profile_errors[profile.name] = previous_error
@@ -3033,7 +3080,9 @@ class ProfileManager:
         logger.info(f"Created profile: {name}")
 
         if save_to_config:
-            if not self.save_profile_values_to_config(profile):
+            if not self.save_profile_values_to_config(
+                profile, new=name not in self._invalid_profile_errors
+            ):
                 self._profiles.pop(name, None)
                 logger.error("Failed to persist profile: %s", name)
                 return None
@@ -3494,6 +3543,19 @@ class ProfileManager:
             profile.command = tuple(command)
         if env is not None:
             profile.env = dict(env)
+        settings = ("temperature", "max_tokens", "supports_tools", "timeout", "top_p", "streaming")
+        own = {key: getattr(profile, key) for key in settings
+               if getattr(profile, key) != getattr(original_profile, key)}
+        before = dict(profile.session_choice)
+        if profile.model != original_profile.model:
+            before.pop("effort", None)  # chosen for the model before
+            named = {"model": model, "effort": effort}  # the level is this model's, also when it is the one before
+            own.update({key: value for key, value in named.items() if value is not None})
+        elif effort is not None and (profile.effort != original_profile.effort or "model" in before):
+            # A launch names the model as well; only the level was chosen. For a model that this session chose the
+            # level counts also when it reads like the one that the model before left behind.
+            own["effort"] = profile.effort
+        profile.session_choice = {**before, **own}
         profile.revision += 1
 
         # Handle rename
@@ -3520,6 +3582,7 @@ class ProfileManager:
                 if not saved:
                     self._profiles[original_name] = original_profile
                     return False
+                profile.session_choice = {}
             else:
                 if not self.save_profile_values_to_config(profile):
                     if new_name and new_name != original_name:

@@ -29,6 +29,8 @@ export function VoiceRoomProvider({
       const callPacket = (window as Window & { __KOLLAB_PHONE_CALL__?: PhoneTransport["callPacket"] }).__KOLLAB_PHONE_CALL__;
       const phoneAudio = inPhoneApp(window.location.pathname)
         ? createPhoneAudio({
+            // The store app's page policy refuses blob: scripts, so scripts/build-store.mjs ships this one as a file.
+            workletUrl: __KOLLAB_STORE_BUILD__ ? "/dist/phonelink/app/phone-audio-worklet.js" : undefined,
             checkAvailable: () => { if (!callPacket) throw new Error("Phone voice needs an updated PhoneLink connection service."); },
             transport: phoneCallTransport({ callPacket: callPacket ?? (async () => { throw new Error("PhoneLink is disconnected."); }) }),
           })
@@ -197,7 +199,7 @@ export function VoiceRoomBar() {
   const latency = latencyText(room);
   return (
     <div data-slot="aui_voice-room" className="flex min-w-0 flex-col gap-1 px-1 text-xs text-muted-foreground">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2">
         {active ? (
           <>
             <VoiceMicrophoneControl
@@ -209,12 +211,17 @@ export function VoiceRoomBar() {
               type="button"
               // Enabled while starting: a first start installs voice for minutes.
               disabled={room.state === "stopping"}
-              aria-label="Stop voice room"
-              title="Stop Voice"
+              aria-label={room.state === "starting" ? "Cancel voice setup" : "Stop voice room"}
+              title={room.state === "starting" ? "Cancel voice setup" : "Stop Voice"}
               onClick={() => void ctx.controller.stop()}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-muted disabled:opacity-50"
+              className={
+                room.state === "starting"
+                  ? "flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-destructive hover:bg-muted disabled:opacity-50"
+                  : "flex size-7 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-muted disabled:opacity-50"
+              }
             >
               <StopCircleFilled className="size-3.5 fill-current" />
+              {room.state === "starting" ? "Cancel" : null}
             </button>
           </>
         ) : null}
@@ -247,6 +254,11 @@ export function VoiceRoomBar() {
         // What a start is doing: on first use, installing voice support.
         <div role="status" data-slot="aui_voice-room-detail">
           {room.detail}
+        </div>
+      ) : null}
+      {active && room.state === "starting" ? (
+        <div role="note" data-slot="aui_voice-room-first-start">
+          First start can take several minutes while voice support installs.
         </div>
       ) : null}
       {room.error ? (

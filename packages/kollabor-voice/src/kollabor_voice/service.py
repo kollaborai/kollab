@@ -22,8 +22,12 @@ from .control import (
     LEASE_SECONDS,
     MAX_REQUEST,
     PROTOCOL,
+    RECORDING_LEASE_SECONDS,
+    ROOM_LEASE_SECONDS,
+    SetupWanted,
     VoiceError,
     atomic_json,
+    end_setup_processes,
     install_identity,
     prepare_root,
     service_root,
@@ -48,8 +52,10 @@ class VoiceService:
         recorder_factory=None,
         segmenter_factory=None,
         player=None,
+        while_wanted=None,
     ):
         self.root = root
+        self.while_wanted = while_wanted
         prepare_root(root)
         self.instance_id = str(uuid.uuid4())
         self.install = install_identity()  # the code it started with, kept until it exits
@@ -76,6 +82,7 @@ class VoiceService:
         self.transcribing = False
         self.last_transcript = None
         self.segments = asyncio.Queue(maxsize=8)
+        self.unjudged = 0  # samples in that queue and in the segment being transcribed
         self.tasks = []
         self.setup_task = None
         self.server = None
@@ -135,6 +142,27 @@ class VoiceService:
             asyncio.create_task(self.transcribe(), name="voice-transcribe"),
         ]
         self.setup_task = asyncio.create_task(self.prepare(), name="voice-setup")
+        if self.while_wanted:
+            self.tasks.append(asyncio.create_task(self.end_unwanted_setup(), name="voice-setup-wanted"))
+
+    async def end_unwanted_setup(self):
+        """End the first setup when nobody waits for it any more (#2975). A finished setup stays, a used one too."""
+        wanted = SetupWanted(self.root, self.while_wanted)
+        while wanted():
+            tasks = (self.setup_task, self.speech_prepare_task, self.stt_prepare_task)
+            loading = any(task and not task.done() for task in tasks)
+            if self.owner or (self.setup["state"] in {"ready", "error"} and not loading):
+                return
+            await asyncio.sleep(min(1, self.while_wanted / 2))
+        log.info("Nobody waits for the voice setup any more: ending it")
+        (self.root / "setup.json").unlink(missing_ok=True)
+        self.end_process()
+
+    def end_process(self):
+        """At once. close() would wait for a download that no longer answers."""
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        end_setup_processes()
+        os._exit(0)
 
     async def prepare(self):
         try:
@@ -142,11 +170,24 @@ class VoiceService:
             from .audio import LocalModels, StreamPlayer
             from .output import SpeechQueue
             from .speech import SpeechEngine
+            from .speech_settings import load_speech_preferences
             from .transcription import TranscriptionEngine
 
             loop = asyncio.get_running_loop()
+            preferences = load_speech_preferences(self.root)
+            # These bundles download even when another engine is selected: they
+            # transcribe or speak while it prepares. Say so in the banner.
+            fallbacks = {
+                "whisper-base": preferences.get("stt_engine") != "whisper",
+                "kokoro": preferences.get("tts_engine") != "kokoro",
+            }
 
             def update(**state):
+                detail = state.get("detail")
+                if detail and state.get("state") in {"downloading", "checking"}:
+                    head, sep, tail = detail.partition(" / ")
+                    if fallbacks.get(head.removeprefix("Verifying ")):
+                        state["detail"] = f"{head} (fallback){sep}{tail}"
                 loop.call_soon_threadsafe(lambda: self.progress(**state))
 
             paths = await asyncio.to_thread(
@@ -205,10 +246,7 @@ class VoiceService:
                 )
             self.progress(state="ready", detail="Transcription and speech ready")
             async with self.lifecycle:
-                if (
-                    self.owner
-                    and time.monotonic() - self.owner["heartbeat"] < LEASE_SECONDS
-                ):
+                if self.owner_alive():
                     await self.start_capture()
         except asyncio.CancelledError:
             raise
@@ -217,18 +255,25 @@ class VoiceService:
             self.error = str(exc)
             self.progress(state="error", detail=str(exc))
 
+    def owner_alive(self) -> bool:
+        """The chat that holds voice still answers."""
+        if not self.owner:
+            return False
+        if self.gate.recording:
+            lease = RECORDING_LEASE_SECONDS
+        else:
+            lease = LEASE_SECONDS if self.owner.get("capture", True) else ROOM_LEASE_SECONDS
+        return time.monotonic() - self.owner["heartbeat"] < lease
+
     def authorize(self, token, epoch):
-        if (
-            not self.owner
-            or time.monotonic() - self.owner["heartbeat"] >= LEASE_SECONDS
-        ):
+        if not self.owner_alive():
             raise VoiceError(
                 "lease_expired", "Voice connection expired"
             )
         if token != self.owner["token"] or epoch != self.owner["epoch"]:
             raise VoiceError(
                 "not_owner",
-                "Voice is active in another chat; run /voice on",
+                "Voice is active in another chat",
             )
 
     def status(self):
@@ -257,6 +302,7 @@ class VoiceService:
             "instance_id": self.instance_id,
             "install": self.install,
             "owner": self.owner["client_id"] if self.owner else None,
+            "owner_names": self.owner.get("names", []) if self.owner else [],
             "owner_epoch": self.owner["epoch"] if self.owner else None,
             "device": getattr(self.recorder, "device_name", None),
             "frame_age": age,
@@ -282,7 +328,7 @@ class VoiceService:
             "transcription": (
                 self.stt.status() if self.stt else {"state": "off", "engine": None}
             ),
-            "speaker": self.gate.status(),
+            "speaker": self.gate.status(self.unjudged_seconds()),
             "echo_cancellation": {
                 "enabled": self.echo_cancellation,
                 "active": self.echo is not None,
@@ -360,6 +406,9 @@ class VoiceService:
         if op == "speaker_forget":
             # Deleting a voiceprint needs no microphone lease.
             return {"forgotten": self.gate.forget(), "speaker": self.gate.status()}
+        if op == "speaker_cancel":
+            self.gate.cancel()  # nor does ending a recording; a saved voiceprint stays
+            return self.gate.status()
         delegated = self.delegates.get(request.get("token"))
         if delegated:
             if op not in {
@@ -589,6 +638,7 @@ class VoiceService:
         if self.recorder or not self.owner or self.setup["state"] != "ready":
             return
         if not self.owner.get("capture", True):
+            self.apply_capture_preferences()
             return  # a room lease: audio arrives over audio.sock, not this mic
         if self.speech and self.speech.status()["state"] != "ready":
             return
@@ -613,7 +663,7 @@ class VoiceService:
                 self.capture_stuck("recorder.start")
                 raise VoiceError(
                     "capture_start_timeout",
-                    "Microphone did not open; run /voice again to restart voice",
+                    "Microphone did not open; turn voice on again to restart it",
                 ) from None
         except Exception as exc:
             log.exception("Voice capture failed to start")
@@ -709,12 +759,17 @@ class VoiceService:
         self.stuck = True
         self.shutdown.set()
 
+    def unjudged_seconds(self) -> float:
+        speaking = sum(map(len, self.segmenter.active)) if self.segmenter else 0
+        return (self.unjudged + speaking) / 16000
+
     def submit(self, segment, final=True):
         if not self.owner:
             return
         segment.final = segment.final and final
         try:
             self.segments.put_nowait((segment, self.owner["epoch"]))
+            self.unjudged += len(segment.audio)
         except asyncio.QueueFull:
             self.gap(
                 "Transcription queue overflow", segment.started_at, segment.ended_at
@@ -798,10 +853,7 @@ class VoiceService:
                             raise RuntimeError(
                                 f"{task.get_name()} stopped: {task.exception()}"
                             )
-                    if (
-                        self.owner
-                        and time.monotonic() - self.owner["heartbeat"] >= LEASE_SECONDS
-                    ):
+                    if self.owner and not self.owner_alive():
                         await self.release_owner()
                     recorder = self.recorder
                     if recorder:
@@ -837,12 +889,13 @@ class VoiceService:
         except OSError:
             return None
 
-    async def judge_speaker(self, audio, overlap):
+    async def judge_speaker(self, audio, overlap, started_at=None):
         """Speaker fields for a transcript record. A failing gate passes speech."""
-        if not self.gate.needed:
+        # A segment that began during a finished recording is still judged: it is not a request.
+        if not self.gate.needed and (started_at or 0) >= (self.gate.saved_at or 0):
             return {}
         try:
-            return await asyncio.to_thread(self.gate.judge, audio, overlap)
+            return await asyncio.to_thread(self.gate.judge, audio, overlap, started_at)
         except Exception as exc:
             log.exception("Speaker gate failed")
             self.gate.state, self.gate.detail = "error", f"Speaker gate failed: {exc}"
@@ -858,10 +911,7 @@ class VoiceService:
         try:
             await asyncio.to_thread(self.speech.configure)
             async with self.lifecycle:
-                if (
-                    self.owner
-                    and time.monotonic() - self.owner["heartbeat"] < LEASE_SECONDS
-                ):
+                if self.owner_alive():
                     await self.start_capture()
         except Exception:
             log.exception("Speech engine preparation failed")
@@ -886,7 +936,9 @@ class VoiceService:
                         self.owner and self.owner["epoch"] == epoch and self.recorder
                     )
                     # Who spoke: the enrolled user, another speaker, unjudged.
-                    fields = await self.judge_speaker(segment.audio, bool(overlap))
+                    fields = await self.judge_speaker(
+                        segment.audio, bool(overlap), segment.started_at
+                    )
                     if self.echo is not None:
                         fields["echo_cancellation"] = True
                     record = self.transcript.append(
@@ -920,6 +972,7 @@ class VoiceService:
                         await self.stop_capture()
             finally:
                 self.transcribing = False
+                self.unjudged -= len(segment.audio)
                 self.segments.task_done()
 
     async def close(self):
@@ -954,8 +1007,8 @@ class VoiceService:
             path.unlink()
 
 
-async def serve(root):
-    service = VoiceService(root)
+async def serve(root, while_wanted=None):
+    service = VoiceService(root, while_wanted=while_wanted)
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, service.shutdown.set)
@@ -973,6 +1026,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=service_root())
     parser.add_argument("--lock-fd", type=int)
+    parser.add_argument("--while-wanted", type=float)
     args = parser.parse_args()
     prepare_root(args.root)
     logging.basicConfig(level=logging.INFO)
@@ -983,7 +1037,7 @@ def main():
     )
     if not file_lock.try_lock(lock.fileno()):
         return
-    asyncio.run(serve(args.root))
+    asyncio.run(serve(args.root, args.while_wanted))
 
 
 if __name__ == "__main__":

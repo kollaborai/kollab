@@ -91,7 +91,7 @@ Keep these three names separate:
   prompt, prompt sections, allowed tools, and declared skills.
 - **Provider/Profile** — the Provider is the model connection; a Profile names
   that connection with a model and effort. See
-  [Providers and Profiles](docs/features/providers.md).
+  [Providers and Profiles](https://github.com/kollaborai/kollab/blob/main/docs/features/providers.md).
 
 Copy a saved profile in the terminal with `/model copy <source-profile> <new-name>`,
 then switch with `/model set <new-name>`. The Web UI Profiles panel also has a
@@ -106,7 +106,7 @@ is redacted in the edit form, saving other fields
 preserves it; a separate control explicitly replaces it with the visible URL.
 Environment-backed API keys are not copied: set
 `KOLLAB_<NEW_PROFILE>_API_KEY` (or `KOLLAB_API_KEY`) before copying an
-environment-backed profile. See [Providers and Profiles](docs/features/providers.md)
+environment-backed profile. See [Providers and Profiles](https://github.com/kollaborai/kollab/blob/main/docs/features/providers.md)
 for setup and job selection.
 
 This launch runs the `coder` bundle under the `lapis` identity with the
@@ -326,8 +326,11 @@ in the composer to prevent more follow-ups. Work already in progress can finish.
 Choose an agent in the right panel to inspect that agent's tools or settings.
 The room input still sends to both agents. Use **Open Direct Chat** for a
 private message.
-Pins, display preferences and the room list stay in
-this browser. Use the room's three-dot menu to select **Rename Room** or
+
+When your phone connects to this computer, it shares your pins, primary
+agent, custom rows and rooms. After updating, open each desktop browser
+with saved pins or rooms once to import them. Display settings and folded folders stay
+on each device. Use the room's three-dot menu to select **Rename Room** or
 **Remove Room** and then **Confirm Removal**. Both chats stay intact.
 
 <p align="center">
@@ -356,12 +359,12 @@ KOLLAB_WEBUI_HOSTS=192.168.1.20 kollab --web-ui
 
 The WebUI is direct-bind only: wildcards, public interfaces, forwarded client
 headers and reverse proxies are rejected.
-See [PhoneLink](docs/features/phone-access.md) before connecting a phone.
+See [PhoneLink](https://github.com/kollaborai/kollab/blob/main/docs/features/phone-access.md) before connecting a phone.
 
 The sidebar's **Learn** entry opens a guided tour of networks, devices, workspaces,
 agents, profiles, the koordinator, Hub messaging, voice, and system prompts.
 Lesson progress is saved in this browser; **What's New**
-uses the canonical changelog. See the [Learn feature guide](docs/features/learn.md).
+uses the canonical changelog. See the [Learn feature guide](https://github.com/kollaborai/kollab/blob/main/docs/features/learn.md).
 
 ## Apps
 
@@ -437,7 +440,7 @@ nightly builds of `main` (binary installs only), set
 `kollabor.updates.include_prereleases` to `true` in the global
 `~/.kollab/config.json`; the newer of nightly or stable is installed. pip, uv,
 pipx and Kollab.app installs ignore that setting
-([Nightly builds](docs/configuration.md#nightly-builds)).
+([Nightly builds](https://github.com/kollaborai/kollab/blob/main/docs/configuration.md#nightly-builds)).
 
 Python package managers:
 
@@ -504,11 +507,11 @@ Your settings, conversations and API keys stay. To delete those too, add `--purg
 
 ## Quick Start
 
-New here? Launch Kollab and run **`/setup`** — a guided wizard walks you through
-picking a provider, entering your API key, choosing a model, optionally testing
-the connection, and saving it as your active profile. No env vars or JSON
-required. (ChatGPT sign-in delegates to `/login`; Azure/advanced is configured
-in `config.json` — see [docs/providers.md](https://github.com/kollaborai/kollab/blob/main/docs/providers.md).)
+New here? Launch Kollab. While no provider is set up, the first launch opens
+**Add Provider** by itself: pick a provider, enter its API key, choose a model,
+and it becomes your active profile. No env vars or JSON required. Run
+**`/setup`** to open it again any time. (ChatGPT sign-in delegates to `/login`;
+Azure/advanced is configured in `config.json` — see [docs/providers.md](https://github.com/kollaborai/kollab/blob/main/docs/providers.md).)
 
 Prefer environment variables? Kollab also auto-detects common provider vars:
 
@@ -519,6 +522,8 @@ Prefer environment variables? Kollab also auto-detects common provider vars:
 | `GEMINI_API_KEY` | Google | Gemini models |
 | `OPENROUTER_API_KEY` | OpenRouter | Gateway to many providers |
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI | Requires Azure endpoint and model settings |
+| `KOLLAB_OLLAMA_PROVIDER=custom`, `KOLLAB_OLLAMA_BASE_URL`, `KOLLAB_OLLAMA_MODEL` | Ollama | No API key. Then run `kollab --llm ollama` |
+| `KOLLAB_LMSTUDIO_PROVIDER=custom`, `KOLLAB_LMSTUDIO_BASE_URL`, `KOLLAB_LMSTUDIO_MODEL` | LM Studio | No API key. Start LM Studio's local server, then run `kollab --llm lmstudio` |
 
 ```bash
 export OPENAI_API_KEY="<your-openai-api-key>"
@@ -611,7 +616,7 @@ cat document.txt | kollab "summarize this" -p
 git diff | kollab "write a concise commit message" -p --timeout 30s
 ```
 
-See [pipe mode](docs/features/pipe-mode.md) for JSON fields and exit codes.
+See [pipe mode](https://github.com/kollaborai/kollab/blob/main/docs/features/pipe-mode.md) for JSON fields and exit codes.
 
 ### Launch Agents
 

@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import signal
 import tempfile
+import time
 from pathlib import Path
 
 PROTOCOL = 1
 LEASE_SECONDS = 3.0
+# While a voiceprint is recorded. A busy computer can freeze a chat for longer than 3 s, and the reading would be lost.
+RECORDING_LEASE_SECONDS = 15.0
+# A room in the web UI never holds this computer's microphone, and a newer chat takes voice at once either way.
+# So a room on a busy computer may stand still for up to a minute and lose nothing (#3504).
+ROOM_LEASE_SECONDS = 60.0
 MAX_REQUEST = 128 * 1024
 
 
@@ -27,6 +35,35 @@ def socket_path(root: Path) -> Path:
     if len(os.fsencode(path)) >= 100:
         raise RuntimeError("Voice data path is too long for a local socket")
     return path
+
+
+def want_setup(root: Path) -> None:
+    """Whoever waits for the voice setup says so again and again; the setup ends when nobody does (#2975)."""
+    with contextlib.suppress(OSError):  # no voice folder: nothing to wait for
+        (root / "wanted").touch()
+
+
+class SetupWanted:
+    """True until want_setup has been silent for that long. The computer's sleep does not count."""
+
+    def __init__(self, root: Path, seconds: float):
+        self.path, self.seconds = root / "wanted", seconds
+        self.mark, self.since = None, time.monotonic()
+
+    def __call__(self) -> bool:
+        try:
+            mark = self.path.stat().st_mtime_ns
+        except OSError:
+            mark = None
+        if mark != self.mark:
+            self.mark, self.since = mark, time.monotonic()
+        return time.monotonic() - self.since < self.seconds
+
+
+def end_setup_processes() -> None:
+    """End every process of this setup, such as its installer. VoiceClient.launch gives them a group of their own."""
+    if os.getpgrp() == os.getpid():
+        os.killpg(os.getpid(), signal.SIGTERM)
 
 
 def atomic_json(path: Path, value: dict) -> None:

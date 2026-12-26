@@ -55,7 +55,7 @@ class SpeechReadiness:
 
 @dataclass(frozen=True)
 class SttEvent:
-    kind: str  # speech_start | transcript
+    kind: str  # speech_start | transcript | speaker_rejected
     text: str = ""
     language: str | None = None
     final: bool = True
@@ -83,6 +83,16 @@ def _failed(detail: str) -> SpeechReadiness:
     return SpeechReadiness(state, detail, retryable=True)
 
 
+def _step_detail(stt: dict, tts: dict) -> str:
+    """The live step of a model that is still loading, warming or installing."""
+    for source in (tts, stt):
+        if source.get("state") in {"loading", "warming", "installing"}:
+            detail = str(source.get("detail") or "")
+            if detail:
+                return detail
+    return ""
+
+
 def map_readiness(status: dict) -> SpeechReadiness:
     """The single service-state to room-state mapping."""
     stt, tts = status.get("transcription") or {}, status.get("speech") or {}
@@ -101,7 +111,7 @@ def map_readiness(status: dict) -> SpeechReadiness:
                 bytes_total=source.get("total"),
             )
     if setup in {"starting", "loading", "warming", "installing", "checking"}:
-        return SpeechReadiness("starting", str(status.get("detail", "")))
+        return SpeechReadiness("starting", _step_detail(stt, tts) or str(status.get("detail", "")))
     if setup == "error" or status.get("error"):
         return _failed(str(status.get("error") or status.get("detail", "")))
     if stt.get("engine") != "parakeet":
@@ -126,7 +136,9 @@ def map_readiness(status: dict) -> SpeechReadiness:
     if stt.get("state") == "ready" and tts.get("state") == "ready":
         return SpeechReadiness("ready")
     if setup in {"ready", "off", "listening"}:
-        return SpeechReadiness("starting", "Preparing transcription and speech")
+        return SpeechReadiness(
+            "starting", _step_detail(stt, tts) or "Preparing transcription and speech"
+        )
     return SpeechReadiness("idle")
 
 
@@ -142,6 +154,7 @@ def _raise(frame_body: dict):
 class SpeechAdapter:
     client: VoiceClient = field(default_factory=VoiceClient)
     lease: dict | None = None
+    claim: dict = field(default_factory=dict)  # what `acquire` asked for
     streams: dict = field(default_factory=dict)
     beat: asyncio.Task | None = None
     stats: SpeechStats = field(default_factory=SpeechStats)
@@ -167,22 +180,38 @@ class SpeechAdapter:
     # -- lease: a room holds the service lease but never opens the local mic ---
 
     async def acquire(self, voice_session_id: str) -> None:
-        claim = uuid.uuid4().hex
-        result = await self.client.call(
-            "claim",
-            client_id=f"livekit:{voice_session_id}",
-            claim_id=claim,
-            activated_at=time.time(),
-            capture=False,
-        )
-        self.lease = {"token": result["token"], "epoch": result["epoch"]}
+        self.claim = {
+            "client_id": f"livekit:{voice_session_id}",
+            "claim_id": uuid.uuid4().hex,
+            "activated_at": time.time(),
+            "capture": False,
+        }
+        await self._claim()
         self.beat = asyncio.create_task(self._heartbeat(), name="voice-room-lease")
+
+    async def _claim(self) -> None:
+        result = await self.client.call("claim", **self.claim)
+        self.lease = {"token": result["token"], "epoch": result["epoch"]}
+
+    async def _call_as_owner(self, op: str, **params) -> dict:
+        """A room that was frozen for too long lost its lease: claim it again (#3504).
+
+        It is the same claim with its first time stamp, so the service refuses it
+        when another chat took voice since.
+        """
+        try:
+            return await self.client.call(op, **params, **self.lease)
+        except VoiceError as exc:
+            if exc.code != "lease_expired":
+                raise
+        await self._claim()
+        return await self.client.call(op, **params, **self.lease)
 
     async def _heartbeat(self):
         while True:
             await asyncio.sleep(LEASE_BEAT_S)
             with contextlib.suppress(VoiceError, OSError, TimeoutError):
-                await self.client.call("heartbeat", **self.lease)
+                await self._call_as_owner("heartbeat")
 
     async def release(self) -> None:
         if self.beat:
@@ -211,13 +240,12 @@ class SpeechAdapter:
         if not self.lease:
             raise AdapterError("models_not_ready", "Voice lease is not held", True)
         try:
-            grant = await self.client.call(
+            grant = await self._call_as_owner(
                 "audio_capability",
                 owner_id=binding.owner_id,
                 voice_session_id=binding.voice_session_id,
                 generation=binding.generation,
                 direction=direction,
-                **self.lease,
             )
         except VoiceError as exc:
             raise AdapterError(exc.code, str(exc)) from exc
@@ -295,6 +323,8 @@ class SpeechAdapter:
                 event = body.get("event")
                 if event == "speech_start":
                     yield SttEvent("speech_start")
+                elif event == "speaker_rejected":
+                    yield SttEvent("speaker_rejected")
                 elif event == "transcript":
                     yield SttEvent(
                         "transcript",

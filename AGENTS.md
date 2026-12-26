@@ -229,7 +229,7 @@ Base plugin API from `BasePlugin`:
 Existing plugin examples worth copying:
 - `plugins/agent_orchestrator/plugin.py`
 - `plugins/context_compaction_plugin.py`
-- `plugins/example_context_plugin.py`
+- `plugins/_example_context_plugin.py`
 - `plugins/hook_monitoring_plugin.py`
 - `plugins/terminal_plugin.py`
 - `plugins/save_conversation_plugin.py`

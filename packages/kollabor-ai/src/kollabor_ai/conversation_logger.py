@@ -440,15 +440,15 @@ class KollaborConversationLogger:
             self._reparent_seen = signature
         return self._reparent
 
-    def _edit_reparent(self, add: Dict[str, Any], remove: Any = ()) -> None:
+    def _edit_reparent(self, session_file: Path, add: Dict[str, Any], remove: Any = ()) -> None:
         """Atomically add cuts to the shared file, or take some back.
 
         A stable sibling lock coordinates readers and writers across the atomic
         replacement. Invalid sidecar data is left untouched rather than replaced
         with an empty map during a rollback.
         """
-        path = self._reparent_path()
-        with locked_file(self._reparent_lock_path(), "a+", private=True):
+        path = self._reparent_path(session_file)
+        with locked_file(self._reparent_lock_path(session_file), "a+", private=True):
             try:
                 with locked_file(path, "r", private=True) as f:
                     shared = json.load(f)
@@ -1468,7 +1468,8 @@ class KollaborConversationLogger:
             )
             if dropped is None:
                 return None
-            self._reparent.update(dropped)
+            if path == self.session_file:
+                self._reparent.update(dropped)
             return dropped
 
     def _rewrite_voice_turn_with_file_locks(
@@ -1487,7 +1488,7 @@ class KollaborConversationLogger:
                     _session_file_write_lock_path(path), "a+", private=True
                 ):
                     try:
-                        self._edit_reparent(dropped)  # new appends thread past the cut
+                        self._edit_reparent(path, dropped)  # new appends thread past the cut
                         with open(path, "rb") as log, open(temp, "ab") as new:
                             log.seek(end)
                             # Appends during cut construction may still hang under a
@@ -1497,11 +1498,11 @@ class KollaborConversationLogger:
                     except BaseException:
                         Path(temp).unlink(missing_ok=True)
                         try:
-                            self._edit_reparent({}, remove=dropped)
+                            self._edit_reparent(path, {}, remove=dropped)
                         except (OSError, ValueError) as e:
                             logger.warning(
                                 "voice cut not taken back from %s: %s",
-                                self._reparent_path(),
+                                self._reparent_path(path),
                                 e,
                             )
                         raise

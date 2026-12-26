@@ -6,7 +6,6 @@ type McpState =
   | { sessionId: string; status: "sessionless" | "loading" | "empty" | "error" }
   | { sessionId: string; status: "ready"; servers: Record<string, McpServer> };
 
-const NOTE = "Per-agent choice is not built yet.";
 const START = "Start a chat to see its MCP servers.";
 const EMPTY = "No MCP servers are listed for this chat.";
 const UNAVAILABLE = "MCP server status is unavailable.";
@@ -59,7 +58,6 @@ export function AgentMcpServers({ api, sessionId }: { api: EngineApi; sessionId:
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4 text-sm sm:px-6">
-      <p className="text-muted-foreground">{NOTE}</p>
       {status === "sessionless" ? <p className="text-muted-foreground">{START}</p>
         : status === "loading" ? <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} label="Loading MCP servers" /></div>
           : status === "empty" ? <p className="text-muted-foreground">{EMPTY}</p>
@@ -83,5 +81,5 @@ export function AgentMcpServers({ api, sessionId }: { api: EngineApi; sessionId:
 }
 
 export function AgentPlugins() {
-  return <div className="flex flex-1 px-4 py-5 text-sm text-muted-foreground sm:px-6">{NOTE}</div>;
+  return <div className="flex flex-1 px-4 py-5 text-sm text-muted-foreground sm:px-6">Agents share their plugins. Choose them in Settings &gt; Plugins.</div>;
 }

@@ -90,6 +90,7 @@ class AzureOpenAIProvider(OpenAIProvider):
                 "base_url": base_url,
                 "timeout": self.config.timeout,
                 "default_headers": {"api-key": self.config.api_key},
+                "default_query": {"api-version": self.config.api_version},
                 "max_retries": 0,
             }
 
@@ -182,25 +183,15 @@ class AzureOpenAIProvider(OpenAIProvider):
         """
         Construct Azure OpenAI base URL from endpoint.
 
-        Azure format: https://{resource}.openai.azure.com/openai/deployments/{deployment}/
-                     or with api-version: ?api-version={version}
-
-        Args:
-            config: Azure OpenAI configuration
+        Azure format: https://{resource}.openai.azure.com/openai/deployments/{deployment}
+        The client adds ?api-version={version} to every request.
 
         Returns:
             Constructed base URL
         """
         endpoint = self.config.azure_endpoint.rstrip("/")
 
-        # Azure OpenAI base URL format
-        base_url = f"{endpoint}/openai/deployments/{self.model}"
-
-        # Add API version as query parameter
-        # Note: The SDK handles this differently for Azure vs OpenAI
-        # For Azure, we often need to append api-version to requests
-
-        return base_url
+        return f"{endpoint}/openai/deployments/{self.config.deployment_id or self.model}"
 
     def _prepare_request_params(
         self,

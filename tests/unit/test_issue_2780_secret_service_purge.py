@@ -21,6 +21,10 @@ def test_secret_service_clear_failure_is_reported(tmp_path) -> None:
         encoding="utf-8",
     )
     secret_tool.chmod(0o755)
+    # The Secret Service is Linux's keyring: on a Mac the script would ask the login keychain.
+    uname = box.bin / "uname"
+    uname.write_text("#!/bin/sh\necho Linux\n", encoding="utf-8")
+    uname.chmod(0o755)
 
     result = suite.run_sh(box, "--yes", "--purge")
 

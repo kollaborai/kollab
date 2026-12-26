@@ -24,13 +24,20 @@ logger = logging.getLogger(__name__)
 PROGRESS_AFTER_S = (8, 17)  # still-working lines while the agent has said nothing
 # A stopped delivery tries again on its own, waiting longer each time (seconds).
 OBSERVER_RETRY_S, OBSERVER_RETRY_MAX_S = 5, 120
-# /voice enroll: about 30 seconds read aloud, covering most English sounds.
+# Settings > Voice, Record Voiceprint: how often the recording is checked, and how long it goes on
+# after the last Settings screen stopped asking about it (seconds).
+RECORDING_TICK_S, RECORDING_UNWATCHED_S = 0.35, 15
+# Read aloud to make a voiceprint. It covers most English sounds, and one reading lasts longer than
+# the 30 seconds that count.
 ENROLL_PASSAGE = (
     "On quiet mornings I make coffee, open the window and listen to the birds. "
     "Then I check my notes, fix whatever broke overnight and plan the day. My "
     "favorite lunch is a warm bowl of soup with fresh bread. In the evening we "
     "walk the dog past the park, talk about the weather, and watch the sky turn "
-    "orange, purple and gray before it gets dark."
+    "orange, purple and gray before it gets dark. On weekends I drive to the lake "
+    "with a thermos of tea and a good book. The water is cold, but the view is "
+    "worth the trip, and nobody asks me for anything until the sun goes down. I "
+    "always bring a jacket, because the wind picks up around five."
 )
 
 
@@ -92,6 +99,8 @@ class VoicePlugin(BasePlugin):
         self._spoken_replies = deque(maxlen=64)
         self._observer_backoff = OBSERVER_RETRY_S
         self._restart_delay = OBSERVER_RETRY_S  # before the client starts again
+        self._recording = None  # the voiceprint recording Settings started
+        self.recording_seen = 0.0  # when a Settings screen last asked about it
 
     @staticmethod
     def get_default_config():
@@ -239,6 +248,102 @@ class VoicePlugin(BasePlugin):
             "/voice config to use it."
         )
 
+    @property
+    def recording(self):
+        """Settings is recording a voiceprint, or getting voice ready for it."""
+        return self._recording is not None and not self._recording.done()
+
+    async def record_voiceprint(self):
+        """Record from Settings. Voice that is off is on only for the recording."""
+        from kollabor_voice.client import VoiceClient
+
+        from kollabor_agent.agent_manager import default_display_name
+
+        if self.recording:
+            return
+        if not self.requested:
+            voice = {}
+            try:
+                voice = await VoiceClient().call("status")
+            except TimeoutError:
+                raise RuntimeError("Voice is busy. Try again in a moment.") from None
+            except OSError, ValueError, RuntimeError:
+                pass  # no voice service yet, so nobody is talking to it
+            if voice.get("owner"):
+                names = voice.get("owner_names") or []  # Kollab, then the agent's own name
+                raise RuntimeError(
+                    f"Voice is on in the chat with {default_display_name(names[1])}. "
+                    "Press the microphone there to turn it off, then record."
+                    if len(names) > 1
+                    else "Voice is on in another chat. Turn it off there, then record."
+                )
+        self.recording_seen = time.monotonic()
+        self._recording = asyncio.create_task(
+            self._record(self.requested), name="voiceprint-recording"
+        )
+
+    async def _record(self, was_on):
+        """One recording. Its result is what Settings says at the end; it raises why it failed."""
+        began = time.time()
+        try:
+            if not was_on:
+                await self.start_voice()
+            while self._state.get("state") != "listening":
+                await self._still_recording()
+            await self._client.call("speaker_enroll", **self._auth())
+            speaker = {"enrollment": True}
+            while speaker["enrollment"]:
+                await self._still_recording()
+                speaker = (await self._patient_call("status"))["speaker"]
+            if (speaker["saved_at"] or 0) < began:
+                raise RuntimeError(
+                    speaker["detail"] or "The recording stopped early. Nothing was saved."
+                )
+            return "Voiceprint saved."
+        except OSError:
+            raise RuntimeError(
+                "Voice stopped during the recording. Nothing was saved."
+            ) from None
+        finally:
+            if not was_on:
+                await self.stop_voice()
+            else:
+                with contextlib.suppress(Exception):
+                    await self._client.call("speaker_cancel")
+
+    async def _still_recording(self):
+        """Wait a moment, and end the recording when voice is off or nobody looks at it."""
+        await asyncio.sleep(RECORDING_TICK_S)
+        if not self.requested:
+            raise RuntimeError(
+                self._state.get("error") or "Voice was turned off. Nothing was saved."
+            )
+        if time.monotonic() - self.recording_seen > RECORDING_UNWATCHED_S:
+            raise RuntimeError(
+                "The recording stopped: Settings was closed, or this computer was too busy. Nothing was saved."
+            )
+
+    def recording_outcome(self):
+        """What the recording that just ended has to say, once; raises why it failed."""
+        if self._recording is None or self.recording:
+            return ""
+        ended, self._recording = self._recording, None
+        return ended.result()
+
+    async def cancel_voiceprint(self):
+        """End a recording, also one /voice enroll started. A saved voiceprint stays."""
+        from kollabor_voice.client import VoiceClient
+
+        if self.recording:
+            self._recording.cancel()
+            await asyncio.wait([self._recording])
+        else:
+            with contextlib.suppress(OSError):  # no voice service, so no recording
+                await VoiceClient().call("speaker_cancel")
+        self._recording = None
+        self._refresh()
+        return "Recording cancelled."
+
     async def forget_voiceprint(self):
         """Delete the voiceprint, with or without the voice service running."""
         from kollabor_voice.client import VoiceClient
@@ -382,13 +487,14 @@ class VoicePlugin(BasePlugin):
 
     async def _run(self):
         from kollabor_voice.client import VoiceClient
-        from kollabor_voice.control import VoiceError
+        from kollabor_voice.control import VoiceError, want_setup
 
         self._client = VoiceClient()
         activated = time.time()
         try:
 
             def update(state):
+                want_setup(self._client.root)  # /voice off ends a setup nobody else waits for (#2975)
                 self._state = state
                 self._refresh()
 
@@ -1361,6 +1467,8 @@ class VoicePlugin(BasePlugin):
                 await asyncio.sleep(0.15)
 
     async def shutdown(self):
+        if self.recording:
+            await self.cancel_voiceprint()
         await self.stop_voice()
         for task in self._remote_jobs.values():
             task.cancel()

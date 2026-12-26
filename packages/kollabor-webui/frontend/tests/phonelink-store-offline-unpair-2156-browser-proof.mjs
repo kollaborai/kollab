@@ -83,8 +83,7 @@ try {
   });
   // Seed the paired computer once: the erase reloads the page and must not get it back.
   await context.addInitScript((identityKey) => {
-    if (localStorage.getItem("proof.2156.seeded")) return;
-    localStorage.setItem("proof.2156.seeded", "1");
+    if (window.name === "seeded") return; // outlives the reload, and is not in the storage that the erase clears
     localStorage.setItem("kollab.phone.directory", "https://computer.test/relay/v1/phone/");
     localStorage.setItem(identityKey, JSON.stringify({
       id: "1".repeat(32),
@@ -94,6 +93,7 @@ try {
       expires: 4102444800,
       approved: true,
     }));
+    window.name = "seeded";
   }, IDENTITY);
   const page = await context.newPage();
   const pageErrors = [];
@@ -125,8 +125,11 @@ try {
     page.waitForEvent("load", { timeout: 30000 }),
     shell.getByRole("button", { name: "Unpair This Phone" }).click(),
   ]);
-  assert.equal(await page.evaluate((key) => localStorage.getItem(key), IDENTITY), null, "unpair left the saved link");
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), [], "unpair left saved data on the phone (#3380)");
   assert.equal(await page.locator("#root").evaluate((root) => root.childElementCount), 0, "unpair mounted the app");
+  // A phone without a link starts at the start screen (#3361).
+  await page.getByRole("button", { name: "Try the Demo" }).waitFor();
+  await page.getByRole("button", { name: "Pair a Computer" }).waitFor();
   await page.screenshot({ path: path.join(screenshotDir, "2156-offline-after-unpair-390.png"), animations: "disabled" });
   assert.deepEqual(pageErrors, [], "store app raised a page error");
   console.log("PASS offline store app unpaired from its offline screen without mounting the app.");

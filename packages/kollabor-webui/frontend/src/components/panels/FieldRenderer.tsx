@@ -1,5 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
-import type { PanelField } from "@/api";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import type { PanelAction, PanelField } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import { ProviderMark } from "@/components/shell/CliBadge";
 import { TickCircleFilled } from "@aliimam/icons";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
+import { confirmStep } from "./confirm";
 import { optionLabel } from "./panel-model";
 
 /** Unsaved edits by field path. `null` on a secret field means "clear it". */
@@ -139,6 +140,83 @@ function readOnlyText(field: PanelField): string {
   return String(value);
 }
 
+/** A read-only row, with buttons, progress and a text to read when the daemon sends them. */
+function LabelRow({ field, disabled, onAction }: {
+  field: PanelField;
+  disabled?: boolean;
+  onAction?: (action: PanelAction) => void;
+}) {
+  const [armed, setArmed] = useState<string | null>(null);
+  const text = readOnlyText(field);
+  const actions = onAction ? field.actions ?? [] : [];
+  const question = actions.find((action) => action.id === armed)?.confirm;
+  const percent = Math.round((field.progress ?? 0) * 100);
+  const row = useRef<HTMLDivElement>(null);
+  const reading = Boolean(field.body);
+  useEffect(() => { if (reading) row.current?.scrollIntoView?.({ block: "nearest" }); }, [reading]);
+  const fire = (action: PanelAction) => {
+    if (confirmStep(armed, action.id, action.confirm) === "arm") {
+      setArmed(action.id);
+      window.setTimeout(() => setArmed((now) => (now === action.id ? null : now)), 4000);
+      return;
+    }
+    setArmed(null);
+    onAction?.(action);
+  };
+  return (
+    <div ref={row} className="flex min-w-0 flex-col gap-0.5 py-2.5" data-field={field.path}>
+      <div className={cn("flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1", actions.length && "pointer-coarse:mb-1.5")}>
+        <p className="text-sm font-medium break-words">{field.label}</p>
+        {actions.length ? (
+          <div className="flex flex-wrap gap-1">
+            {/* Keyed by place, so the focus stays when Record turns into Cancel. */}
+            {actions.map((action, at) => (
+              <Button
+                key={at}
+                type="button"
+                size="xs"
+                variant={armed === action.id ? "destructive" : "ghost"}
+                disabled={disabled}
+                className={cn("pointer-coarse:min-h-11 pointer-coarse:px-3", armed !== action.id && "h-6 bg-foreground/[0.06] px-2 text-foreground/90 hover:bg-foreground/[0.12]")}
+                onClick={() => fire(action)}
+              >
+                {armed === action.id ? "Confirm" : action.label}
+              </Button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {text !== "—" ? (
+        <p className={cn("text-muted-foreground text-xs break-words", /^[~/]|^--|\s--|\/[\w.-]+\//.test(text) && "font-mono")}>
+          {text}
+        </p>
+      ) : null}
+      {typeof field.progress === "number" ? (
+        <div
+          role="progressbar"
+          aria-label={field.label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          className="bg-muted my-1.5 h-1.5 w-full max-w-prose overflow-hidden rounded-full"
+        >
+          <div className="bg-highlight h-full rounded-full transition-[width]" style={{ width: `${percent}%` }} />
+        </div>
+      ) : null}
+      {question || field.help ? (
+        <p role={question ? "status" : undefined} className="text-muted-foreground max-w-prose text-xs break-words">
+          {question || field.help}
+        </p>
+      ) : null}
+      {field.body ? (
+        <p className="my-1.5 max-w-prose rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-base leading-relaxed break-words">
+          {field.body}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function decimalsOf(step: number | null | undefined): number {
   return (String(step ?? 1).split(".")[1] || "").length;
 }
@@ -203,12 +281,15 @@ export function FieldRenderer({
   error,
   disabled,
   onChange,
+  onAction,
 }: {
   field: PanelField;
   draft: Draft;
   error?: string | null;
   disabled?: boolean;
   onChange: (draft: Draft) => void;
+  /** Runs a label row's button. Without it the row shows no buttons. */
+  onAction?: (action: PanelAction) => void;
 }) {
   const id = useId();
   const dirty = field.path in draft;
@@ -221,21 +302,7 @@ export function FieldRenderer({
   };
 
   if (field.type === "label") {
-    return (
-      <div className="flex min-w-0 flex-col gap-0.5 py-2.5">
-        <p className="text-sm font-medium break-words">{field.label}</p>
-        {readOnlyText(field) !== "—" ? (
-          <p className={cn("text-muted-foreground text-xs break-words", /^[~/]|^--|\s--|\/[\w.-]+\//.test(readOnlyText(field)) && "font-mono")}>
-            {readOnlyText(field)}
-          </p>
-        ) : null}
-        {field.help ? (
-          <p className="text-muted-foreground max-w-prose text-xs break-words">
-            {field.help}
-          </p>
-        ) : null}
-      </div>
-    );
+    return <LabelRow field={field} disabled={disabled} onAction={onAction} />;
   }
 
   if (!field.editable) {

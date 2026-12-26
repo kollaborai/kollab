@@ -172,6 +172,11 @@ carry none.
 A field that saves outside the panel's save target carries `save_path` (the
 file, as `~/...`); the web footer under the save button then lists the files
 of the changed fields instead of the panel's one file (#412).
+A `label` row may also carry `actions` (`[{id, label, confirm}]`: buttons on the
+row that run at once and leave unsaved edits alone; a `confirm` text is shown
+before the second press runs it), `progress` (0 to 1) and `body` (a text to read).
+The voiceprint row uses all three (#3165). Another computer's panel drops the
+buttons.
 `editable` is false for `label` rows, for the loadout rows that
 `_with_loadout_rows` injects, and for managed paths.
 
@@ -238,7 +243,9 @@ and usable by any panel:
 - `reveal`: a one-time secret in an action response (`{label, value,
   expires_at, status}`), shown with a countdown.
 - `poll`: `{action, payload, every_s}` in an action response, re-sent until
-  the panel reports a final state.
+  the panel reports a final state. A panel's own description may carry it too, for
+  work that is already running when the panel opens. A lost answer (5xx) does not
+  end it.
 
 ### rpc + routes
 

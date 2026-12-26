@@ -10,9 +10,16 @@ const PHONE_APP_PREFIX = "/relay/v1/phone";
 // A plugin id as GET /plugins lists it: a package id, or `<id>@dev` for a development folder.
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{1,39}(?:@dev)?$/;
 
-/** True when the page is served inside the PhoneLink phone app. */
-export function inPhoneApp(pathname: string): boolean {
+// Node's own test runner has no Vite define.
+const STORE_BUILD = typeof __KOLLAB_STORE_BUILD__ !== "undefined" && __KOLLAB_STORE_BUILD__;
+
+function servedByPhoneLink(pathname: string): boolean {
   return pathname === PHONE_APP_PREFIX || pathname.startsWith(`${PHONE_APP_PREFIX}/`);
+}
+
+/** True in the phone app: the page PhoneLink serves, or the store app, which runs at its own address (#3334). */
+export function inPhoneApp(pathname: string, storeBuild = STORE_BUILD): boolean {
+  return storeBuild || servedByPhoneLink(pathname);
 }
 
 /** The store app's Try the Demo workspace (#2148): sample data, not the person's computer. */
@@ -21,7 +28,7 @@ export function inStoreDemo(search: string): boolean {
 }
 
 export function pagePath(path: string, currentPath: string): string {
-  return inPhoneApp(currentPath) ? `${PHONE_APP_PREFIX}${path}` : path;
+  return servedByPhoneLink(currentPath) ? `${PHONE_APP_PREFIX}${path}` : path;
 }
 
 export function readMainPageRoute(location: Pick<Location, "pathname" | "search">): MainPageRoute {

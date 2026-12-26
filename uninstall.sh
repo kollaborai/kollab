@@ -17,6 +17,7 @@
 
 set -uo pipefail
 shopt -s nullglob
+# bash 3.2 (macOS) reads an empty array as unbound under set -u: expand arrays as ${a[@]+"${a[@]}"}
 
 usage() {
     cat <<'EOF'
@@ -142,7 +143,7 @@ find_processes() {
     done < <(pgrep -f "$PROCESS_PATTERN" 2>/dev/null)
     if [[ "${#PIDS[@]}" -gt 0 ]]; then
         STEPS+=("")
-        ACTIONS+=("$(printf '%q ' stop_processes "${PIDS[@]}")")
+        ACTIONS+=("$(printf '%q ' stop_processes ${PIDS[@]+"${PIDS[@]}"})")
     fi
 }
 
@@ -225,10 +226,10 @@ find_data() {
         done
     fi
     if [[ "$PURGE" -eq 0 ]]; then
-        for dir in "${found[@]}"; do note "kept $dir (--purge deletes it)"; done
+        for dir in ${found[@]+"${found[@]}"}; do note "kept $dir (--purge deletes it)"; done
         return 0
     fi
-    for dir in "${found[@]}"; do
+    for dir in ${found[@]+"${found[@]}"}; do
         add "data $dir" rm -rf "$dir"
     done
     if [[ "$OS" == Darwin ]] && has security; then
@@ -244,7 +245,7 @@ find_data() {
             keyring_services+=(kollab-dev)
         fi
         if [[ "${#keyring_services[@]}" -gt 0 ]]; then
-            add "API keys in the keyring (services kollab, kollab-dev)" purge_secret_service "${keyring_services[@]}"
+            add "API keys in the keyring (services kollab, kollab-dev)" purge_secret_service ${keyring_services[@]+"${keyring_services[@]}"}
         fi
     fi
 }
@@ -260,19 +261,19 @@ find_data
 
 if [[ "${#NOTES[@]}" -gt 0 ]]; then
     echo "Left alone:"
-    for line in "${NOTES[@]}"; do echo "  $line"; done
+    for line in ${NOTES[@]+"${NOTES[@]}"}; do echo "  $line"; done
     echo
 fi
 
 count=0
-for line in "${STEPS[@]}"; do [[ -n "$line" ]] && count=$((count + 1)); done
+for line in ${STEPS[@]+"${STEPS[@]}"}; do [[ -n "$line" ]] && count=$((count + 1)); done
 if [[ "$count" -eq 0 ]]; then
     echo "Nothing to remove: no Kollab install found."
     exit 0
 fi
 
 echo "Will remove:"
-for line in "${STEPS[@]}"; do [[ -n "$line" ]] && echo "  $line"; done
+for line in ${STEPS[@]+"${STEPS[@]}"}; do [[ -n "$line" ]] && echo "  $line"; done
 echo
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -311,7 +312,7 @@ fi
 echo "Project folders can hold their own .kollab/ (local agents, hooks); those stay."
 if [[ "${#FAILED[@]}" -gt 0 ]]; then
     echo "Failed:"
-    for line in "${FAILED[@]}"; do echo "  $line"; done
+    for line in ${FAILED[@]+"${FAILED[@]}"}; do echo "  $line"; done
     exit 1
 fi
 echo "Kollab is uninstalled."

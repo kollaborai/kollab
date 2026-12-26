@@ -9,7 +9,7 @@ import { PanelHost } from "@/components/panels/PanelHost";
 
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 
-const NOTE = "Per-agent choice is not built yet.";
+const PLUGINS = "Agents share their plugins. Choose them in Settings > Plugins.";
 const START = "Start a chat to see its MCP servers.";
 const EMPTY = "No MCP servers are listed for this chat.";
 const UNAVAILABLE = "MCP server status is unavailable.";
@@ -92,15 +92,14 @@ describe("Agent Settings MCP Servers and Plugins tabs (#2129)", () => {
     expect(api.getSessionMcp).not.toHaveBeenCalled();
   });
 
-  it("shows loading and the same note on both tabs while the request is pending", async () => {
+  it("shows loading while the request is pending, and the Plugins tab does not wait for it", async () => {
     let resolve!: (value: unknown) => void;
     const api = createApi();
     api.getSessionMcp.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
     await render(api);
     expect(pane("MCP Servers")?.querySelector("[aria-label='Loading MCP servers']")).toBeTruthy();
-    expect(text()).toContain(NOTE);
     await render(api, session("session-a"), "plugins");
-    expect(text("Plugins").trim()).toBe(NOTE);
+    expect(text("Plugins").trim()).toBe(PLUGINS);
     await act(async () => resolve({ servers: {} }));
   });
 
@@ -110,7 +109,6 @@ describe("Agent Settings MCP Servers and Plugins tabs (#2129)", () => {
     await render(api);
     expect(text()).toContain(EMPTY);
     expect(text()).not.toContain(UNAVAILABLE);
-    expect(text()).toContain(NOTE);
   });
 
   it("shows only the fixed unavailable sentence for request failures", async () => {
@@ -139,13 +137,12 @@ describe("Agent Settings MCP Servers and Plugins tabs (#2129)", () => {
     expect(text()).not.toContain(EMPTY);
   });
 
-  it("shows the note on both tabs in MCP states and it is the Plugins tab's only content", async () => {
+  it("shows one sentence on the Plugins tab in every MCP state", async () => {
     const api = createApi();
     api.getSessionMcp.mockRejectedValueOnce(new Error("private detail"));
     await render(api);
-    expect(text()).toContain(NOTE);
     await render(api, session("session-a"), "plugins");
-    expect(text("Plugins").trim()).toBe(NOTE);
+    expect(text("Plugins").trim()).toBe(PLUGINS);
     expect(api.getSessionMcp).toHaveBeenCalledTimes(1);
   });
 

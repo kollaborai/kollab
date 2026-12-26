@@ -311,6 +311,7 @@ CONNECT_SUBCOMMANDS = [
     ),
     SubcommandInfo("deny", "<device> [agent]", "Revoke a device's access"),
     SubcommandInfo("revoke", "<device>", "Remove a device or peer"),
+    SubcommandInfo("share", "<device>", "Share this computer's ChatGPT login"),
     SubcommandInfo("halt", '[--reason "text"] [--revoke <device>]', "Halt the network"),
     SubcommandInfo("resume", "[--confirm <hash> | --local]", "Propose or confirm a resume"),
     SubcommandInfo("leave", "[domain]", "Disconnect and stop reconnecting"),
@@ -871,6 +872,7 @@ class HubPlugin(BasePlugin):
             "plugins": {
                 "hub": {
                     "enabled": True,
+                    "login_sync_enabled": True,
                     "heartbeat_interval": 5,
                     "identity": "",
                     "roster": DEFAULT_ROSTER,
@@ -981,6 +983,15 @@ class HubPlugin(BasePlugin):
                     "label": "Enabled",
                     "config_path": "plugins.hub.enabled",
                     "help": "Enable agent hub for multi-agent collaboration",
+                },
+                {
+                    "type": "checkbox",
+                    "label": "ChatGPT Login Sharing",
+                    "config_path": "plugins.hub.login_sync_enabled",
+                    "help": (
+                        "Send and take a ChatGPT login that a person shared with "
+                        "this device. Off: this computer keeps its own login."
+                    ),
                 },
                 {
                     "type": "checkbox",
@@ -5138,10 +5149,16 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         result = tool_data.get("summary", tool_data.get("result", ""))
         card = self._task_ledger.request_qa(task_id, result)
-        if card and self._presence:
-            agents = await self._presence.discover_agents_async()
+        if card:
+            remote = bool(parse_handle(card.report_to) or card.report_to.startswith("relay:"))
+            try:
+                agents = await self._presence.discover_agents_async() if self._presence and not remote else []
+            except Exception:
+                agents = []
             reviewers = [a for a in agents if a.identity == card.report_to]
-            send_back = send_back_call(card.id, self._identity.identity, any(map(runs_on_acp, reviewers)))
+            device = self._relay_device_name() if remote else ""
+            worker = format_handle(self._identity.identity, device) if device else self._identity.identity
+            send_back = send_back_call(card.id, worker, remote or any(map(runs_on_acp, reviewers)))
             qa_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
@@ -5152,23 +5169,26 @@ class HubPlugin(BasePlugin):
                     f"[task {card.id} complete - QA needed]\n"
                     f"directive: {card.directive}\n"
                     f"result: {result}\n\n"
-                    "this counts as approved, so a good result needs no answer.\n"
-                    f"to send it back for rework: {send_back}"
+                    + ("a good result needs no answer.\n" if remote else
+                       "this counts as approved, so a good result needs no answer.\n")
+                    + f"to send it back for rework: {send_back}"
                 ),
                 scope=MessageScope.DIRECT.value,
                 metadata={
                     "task_complete": True,
                     "task_report": True,
                     "task_id": card.id,
+                    "task_outcome": True,
                 },
             )
-            for a in reviewers:
-                await self._deliver_to_agent(a, qa_msg)
-            output = (
-                f"task {task_id} marked complete, routed to {card.report_to} for QA"
-            )
-        elif card:
-            output = f"task {task_id} marked complete (presence unavailable, reviewer not notified)"
+            try:
+                rejections = await self._route_message(qa_msg)
+            except Exception as exc:
+                rejections = [(card.report_to, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} marked complete (reviewer not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} marked complete, routed to {card.report_to} for QA"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -5204,7 +5224,7 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         notes = tool_data.get("notes", "")
         card = self._task_ledger.qa_approve(task_id, self._identity.identity, notes)
-        if card and self._presence:
+        if card:
             approve_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
@@ -5216,16 +5236,16 @@ class HubPlugin(BasePlugin):
                     f"notes: {notes}"
                 ),
                 scope=MessageScope.DIRECT.value,
+                metadata={"task_outcome": True},
             )
-            agents = await self._presence.discover_agents_async()
-            for a in agents:
-                if a.identity == card.assignee:
-                    await self._deliver_to_agent(a, approve_msg)
-            output = f"task {task_id} approved, notified {card.assignee}"
-        elif card:
-            output = (
-                f"task {task_id} approved (presence unavailable, assignee not notified)"
-            )
+            try:
+                rejections = await self._route_message(approve_msg)
+            except Exception as exc:
+                rejections = [(card.assignee, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} approved (assignee not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} approved, notified {card.assignee}"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -5257,7 +5277,7 @@ class HubPlugin(BasePlugin):
         task_id = _safe_semantic_id(tool_data, ["task_id"])
         reason = tool_data.get("reason", "")
         card = self._task_ledger.qa_reject(task_id, self._identity.identity, reason)
-        if card and self._presence:
+        if card:
             reject_msg = HubMessage(
                 action="message",
                 from_agent=(self._identity.agent_id if self._identity else ""),
@@ -5269,16 +5289,16 @@ class HubPlugin(BasePlugin):
                     f"reason: {reason}"
                 ),
                 scope=MessageScope.DIRECT.value,
+                metadata={"task_outcome": True},
             )
-            agents = await self._presence.discover_agents_async()
-            for a in agents:
-                if a.identity == card.assignee:
-                    await self._deliver_to_agent(a, reject_msg)
-            output = f"task {task_id} rejected, returned to {card.assignee} for rework"
-        elif card:
-            output = (
-                f"task {task_id} rejected (presence unavailable, assignee not notified)"
-            )
+            try:
+                rejections = await self._route_message(reject_msg)
+            except Exception as exc:
+                rejections = [(card.assignee, f"routing failed ({type(exc).__name__})")]
+            if rejections:
+                output = f"task {task_id} rejected (assignee not notified: {rejections[0][1]})"
+            else:
+                output = f"task {task_id} rejected, returned to {card.assignee} for rework"
         else:
             return ToolExecutionResult(
                 tool_id=tool_data.get("id", "unknown"),
@@ -5935,6 +5955,10 @@ class HubPlugin(BasePlugin):
         )
         await self.event_bus.register_hook(skill_nudge_hook)
 
+        # Who the agent is (persona prompt, team brief) is not mesh state: an
+        # agent that leaves the hub is still that agent (#3063).
+        await self._register_identity_hook()
+
         # A solo agent serves its host (socket, presence, working/idle state)
         # and nothing else: no relay, roster, <hub_msg>, broadcast or nudges.
         if not self._solo:
@@ -5978,6 +6002,22 @@ class HubPlugin(BasePlugin):
             registered = self.event_bus.get_service("hub_plugin")
             if registered is not self:
                 raise RuntimeError("Hub startup completed before service publication")
+
+    async def _register_identity_hook(self) -> None:
+        """Keep the agent's persona prompt and launch brief in its system message.
+
+        Not a mesh hook: ``set_solo`` leaves it registered, so identity does not
+        depend on the hub. Registered once, from startup.
+        """
+        await self.event_bus.register_hook(
+            Hook(
+                name="hub_identity_inject",
+                plugin_name=self.name,
+                event_type=EventType.LLM_REQUEST_PRE,
+                callback=self._inject_identity_context,
+                priority=HookPriority.PREPROCESSING.value,
+            )
+        )
 
     async def _register_mesh_hooks(self) -> None:
         """Register the hooks that make this agent a peer on the mesh."""
@@ -7091,21 +7131,21 @@ class HubPlugin(BasePlugin):
                 await asyncio.sleep(interval)
                 if self._identity:
                     assert self._presence is not None
-                    # Ensure session_log is set (may not have been ready at first publish)
-                    if not self._identity.session_log:
-                        llm_svc = (
-                            self.event_bus.get_service("llm_service")
-                            if self.event_bus
-                            else None
+                    # The open chat's file: New Chat, /resume and /branch change it (#3592),
+                    # and it may not have been ready at the first publish.
+                    llm_svc = (
+                        self.event_bus.get_service("llm_service")
+                        if self.event_bus
+                        else None
+                    )
+                    if (
+                        llm_svc
+                        and hasattr(llm_svc, "conversation_logger")
+                        and llm_svc.conversation_logger
+                    ):
+                        self._identity.session_log = str(
+                            llm_svc.conversation_logger.session_file
                         )
-                        if (
-                            llm_svc
-                            and hasattr(llm_svc, "conversation_logger")
-                            and llm_svc.conversation_logger
-                        ):
-                            self._identity.session_log = str(
-                                llm_svc.conversation_logger.session_file
-                            )
                     self._refresh_presence_model()
                     self._presence.heartbeat()
 
@@ -11270,6 +11310,60 @@ class HubPlugin(BasePlugin):
         my_name = self._identity.identity if self._identity else "?"
         self._render_hub_box(my_name, self._outgoing_label(to_name), content)
 
+    _IDENTITY_OPEN = "--- your identity ---"
+    _IDENTITY_CLOSE = "--- end identity ---"
+
+    def _identity_lines(self) -> List[str]:
+        """The persona's prompt and the launch brief: who this agent is."""
+        if not self._identity:
+            return []
+        lines: List[str] = []
+        persona = find_persona(self._persona_ref or self._identity.identity)
+        if persona:
+            lines.extend(persona_context(persona))
+        brief = os.environ.get("KOLLAB_LAUNCH_BRIEF", "").strip()
+        if brief:
+            lines.append(brief)
+        return lines
+
+    async def _inject_identity_context(self, context, event=None):
+        """Write the identity block into the first system message before each LLM call.
+
+        The block has its own markers and is rewritten in place on every call, so a
+        compaction that drops the system message, or an agent that left the hub,
+        never leaves the model without it (#3063). It sits ahead of the hub
+        context, which the roster hook rewrites from its marker to the end.
+        """
+        lines = self._identity_lines()
+        block = "\n".join([self._IDENTITY_OPEN, *lines, self._IDENTITY_CLOSE]) if lines else ""
+        llm_service = self.event_bus.get_service("llm_service") if self.event_bus else None
+        history = getattr(llm_service, "conversation_history", None)
+        if not isinstance(history, list):
+            return context
+        try:
+            first = history[0] if history else None
+            if first is not None and getattr(first, "role", None) == "system":
+                content = getattr(first, "content", "") or ""
+                start = content.find(self._IDENTITY_OPEN)
+                end = content.find(self._IDENTITY_CLOSE)
+                if start != -1 and end > start:
+                    tail = content[end + len(self._IDENTITY_CLOSE) :].lstrip()
+                    content = (content[:start].rstrip() + "\n\n" + tail).strip()
+                if block:
+                    marker = content.find("--- hub context ---")
+                    if marker == -1:
+                        content = (content + "\n\n" + block).strip()
+                    else:
+                        content = content[:marker].rstrip() + "\n\n" + block + "\n\n" + content[marker:]
+                first.content = content
+            elif block:
+                from kollabor_events.data_models import ConversationMessage
+
+                history.insert(0, ConversationMessage(role="system", content=block))
+        except Exception as e:
+            logger.debug(f"Identity injection error: {e}")
+        return context
+
     async def _inject_roster_context(self, context, event=None):
         """Put hub context in front of the model before each LLM call.
 
@@ -11295,12 +11389,6 @@ class HubPlugin(BasePlugin):
         lines = []
         lines.append("--- hub context ---")
         lines.append(f'you are "{self._identity.identity}" on the kollabor hub.')
-        persona = find_persona(self._persona_ref or self._identity.identity)
-        if persona:
-            lines.extend(persona_context(persona))
-        brief = os.environ.get("KOLLAB_LAUNCH_BRIEF", "").strip()
-        if brief:
-            lines.append(brief)
         if self._identity.is_coordinator:
             lines.append("you are the coordinator.")
 
@@ -13647,9 +13735,15 @@ class HubPlugin(BasePlugin):
             )
         elif (
             message.scope == MessageScope.DIRECT.value
-            and (message.metadata or {}).get("task_cron_ack")
-            and message.to not in discovered_identities
-            and not (self._identity and message.to == self._identity.identity)
+            and ((message.metadata or {}).get("task_cron_ack") or (message.metadata or {}).get("task_outcome"))
+            and (
+                message.to not in discovered_identities
+                or ((message.metadata or {}).get("task_outcome")
+                    and self._identity and message.to == self._identity.identity
+                    and message.to not in delivered_identities)
+            )
+            and (not self._identity or message.to != self._identity.identity
+                 or (message.metadata or {}).get("task_outcome"))
         ):
             reason = "target is not a routable hub identity"
             rejections.append((message.to, reason))
@@ -14453,6 +14547,10 @@ class HubPlugin(BasePlugin):
             self._connect_guide_task = asyncio.get_running_loop().create_task(
                 self._run_connect_guide()
             )
+            event_bus = getattr(self, "event_bus", None)
+            if event_bus is not None:
+                # First-launch setup opens after it (_check_first_run_wizard).
+                event_bus.register_service("connect_guide_task", self._connect_guide_task)
         return {"success": True}
 
     async def _run_connect_guide(self) -> None:
@@ -14468,10 +14566,10 @@ class HubPlugin(BasePlugin):
             stack = self._altview_stack()
             if stack is None or stack.is_in_altview:
                 return  # another screen is open: the notice waits for the next launch
-            view = ConnectGuideAltView(
-                has_network=await self._connect_has_network(),
-                on_answer=mark_guide_seen,
-            )
+            has_network = await self._connect_has_network()
+            if stack.is_in_altview:
+                return  # one opened while that was looked up
+            view = ConnectGuideAltView(has_network=has_network, on_answer=mark_guide_seen)
             await stack.push(view, "connect-guide", reuse=False)
             if view.answer == "screen":
                 text = await self._connect_home(guide=True)
@@ -14939,7 +15037,10 @@ class HubPlugin(BasePlugin):
         return await commands.connect_snapshot()
 
     async def _decide_join_request(self, enrollment_id: str, decision: str) -> str:
-        """Accept or reject one join request; "" when decided, else the reason."""
+        """Accept, share (accept and share the login) or reject one join request.
+
+        Returns "" when decided, else the reason.
+        """
         from .relay_state import RelayError
 
         ok, reason = await self._connect_via_owner(

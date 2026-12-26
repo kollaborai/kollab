@@ -239,7 +239,7 @@ export AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `azure_endpoint` | Yes | Your Azure OpenAI resource URL |
+| `azure_endpoint` | Yes, or `base_url` | Your Azure OpenAI resource URL. It counts before `base_url` |
 | `api_version` | No | API version (default: 2024-02-15-preview) |
 | `deployment_id` | No | Deployment name (overrides model) |
 
@@ -300,15 +300,23 @@ Optional headers for OpenRouter rankings:
 
 ## Custom / OpenAI-Compatible
 
+Servers may omit token usage or return it as null. Responses still succeed;
+unreported prompt and completion token counts are treated as unknown.
+
 Any OpenAI-compatible endpoint: Ollama, LM Studio, vLLM, or custom APIs.
 
 ### Environment Variables
 
 ```bash
-# Profile-based
-KOLLAB_OLLAMA_PROVIDER=custom
-KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
-KOLLAB_OLLAMA_MODEL=llama3.3
+# Ollama, then run: kollab --llm ollama
+export KOLLAB_OLLAMA_PROVIDER=custom
+export KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
+export KOLLAB_OLLAMA_MODEL=llama3.3
+
+# LM Studio: start its local server, then run: kollab --llm lmstudio
+export KOLLAB_LMSTUDIO_PROVIDER=custom
+export KOLLAB_LMSTUDIO_BASE_URL=http://localhost:1234/v1
+export KOLLAB_LMSTUDIO_MODEL="<your-model-id>"
 ```
 
 ### Configuration

@@ -79,6 +79,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.get_hub_state
         state.set_hub_participation   (hub on/off without a restart)
         state.get_processing_state
+        state.is_provider_available   (first-run setup in an attached window, #3351)
         state.get_system_info
         state.list_commands
         state.open_generated_artifact
@@ -114,7 +115,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.hub_enroll              (private typed enrollment submission)
         state.hub_enroll_status       (where a submitted join request stands)
         state.hub_connect_snapshot    (Connect screen data for an attached window)
-        state.hub_connect_decide      (accept or reject one join request)
+        state.hub_connect_decide      (accept, accept and share the login, or reject)
         state.hub_knocks              (one knock action on the relay's owner)
         state.get_panel               (describe a kollabor.panels panel)
         state.panel_action            (run one panel action)
@@ -256,6 +257,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
     async def _get_processing_state(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_processing_state()
         return snapshot.to_dict()
+
+    async def _is_provider_available(params: dict[str, Any]) -> dict[str, Any]:
+        return {"available": await state_service.is_provider_available()}
 
     async def _get_system_info(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_system_info()
@@ -680,7 +684,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             set(params) != {"enrollment_id", "decision"}
             or not isinstance(enrollment_id, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}", enrollment_id)
-            or decision not in {"accept", "reject"}
+            or decision not in {"accept", "share", "reject"}
         ):
             return {"error": "invalid connect decision"}
         try:
@@ -966,6 +970,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.get_hub_state": _get_hub_state,
         "state.set_hub_participation": _set_hub_participation,
         "state.get_processing_state": _get_processing_state,
+        "state.is_provider_available": _is_provider_available,
         "state.get_system_info": _get_system_info,
         # Goal layer: attach clients execute /goal daemon-side where the
         # conversation identity, store, and driver live

@@ -5,6 +5,19 @@ from types import SimpleNamespace
 from kollabor.panels.voice import TITLE, VoicePanel, voice_sections
 from plugins.altview.config_altview import ConfigAltView
 
+# The web page has buttons for these; a terminal has commands.
+TERMINAL_HELP = {
+    "voice_setup": (
+        "Voice sets itself up the first time you turn it on with /voice on. That first "
+        "start installs voice support and downloads the selected models, which takes a "
+        "few minutes."
+    ),
+    "voiceprint": (
+        "/voice enroll makes it from 30 seconds of you reading aloud; no audio is kept. "
+        "/voice enroll forget deletes it."
+    ),
+}
+
 
 class VoiceConfigAltView(ConfigAltView):
     def __init__(self, plugin=None):
@@ -36,6 +49,7 @@ class VoiceConfigAltView(ConfigAltView):
                 "widgets": [
                     {
                         **field,
+                        "help": TERMINAL_HELP.get(field["path"], field["help"]),
                         "config_path": field["path"],
                         "current_value": field["value"],
                         "decimal_places": (

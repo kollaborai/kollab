@@ -19,6 +19,18 @@ const RELINK: &str = "http://tauri.localhost/?relink";
 #[cfg(target_os = "ios")]
 const RELINK: &str = "tauri://localhost/?relink";
 
+/// Opens a link in the phone's browser. The link handlers run on the main thread, and on Android `open_url` waits for
+/// that same thread: called there, it freezes the app (#3404).
+#[cfg(mobile)]
+fn open_outside(app: &tauri::AppHandle, url: &tauri::Url) {
+    let (app, url) = (app.clone(), url.clone());
+    std::thread::spawn(move || {
+        if let Err(error) = app.opener().open_url(url.as_str(), None::<&str>) {
+            eprintln!("kollab-phone: could not open {url} externally: {error}");
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(desktop)]
@@ -27,20 +39,19 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_biometric::init())
-        .plugin(tauri_plugin_opener::init())
+        // Its own click handler cancels a link's tap and calls a command this app does not allow, so the link would do
+        // nothing. Without it the tap reaches on_new_window below (#3379).
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .setup(|app| {
             let navigation_handle = app.handle().clone();
             let new_window_handle = app.handle().clone();
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+            let window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+                // The page's own #101215. Without it iOS shows the system white until the page draws.
+                .background_color(tauri::window::Color(16, 18, 21, 255))
                 .on_navigation(move |url| match phone_nav::classify_navigation(url) {
                     phone_nav::NavigationDecision::Stay => true,
                     phone_nav::NavigationDecision::OpenOutside => {
-                        if let Err(error) = navigation_handle
-                            .opener()
-                            .open_url(url.as_str(), None::<&str>)
-                        {
-                            eprintln!("kollab-phone: could not open {url} externally: {error}");
-                        }
+                        open_outside(&navigation_handle, url);
                         false
                     }
                     phone_nav::NavigationDecision::Block => false,
@@ -49,19 +60,17 @@ pub fn run() {
                     if phone_nav::classify_navigation(&url)
                         == phone_nav::NavigationDecision::OpenOutside
                     {
-                        if let Err(error) = new_window_handle
-                            .opener()
-                            .open_url(url.as_str(), None::<&str>)
-                        {
-                            eprintln!("kollab-phone: could not open {url} externally: {error}");
-                        }
+                        open_outside(&new_window_handle, &url);
                     }
                     tauri::webview::NewWindowResponse::Deny
                 })
                 .initialization_script(format!(
                     "window.__KOLLAB_APP__ = {{ relink() {{ location.replace({RELINK:?}); }} }};"
-                ))
-                .build()?;
+                ));
+            // The arrows and Done bar covers the terminal's last line. A tap outside the field closes the keyboard.
+            #[cfg(target_os = "ios")]
+            let window = window.with_input_accessory_view_builder(|_webview| None);
+            window.build()?;
             Ok(())
         })
         .run(tauri::generate_context!())

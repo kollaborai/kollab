@@ -107,6 +107,7 @@ def test_a_phone_reaches_only_the_roots_the_app_calls():
     assert phone_link.API_ROOTS == {
         "sessions", "agents", "profiles", "workspaces", "mcp", "hub", "sidebar",
         "rosters", "teams", "prompts", "voice", "phone-app", "update", "network", "phonelink", "setup",
+        "agent-types", "device-settings", "open-on-computer", "jobs", "loadouts", "media", "skills", "tools",
     }  # fmt: skip
 
 

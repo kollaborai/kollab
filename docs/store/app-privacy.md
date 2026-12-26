@@ -1,10 +1,19 @@
 # App privacy and Data safety answers
 
-**Scope:** the iOS/Android phone app pairs with the user's own computer. These
-are the proposed store answers for the current code. The visible store
-disclosures depend on production relay and edge-proxy logs not retaining
-connection metadata beyond real-time service. Verify those hosting settings
-before submitting.
+**Scope:** the iOS/Android phone app pairs with the user's own computer. The
+Apple answers are the ones published in App Store Connect on 2026-12-23. The
+Google Play answers are still proposals.
+
+They are true only while the connection service keeps no record of phones.
+Checked in production on 2026-12-24:
+
+- The web server in front of the relay writes no access log for the two phone
+  routes, `/relay/v1/phone/ws` and `/relay/v1/phone/`, and only critical errors
+  to its error log. The [reverse proxy rules](../operations/kollabor-ai-discovery-publication.md)
+  ask for this.
+- `KOLLAB_RELAY_DEBUG` is off on every relay process.
+
+Check both again before each submission.
 
 ## iOS privacy manifest findings
 
@@ -33,27 +42,33 @@ with a 60-second window. An opt-in debug setting can log peer keys and room
 hashes. The relay forwards the ciphertext field without decrypting it. It does
 not see chat text, tool results, project-file contents, microphone audio,
 provider credentials, or API request bodies inside the PhoneLink session. The
-backend does not persist messages. Source: `plugins/hub/relay_service.py:1-9,77-91,573-588,1131-1170,1298-1333,1369-1381`,
-`plugins/hub/relay_service.py:781-806`, and `plugins/hub/relay_backend.py:1-6,30-51,834-852,1717-1739`.
+backend does not persist messages. Source: `plugins/hub/relay_service.py:1-10,78-92,580-601,1170-1209,1300-1361,1362-1412`,
+`plugins/hub/relay_service.py:807-832`, and `plugins/hub/relay_backend.py:1-6,30-51,834-852,1717-1739`.
 
-The app code does not establish whether the production reverse proxy, hosting
-provider, or operational logging retains source IPs or access logs, or whether
-`KOLLAB_RELAY_DEBUG` is enabled. If any of those systems keep IPs, peer keys,
-session metadata, or relay events beyond real-time service, update the answers
-below to include the retained data. Do not infer production retention from the
-relay's bounded in-memory/rate-limit state alone.
+The relay can also pass a phone push address and sealed text, which it cannot
+open, to Apple or Google for delivery. It keeps neither the address nor the
+sealed text and records only result counts. The phone app does not yet use this
+capability. The push quota retains hashes of the room and address block for a
+10-minute rate bucket, not the push address or sealed text. Source:
+`plugins/hub/push_sender.py` and `plugins/hub/relay_service.py` (`_handle_push`).
+
+If the web server, the hosting provider or the relay ever keeps source IPs, peer
+keys, session metadata or relay events beyond real-time service, the answers
+below are no longer true. Change them in both stores before that goes live.
 
 ## Apple App Privacy (App Store Connect)
 
-| App Store Connect question | Proposed answer | Evidence in this repository |
+| App Store Connect question | Answer | Evidence in this repository |
 |---|---|---|
-| Does the app collect data? | **No**, if production uses the current connection/lease and 60-second abuse-limit data only to provide real-time service, debug logging is off, and proxy/edge logs do not retain identifiers. Otherwise disclose source IP/network identifiers and any retained diagnostics. | Relay handling and routing: `plugins/hub/relay_service.py:1131-1170,1298-1333,1369-1381`; live lease/quota state: `plugins/hub/relay_backend.py:30-51`; optional metadata logs: `plugins/hub/relay_service.py:77-91`; Apple definition: [App Privacy Details](https://developer.apple.com/app-store/app-privacy-details/). |
-| Data types | **None** under the same retention condition. | The phone has no user account or provider credentials: `docs/features/phone-access.md:66-69`. PhoneLink encrypts payloads to the user's computer: `packages/kollabor-webui/frontend/src/phonelink/phone-mux.ts:187-235,384-404` and `phone-transport.ts:1950-1979`. |
-| Is data linked to the user? | **No** — no account or personal profile is created by the phone app. The relay can observe a pseudonymous phone key while connected; if retained records can reasonably be associated with a person or phone over time, reassess this answer. | Pairing uses a per-phone key and explicit host approval: `docs/features/phone-access.md:44-57`; live relay peer/session state: `plugins/hub/relay_service.py:576-584,1206-1220`. |
-| Is data used for tracking? | **No**. No advertising or cross-app tracking is part of the phone app. | The mobile shell loads only the barcode-scanner plugin and the opener plugin, which hands links that leave the app to the system browser (`desktop/src-tauri/src/lib.rs`, `mobile` builder); the phone permission capability is limited to QR scanning: `desktop/src-tauri/capabilities/phone.json:1-16`. The frontend dependency list contains no advertising SDK: `packages/kollabor-webui/frontend/package.json:47-80`. |
-| Camera | Used only to scan the pairing QR code; not collected. | `desktop/src-tauri/capabilities/phone.json:1-16`; purpose string: `desktop/src-tauri/Info.ios.plist:7-8`; `desktop/README.md:200-206`. |
-| Microphone/audio | Captured only after the user starts voice; sent through the encrypted PhoneLink session to the user's computer, not retained by the relay. Do not mark Audio Data collected if production routing remains end-to-end encrypted and logs do not record it. | `docs/features/phone-access.md:70-76`; encrypted packet creation/opening: `packages/kollabor-webui/frontend/src/phonelink/phone-transport.ts:1950-1979`; purpose string: `desktop/src-tauri/Info.ios.plist:9-10`. |
+| Does the app collect data? | **No, we do not collect data from this app.** Live connections and the 60-second abuse limits are only used to provide the service while it runs, and nothing about a phone is written to a log. | Relay handling and routing: `plugins/hub/relay_service.py:1170-1209,1300-1361,1362-1412`; live lease/quota state: `plugins/hub/relay_backend.py:30-51`; optional metadata logs: `plugins/hub/relay_service.py:78-92`; Apple definition: [App Privacy Details](https://developer.apple.com/app-store/app-privacy-details/). |
+| Data types | **None.** | The phone has no user account or provider credentials: `docs/features/phone-access.md:66-69`. PhoneLink encrypts payloads to the user's computer: `packages/kollabor-webui/frontend/src/phonelink/phone-mux.ts:187-235,384-404` and `phone-transport.ts:1950-1979`. |
+| Is data linked to the user? | **No** — no account or personal profile is created by the phone app. The relay can observe a pseudonymous phone key while connected; if retained records can reasonably be associated with a person or phone over time, reassess this answer. | Pairing uses a per-phone key and explicit host approval: `docs/features/phone-access.md:44-57`; live relay peer/session state: `plugins/hub/relay_service.py:580-601,1209-1230`. |
+| Is data used for tracking? | **No**. No advertising or cross-app tracking is part of the phone app. | The mobile shell loads three plugins (`desktop/src-tauri/src/lib.rs`, `mobile` builder): the barcode scanner, Face ID or fingerprint, and the opener, which hands links that leave the app to the system browser. The page may only use the first two: `desktop/src-tauri/capabilities/phone.json`. The frontend dependency list contains no advertising SDK: `packages/kollabor-webui/frontend/package.json:47-80`. |
+| Camera | Scans the pairing QR code, and takes a photo when a person taps **Add Attachment**, then **Take Photo**. The photo goes to the paired computer inside the encrypted session; not collected. | `desktop/src-tauri/capabilities/phone.json:1-16`; purpose string: `desktop/src-tauri/Info.ios.plist:7-8`; `desktop/README.md:200-206`. |
+| Microphone/audio | Captured only after the user starts voice; sent through the encrypted PhoneLink session to the user's computer, not retained by the relay. Not collected. | `docs/features/phone-access.md:70-76`; encrypted packet creation/opening: `packages/kollabor-webui/frontend/src/phonelink/phone-transport.ts:1950-1979`; purpose string: `desktop/src-tauri/Info.ios.plist:9-10`. |
 | Account deletion | Not applicable: there are no user accounts. To unpair, revoke the phone on the computer. This removes access but does not remotely erase phone-local storage; deleting the app removes its local app container. | Account/credential design: `docs/features/phone-access.md:66-69`; host revoke: `docs/features/phone-access.md:196-197`, `packages/kollabor-webui/frontend/src/components/panels/PhoneLinkPanel.tsx:341-356`. |
+| Erasing data on the phone | **Unpair This Phone** in Settings > Computers ends the phone's access and erases everything that the app saved on it. | `erasePhoneData()` in `packages/kollabor-webui/frontend/src/phonelink/erase.ts`. |
+| Third-party AI (guideline 5.1.2(i)) | The paired computer sends messages to the AI provider that its owner set up there. The phone app itself sends nothing to a provider. Before the first pairing it says where messages go and asks the person to agree; without that there is no way to pair. | `consentScreen()` and `linkScreen()` in `desktop/mobile/app.js`. |
 
 **Privacy policy URL:** https://kollabor.ai/privacy  
 **Privacy choices / support:** https://kollabor.ai/support
@@ -62,12 +77,12 @@ relay's bounded in-memory/rate-limit state alone.
 
 | Data Safety form item | Proposed answer | Evidence / condition |
 |---|---|---|
-| Data collection in the form | **Yes.** Include the per-phone public peer key and session/routing identifiers under **Device or other IDs**; they identify a particular phone pseudonymously. Consider the source IP separately according to its use. Google's form requires ephemeral processing to be included in the response; the public label can omit it only when it is memory-only and retained no longer than needed for the specific real-time request. The code keeps peer/session state while a phone is connected and an IP-block hash for a 60-second quota window across requests, so do not assume all of this qualifies as ephemeral. | Google says pseudonymous data must be disclosed under the relevant type, defines collection as off-device transmission, and defines the narrow ephemeral exception: [Data safety help](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en-en). Source flow and retention: `plugins/hub/relay_service.py:1131-1170,1298-1333,1369-1381`, `plugins/hub/relay_backend.py:1-6,30-51,834-852,1717-1739`. |
-| Data types and purposes | **Device or other IDs**, for the per-phone peer key/session identifier, used for app functionality; the IP-block quota hash is used for security/abuse prevention. Mark the identifiers required and encrypted in transit. Do not declare **Approximate location** solely because the relay sees a source IP; Google requires that category when IP is used to infer physical location, which the current relay code does not do. | The peer key and live session state: `plugins/hub/relay_service.py:576-584,1206-1220`; quota hash: `plugins/hub/relay_backend.py:834-852,1717-1739`. Google's type-specific IP guidance: [Data safety help](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en-en). |
-| Public Data safety disclosure | **Provisional: disclose Device or other IDs as collected.** The currently visible peer key/session identifiers are not end-to-end encrypted from the relay. Do not publish “No data collected or shared” unless a privacy review confirms all relevant identifiers qualify for Google's ephemeral exception and production edge/relay logs do not retain them. No third-party sharing is evident in this repository; verify host/provider access before answering the sharing question. | Google's ephemeral standard, pseudonymous-data rule, and IP-use guidance: [Data safety help](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en-en). |
+| Data collection in the form | **Yes.** Include the per-phone public peer key and session/routing identifiers under **Device or other IDs**; they identify a particular phone pseudonymously. Consider the source IP separately according to its use. Google's form requires ephemeral processing to be included in the response; the public label can omit it only when it is memory-only and retained no longer than needed for the specific real-time request. The code keeps peer/session state while a phone is connected and an IP-block hash for a 60-second quota window across requests, so do not assume all of this qualifies as ephemeral. | Google says pseudonymous data must be disclosed under the relevant type, defines collection as off-device transmission, and defines the narrow ephemeral exception: [Data safety help](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en-en). Source flow and retention: `plugins/hub/relay_service.py:1170-1209,1300-1361,1362-1412`, `plugins/hub/relay_backend.py:1-6,30-51,834-852,1717-1739`. |
+| Data types and purposes | **Device or other IDs**, for the per-phone peer key/session identifier, used for app functionality; the IP-block quota hash is used for security/abuse prevention. Mark the identifiers required and encrypted in transit. Do not declare **Approximate location** solely because the relay sees a source IP; Google requires that category when IP is used to infer physical location, which the current relay code does not do. | The peer key and live session state: `plugins/hub/relay_service.py:580-601,1209-1230`; quota hash: `plugins/hub/relay_backend.py:834-852,1717-1739`. Google's type-specific IP guidance: [Data safety help](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en-en). |
+| Public Data safety disclosure | **Provisional: disclose Device or other IDs as collected.** The currently visible peer key/session identifiers are not end-to-end encrypted from the relay. Do not publish “No data collected or shared” unless a privacy review confirms all relevant identifiers qualify for Google's ephemeral exception and production edge/relay logs do not retain them. The relay can forward a push address and sealed text to Apple or Google; the phone does not use this capability yet. Review provider access and actual use before answering the sharing question. | Google's ephemeral standard, pseudonymous-data rule, and IP-use guidance: [Data safety help](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en-en). |
 | Data encrypted in transit | **Yes** — TLS in transit plus the additional PhoneLink end-to-end-encrypted payload. | `docs/features/phone-access.md:78-80`; `packages/kollabor-webui/frontend/src/phonelink/phone-transport.ts:1950-1979`. |
 | Account creation / deletion | No account creation; account deletion is not applicable. Explain revocation and local erasure as above. | `docs/features/phone-access.md:44-57,66-69,196-197`. |
-| Location, contacts, photos, advertising ID, analytics | The app does not request location or contacts, and the relay does not use the source IP to infer location. The mobile shell has no advertising SDK or advertising-ID use. Camera is limited to QR scanning. The shared Web UI supports optional image attachments; those are app content sent to the paired computer inside the encrypted PhoneLink session, not data the developer can read. | `desktop/src-tauri/capabilities/phone.json:1-16`; `desktop/src-tauri/src/lib.rs:20-23`; `desktop/src-tauri/Info.ios.plist:7-10`; image attachment flow: `packages/kollabor-webui/frontend/src/components/assistant-ui/thread.tsx:1590-1606`, `packages/kollabor-webui/frontend/src/image-attachment.ts:12-47`, `packages/kollabor-engine/src/kollabor_engine/routes/messages.py:738-772`; relay quota behavior: `plugins/hub/relay_backend.py:834-852,1717-1739`. |
+| Location, contacts, photos, advertising ID, analytics | The app does not request location or contacts, and the relay does not use the source IP to infer location. The mobile shell has no advertising SDK or advertising-ID use. The camera scans the pairing QR code and takes photos that a person attaches. The shared Web UI supports optional image attachments; those are app content sent to the paired computer inside the encrypted PhoneLink session, not data the developer can read. | `desktop/src-tauri/capabilities/phone.json:1-16`; `desktop/src-tauri/src/lib.rs:20-23`; `desktop/src-tauri/Info.ios.plist:7-10`; image attachment flow: `packages/kollabor-webui/frontend/src/components/assistant-ui/thread.tsx:1590-1606`, `packages/kollabor-webui/frontend/src/image-attachment.ts:12-47`, `packages/kollabor-engine/src/kollabor_engine/routes/messages.py:738-772`; relay quota behavior: `plugins/hub/relay_backend.py:834-852,1717-1739`. |
 
 Google's form rules distinguish the questionnaire from the public disclosure:
 the questionnaire accounts for transmitted data, while qualifying ephemeral

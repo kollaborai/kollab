@@ -5,7 +5,8 @@ to every device it accepted. Constitution section 9:
 
   synced      global ``~/.kollab/config.json`` overrides, ``agents/``,
               ``skills/``, MCP servers, API keys
-  never       OAuth logins, project ``.kollab/``, vaults, conversations,
+  never       OAuth logins (a person shares a ChatGPT login on its own path,
+              ``login_sync_service``), project ``.kollab/``, vaults, conversations,
               scratchpads, and the keys listed in ``LOCAL_ONLY`` below
   primary wins on every key it sends; a secondary marks them managed
 
@@ -98,7 +99,7 @@ MAX_AGE_SECONDS = 24 * 60 * 60
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _DOMAIN = b"kollab-config-sync/1\0"
 _MAGIC = b"KCS1"
-_KINDS = frozenset({"core", "sync", "put", "schedules", "schedule_edit"})
+_KINDS = frozenset({"core", "sync", "put", "schedules", "schedule_edit", "login"})
 
 
 class ConfigSyncError(ValueError):

@@ -45,10 +45,20 @@ APP_MARKER = ".kollab-app.json"
 MCP_MARKER = "added_by"  # servers.<id>.added_by == "apps": Apps wrote it, so Apps may remove it
 KIND_BADGE = {"mcp": "MCP", "cli": "CLI", "skill": "Skill", "mascot": "Mascot"}
 KIND_TITLES = (("mcp", "MCP Servers"), ("cli", "CLI Tools"), ("skill", "Skills"))
+COMES_WITH = {"npm": "node", "npx": "node", "uvx": "uv"}  # a program that is part of another one
+PROGRAM_NAMES = {"brew": "Homebrew", "docker": "Docker", "node": "Node.js"}  # the catalog names its own tools
+# Programs whose makers have an installer for every system.
+DOWNLOADS = {"docker": "https://docs.docker.com/get-docker/", "node": "https://nodejs.org/en/download"}
+_installs: dict[str, asyncio.Lock] = {}  # ponytail: per process; two agents that install one program at once can clash
 
 
 def _result(ok: bool, message: str, mcp_changed: bool = False, skills_changed: bool = False) -> dict[str, Any]:
     return {"ok": ok, "message": message, "mcp_changed": mcp_changed, "skills_changed": skills_changed}
+
+
+def _installed(app: dict[str, Any]) -> dict[str, Any]:
+    after = app["cli"].get("post_install")
+    return _result(True, f"Installed {app['name']}." + (f" Next, run `{after}` in your terminal." if after else ""))
 
 
 _MASCOT_SLUG_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")  # the catalog's ID part rule
@@ -499,8 +509,12 @@ def _download(url: str) -> BinaryIO:
                 if spool.tell() + len(chunk) > DOWNLOAD_MAX_BYTES:
                     raise ValueError("the skill's repo archive is larger than 300 MB")
                 spool.write(chunk)
-    except BaseException:
+    except BaseException as exc:
         spool.close()
+        if isinstance(exc, urllib.error.URLError) and not isinstance(exc, urllib.error.HTTPError):
+            raise ConnectionError(
+                "this computer could not reach GitHub. Check its internet connection and try again."
+            ) from exc
         raise
     spool.seek(0)
     return spool  # type: ignore[return-value]
@@ -663,7 +677,7 @@ class AppsService:
             if server["name"] not in saved and not registry.server_refs(server) & known
         ]
         rows = [
-            self._registry_row(registry.to_app(server, self._on_path), configured, mcp_runtime or {})
+            self._registry_row(self._registry_entry(server), configured, mcp_runtime or {})
             for server in hits[: registry.SHOWN]
         ]
         rows.sort(key=lambda row: row["state"] == "unavailable")  # stable: rank order otherwise
@@ -690,9 +704,10 @@ class AppsService:
     async def registry_app(self, name: str) -> tuple[dict[str, Any], dict[str, Any]]:
         """One registry server's entry and row, from its latest version. Raises OSError or ValueError."""
         server = await registry.fetch_server(name, self.registry_get)
-        app = registry.to_app(server, self._on_path)
+        app = self._registry_entry(server)
         row = self._registry_row(app, (self.mcp_manager.load_config() or {}).get("servers", {}), {})
-        return {**app, "id": row["server"]}, row
+        first = "" if all(map(self.which, app["requires"])) else row["preview"]  # what Add installs before it
+        return {**app, "id": row["server"], "first": first}, row
 
     async def form_target(self, row_id: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """A row and the entry behind it: catalog, MCP Registry, or None (a library skill)."""
@@ -727,17 +742,14 @@ class AppsService:
             reason = row["note"] if row["state"] == "unavailable" else f"{row['label']} is already {row['state']}"
             return _result(False, reason)
         if app["kind"] == "mcp":
-            return self._add_mcp(app, values or {})
+            return await self._add_mcp(app, values or {})
         if app["kind"] == "cli":
-            return await self._add_cli(app)
+            return await self._install(app, self._install_method(app["cli"]))
         if app["kind"] == "mascot":
             return await asyncio.to_thread(self._add_mascot, app)
-        installed = []
-        for tool in self._tools_first(app)[0]:
-            result = await self._add_cli(tool)
-            if not result["ok"]:
-                return result
-            installed.append(result["message"])
+        installed, failed = await self._install_tools(app)
+        if failed:
+            return failed
         result = await self._add_skill(app)
         result["message"] = " ".join([*installed, result["message"]])
         return result
@@ -809,13 +821,13 @@ class AppsService:
     ) -> dict[str, Any]:
         kind = app["kind"]
         if kind == "mcp":
-            state, note, preview, actions = self._mcp_state(app, configured, runtime)
+            state, note, preview, actions, *get = self._mcp_state(app, configured, runtime)
         elif kind == "cli":
-            state, note, preview, actions = self._cli_state(app)
+            state, note, preview, actions, *get = self._cli_state(app)
         elif kind == "mascot":
-            state, note, preview, actions = self._mascot_state(app)
+            state, note, preview, actions, *get = self._mascot_state(app)
         else:
-            state, note, preview, actions = self._skill_state(app, library)
+            state, note, preview, actions, *get = self._skill_state(app, library)
         return {
             "id": f"{kind}:{app['id']}",
             "label": app["name"],
@@ -831,6 +843,7 @@ class AppsService:
             "badges": [KIND_BADGE[kind]],
             "preview": preview,
             "actions": actions,
+            "get": get[0] if get else None,
         }
 
     @staticmethod
@@ -854,7 +867,7 @@ class AppsService:
 
     def _mcp_state(
         self, app: dict[str, Any], configured: dict[str, Any], runtime: dict[str, dict[str, Any]]
-    ) -> tuple[str, str, str, list[str]]:
+    ) -> tuple[Any, ...]:
         mcp = app["mcp"]
         preview = shlex.join([mcp["command"], *mcp.get("args", [])])
         server = configured.get(app["id"])
@@ -868,35 +881,56 @@ class AppsService:
             if server.get("enabled", False):
                 return "added", note, preview, remove
             return "off", note, preview, ["enable", *remove]
-        missing = [exe for exe in app.get("requires", []) if not self.which(exe)]
-        if missing:
-            return "unavailable", f"Needs {', '.join(missing)} on PATH", preview, []
+        return self._not_added(app, preview)
+
+    def _not_added(self, app: dict[str, Any], preview: str) -> tuple[Any, ...]:
+        """State, note, preview and actions of an app by the programs it needs, then where to get one of them."""
+        tools, unmet = self._tools_first(app)
+        if unmet:  # it is no use until the program is there
+            names = self._names(unmet)
+            note = f"{' and '.join(names)} {'is' if len(names) == 1 else 'are'} not installed on this computer."
+            return "unavailable", note, preview, [], self._download(unmet)
+        if tools:  # Add installs the tool first, with the catalog's own install command
+            first = [shlex.join(_install_argv(self._install_method(tool["cli"]))) for tool in tools]
+            note = f"Installs {', '.join(tool['name'] for tool in tools)} first"
+            return "available", note, "; ".join([*first, preview]), ["add"]
         return "available", "", preview, ["add"]
 
-    def _cli_state(self, app: dict[str, Any]) -> tuple[str, str, str, list[str]]:
+    def _program(self, exe: str) -> str:
+        """The program to install for ``exe``: npx comes with Node.js. Only npx itself when Node.js is there."""
+        whole = COMES_WITH.get(exe, exe)
+        return exe if self.which(whole) else whole
+
+    def _names(self, exes: list[str]) -> list[str]:
+        """What people call the programs to install for these, each once."""
+        tools = {app["cli"]["bin"]: app["name"] for app in self.catalog["apps"] if app["kind"] == "cli"}
+        programs = dict.fromkeys(map(self._program, exes))
+        return [tools.get(program) or PROGRAM_NAMES.get(program, program) for program in programs]
+
+    def _download(self, exes: list[str]) -> dict[str, str] | None:
+        """The row's button for the first of these with an installer of its own."""
+        program = next((program for program in map(self._program, exes) if program in DOWNLOADS), None)
+        return {"label": f"Get {PROGRAM_NAMES[program]}", "url": DOWNLOADS[program]} if program else None
+
+    def _cli_state(self, app: dict[str, Any]) -> tuple[Any, ...]:
         cli = app["cli"]
         if self.which(cli["bin"]):
             return "added", "", "", []
         method = self._install_method(cli)
         if method is not None:
             return "available", "", shlex.join(_install_argv(method)), ["add"]
-        managers = " or ".join(method["manager"] for method in cli["install"])
-        return "unavailable", f"Needs {managers} on PATH", "", []
+        managers = [method["manager"] for method in cli["install"]]
+        names = self._names(managers)
+        which = "which is not" if len(names) == 1 else "and neither is"
+        note = f"Kollab installs it with {' or '.join(names)}, {which} installed on this computer."
+        return "unavailable", note, "", [], self._download([cli["bin"], *managers])
 
     def _skill_state(
         self, app: dict[str, Any], library: dict[str, tuple[Skill, str]]
-    ) -> tuple[str, str, str, list[str]]:
+    ) -> tuple[Any, ...]:
         spec = app["skill"]
         if app["id"] not in library:
-            preview = f"{spec['repo']}@{spec['ref']}:{spec['path']}"
-            tools, unmet = self._tools_first(app)
-            if unmet:  # a skill that drives a tool is no use until the tool is there
-                return "unavailable", f"Needs {', '.join(unmet)} on PATH", preview, []
-            if tools:  # Add installs the tool first, with the catalog's own install command
-                first = [shlex.join(_install_argv(self._install_method(tool["cli"]))) for tool in tools]
-                note = f"Installs {', '.join(tool['name'] for tool in tools)} first"
-                return "available", note, "; ".join([*first, preview]), ["add"]
-            return "available", "", preview, ["add"]
+            return self._not_added(app, f"{spec['repo']}@{spec['ref']}:{spec['path']}")
         marker = self.skills_dir / app["id"] / APP_MARKER
         return "added", "", "", ["remove"] if marker.exists() else []
 
@@ -993,8 +1027,11 @@ class AppsService:
             except OSError:
                 pass  # missing, or holds the person's own files
 
-    def _on_path(self, exe: str) -> bool:
-        return bool(self.which(exe))
+    def _registry_entry(self, server: dict[str, Any]) -> dict[str, Any]:
+        """The Apps entry of a registry server, run by a program that is here, or else by one that Add can install."""
+        return registry.to_app(
+            server, lambda exe: bool(self.which(exe)), lambda exe: not self._tools_first({"requires": [exe]})[1]
+        )
 
     def _registry_key(self, app: dict[str, Any], configured: dict[str, Any]) -> str | None:
         """The server name a registry entry has, or would get, in the MCP settings. None when every name is taken.
@@ -1042,15 +1079,16 @@ class AppsService:
         if isinstance(saved, dict) and saved.get("registry") == app["registry"]:
             return self._registry_saved_row(key, saved, runtime)  # type: ignore[arg-type]
         mcp = app["mcp"]
-        missing = [exe for exe in app["requires"] if not self.which(exe)]
+        preview = shlex.join([mcp["command"], *mcp["args"]]) if mcp["command"] else ""
+        state, get = "unavailable", []
         if app["unsupported"]:
-            state, note = "unavailable", app["unsupported"]
+            note = app["unsupported"]
         elif key is None:
-            state, note = "unavailable", f"Another MCP server already uses the name {app['id']}"
-        elif missing:
-            state, note = "unavailable", f"Needs {', '.join(missing)} on PATH"
+            note = f"Another MCP server already uses the name {app['id']}"
         else:
-            state, note = "available", registry.NOT_REVIEWED
+            state, note, preview, _, *get = self._not_added(app, preview)
+            if state == "available":
+                note = f"{note}. {registry.NOT_REVIEWED}" if note else registry.NOT_REVIEWED
         return {
             "id": f"registry:{app['registry']}",
             "server": key or app["id"],
@@ -1065,8 +1103,9 @@ class AppsService:
             "state": state,
             "note": note,
             "badges": ["Registry"],  # its section already says MCP; a phone-width row keeps room for the name
-            "preview": shlex.join([mcp["command"], *mcp["args"]]) if mcp["command"] else "",
+            "preview": preview,
             "actions": ["add"] if state == "available" else [],
+            "get": get[0] if get else None,
         }
 
     # --- add paths ---------------------------------------------------------
@@ -1088,30 +1127,47 @@ class AppsService:
         return next((app for app in self.catalog["apps"] if app["kind"] == kind and app["id"] == app_id), None)
 
     def _tools_first(self, app: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
-        """A skill's missing `requires`: catalog CLI tools Add can install first, and those none can."""
+        """An app's missing `requires`: catalog CLI tools Add can install first, and those none can."""
         tools: list[dict[str, Any]] = []
         unmet: list[str] = []
         for exe in app.get("requires", []):
             if self.which(exe):
                 continue
+            program = self._program(exe)
             tool = next(
                 (
                     entry
                     for entry in self.catalog["apps"]
-                    if entry["kind"] == "cli" and entry["cli"]["bin"] == exe and self._install_method(entry["cli"])
+                    if entry["kind"] == "cli" and entry["cli"]["bin"] == program and self._install_method(entry["cli"])
                 ),
                 None,
             )
             if tool is None:
                 unmet.append(exe)
-            else:
+            elif tool not in tools:
                 tools.append(tool)
         return tools, unmet
+
+    async def _install_tools(self, app: dict[str, Any]) -> tuple[list[str], dict[str, Any] | None]:
+        """Install the tools ``app`` needs first: what to say about them, and the result of the one that failed."""
+        installed: list[str] = []
+        # Every command is chosen here, before the first wait: these are the ones the confirm step showed.
+        chosen = [(tool, self._install_method(tool["cli"])) for tool in self._tools_first(app)[0]]
+        for tool, method in chosen:
+            result = await self._install(tool, method)
+            if not result["ok"]:
+                return installed, result
+            installed.append(result["message"])
+        missing = [exe for exe in app.get("requires", []) if not self.which(exe)]
+        if missing:
+            again = f"Kollab does not find {' and '.join(missing)} yet. Restart Kollab, then try again."
+            return installed, _result(False, " ".join([*installed, again]))
+        return installed, None
 
     def _install_method(self, cli: dict[str, Any]) -> dict[str, Any] | None:
         return next((method for method in cli["install"] if self.which(method["manager"])), None)
 
-    def _add_mcp(
+    async def _add_mcp(
         self, app: dict[str, Any], values: dict[str, str], extra: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         mcp = app["mcp"]
@@ -1120,6 +1176,9 @@ class AppsService:
         needed = [inp["label"] for inp in unset if not inp.get("secret")]
         if needed:
             return _result(False, f"Needs {', '.join(needed)}")
+        installed, failed = await self._install_tools(app)
+        if failed:
+            return failed
 
         builtins = {"workspace": str(self.workspace), "home": str(self.home)}
         env: dict[str, str] = {}
@@ -1148,13 +1207,14 @@ class AppsService:
             **(extra or {}),
         }
         try:
-            self.mcp_manager.upsert_server(app["id"], entry)
+            self.mcp_manager.upsert_server(app["id"], entry, new=True)
         except (ValueError, OSError) as exc:
-            return _result(False, str(exc))
+            return _result(False, " ".join([*installed, str(exc)]))
+        added = f"Added {app['name']}."
         if unset:
             names = ", ".join(inp["name"] for inp in unset)
-            return _result(True, f"Added {app['name']} off. Set {names} with /mcp setup, then turn it on.", True)
-        return _result(True, f"Added {app['name']}.", mcp_changed=True)
+            added = f"Added {app['name']} off. Set {names} with /mcp setup, then turn it on."
+        return _result(True, " ".join([*installed, added]), mcp_changed=True)
 
     async def _add_registry(self, name: str, values: dict[str, str], confirm: str | None) -> dict[str, Any]:
         try:
@@ -1171,15 +1231,21 @@ class AppsService:
         if not confirm:
             return _result(False, f"{row['label']} needs its confirm step: /mcp add {row['id']} shows the command.")
         if confirm != registry.fingerprint(app):
-            return _result(False, "This server changed in the MCP Registry. Check the command again, then Add.")
+            return _result(False, "What Add runs for this server has changed. Check the command again, then Add.")
         extra = {"registry": name, "title": app["name"], "homepage": app["homepage"], "version": app["version"]}
-        return self._add_mcp(app, values, extra)
+        return await self._add_mcp(app, values, extra)
 
-    async def _add_cli(self, app: dict[str, Any]) -> dict[str, Any]:
+    async def _install(self, app: dict[str, Any], method: dict[str, Any] | None) -> dict[str, Any]:
+        """Add a CLI tool, one install of it at a time: Homebrew refuses a second one while the first runs."""
+        async with _installs.setdefault(app["cli"]["bin"], asyncio.Lock()):
+            if self.which(app["cli"]["bin"]):  # by another Add, meanwhile
+                return _installed(app)
+            return await self._add_cli(app, method)
+
+    async def _add_cli(self, app: dict[str, Any], method: dict[str, Any] | None) -> dict[str, Any]:
         cli = app["cli"]
-        method = self._install_method(cli)
         if method is None:
-            return _result(False, f"No install method for {app['name']} is on PATH")
+            return _result(False, self._cli_state(app)[1])
         argv = _install_argv(method)
         try:
             code, tail = await self.run(argv)
@@ -1188,11 +1254,10 @@ class AppsService:
         if code != 0:
             return _result(False, f"{app['name']} install failed (exit {code}):\n{tail}")
         if not self.which(cli["bin"]):
-            return _result(False, f"Installed, but {cli['bin']} is not on PATH yet. Open a new shell.")
-        message = f"Installed {app['name']}."
-        if cli.get("post_install"):
-            message += f" Next, run `{cli['post_install']}` in your terminal."
-        return _result(True, message)
+            return _result(
+                False, f"Installed {app['name']}, but Kollab does not find it yet. Restart Kollab, then try again."
+            )
+        return _installed(app)
 
     async def _add_skill(self, app: dict[str, Any]) -> dict[str, Any]:
         spec = app["skill"]

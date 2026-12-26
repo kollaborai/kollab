@@ -165,6 +165,8 @@ class _RegistryDiscovery(PluginDiscovery):
         if module is None:
             return False
         for name, cls in inspect.getmembers(module, inspect.isclass):
+            if cls is BasePlugin:  # every plugin module imports it
+                continue
             if name.endswith("Plugin") and callable(getattr(cls, "get_config_widgets", None)):
                 self.loaded_classes[name] = cls
                 self.plugin_configs[name] = {}

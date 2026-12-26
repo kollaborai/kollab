@@ -15,8 +15,8 @@ session's initialized plugin state, so Phase 1 does not show plugin data.
 ## Goal and non-goals
 
 Phase 1 adds a read-only MCP Servers tab backed by the existing session MCP
-read path. The Plugins tab contains only the note **Per-agent choice is not
-built yet.** Both tabs make that limitation explicit. Phase 1 adds no engine
+read path. The Plugins tab contains only the sentence **Agents share their
+plugins. Choose them in Settings > Plugins.** Phase 1 adds no engine
 or daemon code, changes no route or snapshot, and adds no selection or write
 behavior.
 
@@ -56,10 +56,10 @@ Malformed daemon data that the daemon already normalizes to an empty snapshot
 arrives as a well-formed empty reply and follows the empty state. The page
 never inserts response error detail into its content.
 
-The **Plugins** tab shows only **Per-agent choice is not built yet.** It does
-not request or display plugin inventory or session plugin state in Phase 1.
-Both tabs show that same note, including while MCP is loading, empty, or in an
-error state.
+The **Plugins** tab shows only **Agents share their plugins. Choose them in
+Settings > Plugins.** It does not request or display plugin inventory or session
+plugin state in Phase 1. No page describes what is not built yet: App Review
+rejects placeholder text (#3362).
 
 The panel target is the exact session selected when Agent Settings is opened:
 opening it from a chat uses that chat's `session_id`; opening agent properties
@@ -87,7 +87,7 @@ implementation plan.
 | Approved prototype control | Phase 1 or Phase 2 treatment |
 | --- | --- |
 | Agent Settings **MCP Servers** tab and its sample selectable rows | Phase 1: show read-only names, connected/not-connected state, and reported tool counts from the target session response. No selectable controls. |
-| Agent Settings **Plugins** tab and its sample selectable rows | Phase 1: replace sample choices with the per-agent-choice note. Plugin selection is a Phase 2 question; no plugin state is claimed. |
+| Agent Settings **Plugins** tab and its sample selectable rows | Phase 1: replace sample choices with the sentence above. Plugin selection is a Phase 2 question; no plugin state is claimed. |
 | Agent Type **MCP Servers** defaults group and selectable rows | Phase 2 question; no Phase 1 control or contract. |
 | Agent Type **Plugin Defaults** group and selectable rows | Phase 2 question; no Phase 1 control or contract. |
 
@@ -139,8 +139,8 @@ above.
 
 Phase 1 reads no plugin endpoint and adds no plugin snapshot, RPC, or session
 route. The existing engine `GET /plugins` is inventory, not evidence of
-initialized plugin state in the target daemon. The tab shows only **Per-agent
-choice is not built yet.**
+initialized plugin state in the target daemon. The tab shows only **Agents share
+their plugins. Choose them in Settings > Plugins.**
 
 ### Frontend owners
 
@@ -176,8 +176,8 @@ behavior; Phase 1 adds no stronger outcome guarantee.
   shown instead.
 - A failed or never-attempted server that was never registered can be absent
   from the response; the UI does not create a row from configuration.
-- The Plugins tab shows **Per-agent choice is not built yet.** and no plugin
-  names or status values.
+- The Plugins tab shows **Agents share their plugins. Choose them in Settings >
+  Plugins.** and no plugin names or status values.
 - The existing session-panel MCP connect/disconnect controls continue to use
   their current endpoints and snapshot behavior.
 
@@ -185,7 +185,7 @@ behavior; Phase 1 adds no stronger outcome guarantee.
 
 - No target session: show the specified start-a-chat sentence; do not request
   `/sessions/{id}/mcp` with an empty ID.
-- MCP request pending: show loading and retain the per-agent-choice note.
+- MCP request pending: show loading.
 - Successful response with no listed servers: show **No MCP servers are
   listed for this chat.** regardless of why the daemon returned an empty list.
 - Failed HTTP or transport request: show the fixed unavailable sentence,
@@ -215,12 +215,11 @@ No tests are run for this specification-only change. During implementation,
 write and first run the red-first frontend test file
 `packages/kollabor-webui/frontend/tests/agent-settings-mcp-2129.test.tsx`.
 It covers each state below, the target switching rule, and ignoring a stale
-response for the previous target. It also verifies that both tabs show the
-per-agent-choice note and that neither tab exposes selection or write controls.
+response for the previous target. It also verifies that the Plugins tab shows its
+sentence and that neither tab exposes selection or write controls.
 
 - **No session:** verify the MCP start-a-chat sentence and no session request.
-- **Loading:** verify loading appears while the MCP request is pending and the
-  note appears on both tabs.
+- **Loading:** verify loading appears while the MCP request is pending.
 - **Empty:** verify a successful connected-session response with no listed
   servers shows **No MCP servers are listed for this chat.**, distinct from
   loading and request error; it must not claim why the list is empty.
@@ -233,8 +232,8 @@ per-agent-choice note and that neither tab exposes selection or write controls.
   `status` is neither value, a connected row without an integer `tool_count`)
   show the unavailable sentence, never the
   empty state, and never break the page.
-- **Per-agent-choice note:** verify the exact note appears on both tabs in all
-  MCP states and is the only content of the Plugins tab.
+- **Plugins:** verify the exact sentence is the only content of the Plugins tab
+  in all MCP states.
 - **Target switch/stale response:** verify the new session is queried and a
   reply for the previous target cannot replace its result. Cover a halted
   target and a selected target disappearing while another session remains
@@ -247,7 +246,7 @@ a running chat whose MCP setup includes one connected server and one server
 that failed to start. Record the exact `GET /sessions/{id}/mcp` response
 (including whether the failed server is absent), then record the MCP Servers
 and Plugins tab contents. Confirm the page shows no tool names or error detail
-and the Plugins tab shows only the note. In the existing session panel,
+and the Plugins tab shows only its sentence. In the existing session panel,
 disconnect and reconnect a server that is listed in the response and record
 both endpoint results and the subsequent route snapshot. If disconnect returns
 success but the subsequent snapshot still reports connected, record that
@@ -267,7 +266,7 @@ servers.** when there is no target session and issues no MCP request without a
 target session ID.
 
 **Done when — loading:** the MCP tab has a distinct loading state while the
-read is pending and both tabs show the per-agent-choice note.
+read is pending.
 
 **Done when — empty:** a successful response with no listed servers shows
 **No MCP servers are listed for this chat.** distinct from loading and failed
@@ -279,8 +278,8 @@ frontend cannot distinguish.
 server status is unavailable.**, never response error detail, and does not
 look empty. A successful empty reply uses the empty state.
 
-**Done when — note:** both tabs display **Per-agent choice is not built yet.**;
-the Plugins tab contains no plugin data or controls.
+**Done when — plugins:** the Plugins tab displays **Agents share their plugins.
+Choose them in Settings > Plugins.** and contains no plugin data or controls.
 
 **Done when — switching:** changing target sessions loads the new target and
 ignores stale responses from the previous target; halted and disappeared

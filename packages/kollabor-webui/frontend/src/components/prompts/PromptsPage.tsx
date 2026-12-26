@@ -668,7 +668,7 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "role", name: r })}
                   className={cn(
-                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    "text-muted-foreground hover:text-foreground flex min-h-8 w-full items-center rounded-lg px-2.5 py-1 text-left text-[13px] leading-snug outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
                     current && "text-foreground bg-foreground/[0.1] font-medium hover:bg-foreground/[0.1]",
                   )}
                 >
@@ -716,10 +716,7 @@ export function PromptsView(props: {
           </div>
           <p className="text-muted-foreground text-xs">
             {isRole ? (
-              <>
-                Pick the sections this role sends. Runs as any persona:{" "}
-                <code className="font-mono whitespace-nowrap">kollab --agent {target.name} --as lapis</code>
-              </>
+              "Pick the sections this role sends."
             ) : target.name === DEFAULTS_LIBRARY ? (
               "Ships with Kollab. An edit here reaches every role that sends the section."
             ) : (

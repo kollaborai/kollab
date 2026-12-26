@@ -51,15 +51,21 @@ export function FormPanel({
   draft,
   errors,
   busy,
+  busyLabel = "Saving…",
   onDraftChange,
   onAction,
+  onFieldAction,
 }: {
   panel: PanelForm;
   draft: Draft;
   errors: Record<string, string>;
   busy: boolean;
+  /** What the buttons say while the form's action runs. */
+  busyLabel?: string;
   onDraftChange: (draft: Draft) => void;
   onAction: (action: PanelAction, target: string | null) => void;
+  /** A button on one row. It leaves the unsaved edits alone. */
+  onFieldAction?: (action: PanelAction) => void;
 }) {
   const [query, setQuery] = useState("");
   // An action with `confirm` asks for a second click, as PickerList's row actions do.
@@ -74,6 +80,11 @@ export function FormPanel({
     setArmed(null);
     onAction(action, target);
   };
+  // While a row's button runs, the form is busy but it is not saving.
+  const [rowBusy, setRowBusy] = useState(false);
+  useEffect(() => {
+    if (!busy) setRowBusy(false);
+  }, [busy]);
   const q = query.trim().toLowerCase();
   const sections = useMemo(
     () => filterSections(panel.sections ?? [], q),
@@ -116,6 +127,7 @@ export function FormPanel({
         error={errors[field.path]}
         disabled={busy}
         onChange={onDraftChange}
+        onAction={onFieldAction && ((action) => { setRowBusy(true); onFieldAction(action); })}
       />
     ));
   const search = (
@@ -212,7 +224,7 @@ export function FormPanel({
         {/* Where the dialog sits on a fractional pixel, the scroller's clip edge and this box's edge snap a device
             row apart and a row of scrolled settings showed above the search; the 1px shadow in the box's own
             colour covers that row. */}
-        <div className="bg-background sticky top-0 z-10 flex flex-col gap-1 pt-3 pb-3 shadow-[0_-1px_0_var(--color-background)]">
+        <div className={flat ? "hidden" : "bg-background sticky top-0 z-10 flex flex-col gap-1 pt-3 pb-3 shadow-[0_-1px_0_var(--color-background)]"}>
           {search}
         </div>
 
@@ -298,8 +310,8 @@ export function FormPanel({
                   disabled={busy || (dirtyCount === 0 && !panel.context)}
                   onClick={() => fire(action, target)}
                 >
-                  {busy
-                    ? "Saving…"
+                  {busy && !rowBusy
+                    ? busyLabel
                     : armed === `${action.id}:${target ?? ""}`
                       ? `Confirm ${buttonLabel(action, target)}`
                       : buttonLabel(action, target)}

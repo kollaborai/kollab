@@ -41,7 +41,9 @@ Three steps are yours: `/connect` on the Mac, typing the code on the VPS, pressi
   <img alt="One connection, five layers: the wss link and relay frame are visible to the directory; the NaCl Box, the mutual TLS 1.3 session and the hub message inside are readable only by your two daemons." src="../diagrams/agent-network/layers-light.svg">
 </picture>
 
-The relay routes on the key in layer 2 and never decrypts layer 3. The Box keys come from each device's Ed25519 key, converted to Curve25519. Join steps 4 to 23 use the code-key envelopes instead, since no TLS session exists yet.
+The relay routes on the key in layer 2 and never decrypts layer 3. The Box keys come from each device's Ed25519 key, converted to Curve25519. The relay client reuses the derived Box for each approved peer and generates a fresh nonce for every encrypted frame. Revoking a peer or leaving or rotating the room discards the corresponding cached boxes. Join steps 4 to 23 use the code-key envelopes instead, since no TLS session exists yet.
+
+Relay WebSocket connections require TLS 1.3. Peer sessions also require TLS 1.3 with AES-256-GCM or ChaCha20-Poly1305, and report the authenticated key exchange group. Where both endpoints support X25519MLKEM768, the session can use this hybrid post-quantum exchange; the `SecureSession` API can require it and reject classical negotiation. The default permits classical key exchange. Temporary identity key files are encrypted with a fresh random passphrase and removed after loading.
 
 ## What Travels, What Stays
 
@@ -55,7 +57,8 @@ The relay routes on the key in layer 2 and never decrypts layer 3. The Box keys 
 | Active LLM profile and its API key | Once, when you accept | Sealed to the VPS key, inside the code-key envelope | Ciphertext |
 | Settings, loadouts, MCP servers, API keys, `agents/`, `skills/` | On every change and on reconnect | Signed by the Mac, sealed to the VPS key, inside TLS-in-Box | Ciphertext, size, timing |
 | Agent messages | When an agent sends one | TLS 1.3 inside Box | Size, timing, the two keys |
-| ChatGPT and other OAuth logins | Never | Run `/login` on each machine | Nothing |
+| ChatGPT login | Only when you share it (`s` on the request, or `/connect share`) | Signed by the sender, sealed to the receiver's key, inside TLS-in-Box | Ciphertext, size, timing |
+| Other OAuth logins | Never | Sign in on each machine | Nothing |
 | Project `.kollab/`, vaults, conversations | Never | Stay local | Nothing |
 
 - Default trust is `open`: any agent on either machine can message any other, and each runs a message with its own tools under its own permissions. `/connect trust agents` or `manual` tightens it.

@@ -68,6 +68,8 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { CliBadge } from "@/components/shell/CliBadge";
 import { TodoCard } from "@/components/shell/TodoCard";
 import { SessionContextMeter } from "@/components/shell/SessionContextMeter";
+import { SessionKnocks } from "@/components/shell/SessionKnocks";
+import { KNOCKS_OPEN_EVENT, knocksOpenPending } from "@/knocks-card";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { cliHarness } from "@/utils/cli-harness";
@@ -266,6 +268,7 @@ export function SessionPanel({
   onViewChange,
   sheetOpen,
   onSheetOpenChange,
+  knocks = null,
 }: {
   api: EngineApi;
   session: Session;
@@ -291,6 +294,8 @@ export function SessionPanel({
   /** The phone sheet, opened from the chat header. */
   sheetOpen: boolean;
   onSheetOpenChange: (open: boolean) => void;
+  /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
+  knocks?: { ringing: number; missed: number } | null;
 }) {
   const isMobile = useIsMobile(SIDEBAR_BREAKPOINT);
   const hasFolder = Boolean(session.workspace);
@@ -307,6 +312,7 @@ export function SessionPanel({
   );
   const [approvalOptionsOpen, setApprovalOptionsOpen] = useState(false);
   const [contextCardHost, setContextCardHost] = useState<HTMLDivElement | null>(null);
+  const [knocksCardHost, setKnocksCardHost] = useState<HTMLDivElement | null>(null);
   const [mcp, setMcp] = useState<SessionMcp | null>(null);
   const [mcpDefinitions, setMcpDefinitions] = useState<
     Record<string, McpServerConfig>
@@ -319,7 +325,11 @@ export function SessionPanel({
   const latestMcpLoad = useRef(0);
   const activeSessionId = useRef(session.session_id);
   activeSessionId.current = session.session_id;
-  const [mcpBusy, setMcpBusy] = useState<string | null>(null);
+  // By chat and server: what is being done to it now, and why its last Connect or Disconnect failed.
+  const [mcpBusy, setMcpBusy] = useState<Record<string, string>>({});
+  const [mcpFailures, setMcpFailures] = useState<Record<string, string>>({});
+  const mcpKey = (serverName: string) => `${session.session_id} ${serverName}`;
+  const busyWith = (serverName: string, label: string) => setMcpBusy((all) => ({ ...all, [mcpKey(serverName)]: label }));
   const [mcpOpen, setMcpOpen] = useState(false);
   const [pendingMcpDelete, setPendingMcpDelete] = useState<string | null>(null);
   const [mcpDraft, setMcpDraft] = useState<{
@@ -403,16 +413,24 @@ export function SessionPanel({
   };
 
   const toggleMcp = async (serverName: string, connected: boolean) => {
-    setMcpBusy(serverName);
+    const failed = (reason: string) => setMcpFailures((all) => ({ ...all, [mcpKey(serverName)]: reason }));
+    failed("");
+    busyWith(serverName, connected ? "Disconnecting…" : "Connecting…");
     try {
+      let reason = "";
       if (connected) await api.disconnectMcp(session.session_id, serverName);
-      else await api.connectMcp(session.session_id, serverName);
+      else {
+        const answer = await api.connectMcp(session.session_id, serverName);
+        // The engine answers without an error, too, when the server did not start.
+        if (answer.status !== "connected") reason = `Did not start. ${answer.error ?? ""}`.trim();
+      }
+      failed(reason);
       await loadMcp();
-      onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
+      if (!reason) onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
     } catch (error) {
-      fail(error);
+      failed(errorText(error));
     } finally {
-      setMcpBusy(null);
+      busyWith(serverName, "");
     }
   };
 
@@ -467,7 +485,7 @@ export function SessionPanel({
 
   const deleteServer = async (serverName: string) => {
     if (!activeMcpLoad || definitionsLoad !== "success") return;
-    setMcpBusy(serverName);
+    busyWith(serverName, "…");
     try {
       await api.deleteMcpServer(serverName);
       await loadMcp();
@@ -475,7 +493,7 @@ export function SessionPanel({
     } catch (error) {
       fail(error);
     } finally {
-      setMcpBusy(null);
+      busyWith(serverName, "");
     }
   };
 
@@ -533,6 +551,17 @@ export function SessionPanel({
     setOpen(next);
     storeOpen(next);
   };
+  // The knock notice's View opens this chat's Knocks card (#3075): the panel or the phone's sheet comes out first.
+  useEffect(() => {
+    const show = () => (isMobile ? onSheetOpenChange(true) : toggle(true));
+    if (knocksOpenPending(session.session_id)) show();
+    const onOpen = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === session.session_id) show();
+    };
+    window.addEventListener(KNOCKS_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(KNOCKS_OPEN_EVENT, onOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- toggle and the sheet setter are stable in effect
+  }, [session.session_id, isMobile]);
   // A dialog opens over the chat; on a phone the sheet steps aside for it.
   const openDialog = (show: () => void) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -674,7 +703,7 @@ export function SessionPanel({
       <Separator />
       <div className="flex flex-col gap-0.5">
         <MenuHoverCard card={MENU_CARDS.mcp}>
-          <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setMcpOpen(true); void loadMcp(); })}>
+          <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setMcpOpen(true); setMcpFailures({}); void loadMcp(); })}>
             <ElectricityFilled className="size-3.5" /><span>MCP Servers</span>
             <span className="text-muted-foreground ml-auto tabular-nums" title={mcpSummary}>
               {connectedCount === null ? "?" : connectedCount}/{allServerNames.length}
@@ -696,9 +725,10 @@ export function SessionPanel({
             <MessageAddFilled className="size-3.5" /><span>New Chat</span>
           </Button>
         </MenuHoverCard>}
-        <MenuHoverCard card={MENU_CARDS.context}>
-          <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
-        </MenuHoverCard>
+        <SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} />
+        {knocks ? (
+          <SessionKnocks api={api} sessionId={session.session_id} counts={knocks} cardHost={cardSurface === "panel" ? knocksCardHost : null} cardSurface={cardSurface} />
+        ) : null}
       </div>
     </div>
   );
@@ -708,7 +738,7 @@ export function SessionPanel({
       <span className="sr-only" role={statusError ? "alert" : "status"}>{status || (session.acp_waiting ? "Waiting for Approval" : "")}</span>
       {isMobile ? (
         <Sheet open={sheetOpen} onOpenChange={onSheetOpenChange}>
-          <SheetContent side="right" data-session-controls-sheet className="bg-sidebar dark:bg-black top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-72 max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg dark:shadow-none">
+          <SheetContent side="right" data-session-controls-sheet className="bg-sidebar dark:bg-black top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-[calc(18rem+var(--safe-right))] max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg dark:shadow-none">
             <SheetTitle className="sr-only">Session Controls</SheetTitle>
             <SheetDescription className="sr-only">{sessionLabel}</SheetDescription>
             {body(null, "sheet")}
@@ -731,6 +761,7 @@ export function SessionPanel({
             )}
           </aside>
           <div ref={setContextCardHost} />
+          <div ref={setKnocksCardHost} />
           {todo ? <TodoCard block={todo} /> : null}
         </div>
       ) : (
@@ -831,10 +862,12 @@ export function SessionPanel({
                   ]
                     .filter(Boolean)
                     .join(", ");
+                  const failure = mcpFailures[mcpKey(name)];
+                  const busy = mcpBusy[mcpKey(name)];
                   const toolSummary = [
                     `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`,
                     toolNameList,
-                    info?.error,
+                    failure ? "" : info?.error,
                   ]
                     .filter(Boolean)
                     .join(" · ");
@@ -889,6 +922,7 @@ export function SessionPanel({
                           ? "Session tools unavailable"
                           : toolSummary}
                       </p>
+                      {failure ? <p role="alert" className="text-destructive text-xs break-words">{failure}</p> : null}
                       <div className="flex items-center justify-end gap-1">
                         {editable || !canEstablishOwnership ? (
                           <>
@@ -897,7 +931,7 @@ export function SessionPanel({
                               size="sm"
                               variant="ghost"
                               aria-label={`Edit ${name}`}
-                              disabled={!canEstablishOwnership || !editable || mcpBusy === name}
+                              disabled={!canEstablishOwnership || !editable || !!busy}
                               onClick={() => startEditServer(name, definition)}
                             >
                               <Edit2Filled className="size-4" />
@@ -907,7 +941,7 @@ export function SessionPanel({
                               size="sm"
                               variant="ghost"
                               aria-label={`Delete ${name}`}
-                              disabled={!canEstablishOwnership || !editable || mcpBusy === name}
+                              disabled={!canEstablishOwnership || !editable || !!busy}
                               onClick={() => setPendingMcpDelete(name)}
                             >
                               <TrashFilled className="size-4" />
@@ -918,14 +952,10 @@ export function SessionPanel({
                           type="button"
                           size="sm"
                           variant={connected ? "outline" : "default"}
-                          disabled={mcpBusy === name || visibleSessionMcpLoad !== "success"}
+                          disabled={!!busy || visibleSessionMcpLoad !== "success"}
                           onClick={() => void toggleMcp(name, connected)}
                         >
-                          {mcpBusy === name
-                            ? "…"
-                            : connected
-                              ? "Disconnect"
-                              : "Connect"}
+                          {busy || (connected ? "Disconnect" : "Connect")}
                         </Button>
                       </div>
                     </div>

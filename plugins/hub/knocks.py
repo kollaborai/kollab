@@ -61,6 +61,8 @@ SCREEN_OPEN_SECONDS = 6.0
 NOTICE_SECONDS = 120
 MAX_NOTICES = 5
 ROUTE = re.compile(r"[0-9a-f]{16}\Z")
+# Every hint is a closing sentence or an aside: ". /connect knocks to stop", " (/connect name)".
+_COMMAND_HINT = re.compile(r" \(/connect [^)]*\)|\. /connect .*\Z")
 _ID = re.compile(r"[0-9a-f]{32}\Z")
 _KNOCK_BODY = frozenset({"v", "kind", "from", "to", "id", "device", "text", "sent_at"})
 _ANSWER_BODY = frozenset({"v", "kind", "from", "to", "id", "answer", "device"})
@@ -78,6 +80,11 @@ def validate_text(value: Any) -> str:
     ):
         raise ValueError("knock text must be 1 to 2048 bytes of printable text")
     return text
+
+
+def without_command(line: str) -> str:
+    """A knock line for a screen with buttons: the `/connect ...` hint the terminal needs is dropped."""
+    return _COMMAND_HINT.sub("", line)
 
 
 def clock_text(seconds: float) -> str:
@@ -316,7 +323,7 @@ class KnockService:
             return
         if line:
             if not shown_on_screen:  # an outcome, not a ringing or missed knock the summary lists
-                self.notices.append((self._clock(), line))
+                self.notices.append((self._clock(), without_command(line)))
             try:
                 self._notify(line)
             except Exception:

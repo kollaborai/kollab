@@ -316,12 +316,14 @@ test("the browser suite list is pinned and every suite script exists", async () 
     { name: "learn-topics", script: "tests/learn-topics-browser-acceptance.mjs" },
     { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
     { name: "agent-model-restore-2312", script: "tests/agent-model-restore-2312-browser-acceptance.mjs" },
+    { name: "home-provider-3353", script: "tests/home-provider-3353.browser.mjs" },
     { name: "learn-notices", script: "tests/learn-notices-browser-acceptance.mjs" },
     { name: "learn-retries", script: "tests/learn-retries-browser-acceptance.mjs" },
     { name: "prompts-overlay", script: "tests/acceptance/prompts-overlay-2360.browser.mjs" },
     { name: "trajectory-records", script: "tests/trajectory-view-2054-browser-acceptance.mjs" },
     { name: "profile-rows", script: "tests/acceptance/profile-rows.browser.mjs" },
     { name: "profile-copy", script: "tests/acceptance/profile-copy.browser.mjs" },
+    { name: "first-profile-3352", script: "tests/first-profile-seeded-provider-3352.browser.mjs" },
     { name: "plugins", script: "tests/acceptance/plugins.browser.mjs" },
     { name: "tagged-text-2010", script: "tests/acceptance/issue-2010-tagged-text-performance.browser.mjs" },
     { name: "gallery", script: "tests/gallery-browser-acceptance.mjs" },
@@ -346,6 +348,8 @@ test("the browser suite list is pinned and every suite script exists", async () 
     { name: "mascot-host", script: "tests/acceptance/mascot-host-2630.browser.mjs" },
     { name: "gem-crown", script: "tests/acceptance/gem-crown-2632.browser.mjs" },
     { name: "issue-2410-hats", script: "tests/issue-2410-hats.browser.mjs" },
+    { name: "empty-chat-3043", script: "tests/issue-3043-empty-chat.browser.mjs" },
+    { name: "code-phone-3427", script: "tests/acceptance/code-phone-3427.browser.mjs" },
   ];
   assert.deepEqual(
     browserSuites.map(({ name, script }) => ({ name, script })),

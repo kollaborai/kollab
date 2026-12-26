@@ -1,5 +1,3 @@
-import { inPhoneApp } from "@/utils/page-route";
-
 export type BiometricSettings = {
   requireAppUnlock: boolean;
   requireCommandApproval: boolean;
@@ -27,7 +25,7 @@ export const APP_LOCK_DELAY_MS = 5 * 60 * 1000;
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-const FACE_ID_BIOMETRY_TYPE = 2;
+const TOUCH_ID_BIOMETRY_TYPE = 1;
 
 const nativeAuthenticator: BiometricAuthenticator = {
   async checkStatus() {
@@ -115,44 +113,41 @@ export function saveBiometricSettings(
   }
 }
 
-export function isPhoneSecuritySettingsVisible(storeBuild: boolean, pathname: string): boolean {
-  return storeBuild && inPhoneApp(pathname);
-}
+export type BiometricLabel = "Face ID" | "Touch ID" | "Fingerprint";
 
-export function biometricLabelFromStatus(status: BiometricStatus): "Face ID" | "Fingerprint" {
-  // Android reports its authenticator type separately, including Android face
-  // authentication as FaceID. The phone settings use the requested platform
-  // labels: Face ID on iOS and Fingerprint on Android.
+/** The platform's own name. Without a status, or with none of the two on an iPhone, that is Face ID. */
+export function biometricLabelFromStatus(status?: BiometricStatus): BiometricLabel {
+  // Android reports a face as type 2 too, but its settings say Fingerprint.
   if (isAndroid()) return "Fingerprint";
-  if (status.biometryType === FACE_ID_BIOMETRY_TYPE) return "Face ID";
-  return status.biometryType === 0 ? fallbackBiometricLabel() : "Fingerprint";
+  return status?.biometryType === TOUCH_ID_BIOMETRY_TYPE ? "Touch ID" : "Face ID";
 }
 
 function isAndroid(): boolean {
   return typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 }
 
-function fallbackBiometricLabel(): "Face ID" | "Fingerprint" {
-  return isAndroid() ? "Fingerprint" : "Face ID";
-}
-
-export async function biometricLabel(): Promise<"Face ID" | "Fingerprint"> {
+export async function biometricLabel(): Promise<BiometricLabel> {
   try {
     return biometricLabelFromStatus(await biometricStatus());
   } catch {
-    return fallbackBiometricLabel();
+    return biometricLabelFromStatus();
   }
 }
 
 /** Ask the OS to authenticate. A successful device passcode/PIN is accepted too. */
 export async function requireUnlock(reason: string): Promise<void> {
-  await activeAuthenticator().authenticate(reason, { allowDeviceCredential: true });
+  try {
+    await activeAuthenticator().authenticate(reason, { allowDeviceCredential: true });
+  } catch (error) {
+    // A phone without a passcode has nothing to check. Refusing would lock its owner out for good.
+    if ((error as { code?: unknown } | null)?.code !== "passcodeNotSet") throw error;
+  }
 }
 
 export class BiometricApprovalRequiredError extends Error {
-  readonly label: "Face ID" | "Fingerprint";
+  readonly label: BiometricLabel;
 
-  constructor(label: "Face ID" | "Fingerprint") {
+  constructor(label: BiometricLabel) {
     super(`Approval needs ${label}.`);
     this.name = "BiometricApprovalRequiredError";
     this.label = label;
@@ -166,9 +161,8 @@ export function isBiometricApprovalRequiredError(error: unknown): error is Biome
 export function isBiometricApprovalRequired(
   settings: BiometricSettings = readBiometricSettings(),
   storeBuild = __KOLLAB_STORE_BUILD__,
-  pathname = typeof window === "undefined" ? "" : window.location.pathname,
 ): boolean {
-  return isPhoneSecuritySettingsVisible(storeBuild, pathname) && settings.requireCommandApproval;
+  return storeBuild && settings.requireCommandApproval;
 }
 
 /** Authenticate an approval, throwing a retryable error if authentication is cancelled or fails. */
@@ -253,8 +247,11 @@ export function createPhoneAppLockController({
       const nextLocked = locked || (
         appLockEnabled() && now() - hiddenAt >= APP_LOCK_DELAY_MS
       );
-      hiddenAt = null;
-      writeHiddenAt(storage, null);
+      // A locked app keeps the time, so closing it and opening it again does not skip the lock.
+      if (!nextLocked) {
+        hiddenAt = null;
+        writeHiddenAt(storage, null);
+      }
       locked = nextLocked;
       onLock(locked);
       onCover(locked ? "locked" : null);

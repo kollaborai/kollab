@@ -220,7 +220,7 @@ xcrun simctl launch booted ai.kollabor.kollab
 ```
 
 `gen/apple/` is the generated Xcode project and is committed. To regenerate it,
-move it away and run `cargo tauri ios init --ci`: the iOS minimum (15.0) comes
+move it away and run `cargo tauri ios init --ci`: the iOS minimum (17.0) comes
 from `bundle.iOS.minimumSystemVersion` in `tauri.conf.json`, the camera and
 microphone texts from `src-tauri/Info.ios.plist`.
 
@@ -246,8 +246,8 @@ it, move it away, run `cargo tauri android init --ci`, and put the microphone
 permissions (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`) back in
 `gen/android/app/src/main/AndroidManifest.xml` and the light status bar icons
 (`enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))`)
-back in `MainActivity.kt`, and `gen/android/app/src/debug/` (debug builds
-trust user-installed CAs, for the emulator's scratch https relay). The camera
+and the back button's answer (`onWebViewCreate`) back in `MainActivity.kt`, and
+`gen/android/app/src/debug/` (debug builds trust user-installed CAs, for the emulator's scratch https relay). The camera
 permission comes from the barcode scanner plugin's own manifest.
 
 `tests/live/phonelink_emulator.sh` links the debug app in a headless

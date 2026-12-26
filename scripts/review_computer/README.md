@@ -1,44 +1,59 @@
-# Kollab review computer image
+# The App Review computer
 
-Build from an exact Kollab release tag:
+A throwaway Kollab computer for App Store and Google Play reviewers. A phone with its link pairs without an approval and gets a chat, a terminal and a small project. Issue #3303, spec `docs/specs/review-computer-2642.md`.
 
-```sh
-scripts/review_computer/build.sh 0.32.0
-```
+## Set it up
 
-Run the container with a fresh deployment secret. Do not pass host paths or
-mounts; the image keeps HOME and the demo project in its disposable filesystem.
-The deployment must connect the computer to the Kollab relay and route the
-reviewer's phone to it, as for any PhoneLink computer.
+You need a Linux machine with Docker Compose. The computer calls out to the relay, so it needs no open port and no web address.
 
-```sh
-docker run -d --restart unless-stopped --name kollab-review \
-  -e KOLLAB_REVIEW_PAIRING_TOKEN="$REVIEW_TOKEN" \
-  kollab-review:0.32.0
-docker exec kollab-review /usr/local/bin/kollab-review-run invite
-```
+1. Copy `Dockerfile`, `compose.yml` and `review.py` to a folder there, and add a `.env` that only you can read:
 
-The invite command prints the QR/link response for the operator to transfer to
-App Store Connect. The token is submitted only to the local PhoneLink route and
-is not part of that response. Rotate it for every submission.
+   ```sh
+   (umask 077; printf 'KOLLAB_REF=v0.35.0\nKOLLAB_REVIEW_PAIRING_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env)
+   ```
 
-The review image sets `KOLLAB_DEMO_REVIEW_WORKSPACE=1` for its local scripted
-model, which enables a short canned response to unscripted reviewer messages.
-Without that flag, the README screenshot model stays silent outside its scripted
-turns.
+   `KOLLAB_REF` is a release tag. Use the full hash of a commit when the review needs a fix that no release has yet.
 
-The Dockerfile installs this healthcheck so the container runtime marks the
-review computer unhealthy and the configured deployment monitor can alert.
+2. Build it from that version, make its link once, then start it:
 
-## Hourly reset
+   ```sh
+   docker compose build computer
+   docker compose run --rm seed
+   docker compose up -d computer
+   ```
 
-Use a host cron job to wipe only the container's HOME and project data. The
-image has no host mounts, so reset remains inside its disposable container:
+3. Get the link and its QR code for the review notes (`docs/store/review-notes.md`):
 
-```cron
-0 * * * * docker exec kollab-review /usr/local/bin/kollab-review-run reset && docker restart kollab-review
-```
+   ```sh
+   docker compose exec -T computer review link
+   docker compose exec -T computer review qr > review-qr.png
+   ```
 
-The restart reseeds an empty project and clears in-memory pairings. The operator
-can request a fresh invite with the `invite` command. No timer is installed by
-the build or run scripts.
+The link and the QR code let anyone in. Put them only in the review notes and their attachment, never in a file in this repository.
+
+## While a review is open
+
+- Keep the seed volume. The link stays the same through restarts, reboots and a new `KOLLAB_REF`, and it dies with the volume.
+- The link holds one phone at a time. For a tester with two devices, run a second computer with its own link: use `docker compose -p kollab-review-2` in the commands above.
+- `docker compose logs computer` says why it last started clean.
+- To close the door after a review, remove the containers and their volumes.
+
+## How it stays clean
+
+The home folder and the project live in memory and come from the read-only seed, so every start is the same clean computer. It restarts by itself, in about ten seconds, when:
+
+- the phone is unpaired
+- another phone keeps asking to pair and the last one is gone
+- it was used, and the phone has been gone for an hour
+- it lost the relay for three minutes
+
+It never restarts while a phone is connected.
+A phone gets in only when the sample chat is there, so a phone that waits for the restart opens that chat.
+
+## How it is closed off
+
+A reviewer gets a real terminal, so the container is the fence:
+
+- `review.py` starts as root, lets the container reach DNS and the relay and nothing else, then leaves root for good. It refuses to start when that fails.
+- No open ports, no host folders, a read-only disk, and limits on memory, processor and processes.
+- The agent's answers come from a script in `review.py`. No account, key or model is inside.

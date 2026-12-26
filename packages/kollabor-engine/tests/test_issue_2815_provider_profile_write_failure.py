@@ -46,7 +46,7 @@ async def test_update_write_failure_returns_safe_error_and_preserves_profile(
     original = copy.deepcopy(manager.get_profile("work"))
     saved = {"work": copy.deepcopy(original)}
     monkeypatch.setattr(routes, "_get_profile_manager", lambda: manager)
-    monkeypatch.setattr(manager, "save_profile_values_to_config", lambda _profile: False)
+    monkeypatch.setattr(manager, "save_profile_values_to_config", lambda _profile, **_kwargs: False)
 
     with pytest.raises(HTTPException) as error:
         await routes.update_profile(
@@ -106,7 +106,7 @@ async def test_successful_update_still_persists_and_returns_success(monkeypatch)
 
 def test_manager_create_failure_does_not_leave_unsaved_profile(monkeypatch):
     manager = _manager()
-    monkeypatch.setattr(manager, "save_profile_values_to_config", lambda _profile: False)
+    monkeypatch.setattr(manager, "save_profile_values_to_config", lambda _profile, **_kwargs: False)
 
     profile = manager.create_profile(
         "unsaved", provider="openai", model="gpt-4", save_to_config=True

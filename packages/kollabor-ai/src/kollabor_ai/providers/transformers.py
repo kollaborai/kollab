@@ -736,7 +736,7 @@ class OpenAIResponseTransformer:
             )
 
         # Extract usage (including OpenAI prompt caching metrics)
-        usage_dict = response.get("usage", {})
+        usage_dict = response.get("usage") or {}
         cached, cache_creation = _openai_cache_tokens(usage_dict)
         usage = UsageInfo(
             prompt_tokens=usage_dict.get("prompt_tokens", 0) or 0,
@@ -862,7 +862,7 @@ class AnthropicResponseTransformer:
         # input_tokens + cache metrics here instead of message_start.
         # Always emit so stop_reason="tool_use" is visible to the caller.
         if chunk_type == "message_delta":
-            usage = chunk.get("usage", {})
+            usage = chunk.get("usage") or {}
             output_tokens = usage.get("output_tokens", 0)
             input_tokens = usage.get("input_tokens", 0)
             cache_creation = usage.get("cache_creation_input_tokens", 0)
@@ -897,7 +897,7 @@ class AnthropicResponseTransformer:
 
         # message_start: carries input_tokens usage + cache metrics
         if chunk_type == "message_start":
-            usage = chunk.get("message", {}).get("usage", {})
+            usage = chunk.get("message", {}).get("usage") or {}
             input_tokens = usage.get("input_tokens", 0)
             cache_creation = usage.get("cache_creation_input_tokens", 0)
             cache_read = usage.get("cache_read_input_tokens", 0)
@@ -996,7 +996,7 @@ class AnthropicResponseTransformer:
                 )
 
         # Extract usage (including prompt caching metrics)
-        usage_dict = response.get("usage", {})
+        usage_dict = response.get("usage") or {}
         input_tokens = usage_dict.get("input_tokens", 0)
         output_tokens = usage_dict.get("output_tokens", 0)
         cache_creation = usage_dict.get("cache_creation_input_tokens", 0)

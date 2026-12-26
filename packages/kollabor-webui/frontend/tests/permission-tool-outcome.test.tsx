@@ -501,7 +501,7 @@ describe("permission prompt data from the daemon chat-stream row", () => {
     const respond = vi.fn<PermissionResponseHandler>(async () => "answered");
     const container = renderDataPrompt("daemon-perm-9", DAEMON_PROMPT_DATA, respond);
 
-    expect(container.textContent).toContain("Permission required: terminal");
+    expect(container.textContent).toContain("Permission required: Run · pytest -q");
     expect(container.textContent).toContain("high risk");
     expect(container.textContent).toContain("pytest -q");
     expect(PermissionPromptDataUI.unstable_data.name).toBe("prompt");

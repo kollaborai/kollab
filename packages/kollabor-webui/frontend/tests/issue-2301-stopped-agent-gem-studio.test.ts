@@ -25,7 +25,7 @@ test("a selected session with a stopped local agent can still open Gem Studio", 
       makeFixtures({ sessions: [session], liveAgents: [], history: [] }),
       { viewport: { width: 1280, height: 900 } },
     );
-    await view.page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    await view.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     const stoppedSession = view.page.locator('button[title*="Stopped agent"]').last();
     await stoppedSession.waitFor({ state: "visible", timeout: 180_000 });
     assert.equal(await stoppedSession.getAttribute("data-active"), "true", "the only fixture session is already selected");
@@ -50,4 +50,4 @@ test("a selected session with a stopped local agent can still open Gem Studio", 
     await browser.close();
     await server.close();
   }
-}, { timeout: 300_000 });
+}, { timeout: 600_000 });

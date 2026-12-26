@@ -52,8 +52,8 @@ class ScriptedDaemon:
         self._seq = 0
         self._server = None
 
-    async def start(self) -> str:
-        path = os.path.join(tempfile.mkdtemp(dir="/tmp"), "contract.sock")
+    async def start(self, directory: str) -> str:
+        path = os.path.join(directory, "contract.sock")
         self._server = await asyncio.start_unix_server(self._serve, path)
         return path
 
@@ -100,10 +100,17 @@ class ContractSession:
         return {"accepted": True, "request_id": request_id}
 
 
+@pytest.fixture
+def socket_dir():
+    # Directly in /tmp: the path of a socket may have about 100 characters.
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        yield directory
+
+
 @pytest_asyncio.fixture
-async def contract():
+async def contract(socket_dir):
     daemon = ScriptedDaemon()
-    path = await daemon.start()
+    path = await daemon.start(socket_dir)
     handle = DaemonHandle(SESSION_ID, "contract", launcher=None)
     handle.pid = os.getpid()  # a live daemon process
     await handle.connect(path)

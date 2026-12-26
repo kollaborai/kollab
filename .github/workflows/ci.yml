@@ -64,7 +64,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       # Hash test files across the matrix. Files whose tests run multi-second
       # each are hashed by test item so one file can't dominate a shard (#1022).
@@ -180,13 +180,18 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run sandbox tests under bash, zsh, and sh
         run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
 
   agent_shell_sandbox_macos:
     name: ci/agent-shell-sandbox-macos
+    # The project has one Mac and release builds wait for it too, so a PR uses it only when
+    # mac_sandbox_needed in scripts/ci_changed_lanes.py picks this job (#3294). Every push to main
+    # runs it. Only an explicit "false" skips it.
+    needs: [supporting_tests]
+    if: ${{ !cancelled() && needs.supporting_tests.outputs.mac_sandbox != 'false' }}
     # Run repository-owned PRs and trusted events on the configured Mac. Forks use GitHub's
     # hosted runners because they execute outside contributors' code. The hosted fallback is
     # Intel on purpose: GitHub often has no free Apple silicon machine, cancels the job after
@@ -238,7 +243,7 @@ jobs:
 
       - name: Install workspace
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run Seatbelt sandbox tests under zsh, bash, and sh
         working-directory: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
@@ -292,7 +297,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run this lane's network membership tests
         env:
@@ -337,6 +342,7 @@ jobs:
       webui: ${{ steps.pick.outputs.webui }}
       voice: ${{ steps.pick.outputs.voice }}
       ui_stack: ${{ steps.pick.outputs.ui_stack }}
+      mac_sandbox: ${{ steps.pick.outputs.mac_sandbox }}
 
     steps:
       - uses: actions/checkout@v7
@@ -382,7 +388,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run telemetry default-off structural baseline
         run: uv run python -m pytest tests/integration/test_telemetry_default_off*.py -q -m "not quarantine" -n auto || [ "$?" -eq 5 ]
@@ -456,13 +462,13 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,issue-944-update-check,first-run-whats-new-2750,issue-2410-hats
+            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,first-profile-3352,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,issue-944-update-check,first-run-whats-new-2750,issue-2410-hats
           - lane: learn
-            suites: learn,learn-loadouts,agent-model-restore-2312
+            suites: learn,learn-loadouts,agent-model-restore-2312,home-provider-3353
           - lane: topics
             suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,chat-follow,trajectory-records,failed-turn-label,failed-turn-error
           - lane: notices
-            suites: learn-notices,learn-retries,prompts-overlay,mascot-host,gem-crown
+            suites: learn-notices,learn-retries,prompts-overlay,mascot-host,gem-crown,empty-chat-3043,code-phone-3427
 
     steps:
       - uses: actions/checkout@v7
@@ -481,15 +487,7 @@ jobs:
 
       - name: Install Chromium for browser acceptance
         working-directory: packages/kollabor-webui/frontend
-        run: |
-          for attempt in 1 2 3; do
-            if timeout --kill-after=10s 3m npx playwright-core install --with-deps chromium; then
-              exit 0
-            fi
-            echo "Chromium download/install attempt $attempt failed or timed out"
-          done
-          echo "::error::Chromium download/install failed after three attempts"
-          exit 1
+        run: bash ../../../scripts/install-playwright-chromium.sh
 
       - name: Run web UI tests
         if: matrix.lane == 'core'
@@ -569,7 +567,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Repeat changed Python test files
         env:
@@ -618,7 +616,7 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Run quarantined tests
         run: uv run python -m pytest tests -m quarantine -q -rs -p no:cacheprovider
@@ -683,7 +681,7 @@ jobs:
           cache-dependency-path: packages/kollabor-webui/frontend/package-lock.json
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Install frontend dependencies
         working-directory: packages/kollabor-webui/frontend
@@ -793,6 +791,7 @@ jobs:
           REPEAT_RESULT: ${{ needs.repeat_changed_tests.result }}
           SANDBOX_LINUX_RESULT: ${{ needs.agent_shell_sandbox_linux.result }}
           SANDBOX_MACOS_RESULT: ${{ needs.agent_shell_sandbox_macos.result }}
+          RUN_SANDBOX_MACOS: ${{ needs.supporting_tests.outputs.mac_sandbox }}
           UI_STACK_RESULT: ${{ needs.ui_stack.result }}
           RUN_UI_STACK: ${{ needs.supporting_tests.outputs.ui_stack }}
           EVENT_NAME: ${{ github.event_name }}
@@ -810,11 +809,15 @@ jobs:
           case "$REPEAT_RESULT:$EVENT_NAME" in
             success:pull_request|skipped:*) repeat_ok=yes ;;
           esac
+          sandbox_macos_ok=no
+          case "$SANDBOX_MACOS_RESULT:$RUN_SANDBOX_MACOS" in
+            success:*|skipped:false) sandbox_macos_ok=yes ;;
+          esac
           ui_stack_ok=no
           case "$UI_STACK_RESULT:$RUN_UI_STACK" in
             success:*|skipped:false) ui_stack_ok=yes ;;
           esac
-          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$SANDBOX_MACOS_RESULT" = success ] && [ "$ui_stack_ok" = yes ]; then
+          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$sandbox_macos_ok" = yes ] && [ "$ui_stack_ok" = yes ]; then
             echo "ci/tests: all required test jobs succeeded"
             exit 0
           fi
@@ -852,10 +855,12 @@ jobs:
           node-version: "24"
 
       - name: Install workspace
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
-      - name: Check syntax-critical lint rules
-        run: uv run python -m ruff check --select E9,F63,F7,F82 kollabor packages plugins tests
+      - name: Check lint rules
+        run: |
+          uv run python -m ruff check kollabor packages plugins
+          uv run python -m ruff check --select E9,F63,F7,F82 tests
 
       - name: Compile public entry points
         run: uv run python -m py_compile kollabor/cli.py kollabor_cli_main.py plugins/hub/plugin.py

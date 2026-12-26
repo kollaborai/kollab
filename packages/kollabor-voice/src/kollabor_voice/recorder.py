@@ -33,9 +33,8 @@ FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS // 1000  # 480
 DEAD_STREAM_TIMEOUT_S = 1.5
 
 PERMISSION_HELP = (
-    "Microphone unavailable or permission denied. Grant access to your "
-    "terminal app in System Settings > Privacy & Security > Microphone, "
-    "then run /voice again."
+    "Kollab cannot use the microphone. Allow the app that runs Kollab in "
+    "System Settings > Privacy & Security > Microphone, then turn voice on again."
 )
 
 
@@ -91,9 +90,7 @@ class Recorder:
         """Open the stream, spawn watchdog. Raises RuntimeError with an
         actionable message on missing dep / no input device."""
         if _sd is None:
-            raise RuntimeError(
-                "sounddevice is not installed. Run: pip install 'kollab[voice]'"
-            )
+            raise RuntimeError("Voice support is incomplete. Turn voice off and on again to repair it.")
         if self._stream is not None:
             return  # already running
 

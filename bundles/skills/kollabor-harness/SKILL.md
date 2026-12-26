@@ -1110,5 +1110,5 @@ before telling the user a feature/fix is done:
 - `kollabor/application.py` — TerminalLLMChat orchestration
 - `kollabor/llm/llm_coordinator.py` — LLM pipeline
 - `kollabor/config_hooks.py` — JSON hook loader
-- `plugins/example_context_plugin.py` — cleanest plugin example
+- `plugins/_example_context_plugin.py` — cleanest plugin example (the underscore keeps it from loading)
 - `plugins/hub/plugin.py` — reference for unified tool pipeline usage

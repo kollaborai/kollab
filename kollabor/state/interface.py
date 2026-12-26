@@ -235,6 +235,10 @@ class StateService(Protocol):
         """Return the current LLM processing / queue / task state."""
         ...
 
+    async def is_provider_available(self) -> bool:
+        """Whether this daemon has a provider that can run a turn."""
+        ...
+
     # === System ===
 
     async def get_system_info(self) -> SystemInfoSnapshot:
@@ -766,7 +770,8 @@ class StateService(Protocol):
         ...
 
     async def hub_connect_decide(self, enrollment_id: str, decision: str) -> str:
-        """Accept or reject one join request; "" when decided, else the reason."""
+        """Accept, accept and share the ChatGPT login ("share"), or reject one join
+        request; "" when decided, else the reason."""
         ...
 
     async def hub_knocks(self, action: str, args: dict[str, Any]) -> dict[str, Any]:

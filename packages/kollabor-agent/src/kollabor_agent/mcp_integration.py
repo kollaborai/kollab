@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -27,7 +28,7 @@ from kollabor_config.config_utils import (
 )
 from kollabor_events.models import EventType
 
-from .runtime import get_agent_tool_scope
+from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
 
 if TYPE_CHECKING:
     from kollabor_events.bus import EventBus
@@ -144,6 +145,13 @@ def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
     return schema
 
 
+# What a person installs to get a program that MCP servers start with.
+_PART_OF = {"node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "uvx": "uv"}
+_NO_PROGRAM = "Its settings do not name a program that Kollab can start."
+_CANCELLED = "The start was cancelled."
+_STOPPED = "It started, but then it stopped."
+
+
 class MCPServerConnection:
     """Manages a connection to an MCP server via stdio."""
 
@@ -168,6 +176,9 @@ class MCPServerConnection:
         self.startup_timeout = startup_timeout
         self.process: Optional[asyncio.subprocess.Process] = None
         self.initialized = False
+        # Why the server did not start, for a person: no output or message of the
+        # server, which can hold a secret.
+        self.start_error = ""
         self._closing = False
         self._read_buffer = b""
         self._pending_requests: Dict[str, asyncio.Future] = {}
@@ -178,10 +189,30 @@ class MCPServerConnection:
         self._write_lock = asyncio.Lock()
         self._close_lock = asyncio.Lock()
 
+    def _start_failure(self, error: Exception, program: str) -> str:
+        """Why the program did not start, for a person. `program` is empty when the command could not be read."""
+        if not program.strip():
+            if isinstance(error, ValueError):
+                return "Its command is cut off: a quote is not closed, or it ends with a backslash."
+            return _NO_PROGRAM
+        if not isinstance(error, OSError):
+            return "Its program could not be started."
+        if self.cwd and error.filename == str(self.cwd):
+            return "The folder it starts in is missing or cannot be opened."
+        name = Path(program).name or program
+        if isinstance(error, FileNotFoundError):  # also for a script that is there, when what it runs on is not
+            part_of = f" {name} is part of {_PART_OF[name]}." if name in _PART_OF else ""
+            return f"This computer is missing {name} or a program that it needs.{part_of}"
+        if isinstance(error, PermissionError):
+            return f"This computer does not let Kollab run the program {name}."
+        return f"Its program could not be started: {(error.strerror or type(error).__name__).rstrip('.')}."
+
     async def connect(self) -> bool:
         """Start the MCP server process."""
+        program = ""
         try:
             command_parts = split_command(self.command)
+            program = command_parts[0]
             env = {**os.environ, **self.extra_env}
             self.process = await asyncio.create_subprocess_exec(
                 *command_parts,
@@ -200,8 +231,10 @@ class MCPServerConnection:
                     name=f"mcp_stderr:{self.server_name}",
                 )
             self._ensure_reader_task()
+            self.start_error = ""
             return True
         except Exception as e:
+            self.start_error = self._start_failure(e, program)
             logger.error(f"Failed to start MCP server {self.server_name}: {e}")
             return False
 
@@ -229,6 +262,9 @@ class MCPServerConnection:
             response = None
 
         if response is None:
+            self.start_error = (
+                f"It gave no answer when it started. Kollab waits up to {self.startup_timeout:g} seconds."
+            )
             logger.warning(
                 f"MCP server {self.server_name} initialization failed: "
                 f"No response (timeout, connection lost, or process crashed)"
@@ -247,6 +283,9 @@ class MCPServerConnection:
                     pass
             # Check if process is still running
             if self.process and self.process.returncode is not None:
+                self.start_error = f"It stopped while it was starting (exit code {self.process.returncode})."
+                if self.process.returncode == 127:  # a shell's code for a command that it cannot find
+                    self.start_error += " Mostly that means that a program it needs is missing."
                 logger.error(
                     f"MCP server {self.server_name} process exited with code {self.process.returncode}. "
                     f"Check if the server command is correct and the MCP server binary exists."
@@ -272,6 +311,7 @@ class MCPServerConnection:
             error_info = response["error"]
             error_msg = error_info.get("message", "Unknown error")
             error_code = error_info.get("code", "unknown")
+            self.start_error = "It answered the start with an error."
             logger.error(
                 f"MCP server {self.server_name} returned error response: "
                 f"[{error_code}] {error_msg}"
@@ -289,6 +329,7 @@ class MCPServerConnection:
             return True
 
         # Unexpected response format
+        self.start_error = "It gave an answer that Kollab cannot read."
         logger.warning(
             f"MCP server {self.server_name} initialization failed: "
             f"Unexpected response format (no 'result' or 'error' key): {response!r}"
@@ -311,12 +352,17 @@ class MCPServerConnection:
             response = await self._send_request(request, timeout=self.startup_timeout)
         except (MCPRequestTimeoutError, MCPRequestInterruptedError):
             return []
-        if response and "result" in response:
-            tools = response["result"].get("tools", [])
-            logger.info(f"Got {len(tools)} tools from {self.server_name}")
-            return tools  # type: ignore[no-any-return]
-
-        return []
+        answer = response or {}
+        if "error" in answer and answer["error"]["code"] == -32601:
+            return []  # it offers something else than tools
+        result = answer.get("result")
+        tools = result.get("tools") if isinstance(result, dict) else None
+        if not isinstance(tools, list):
+            logger.warning("MCP server %s did not answer with a list of tools", self.server_name)
+            self.initialized = False  # the caller ends the start
+            return []
+        logger.info(f"Got {len(tools)} tools from {self.server_name}")
+        return tools
 
     async def call_tool(
         self,
@@ -750,9 +796,11 @@ class MCPIntegration:
             agent_manager: Optional agent manager for bundle-scoped built-in tools
         """
         self.mcp_servers: Dict[str, Dict[str, Any]] = {}
+        # What this session decided, on top of the configuration: a server is on or off, or a client brought it.
         self.session_servers: Dict[str, Dict[str, Any]] = {}
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
         self.server_connections: Dict[str, MCPServerConnection] = {}
+        self.start_errors: Dict[str, str] = {}  # by server, from its last start
         # Connections are tracked while they are being established as well as
         # after they are registered.  ESC cancellation must be able to close a
         # server that is still blocked in initialize/tools-list.
@@ -806,6 +854,23 @@ class MCPIntegration:
             self._load_config_from_dir(mcp_dir, "local")
 
         logger.info(f"Loaded {len(self.mcp_servers)} total MCP server configurations")
+
+    def configured_server(self, name: str) -> Optional[Dict[str, Any]]:
+        """A server as the configuration files hold it now.
+
+        One that _load_mcp_config leaves out counts too, so that its start can say what is wrong.
+        """
+        server = None
+        for mcp_dir in [*self.global_mcp_dirs, *self.local_mcp_dirs]:  # the project's own comes last and wins
+            with suppress(OSError, ValueError, AttributeError):
+                found = json.loads((mcp_dir / "mcp_settings.json").read_text()).get("servers", {}).get(name)
+                server = found if isinstance(found, dict) else server
+        return server
+
+    def apply_session_servers(self) -> None:
+        """Put what this session decided on top of the configuration."""
+        for name, own in self.session_servers.items():
+            self.mcp_servers[name] = {**(self.mcp_servers.get(name) or self.configured_server(name) or {}), **own}
 
     def _validate_server_config(
         self, server_name: str, config: Dict[str, Any]
@@ -870,6 +935,18 @@ class MCPIntegration:
         return errors
 
     @staticmethod
+    def _settings_error(config: Dict[str, Any]) -> str:
+        """Why Kollab does not start a server with these settings, for a person. Empty when it does."""
+        command, args = config.get("command"), config.get("args", [])
+        if config.get("type") != "stdio" or not isinstance(command, str) or not command.strip():
+            return _NO_PROGRAM
+        if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
+            return "Its arguments are not a list of texts."
+        if not isinstance(config.get("env", {}), dict):
+            return "Its environment variables are not names with values."
+        return ""
+
+    @staticmethod
     def _command_from_config(config: Dict[str, Any]) -> Optional[str]:
         """Build the command line used to launch a configured MCP server.
 
@@ -892,7 +969,7 @@ class MCPIntegration:
         try:
             command_parts = split_command(command)
         except ValueError:
-            return None
+            return command  # the start fails on it and says why
         # Windows quotes for split_command's Windows mode (#428); POSIX keeps shlex.
         join = subprocess.list2cmdline if os.name == "nt" else shlex.join
         return join([*command_parts, *args])
@@ -1028,10 +1105,13 @@ class MCPIntegration:
                 logger.debug(f"Skipping disabled MCP server: {server_name}")
                 continue
 
-            if server_config.get("type") == "stdio":
+            self.start_errors[server_name] = self._settings_error(server_config)
+            if not self.start_errors[server_name]:
                 command = self._command_from_config(server_config)
                 if command:
                     tools = await self._connect_and_list_tools(server_name, command)
+                    if self._cancel_requested:  # Kollab ended it, whatever it looked like from here
+                        self.start_errors[server_name] = _CANCELLED
                     discovered[server_name] = {
                         "name": server_name,
                         "type": "stdio",
@@ -1079,9 +1159,10 @@ class MCPIntegration:
             }
 
         await self.shutdown()
+        self.start_errors = {}
         self.mcp_servers.clear()
         self._load_mcp_config()
-        self.mcp_servers.update(self.session_servers)
+        self.apply_session_servers()
         try:
             discovered = await self.discover_mcp_servers()
         finally:
@@ -1114,13 +1195,14 @@ class MCPIntegration:
             "reconnected": len(reconnected),
             "failed": len(failed_servers),
             "failed_servers": failed_servers,
+            # Without an error of its own it connected and stopped since, for example while the next one started.
+            "failed_reasons": {name: self.start_errors.get(name, _CANCELLED) or _STOPPED for name in failed_servers},
             "cancelled": cancelled,
         }
 
     async def disconnect_mcp_server(self, server_name: str) -> None:
         """Disconnect one server for this integration without changing config."""
-        server_config = self.mcp_servers.get(server_name)
-        if not isinstance(server_config, dict):
+        if not isinstance(self.mcp_servers.get(server_name), dict):
             raise ValueError(f"MCP server {server_name!r} is not configured")
 
         connection = self.server_connections.pop(server_name, None)
@@ -1138,10 +1220,7 @@ class MCPIntegration:
             finally:
                 if connection is not None:
                     self._active_connections.discard(connection)
-                self.session_servers[server_name] = {
-                    **server_config,
-                    "enabled": False,
-                }
+                self.session_servers[server_name] = {**self.session_servers.get(server_name, {}), "enabled": False}
                 self.tool_registry = {
                     tool_name: tool
                     for tool_name, tool in self.tool_registry.items()
@@ -1360,6 +1439,7 @@ class MCPIntegration:
             ]
 
         if not await connection.connect():
+            self.start_errors[server_name] = connection.start_error
             self._active_connections.discard(connection)
             logger.warning(f"Failed to connect to MCP server: {server_name}")
             if self.event_bus:
@@ -1374,6 +1454,7 @@ class MCPIntegration:
             return []
 
         if not await connection.initialize():
+            self.start_errors[server_name] = connection.start_error
             logger.warning(f"Failed to initialize MCP server: {server_name}")
             await connection.close()
             self._active_connections.discard(connection)
@@ -1385,6 +1466,28 @@ class MCPIntegration:
                 )
             return []
 
+        # List tools
+        tools = await connection.list_tools()
+
+        # list_tools owns request timeout cleanup. A timed-out or cancelled
+        # connection has already been closed, and one whose answer holds no list
+        # of tools ends here. Neither must be registered as successfully
+        # reconnected just because it returned an empty list.
+        async def ended(reason: str) -> None:
+            self.start_errors[server_name] = reason
+            await connection.close()
+            self._active_connections.discard(connection)
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_ERROR,
+                    {"server_name": server_name, "error": reason},
+                    source="mcp_integration",
+                )
+
+        if not connection.initialized:
+            await ended("It started, but did not list its tools.")
+            return []
+
         # Emit server connected event
         if self.event_bus:
             await self.event_bus.emit_with_hooks(
@@ -1392,21 +1495,9 @@ class MCPIntegration:
                 {"server_name": server_name, "command": command},
                 source="mcp_integration",
             )
-
-        # List tools
-        tools = await connection.list_tools()
-
-        # list_tools owns request timeout cleanup. A timed-out or cancelled
-        # connection has already been closed and must not be registered as
-        # successfully reconnected just because it returned an empty list.
-        if not connection.initialized:
-            await connection.close()
-            self._active_connections.discard(connection)
-            return []
-
-        if not isinstance(tools, list):
-            logger.warning("MCP server %s returned a non-list tool set", server_name)
-            tools = []
+            if not connection.initialized:  # it stopped while the hooks ran
+                await ended(_STOPPED)
+                return []
 
         # Register tools
         valid_tools: List[Dict[str, Any]] = []
@@ -1900,6 +1991,18 @@ class MCPIntegration:
         if allowed_tools is not None and "*" in allowed_tools:
             allowed_tools = None
         self._run_tools = list(allowed_tools) if allowed_tools is not None else None
+
+    def room_reply_schema(self) -> dict[str, Any] | None:
+        """A room invitation adds one control channel to the role, within run limits."""
+        from .tool_registry import get_registry
+
+        if not room_reply_allowed_by_run(self._run_tools):
+            return None
+        config = getattr(self, "config", None)
+        if config and not config.get("kollabor.tool_registry.use_registry", True):
+            return None
+        tool = get_registry().get("room-reply")
+        return tool.to_json_schema() if tool and tool.expose_native else None
 
     def _get_registry_tools(self) -> Optional[List[Dict[str, Any]]]:
         """Get built-in tools from the unified tool registry.

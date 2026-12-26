@@ -226,6 +226,17 @@ class AudioIPC:
                     )
                     return
                 if text and text.strip():
+                    overlap = (
+                        service.output.overlap(segment.started_at, segment.ended_at)
+                        if service.output
+                        else []
+                    )
+                    fields = await service.judge_speaker(
+                        segment.audio, bool(overlap), segment.started_at
+                    )
+                    if fields.get("speaker") == "other_speaker":
+                        await send(kva.RESULT, event="speaker_rejected")
+                        continue
                     await send(
                         kva.RESULT,
                         event="transcript",
