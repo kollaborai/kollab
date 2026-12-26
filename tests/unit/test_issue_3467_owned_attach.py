@@ -43,8 +43,7 @@ async def test_clean_rollback_closes_only_the_owned_connection(agent):
     assert "server" not in integration.server_connections
     assert "server" not in integration.session_servers
     assert integration.server_connections["other"] is unrelated
-    with pytest.raises(ValueError, match="no longer"):
-        await state.rollback_mcp_attach(operation)
+    assert await state.rollback_mcp_attach(operation) == {"conflicts": []}
 
 
 @pytest.mark.asyncio

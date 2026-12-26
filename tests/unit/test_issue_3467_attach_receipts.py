@@ -41,6 +41,7 @@ async def test_lost_finish_response_can_be_queried_without_touching_later_work(a
     await state.attach_mcp_server(operation, "server")
     connection = integration.server_connections["server"]
     await state.finish_mcp_attach(operation)  # Simulate the acknowledgement being lost.
+    await state.finish_mcp_attach(operation)
     integration.session_servers["server"] = {"enabled": False}
     assert await state.get_mcp_attach_status(operation) == {"status": "confirmed"}
     assert integration.server_connections["server"] is connection
@@ -56,6 +57,7 @@ async def test_lost_rollback_response_reports_conflicts_and_returns_a_copy(agent
     operation = await state.begin_mcp_attach(["server"])
     await state.attach_mcp_server(operation, "server")
     integration.session_servers["server"] = {"enabled": False}
+    assert await state.rollback_mcp_attach(operation) == {"conflicts": ["server"]}
     assert await state.rollback_mcp_attach(operation) == {"conflicts": ["server"]}
     receipt = await state.get_mcp_attach_status(operation)
     assert receipt == {"status": "rolled_back", "conflicts": ["server"]}

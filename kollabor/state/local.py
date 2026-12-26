@@ -1700,6 +1700,9 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         async with integration._mcp_reload_lock():
             tracker = integration._mcp_mutations
+            previous = tracker.status(operation)
+            if previous["status"] == "rolled_back":
+                return {"conflicts": previous["conflicts"]}
             records = tracker.data(operation)
             conflicts, retry_needed = await self._restore_owned_mcp_records(
                 integration, operation, records, expired=False,
@@ -1743,6 +1746,8 @@ class LocalStateService(StateService):
         async with integration._mcp_reload_lock():
             tracker = integration._mcp_mutations
             with tracker._lock:
+                if tracker.status(operation)["status"] == "confirmed":
+                    return
                 records = tracker.data(operation)
                 for name, record in records.items():
                     connection = integration.server_connections.get(name)
