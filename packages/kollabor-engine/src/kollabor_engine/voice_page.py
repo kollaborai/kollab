@@ -36,8 +36,10 @@ class VoicePage:
         return {**there, **await asyncio.to_thread(self._talk)}
 
     def _talk(self) -> dict[str, Any]:
+        """`picked`: the person picked the computer, and not Kollab."""
         prompt = self.settings.get_prompt(None)
         return {
+            "picked": bool(self.settings.runs_on()["id"]),
             "instructions": prompt["text"],
             "personality": prompt["personality"],
             "reasoning": self.settings.reasoning(),

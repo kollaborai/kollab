@@ -243,8 +243,7 @@ describe("one line and one button when something is wrong", () => {
     ["the worker died", "Voice worker exited before joining.", "Voice stopped.", "Start Again"],
     ["another chat took voice", "Voice is active in another chat", "Voice is on in another chat.", "Use It Here"],
     ["the setup failed", "Voice setup failed: Not enough space. Voice needs 6.4 GB.", "Not enough space. Voice needs 6.4 GB.", "Try Again"],
-    ["the computer cannot run voice", "Voice needs an Apple silicon Mac to hear you.", "Voice cannot run on this computer.", null],
-    ["the engine says the same in other words", "Voice mode requires an Apple Silicon macOS host.", "Voice cannot run on this computer.", null],
+    ["the computer cannot run voice", "Voice cannot run on this computer.", "Voice cannot run on this computer.", "Choose Where It Runs"],
   ] as const)("%s", (_, error, line, button) => {
     expect(failed(error)).toMatchObject({ line, button });
   });

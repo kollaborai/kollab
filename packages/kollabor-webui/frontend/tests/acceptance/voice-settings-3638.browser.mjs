@@ -28,10 +28,17 @@ const SIZES = [
 const here = (total) => ({ state: "ready", problem: null, downloaded: total, total, use: false });
 const away = (total) => ({ state: "needed", problem: null, downloaded: 0, total, use: false });
 const SETUP = {
-  state: "ready", problem: null, downloaded: 5.03e9, total: 5.03e9, seconds_left: null, computer: "devbox", voice: "Carter", parts: {},
+  state: "ready", problem: null, downloaded: 5.03e9, total: 5.03e9, seconds_left: null, computer: "devbox", here: true, voice: "Carter", parts: {},
+};
+const COMPUTERS = {
+  choice: "", now: "a", automatic: "a", computers: [
+    { id: "a", name: "devbox", here: true, system: "Darwin", apple_chip: true, state: "ready", downloaded: 5.03e9, total: 5.03e9 },
+    { id: "b", name: "studio", here: false, system: "Darwin", apple_chip: true, state: "needed", downloaded: 0, total: 5.03e9 },
+    { id: "c", name: "server-1", here: false, system: "Linux", apple_chip: false, state: "unsupported", downloaded: 0, total: 0 },
+  ],
 };
 const SETTINGS = {
-  computer: "devbox",
+  computer: "devbox", system: "Darwin", here: true, picked: false, away: null,
   preferences: {
     stt_engine: "parakeet", tts_engine: "vibevoice", vibevoice_voice: "Carter", vibevoice_steps: 5, vibevoice_cfg: 1.5,
     kokoro_voice: "af_heart", kokoro_speed: 1, speaker_gate: false, speaker_threshold: 0.35, context_lines: 10,
@@ -51,7 +58,8 @@ const SETTINGS = {
 };
 
 /** In the page: the engine's voice routes and two microphones, in the test's hands. */
-function pretend({ snapshot, setup, settings }) {
+function pretend({ snapshot, setup, settings, computers }) {
+  Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
   const voice = { now: settings, calls: [], sound: 0, reading: null, phase: "preparing" };
   window.__voice = voice;
   const mic = (deviceId, label, groupId) => ({ kind: "audioinput", deviceId, label, groupId });
@@ -86,6 +94,7 @@ function pretend({ snapshot, setup, settings }) {
     const method = init?.method ?? "GET";
     const [, route] = /\/voice\/((?:settings|models|own-voice|voiceprint|setup)(?:\/.*)?)$/.exec(pathname) ?? [];
     if (route?.startsWith("setup")) return Response.json(setup);
+    if (pathname.endsWith("/voice/computers")) return Response.json(computers);
     if (route === "voiceprint/sound") {
       voice.sound += init.body.size;
       return Response.json(voice.phase === "done" ? { state: "done", detail: "" }
@@ -134,7 +143,7 @@ try {
     });
     const { page } = view;
     const where = `${size.width} px`;
-    await view.context.addInitScript(pretend, { snapshot: streamSnapshot(SESSION.session_id, HISTORY), setup: SETUP, settings: SETTINGS });
+    await view.context.addInitScript(pretend, { snapshot: streamSnapshot(SESSION.session_id, HISTORY), setup: SETUP, settings: SETTINGS, computers: COMPUTERS });
     const button = (name, within = page) => within.getByRole("button", { name, exact: true });
     const setting = (name) => page.getByRole("region", { name, exact: true });
     /** What the page asked of the engine since the last look: these, in this order, and nothing else. */
@@ -284,8 +293,10 @@ try {
       await asked("listens own", "POST voiceprint", 'PUT settings {"speaker_threshold":0.45}');
       await shoot("10-only-my-voice", sure);
 
-      // The models of this computer, on a page of their own.
-      await button("Models").click();
+      // Which computer it is, and its models, on a page of their own.
+      await setting("Runs On").getByText("this Mac, picked by Kollab").waitFor();
+      await button("Change").click();
+      await page.getByText("Takes the best one that is on. Right now that is devbox").waitFor();
       await page.getByRole("heading", { name: "Models on devbox" }).waitFor();
       const model = (name) => page.locator(`[data-model=${name}]`);
       await model("parakeet").getByText("In Use").waitFor();

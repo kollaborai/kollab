@@ -220,7 +220,7 @@ try {
       };
       await breaks("12-stopped", "Voice stopped.", "Start Again", fails("Voice worker exited before joining."));
       await breaks("13-another-chat", "Voice is on in another chat.", "Use It Here", fails("Voice is active in another chat"));
-      await breaks("14-cannot-run", "Voice cannot run on this computer.", null, fails("Voice needs an Apple silicon Mac to hear you."));
+      await breaks("14-cannot-run", "Voice cannot run on this computer.", "Choose Where It Runs", fails("Voice cannot run on this computer."));
       await breaks("15-blocked", "The microphone is blocked.", "Allow Microphone", async () => {
         await set({ ready: true, refuse: "NotAllowedError" });
         await button("Talk").click();

@@ -965,13 +965,11 @@
         "Only My Voice",
         "Record Your Voice, Cancel, Record Again, Delete",
         "How Sure It Must Be, Lines Remembered",
-        "Models: Use, Download, Try Again",
         "Change in Providers"
       ],
       "states": [
         "every change saves by itself, and one that does not go through says why",
         "a number that does not fit is not saved",
-        "a model comes with its progress, stops, and goes on",
         "picked microphone, not connected, blocked",
         "a voiceprint is recorded, stopped and forgotten",
         "computer and phone wording",
@@ -986,7 +984,37 @@
         "tests/voice-settings-3638.test.tsx covers saving, the recording and the words; tests/voice-device-microphone-3638.test.tsx covers each device's own microphone.",
         "packages/kollabor-engine/tests/test_issue_3638_voice_page.py covers the engine's side."
       ],
-      "limitation": "A real microphone, a real download and a real voiceprint are not covered by headless browser acceptance."
+      "limitation": "A real microphone and a real voiceprint are not covered by headless browser acceptance."
+    },
+    {
+      "name": "Voice runs on",
+      "controls": [
+        "Runs On: Change",
+        "Your Computers: Automatic and each computer",
+        "Download, Resume, Try Again on the picked computer",
+        "Open Network",
+        "Models: Use, Download, Try Again",
+        "Choose Where It Runs, Change (in the chat and on the page Voice)"
+      ],
+      "states": [
+        "this computer, another one, or Kollab picks",
+        "a computer is ready, needs a download, downloads, is off, is closed, needs a newer Kollab, or cannot run voice",
+        "no computer that can run voice",
+        "the picked computer goes off while the page or a chat is open",
+        "a pick that the main computer does not take",
+        "a model comes with its progress, stops, and goes on"
+      ],
+      "status": "partial",
+      "suites": [
+        "voice-runs-on-904",
+        "voice-settings-3638"
+      ],
+      "coverage": [
+        "tests/acceptance/voice-runs-on-904.browser.mjs goes from a computer that cannot run voice to another one and back at 1280, 820 and 390 px with a pretend engine.",
+        "tests/runs-on-904.test.tsx covers every row, the pick, the download and the words.",
+        "packages/kollabor-engine/tests/test_issue_904_voice_computers.py covers the engine's side."
+      ],
+      "limitation": "Two real computers and a real download are not covered by headless browser acceptance."
     },
     {
       "name": "File browser mutations",
@@ -2680,6 +2708,19 @@
       "src/components/panels/SessionSettings.tsx:TickCircleFilled:1",
       "src/components/panels/SessionSettings.tsx:VersionsSection:1",
       "src/components/panels/SessionSettings.tsx:p:1",
+      "src/components/panels/VoiceComputers.tsx:Bar:1",
+      "src/components/panels/VoiceComputers.tsx:Button:1",
+      "src/components/panels/VoiceComputers.tsx:Button:2",
+      "src/components/panels/VoiceComputers.tsx:Choice:1",
+      "src/components/panels/VoiceComputers.tsx:Choice:2",
+      "src/components/panels/VoiceComputers.tsx:MetaballLoader:1",
+      "src/components/panels/VoiceComputers.tsx:Progress:1",
+      "src/components/panels/VoiceComputers.tsx:TickCircleFilled:1",
+      "src/components/panels/VoiceComputers.tsx:Unpicked:1",
+      "src/components/panels/VoiceComputers.tsx:button:1",
+      "src/components/panels/VoiceComputers.tsx:p:1",
+      "src/components/panels/VoiceComputers.tsx:span:1",
+      "src/components/panels/VoiceComputers.tsx:span:2",
       "src/components/panels/VoiceSettingsPage.tsx:ArrowRight2Filled:1",
       "src/components/panels/VoiceSettingsPage.tsx:ArrowRight2Filled:2",
       "src/components/panels/VoiceSettingsPage.tsx:Bar:1",
@@ -2697,6 +2738,8 @@
       "src/components/panels/VoiceSettingsPage.tsx:Button:7",
       "src/components/panels/VoiceSettingsPage.tsx:Button:8",
       "src/components/panels/VoiceSettingsPage.tsx:Button:9",
+      "src/components/panels/VoiceSettingsPage.tsx:Choice:1",
+      "src/components/panels/VoiceSettingsPage.tsx:Computers:1",
       "src/components/panels/VoiceSettingsPage.tsx:Detail:1",
       "src/components/panels/VoiceSettingsPage.tsx:Detail:2",
       "src/components/panels/VoiceSettingsPage.tsx:Detail:3",
@@ -2742,11 +2785,8 @@
       "src/components/panels/VoiceSettingsPage.tsx:Switch:1",
       "src/components/panels/VoiceSettingsPage.tsx:TickCircleFilled:1",
       "src/components/panels/VoiceSettingsPage.tsx:TickCircleFilled:2",
-      "src/components/panels/VoiceSettingsPage.tsx:TickCircleFilled:3",
-      "src/components/panels/VoiceSettingsPage.tsx:Unpicked:1",
       "src/components/panels/VoiceSettingsPage.tsx:VoiceNames:1",
       "src/components/panels/VoiceSettingsPage.tsx:button:1",
-      "src/components/panels/VoiceSettingsPage.tsx:button:2",
       "src/components/panels/VoiceSettingsPage.tsx:div:1",
       "src/components/panels/VoiceSettingsPage.tsx:div:2",
       "src/components/panels/VoiceSettingsPage.tsx:div:3",
@@ -2767,11 +2807,13 @@
       "src/components/panels/VoiceSetupPage.tsx:Button:2",
       "src/components/panels/VoiceSetupPage.tsx:Button:3",
       "src/components/panels/VoiceSetupPage.tsx:Button:4",
+      "src/components/panels/VoiceSetupPage.tsx:Button:5",
       "src/components/panels/VoiceSetupPage.tsx:CrossMark:1",
       "src/components/panels/VoiceSetupPage.tsx:HowItWorks:1",
       "src/components/panels/VoiceSetupPage.tsx:Microphone2Filled:1",
       "src/components/panels/VoiceSetupPage.tsx:Microphone2Filled:2",
       "src/components/panels/VoiceSetupPage.tsx:MicrophoneSlashFilled:1",
+      "src/components/panels/VoiceSetupPage.tsx:Nowhere:1",
       "src/components/panels/VoiceSetupPage.tsx:Part:1",
       "src/components/panels/VoiceSetupPage.tsx:Part:2",
       "src/components/panels/VoiceSetupPage.tsx:PickVoice:1",

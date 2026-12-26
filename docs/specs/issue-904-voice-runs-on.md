@@ -54,18 +54,18 @@ else this one if it can run voice, else another one that can.
 
 On a computer without an Apple chip, with a Mac on the same network:
 
-1. You press the microphone. Set Up Voice opens, as on the Mac, and says 0.1 GB instead of 5 GB.
-2. You press Set Up. The ring fills in a minute. The Mac brings its models if it does not have them yet.
+1. You press the microphone. Set Up Voice opens, as on the Mac, and brings 0.1 GB instead of 5 GB.
+2. The ring fills in a minute. The Mac brings its models if it does not have them yet, and the ring counts both.
 3. You talk. The Mac hears you and speaks, and the agent answers wherever it lives.
 
 To choose a computer: Settings > Voice > Runs On.
 
-- Loading: the list shows this computer at once. The others appear as they answer.
-- Failure: a computer that is off keeps its row and says Off. A computer whose settings are closed to the network says so.
-- Remote budget over PhoneLink: Settings > Voice as before. Runs On adds one request of about 1 KB when it opens, and one a
-  second only while a download runs.
-- Accessibility: the list is one group of radio buttons with the arrow keys. A computer that cannot run voice is disabled and
-  says why in its own name.
+- Loading: the list turns until every computer of the network has answered, six seconds at most. One that needs longer is Off.
+- Failure: a computer that is off keeps its row for 30 days and says Off. One that lets nobody in says so.
+- Remote budget over PhoneLink: Settings > Voice as before. Runs On adds one request of about 1 KB every five seconds while it
+  is open, and one a second while a download runs.
+- Accessibility: each computer is a button that says whether it is picked, as in the list of microphones. One that cannot be
+  picked is disabled, and its row says why.
 
 ## Surfaces
 
@@ -89,15 +89,19 @@ Your Own Server and Online Service come with the next step and are not on the pa
 | Automatic | Takes the best one that is on. Right now that is devbox |
 | This computer | This Mac, Apple chip / This computer, Linux, no Apple chip |
 | Another computer | Mac with an Apple chip / Linux, no Apple chip |
-| Right side | Ready / 5 GB to download / a bar with the percentage / Cannot run voice / Off / Settings closed to the network |
+| Right side | Ready / 5 GB to download / a bar with the percentage / Cannot run voice / Off / Closed to other computers / Needs a newer Kollab |
 
-A computer that is picked and has something to download gets the button Download.
+The computer in use gets the button Download, 5 GB when something is missing, and Resume or Try Again after a stop. Its models
+are listed below once voice is there.
 
 | State | What the person reads |
 |---|---|
 | Nothing here or on the network can run voice, microphone pressed | Voice cannot run on this computer. / Choose Where It Runs |
 | The picked computer is off, microphone pressed | studio is off. Voice runs there. / Change |
+| The same, Settings > Voice | Voice Cannot Run on This Computer / It needs a Mac with an Apple chip. Another of your computers can hear you and speak. / Choose Where It Runs |
+| No computer that is on can run voice, Runs On | Voice needs a Mac with an Apple chip that is on. You can add one in Network. / Open Network |
 | The picked computer is off, Settings > Voice | studio Is Off / Voice runs there. Turn it on, or pick another computer. / Choose Where It Runs |
+| The picked computer lets nobody in, or its Kollab is too old | The same page with studio Is Closed to Other Computers, or studio Needs a Newer Kollab, and what to do there |
 | The link breaks during a talk | Nothing for two seconds, then "Looking for studio". After 20 seconds: studio does not answer any more. |
 | Last line of the page | Your voice stays on this computer. / Your voice goes to studio, your own computer, and stays there. |
 
@@ -111,27 +115,39 @@ said, and speaking a sentence. A room asks for them in one place (`SpeechAdapter
 - `kollabor_voice/speech_link.py`, class `SpeechLink`: the other end, in the voice service, on `link.sock` in the voice folder.
   It holds the service's lease for the talk, so one talk at a time hears and speaks there, as before.
 - `kollabor_voice/opus.py`: packs and unpacks the sound with the libraries that LiveKit brings along.
-- `plugins/hub/network_attach.py`: a channel may lead to the voice service of a computer instead of one of its agents. It is
-  the tunnel that opens an agent on another computer: sealed, ordered, paced, checked again on every frame.
-- `relay.agent_settings`, operation `voice`: asks another computer about its voice, and changes it: setup, models, voice,
-  Only My Voice. It runs in that computer's own network process, so no web UI has to be open there.
+- `plugins/hub/network_attach.py`: a channel may lead to the voice service of a computer (`attach_voice`) instead of one of its
+  agents (`attach_open`). It is the tunnel that opens an agent on another computer: sealed, ordered, paced, checked again on
+  every frame. The engine asks its own network process for one with `relay.voice_link`, and gets a local socket.
+- `relay.agent_settings`, operation `voice`, data `{"ask": "status", "with": {}}`: asks another computer about its voice, and
+  changes it. It runs in that computer's own network process, so no web UI has to be open there. Questions that only read are
+  `status`, `settings` and `wake`. Those that change something are `start`, `pause`, `pick_voice`, `save`, `bring`,
+  `forget_own_voice`, `record`, `read`, `cancel`, `forget` and `runs_on`.
+- `kollabor_engine/voice_here.py`, class `HereVoice`: one computer's voice, asked the same way from here and from elsewhere.
 - `kollabor_engine/voice_computers.py`, class `VoiceComputers`: the list, the choice, and who hears and speaks now.
-- `GET /voice/computers`, `PUT /voice/computers {"choice": "studio"}`. An empty choice is Automatic.
+- `GET /voice/computers`, `PUT /voice/computers {"id": ""}`. An empty `id` is Automatic. The `id` is the one that a computer has
+  in the network, because two computers may have the same name, and one computer may be there with several folders.
 
 ```json
-{"choice": "", "now": "devbox", "computers": [
-  {"name": "devbox", "here": true, "system": "Darwin", "apple_chip": true, "state": "ready", "downloaded": 5033888689, "total": 5033888689}]}
+{"choice": "", "now": "3f0c", "automatic": "3f0c", "computers": [
+  {"id": "3f0c", "name": "devbox", "here": true, "system": "Darwin", "apple_chip": true, "state": "ready",
+   "downloaded": 5033888689, "total": 5033888689}]}
 ```
 
+  `now` hears and speaks, and `automatic` would if Kollab picked. Each is empty when that computer cannot. `state` is one of the
+  setup's, or `off`, `closed`, `old`.
+
 - `GET /voice/setup` and `GET /voice/settings` are about the computer that hears and speaks. `here` says whether it is this one.
+  While it does not answer, the setup's `state` is `away` and its `problem.kind` is `off`, `closed` or `old`.
 - `POST /voice/sessions/{id}/link`: the room's process asks for a new link. Only for the engine's own token.
 - `kollabor_voice/manifest.json`, `room`: the packages that a room needs on a computer that neither hears nor speaks. No
   model and nothing that opens a sound device, so it works on Linux without system packages.
 
 ## Configuration
 
-- `voice.runs_on` in the global `config.json`: the name of a computer. Empty, the default, is Automatic. It travels with the
-  settings that the network's main computer hands out. A change on another computer is sent to the main one.
+- `voice.runs_on` in the global `config.json`: `{"id": "3f0c", "name": "studio"}`, the name for the messages while it is off.
+  Empty, the default, is Automatic. It travels with the settings that the network's main computer hands out. A change on another
+  computer is sent to the main one first, and refused with a reason when that one would put the old choice back.
+- `voice-computers.json` beside it: the names of the computers that were seen in the last 30 days, for the rows that say Off.
 - Voice, speed, models and Only My Voice stay on the computer that hears and speaks (`~/.kollab/voice/preferences.json` there).
   How the agent talks stays in `config.json`.
 - Fixed in code: how long a lost link is looked for (20 s) and the bit rates. Nobody can judge these by ear or name.
@@ -189,12 +205,14 @@ Core. It is part of voice, and the network part is a few lines in a channel that
 ## Test plan
 
 - `packages/kollabor-voice/tests/test_issue_904_speech_link.py`: a line and a sentence over the link, cancel, lost link,
-  a line that is sent again, the lease, sound in the wrong shape.
+  a line that is sent again, the lease, sound in the wrong shape. `test_issue_904_adpcm.py`: the sound of a recording for Only
+  My Voice, packed without a library.
 - `tests/unit/test_issue_904_voice_channel.py`: who may open it, halt, trust that is changed during a talk, an agent's name
   that equals the channel's, contacts.
 - `packages/kollabor-engine/tests/test_issue_904_voice_computers.py`: the order of Automatic, the choice, a computer that is
   off, the room's own setup, forwarded settings.
-- `packages/kollabor-webui/frontend/tests/runs-on-904.test.tsx` and a browser suite at 1280, 820 and 390 px.
+- `packages/kollabor-webui/frontend/tests/runs-on-904.test.tsx`, and `tests/acceptance/voice-runs-on-904.browser.mjs` at 1280,
+  820 and 390 px.
 - Live: two copies of Kollab with their own homes, joined over the real relay, one of them told that it has no Apple chip.
   A spoken line in, an answer out, the link cut and back, a talk on both at once.
 

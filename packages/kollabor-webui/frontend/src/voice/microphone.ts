@@ -24,10 +24,13 @@ export type Microphone = {
   about: string;
 };
 
+/** The computer that hears and speaks is out of reach, and the talk looks for it (#904). */
+const looksForIt = (room: VoiceRoomState) => room.state === "starting" && /^Looking for /.test(room.detail ?? "");
+
 export function microphoneLook(room: VoiceRoomState): MicrophoneLook {
   if (!isActive(room) || room.state === "stopping") return "off";
   // Green means Kollab hears you, so it waits for the microphone, not for the engine's word.
-  if (!room.micAvailable) return "starting";
+  if (!room.micAvailable || looksForIt(room)) return "starting";
   return room.micMuted ? "muted" : "on";
 }
 
@@ -48,11 +51,12 @@ export function loudness(samples: Float32Array): number {
   return Math.min(1, Math.max(0, (decibels + 50) / 40));
 }
 
-/** Where the voice and the words go. The engine says so with the first talk. */
-export function talkLine(view: VoiceSessionView | null, phone: boolean): string {
+/** Where the voice and the words go. The engine says so with the first talk. `other`: a computer elsewhere hears and speaks. */
+export function talkLine(view: VoiceSessionView | null, phone: boolean, other: string | null = null): string {
   if (!view) return "Talk instead of typing. The first time, Kollab sets voice up for you.";
-  if (!view.remote_llm && !phone) return "Talk instead of typing. Your voice and your words stay on this computer.";
-  const voice = phone ? "Your voice goes to your own computer and stays there." : "Your voice stays on this computer.";
+  if (!view.remote_llm && !phone && !other) return "Talk instead of typing. Your voice and your words stay on this computer.";
+  const voice = other ? `Your voice goes to ${other}, your own computer, and stays there.`
+    : phone ? "Your voice goes to your own computer and stays there." : "Your voice stays on this computer.";
   const words = view.remote_llm ? ` Only the words go to ${view.remote_llm_host || "the agent's model"}.` : "";
   return `Talk instead of typing. ${voice}${words}`;
 }
@@ -61,7 +65,7 @@ export type VoiceNotice = {
   line: string;
   /** The one button that fixes it. Null when there is nothing to press. */
   button: string | null;
-  does: "start" | "toggle" | "allow" | null;
+  does: "start" | "toggle" | "allow" | "choose" | null;
   /** The engine's own words, for whoever hovers the line. */
   why?: string;
 };
@@ -77,8 +81,15 @@ export function microphoneTrouble(trouble: NonNullable<VoiceRoomState["trouble"]
   };
 }
 
-/** One line and one button for what went wrong; null while all is well. */
-export function voiceNotice(room: VoiceRoomState, phone = false): VoiceNotice | null {
+/** What the engine says about the computer that hears and speaks, and the button that helps (#904). */
+const ABOUT_THE_COMPUTER: [RegExp, string, VoiceNotice["does"]][] = [
+  [/^Voice cannot run on this computer\.$/, "Choose Where It Runs", "choose"],
+  [/ Voice runs there\.$| use its voice\.$| needs a newer Kollab\.$/, "Change", "choose"],
+  [/ does not answer( any more)?\.$/, "Start Again", "start"],
+];
+
+/** One line and one button for what went wrong; null while all is well. `other`: see talkLine. */
+export function voiceNotice(room: VoiceRoomState, phone = false, other: string | null = null): VoiceNotice | null {
   const { error, trouble, instead } = room;
   const again = isActive(room) ? "toggle" : "start";
   if (trouble) return { ...microphoneTrouble(trouble, phone), does: trouble === "blocked" ? "allow" : again };
@@ -90,9 +101,10 @@ export function voiceNotice(room: VoiceRoomState, phone = false): VoiceNotice | 
   if (!error) return null;
   if (isActive(room)) return { line: error, button: null, does: null };
   if (/active in another chat|room was replaced|newer voice activation/i.test(error)) return { line: "Voice is on in another chat.", button: "Use It Here", does: "start" };
-  if (/apple silicon/i.test(error)) return { line: "Voice cannot run on this computer.", button: null, does: null, why: error };
+  const [, button, does] = ABOUT_THE_COMPUTER.find(([says]) => says.test(error)) ?? [];
+  if (button && does) return { line: phone ? error.replace("this computer", "your computer") : error, button, does };
   if (room.state === "resource_shortage") {
-    return { line: "This computer ran out of memory.", button: "Start Again", does: "start", why: error };
+    return { line: `${other ?? "This computer"} ran out of memory.`, button: "Start Again", does: "start", why: error };
   }
   const setup = /^Voice setup failed: (.+)$/s.exec(error);
   if (setup) return { line: setup[1], button: "Try Again", does: "start" };
@@ -102,8 +114,10 @@ export function voiceNotice(room: VoiceRoomState, phone = false): VoiceNotice | 
 /** The engine names its setup steps in words: "Installing voice support", "Downloading voice, 1.2 of 5.0 GB", "vibevoice / model.safetensors". */
 const SETS_UP = /^(Installing|Downloading) |^\S+ \/ /;
 
-/** What a first start is setting up. Null when everything is on the computer: the turning ring says enough. */
-export function setupLine({ download, detail }: VoiceRoomState): string | null {
+/** What a talk waits for. Null when everything is on the computer: the turning ring says enough. */
+export function setupLine(room: VoiceRoomState): string | null {
+  const { download, detail } = room;
+  if (looksForIt(room)) return `${detail}.`;
   if (download?.bytesTotal) return `Setting up voice: ${size(download.bytesDone)} of ${size(download.bytesTotal)}.`;
   return SETS_UP.test(detail ?? "") ? "Setting up voice. The first time takes a few minutes." : null;
 }

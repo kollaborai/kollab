@@ -8,7 +8,8 @@ import { inPhoneApp } from "@/utils/page-route";
 import { Bar, useVoiceSetup } from "@/voice/setup-ring";
 import { CrossMark } from "@/voice/voice-buttons";
 import { useSound, VoiceNames, VOICES } from "@/voice/voice-names";
-import { amount, roughly, shareOf, timeLeft, trouble, type VoiceSetupStatus } from "@/voice/voice-setup";
+import { voiceLine } from "@/voice/voice-settings";
+import { amount, elsewhere, roughly, shareOf, timeLeft, trouble, type Away, type VoiceSetupStatus } from "@/voice/voice-setup";
 
 const SAMPLE_LINE = "This is how I sound. What are we building today?";
 
@@ -58,7 +59,7 @@ function Sign({ className, icon, children }: { className: string; icon: ReactNod
   );
 }
 
-function HowItWorks({ computer, phone }: { computer: string; phone: boolean }) {
+function HowItWorks({ computer, stays, phone }: { computer: string; stays: boolean; phone: boolean }) {
   return (
     <Part title="How It Works">
       <ul className="flex flex-col gap-4 text-sm">
@@ -74,7 +75,7 @@ function HowItWorks({ computer, phone }: { computer: string; phone: boolean }) {
         <Sign className="bg-secondary" icon={<CrossMark />}>The X turns voice off.</Sign>
       </ul>
       <p className="text-muted-foreground text-[13px]">
-        {phone ? `Your voice goes to ${computer}, your own computer, and stays there.` : "Your voice stays on this computer."}{" "}
+        {voiceLine(computer, stays)}{" "}
         Only the words go to the agent's model, the same as when you type.
       </p>
     </Part>
@@ -82,10 +83,12 @@ function HowItWorks({ computer, phone }: { computer: string; phone: boolean }) {
 }
 
 function headline(status: VoiceSetupStatus, phone: boolean, canTalk: boolean): string {
+  const other = elsewhere(status);
   if (status.state === "ready") return canTalk ? "Press Start Talking. That is all." : "Open a chat and press its microphone. That is all.";
-  if (status.state === "needed") return "Talk to your agents instead of typing.";
+  if (status.state === "needed") return `Talk to your agents instead of typing.${other ? ` ${other} hears you and speaks.` : ""}`;
   if (status.state === "running") {
     if (status.downloaded >= status.total) return "Everything is here. Kollab gets it ready now.";
+    if (other) return `${other} hears you and speaks. Kollab gets both computers ready, only this once. Pick a voice meanwhile, or close this.`;
     return phone
       ? `Voice downloads to ${status.computer}, not to this phone. Pick a voice meanwhile, or close this.`
       : `Kollab is downloading voice, ${roughly(status.total)}, only this once. Pick a voice meanwhile, or close this and keep working.`;
@@ -93,14 +96,39 @@ function headline(status: VoiceSetupStatus, phone: boolean, canTalk: boolean): s
   return status.downloaded < status.total ? "The download is paused." : "Everything is here, but voice did not start.";
 }
 
+const WHY_AWAY: Record<Away, [string, string]> = {
+  off: ["Is Off", "Turn it on, or pick another computer."],
+  closed: ["Is Closed to Other Computers", "In Kollab on that computer, open Settings, then Network, and set Trust to Open. Or pick another computer."],
+  old: ["Needs a Newer Kollab", "Update Kollab there, or pick another computer."],
+};
+
+/** No computer hears and speaks for this one: it cannot run voice itself, or the other one does not answer (#904). */
+function Nowhere({ status, phone, onChoose }: { status: VoiceSetupStatus; phone: boolean; onChoose: () => void }) {
+  const [why, help] = WHY_AWAY[status.problem?.kind as Away] ?? WHY_AWAY.off;
+  const away = status.state === "away";
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-start gap-4 overflow-y-auto px-4 pt-1 pb-6 sm:px-6">
+      <div>
+        <h3 className="text-2xl font-semibold tracking-tight break-words">{away ? `${status.computer} ${why}` : `Voice Cannot Run on ${phone ? "Your" : "This"} Computer`}</h3>
+        <p className="text-muted-foreground mt-1.5 text-sm">
+          {away ? `Voice runs there. ${help}` : "It needs a Mac with an Apple chip. Another of your computers can hear you and speak."}
+        </p>
+      </div>
+      <Button type="button" onClick={onChoose}>Choose Where It Runs</Button>
+    </div>
+  );
+}
+
 /** The whole first setup on one page, in Settings > Voice (#2976). */
 export default function VoiceSetupPage({ face, onClose }: { face?: VoiceFace; onClose: () => void }) {
   const { setup, status, canTalk } = useVoiceSetup();
   const phone = inPhoneApp(window.location.pathname);
+  const nowhere = status?.state === "away" || status?.state === "unsupported";
   useEffect(() => {
-    setup?.shown();
-  }, [setup]);
+    if (!nowhere) setup?.shown();
+  }, [setup, nowhere]);
   if (!setup || !status) return null;
+  if (nowhere) return <Nowhere status={status} phone={phone} onChoose={setup.chooseComputer} />;
   const ready = status.state === "ready";
   const stopped = trouble(status);
   return (
@@ -112,7 +140,7 @@ export default function VoiceSetupPage({ face, onClose }: { face?: VoiceFace; on
         </div>
         <div className="grid gap-x-11 gap-y-7 xl:grid-cols-2">
           {status.voice ? <PickVoice picked={status.voice} onPick={(voice) => void setup.pick(voice)} face={face} /> : null}
-          <HowItWorks computer={status.computer} phone={phone} />
+          <HowItWorks computer={status.computer} stays={!phone && !elsewhere(status)} phone={phone} />
         </div>
       </div>
       <footer className="bg-sidebar text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 text-[13px] tabular-nums sm:px-6">

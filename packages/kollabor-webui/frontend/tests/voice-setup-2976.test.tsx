@@ -16,7 +16,7 @@ import { CARD_MS, POLL_MS, roughly, timeLeft, trouble, VoiceSetup, type VoiceSet
 
 const GB = 1e9;
 const status = (over: Partial<VoiceSetupStatus> = {}): VoiceSetupStatus => ({
-  state: "running", problem: null, downloaded: 2.2 * GB, total: 5 * GB, seconds_left: 230, computer: "devbox", voice: "Carter",
+  state: "running", problem: null, downloaded: 2.2 * GB, total: 5 * GB, seconds_left: 230, computer: "devbox", here: true, voice: "Carter",
   parts: {
     support: { downloaded: 0.4 * GB, total: 0.5 * GB },
     hearing: { downloaded: 1 * GB, total: 2.5 * GB },
@@ -155,12 +155,12 @@ describe("the first press of the microphone", () => {
     expect(api.json).toHaveBeenCalledWith("/sessions/s1/voice", expect.objectContaining({ method: "POST" }));
   });
 
-  it("says so on a computer that cannot run voice, and downloads nothing", async () => {
+  it("asks the engine on a computer that cannot run voice, and downloads nothing", async () => {
     const api = noTalk();
     const app = await open(status({ state: "unsupported" }), chat(api));
     await press(app.button("Talk"));
     expect(app.settings.open).toBe(false);
-    expect(api.json).not.toHaveBeenCalled();
+    expect(api.json).toHaveBeenCalledTimes(1); // it says no, or that another computer can by now (#904)
     expect(app.engine.calls).toEqual(["GET /voice/setup"]);
   });
 

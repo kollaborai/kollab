@@ -1,4 +1,5 @@
 // The computer's one voice setup as the page shows it (#2976): the ring, its card, the page in Settings. No React in here.
+// With another computer that hears and speaks it is about both, and "away" while that one is off (#904).
 import type { EngineApi } from "../api";
 
 type Bytes = { downloaded: number; total: number };
@@ -7,11 +8,16 @@ export type Download = Bytes & {
   state: "needed" | "running" | "paused" | "ready" | "error" | "unsupported";
   problem: { kind: "internet" | "space" | "memory" | "other"; detail: string; needed?: number; free?: number } | null;
 };
-export type VoiceSetupStatus = Download & {
+/** Why another computer that hears and speaks does not answer: it is off, lets nobody in from here, or is too old. */
+export type Away = "off" | "closed" | "old";
+export type VoiceSetupStatus = Omit<Download, "state" | "problem"> & {
+  state: Download["state"] | "away";
+  problem: Download["problem"] | { kind: Away; detail: string };
   seconds_left: number | null;
   parts: Partial<Record<"support" | "hearing" | "speaking", Bytes>>;
-  /** The name of the computer that voice runs on. */
+  /** The name of the computer that voice runs on, and whether that is the one behind this page. */
   computer: string;
+  here: boolean;
   /** The picked voice. Null when the picked speech engine has no samples. */
   voice: string | null;
 };
@@ -29,11 +35,16 @@ export type VoiceSetupView = {
   canTalk: boolean;
   /** Settings lie over the ring: its card waits behind them. */
   covered: boolean;
+  /** Settings > Voice shows Runs On, the list of the person's computers. */
+  runsOn: boolean;
 };
 
-export const NO_SETUP: VoiceSetupView = { status: null, page: false, card: false, fresh: false, canTalk: false, covered: false };
+export const NO_SETUP: VoiceSetupView = {
+  status: null, page: false, card: false, fresh: false, canTalk: false, covered: false, runsOn: false,
+};
 
 export const POLL_MS = 1000;
+export const AWAY_MS = 5000;
 export const CARD_MS = 4000;
 
 type Screen = { open: () => void; close: () => void };
@@ -90,12 +101,15 @@ export class VoiceSetup {
     const said = await this.api.json<VoiceSetupStatus>(`/voice/setup${path}`, { method, body }).catch(() => null);
     if (mine !== this.asked) return;
     // No setup in the answer: the engine is away for a moment, or is older than this page.
-    const status = said?.parts ? said : this.view.status;
-    const before = this.view.status?.state;
-    const done = status?.state === "ready" && before !== undefined && before !== "ready" && before !== "needed";
+    const before = this.view.status;
+    const status = said?.parts ? said : before;
+    // Not for a computer that was ready all along, and was off or not picked (#904).
+    const done = status?.state === "ready" && before?.computer === status.computer
+      && setupPending(before) && before.state !== "needed";
     this.set({ status, ...(done ? { fresh: true, card: !this.view.page } : null) });
     if (done) this.stay(); // this card waits for the person
-    if (moves(status) && !document.hidden) this.poll = setTimeout(() => void this.refresh(), POLL_MS);
+    const wait = moves(status) ? POLL_MS : status?.state === "away" ? AWAY_MS : 0;
+    if (wait && !document.hidden) this.poll = setTimeout(() => void this.refresh(), wait);
   }
 
   /** The microphone was pressed and voice is not here yet: show the setup, and begin it. */
@@ -105,6 +119,13 @@ export class VoiceSetup {
     if (this.view.status?.state === "needed" || this.view.status?.state === "error") void this.start();
   };
 
+  /** Settings > Voice > Runs On, also from a chat. */
+  chooseComputer = () => {
+    this.set({ page: false, card: false, runsOn: true });
+    this.screen.open();
+  };
+  leaveComputers = () => { if (this.view.runsOn) this.set({ runsOn: false }); };
+
   /** Settings show the setup page. They go on with it until they close, also when voice is ready meanwhile. */
   shown = () => { if (!this.view.page) this.set({ page: true, card: false }); };
 
@@ -112,6 +133,7 @@ export class VoiceSetup {
   settings = (open: boolean) => {
     const { covered, page, status } = this.view;
     if (covered === open) return;
+    if (!open) this.leaveComputers();
     if (open || !page) return this.set({ covered: open });
     const card = moves(status);
     this.set({ covered: false, page: false, card, fresh: false });
@@ -155,10 +177,12 @@ export class VoiceSetup {
 }
 
 /** It is at work, or tries again by itself soon. */
-export const moves = (status: Download | null) => status?.state === "running" || status?.problem?.kind === "internet";
+export const moves = (status: Download | VoiceSetupStatus | null) => status?.state === "running" || status?.problem?.kind === "internet";
 
 export const setupPending = (status: VoiceSetupStatus | null) =>
-  !!status && status.state !== "ready" && status.state !== "unsupported";
+  !!status && !["ready", "unsupported", "away"].includes(status.state);
+/** The other computer that hears and speaks. Null while this one does. */
+export const elsewhere = (status: VoiceSetupStatus | null) => (status?.here === false ? status.computer : null);
 
 export const shareOf = ({ downloaded, total }: Bytes) => (total ? Math.min(1, downloaded / total) : 0);
 /** How full the ring is. The first packages count when they are here, so until then it spins. */
@@ -181,11 +205,11 @@ export function timeLeft(status: VoiceSetupStatus): string {
 }
 
 /** What stopped it, in one title, one line and one button. */
-export function trouble(status: Download): { title: string; line: string; button: string } | null {
+export function trouble(status: Download | VoiceSetupStatus): { title: string; line: string; button: string } | null {
   const kept = `${amount(status)} is kept`;
   if (status.state === "paused") return { title: "Setup Paused", line: kept, button: "Resume" };
   if (status.state !== "error") return null;
-  const { kind, detail, needed = 0, free = 0 } = status.problem ?? { kind: "other", detail: "" };
+  const { kind, detail, needed = 0, free = 0 } = (status.problem ?? { kind: "other", detail: "" }) as NonNullable<Download["problem"]>;
   if (kind === "internet") return { title: "Internet Dropped", line: kept, button: "Try Again" };
   if (kind === "space") {
     return { title: "Not Enough Space", line: `${Math.ceil(needed / 1e9)} GB needed, ${Math.floor(free / 1e9)} GB free`, button: "Check Again" };

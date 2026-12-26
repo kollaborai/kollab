@@ -17,13 +17,14 @@ import { microphoneTrouble } from "@/voice/microphone";
 import { troubleWith } from "@/voice/room-controller";
 import { Bar, useVoiceSetup } from "@/voice/setup-ring";
 import { useVoiceLevel } from "@/voice/voice-buttons";
-import { Unpicked, useSound, VoiceNames, VOICES } from "@/voice/voice-names";
+import { useSound, VoiceNames, VOICES } from "@/voice/voice-names";
 import { allowMicrophone, REACHABLE } from "@/voice/voice-room";
 import {
-  answersLine, kokoroName, modelInUse, MODELS, reasonOf, SOUND, THINKING, TONES, useVoiceSettings, whereLine,
-  type Reading, type Tone, type VoiceModel, type VoiceSettings,
+  answersLine, computerNote, kokoroName, modelInUse, MODELS, reasonOf, SOUND, thisDevice, THINKING, TONES, useVoiceSettings,
+  voiceLine, whereLine, type Reading, type Tone, type VoiceModel, type VoiceSettings,
 } from "@/voice/voice-settings";
 import { moves, shareOf, size, trouble } from "@/voice/voice-setup";
+import { Choice, Computers } from "./VoiceComputers";
 
 type Page = ReturnType<typeof useVoiceSettings> & { settings: VoiceSettings; phone: boolean };
 
@@ -194,7 +195,7 @@ const SPEAKERS = [["vibevoice", "VibeVoice", "Sounds the most real."], ["kokoro"
 type Speaker = (typeof SPEAKERS)[number][0];
 
 function SpeaksWith({ page }: { page: Page }) {
-  const { preferences, models, own_voice } = page.settings;
+  const { preferences, models, own_voice, here, computer } = page.settings;
   const speaks = preferences.tts_engine;
   const other: Speaker = speaks === "kokoro" ? "vibevoice" : "kokoro";
   const [pressed, setPressed] = useState<Speaker | null>(null); // it does not speak yet
@@ -224,9 +225,11 @@ function SpeaksWith({ page }: { page: Page }) {
           <Detail name="Your Own Voice" help="Used in place of the seven voices.">
             <span className="flex max-w-full items-center gap-2 text-[13px]">
               {own_voice ? <span className="truncate">{own_voice}</span> : null}
-              <Button type="button" size="sm" variant="secondary" onClick={() => own_voice ? void page.send("voice", "/voice/own-voice", "DELETE") : file.current?.click()}>
-                {own_voice ? "Remove" : "Choose File"}
-              </Button>
+              {own_voice || here !== false ? (
+                <Button type="button" size="sm" variant="secondary" onClick={() => own_voice ? void page.send("voice", "/voice/own-voice", "DELETE") : file.current?.click()}>
+                  {own_voice ? "Remove" : "Choose File"}
+                </Button>
+              ) : <span>Open Kollab on {computer} to add one.</span>}
             </span>
             <input
               ref={file}
@@ -325,9 +328,9 @@ function MicrophoneSetting({ phone }: { phone: boolean }) {
   };
   const away = list && picked && !list.all.some(({ id }) => id === picked.id) ? picked : null;
   const now = picked && !away ? picked.label : list?.own;
-  const device = phone ? "phone" : "Mac";
+  const device = thisDevice(phone);
   const choices: { microphone: DeviceMicrophone | null; label: string; note?: string }[] = [
-    { microphone: null, label: `Same as This ${phone ? "Phone" : "Mac"}`, note: list ? `${list.own} right now` : undefined },
+    { microphone: null, label: `Same as This ${device[0].toUpperCase()}${device.slice(1)}`, note: list ? `${list.own} right now` : undefined },
     ...(list?.all ?? []).map((microphone) => ({ microphone, label: microphone.label })),
     ...(away ? [{ microphone: away, label: away.label, note: "not connected" }] : []),
   ];
@@ -337,27 +340,18 @@ function MicrophoneSetting({ phone }: { phone: boolean }) {
       more={(
         <div className="flex flex-col gap-3.5">
           <div role="group" aria-label="Microphone" className="-mx-3 -mt-1 flex flex-col gap-0.5">
-            {choices.map(({ microphone, label, note }) => {
-              const yours = microphone?.id === picked?.id;
-              return (
-                <button
-                  key={microphone?.id ?? ""}
-                  type="button"
-                  aria-pressed={yours}
-                  onClick={() => {
-                    pickMicrophone(microphone);
-                    if (ear) void test();
-                  }}
-                  className="hover:bg-foreground/[0.05] focus-visible:ring-ring flex min-h-9.5 items-center gap-2.5 rounded-lg px-3 py-1 text-left text-sm outline-none focus-visible:ring-2 pointer-coarse:min-h-11"
-                >
-                  {yours ? <TickCircleFilled className="text-highlight size-4.5 shrink-0" aria-hidden="true" /> : <Unpicked />}
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
-                    <span className="font-medium">{label}</span>
-                    {note ? <span className={NOTE}>{note}</span> : null}
-                  </span>
-                </button>
-              );
-            })}
+            {choices.map(({ microphone, label, note }) => (
+              <Choice
+                key={microphone?.id ?? ""}
+                yours={microphone?.id === picked?.id}
+                name={label}
+                note={note}
+                onPick={() => {
+                  pickMicrophone(microphone);
+                  if (ear) void test();
+                }}
+              />
+            ))}
           </div>
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
             <Button type="button" size="sm" variant="secondary" onClick={() => ear ? setEar(null) : void test()}>{ear ? "Stop" : "Test"}</Button>
@@ -531,58 +525,71 @@ function OnlyMyVoice({ api, page }: { api: EngineApi; page: Page }) {
   );
 }
 
-/** The voice models of this computer: which are here, which are used, and the button that brings one. */
+/** The voice models of the computer that hears and speaks: which are there, which are used, and the button that brings one. */
 function Models({ page }: { page: Page }) {
   const { settings, send, wrong } = page;
   return (
-    <>
-      <p className="text-muted-foreground text-sm">{settings.computer} hears you and speaks. Your agents can be on any of your computers.</p>
-      <section aria-label="Models" className="flex flex-col gap-3">
-        <h3 className="text-base font-semibold">Models on {settings.computer}</h3>
-        {wrong?.at === "models" ? <p role="alert" className="text-destructive text-[13px] break-words">{wrong.line}</p> : null}
-        <ul className="flex flex-col gap-1.5">
-          {MODELS.map(([id, name, does]) => {
-            const model = settings.models[id];
-            const here = model.state === "ready";
-            return (
-              <li key={id} data-model={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 @xl:grid-cols-[8rem_minmax(0,1fr)_4rem_minmax(9rem,auto)]">
-                <span className="col-start-1 row-start-1 text-sm font-semibold">{name}</span>
-                <span className={cn(NOTE, "col-start-1 row-start-2 @xl:col-start-2 @xl:row-start-1")}>{does}<span className="@xl:hidden">, <span className="whitespace-nowrap">{size(model.total)}</span></span></span>
-                <span className={cn(NOTE, "col-start-3 row-start-1 hidden tabular-nums @xl:block")}>{size(model.total)}</span>
-                <span className="col-start-2 row-span-2 row-start-1 flex min-h-9 items-center justify-end text-[13px] @xl:col-start-4 @xl:row-span-1">
-                  {here && modelInUse(settings, id) ? (
-                    <span className="inline-flex items-center gap-1.5"><TickCircleFilled className="text-highlight size-4" aria-hidden="true" />In Use</span>
-                  ) : here && id !== "match" ? (
-                    <Button type="button" size="sm" variant="secondary" aria-label={`Use ${name}`} onClick={() => void send("models", `/voice/models/${id}`, "POST", JSON.stringify({ use: true }))}>Use</Button>
-                  ) : here ? <span className="text-muted-foreground">Downloaded</span>
-                    : <ModelDownload page={page} model={id} use={model.use} label={`Download ${name}`} />}
-                </span>
-                <Stopped page={page} model={id} className="col-span-full row-start-3 @xl:row-start-2" />
-              </li>
-            );
-          })}
-        </ul>
-        <p className={NOTE}>Kollab looks for a model on {settings.computer} first, also in the Hugging Face folder, so nothing is downloaded twice.</p>
-      </section>
-    </>
+    <section aria-label="Models" className="flex flex-col gap-3">
+      <h3 className="text-base font-semibold">Models on {settings.computer}</h3>
+      {wrong?.at === "models" ? <p role="alert" className="text-destructive text-[13px] break-words">{wrong.line}</p> : null}
+      <ul className="flex flex-col gap-1.5">
+        {MODELS.map(([id, name, does]) => {
+          const model = settings.models[id];
+          const here = model.state === "ready";
+          return (
+            <li key={id} data-model={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 @xl:grid-cols-[8rem_minmax(0,1fr)_4rem_minmax(9rem,auto)]">
+              <span className="col-start-1 row-start-1 text-sm font-semibold">{name}</span>
+              <span className={cn(NOTE, "col-start-1 row-start-2 @xl:col-start-2 @xl:row-start-1")}>{does}<span className="@xl:hidden">, <span className="whitespace-nowrap">{size(model.total)}</span></span></span>
+              <span className={cn(NOTE, "col-start-3 row-start-1 hidden tabular-nums @xl:block")}>{size(model.total)}</span>
+              <span className="col-start-2 row-span-2 row-start-1 flex min-h-9 items-center justify-end text-[13px] @xl:col-start-4 @xl:row-span-1">
+                {here && modelInUse(settings, id) ? (
+                  <span className="inline-flex items-center gap-1.5"><TickCircleFilled className="text-highlight size-4" aria-hidden="true" />In Use</span>
+                ) : here && id !== "match" ? (
+                  <Button type="button" size="sm" variant="secondary" aria-label={`Use ${name}`} onClick={() => void send("models", `/voice/models/${id}`, "POST", JSON.stringify({ use: true }))}>Use</Button>
+                ) : here ? <span className="text-muted-foreground">Downloaded</span>
+                  : <ModelDownload page={page} model={id} use={model.use} label={`Download ${name}`} />}
+              </span>
+              <Stopped page={page} model={id} className="col-span-full row-start-3 @xl:row-start-2" />
+            </li>
+          );
+        })}
+      </ul>
+      <p className={NOTE}>Kollab looks for a model on {settings.computer} first, also in the Hugging Face folder, so nothing is downloaded twice.</p>
+    </section>
   );
 }
 
 /** Settings > Voice once voice is set up. It is about the computer behind this page, whichever chat is open (#3638). */
-export default function VoiceSettingsPage({ api, models, onModels, onProviders }: {
+export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders }: {
   api: EngineApi;
-  /** Show the models of the computer in place of the settings. */
-  models: boolean;
-  onModels: () => void;
+  /** Show the person's computers, and the models of the one in use, in place of the settings (#904). */
+  runsOn: boolean;
+  onNetwork: () => void;
   /** Open this computer's Providers. Null while Settings show another computer's. */
   onProviders: (() => void) | null;
 }) {
-  const { setup } = useVoiceSetup();
+  const { setup, status } = useVoiceSetup();
   const state = useVoiceSettings(api);
-  const { settings, wrong, save } = state;
+  const { settings, wrong, save, refresh } = state;
   const { playing, failed, play, element } = useSound();
   const phone = inPhoneApp(window.location.pathname);
-  if (!settings) {
+  const away = !!settings?.away;
+  const another = useCallback(() => {
+    void refresh();
+    void setup?.refresh();
+  }, [refresh, setup]);
+  useEffect(() => { if (away) void setup?.refresh(); }, [away, setup]); // Settings show why, in place of this page
+  if (runsOn) {
+    return (
+      <div className="@container flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-2.5 pb-6 sm:px-6">
+        <p className="text-muted-foreground text-sm">Pick the computer that hears you and speaks. Your agents can be on any of your computers.</p>
+        <Computers api={api} phone={phone} onChange={another} onNetwork={onNetwork} />
+        {settings && !away && status?.state === "ready" ? <Models page={{ ...state, settings, phone }} /> : null}
+        {settings && !away && status?.state !== "unsupported" ? <p className={NOTE}>{voiceLine(settings.computer, settings.here !== false && !phone)}</p> : null}
+      </div>
+    );
+  }
+  if (!settings || away) {
     return wrong ? <p role="alert" className="text-muted-foreground px-4 py-4 text-sm sm:px-6">{wrong.line}</p>
       : <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} aria-hidden="true" /></div>;
   }
@@ -597,62 +604,58 @@ export default function VoiceSettingsPage({ api, models, onModels, onProviders }
   };
   return (
     <div className="@container flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2.5 pb-6 sm:px-6">
-      {models ? <Models page={page} /> : (
-        <>
-          <Setting name="Ready" title={<><TickCircleFilled className="text-highlight size-4.5" aria-hidden="true" />Ready</>}>
-            <Line><Button type="button" size="sm" variant="secondary" onClick={() => setup?.shown()}>Run Setup Again</Button></Line>
-          </Setting>
-          <Setting name="Agent Voice" wrong={wrongAt("voice")} more={<SpeaksWith page={page} />}>
-            <VoiceNames
-              names={kokoro ? settings.voices.kokoro.map(kokoroName) : settings.voices.vibevoice}
-              picked={kokoro ? kokoroName(preferences.kokoro_voice) : own_voice ? null : preferences.vibevoice_voice}
-              playing={kokoro ? null : playing}
-              sounds={!kokoro}
-              onPick={(name) => {
-                if (kokoro) return void save("voice", { kokoro_voice: settings.voices.kokoro.find((id) => kokoroName(id) === name) });
-                void save("voice", { vibevoice_voice: name });
-                const voice = VOICES.find((it) => it.name === name);
-                if (voice) void play(name, voice.url);
-              }}
-              className="grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]"
-            />
-          </Setting>
-          {REACHABLE && navigator.mediaDevices ? <MicrophoneSetting phone={phone} /> : null}
-          <Setting
-            name="How It Talks"
-            wrong={wrongAt("talk")}
-            more={(
-              <div className={FIT.wide}>
-                <Instructions value={settings.instructions} onSave={(instructions) => void save("talk", { instructions })} />
-                <Detail name="Thinking" help="How long it thinks before it answers. Same as Chat does its best work.">
-                  <Segments name="Thinking" options={THINKING} value={settings.reasoning} onPick={(reasoning) => void save("talk", { reasoning })} />
-                </Detail>
-              </div>
-            )}
-          >
-            <Line><Segments name="How It Talks" options={TONES} value={personality} onPick={say} /></Line>
-            <p className={NOTE}>“{TONES.find(([tone]) => tone === personality)![2]}”</p>
-            {failed ? <p role="status" className={NOTE}>This sample cannot play here.</p> : null}
-          </Setting>
-          <OnlyMyVoice api={api} page={page} />
-          <Setting name="Runs On">
-            <Line>
-              <span className="text-sm">{settings.computer}</span>
-              <span className={NOTE}>{phone ? "your Mac" : "this Mac"}</span>
-              <Button type="button" size="sm" variant="secondary" className="ml-auto" onClick={onModels}>Models<ArrowRight2Filled className="size-3" aria-hidden="true" /></Button>
-            </Line>
-          </Setting>
-          <Setting name="Answers With">
-            <Line>
-              <span className="text-sm">The agent itself</span>
-              <span className={NOTE}>{answersLine(settings)}</span>
-              {onProviders ? <Button type="button" size="sm" variant="secondary" className="ml-auto" onClick={onProviders}>Change in Providers</Button> : null}
-            </Line>
-          </Setting>
-          <p className={NOTE}>{whereLine(settings, phone)}</p>
-          {element}
-        </>
-      )}
+      <Setting name="Ready" title={<><TickCircleFilled className="text-highlight size-4.5" aria-hidden="true" />Ready</>}>
+        <Line><Button type="button" size="sm" variant="secondary" onClick={() => setup?.shown()}>Run Setup Again</Button></Line>
+      </Setting>
+      <Setting name="Agent Voice" wrong={wrongAt("voice")} more={<SpeaksWith page={page} />}>
+        <VoiceNames
+          names={kokoro ? settings.voices.kokoro.map(kokoroName) : settings.voices.vibevoice}
+          picked={kokoro ? kokoroName(preferences.kokoro_voice) : own_voice ? null : preferences.vibevoice_voice}
+          playing={kokoro ? null : playing}
+          sounds={!kokoro}
+          onPick={(name) => {
+            if (kokoro) return void save("voice", { kokoro_voice: settings.voices.kokoro.find((id) => kokoroName(id) === name) });
+            void save("voice", { vibevoice_voice: name });
+            const voice = VOICES.find((it) => it.name === name);
+            if (voice) void play(name, voice.url);
+          }}
+          className="grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]"
+        />
+      </Setting>
+      {REACHABLE && navigator.mediaDevices ? <MicrophoneSetting phone={phone} /> : null}
+      <Setting
+        name="How It Talks"
+        wrong={wrongAt("talk")}
+        more={(
+          <div className={FIT.wide}>
+            <Instructions value={settings.instructions} onSave={(instructions) => void save("talk", { instructions })} />
+            <Detail name="Thinking" help="How long it thinks before it answers. Same as Chat does its best work.">
+              <Segments name="Thinking" options={THINKING} value={settings.reasoning} onPick={(reasoning) => void save("talk", { reasoning })} />
+            </Detail>
+          </div>
+        )}
+      >
+        <Line><Segments name="How It Talks" options={TONES} value={personality} onPick={say} /></Line>
+        <p className={NOTE}>“{TONES.find(([tone]) => tone === personality)![2]}”</p>
+        {failed ? <p role="status" className={NOTE}>This sample cannot play here.</p> : null}
+      </Setting>
+      <OnlyMyVoice api={api} page={page} />
+      <Setting name="Runs On">
+        <Line>
+          <span className="text-sm">{settings.computer}</span>
+          <span className={NOTE}>{computerNote(settings, phone)}</span>
+          <Button type="button" size="sm" variant="secondary" className="ml-auto" onClick={() => setup?.chooseComputer()}>Change<ArrowRight2Filled className="size-3" aria-hidden="true" /></Button>
+        </Line>
+      </Setting>
+      <Setting name="Answers With">
+        <Line>
+          <span className="text-sm">The agent itself</span>
+          <span className={NOTE}>{answersLine(settings)}</span>
+          {onProviders ? <Button type="button" size="sm" variant="secondary" className="ml-auto" onClick={onProviders}>Change in Providers</Button> : null}
+        </Line>
+      </Setting>
+      <p className={NOTE}>{whereLine(settings, phone)}</p>
+      {element}
     </div>
   );
 }

@@ -77,7 +77,6 @@ import { CronJobsPanel } from "./CronJobsPanel";
 import type { VoiceFace } from "./VoiceSetupPage";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import { useVoiceSetup } from "@/voice/setup-ring";
-import { setupPending } from "@/voice/voice-setup";
 import {
   PANEL_NAME,
   SETTINGS_TABS,
@@ -435,12 +434,12 @@ export function PanelHost({
   );
 
   // Voice is about the computer behind this page, whichever chat is open (#3638). It shows its first setup until that is
-  // done and closed (#2976). Where voice rooms cannot run, the agent's own voice panel stays.
+  // done and closed (#2976), or why no computer hears and speaks for this one. Runs On lies behind it (#904).
   const voice = useVoiceSetup();
-  const hasVoice = !!voice.status && voice.status.state !== "unsupported";
-  const setsUpVoice = voice.page || setupPending(voice.status);
-  const [voiceModels, setVoiceModels] = useState(false);
-  useEffect(() => setVoiceModels(false), [open, tab]);
+  const voiceSetup = voice.setup;
+  const hasVoice = !!voice.status;
+  const setsUpVoice = !voice.runsOn && (voice.page || voice.status?.state !== "ready");
+  useEffect(() => (tab === "voice" ? () => voiceSetup?.leaveComputers() : undefined), [tab, voiceSetup]);
 
   // Fetch a tab the first time it is shown.
   useEffect(() => {
@@ -1119,7 +1118,7 @@ export function PanelHost({
   ) : selectedAppArea === "voice" && hasVoice ? (
     <Suspense fallback={null}>
       {setsUpVoice ? <VoiceSetupPage face={face} onClose={() => handleOpenChange(false)} />
-        : <VoiceSettingsPage api={engineApi} models={voiceModels} onModels={() => setVoiceModels(true)} onProviders={session.device ? null : () => changeTab("providers")} />}
+        : <VoiceSettingsPage api={engineApi} runsOn={voice.runsOn} onNetwork={() => changeTab("network")} onProviders={session.device ? null : () => changeTab("providers")} />}
     </Suspense>
   ) : selectedAppArea === "providers" ? (
     <Suspense fallback={null}><Providers api={api} remote={!!session.device} readOnly={remoteReadOnly} onProfilesChanged={onProfilesChanged} addProviderRequest={!session.device && intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
@@ -1147,7 +1146,7 @@ export function PanelHost({
   const aboutHere = selectedAppArea === "sidebar" || (selectedAppArea === "voice" && hasVoice);
   const body = mode === "agent" ? agentContent : (
     <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
-      page={selectedAppArea === "voice" && voiceModels ? { title: "Runs On", onBack: () => setVoiceModels(false) } : null}
+      page={selectedAppArea === "voice" && voice.runsOn ? { title: "Runs On", onBack: () => voiceSetup?.leaveComputers() } : null}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
       caption={session.device && !aboutHere ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>

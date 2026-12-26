@@ -102,7 +102,7 @@
           "expect": "What you say is answered over that Profile’s own connection. Typed messages keep the chat model."
         },
         {
-          "action": "For another model that hears or speaks, open Models at Runs On and press Download.",
+          "action": "For another model that hears or speaks, press Change at Runs On, then Download.",
           "expect": "The one you have goes on until the new one is here. Then voice switches over by itself."
         }
       ],
@@ -132,11 +132,58 @@
       ]
     },
     {
+      "id": "voice-runs-on",
+      "label": "Talk on a computer that cannot run voice",
+      "summary": "Let one of your Macs hear you and speak for all of your computers.",
+      "entry": {
+        "prerequisite": "One of your computers is a Mac with an Apple chip, and both are in the same network under Settings → Network.",
+        "ui": [
+          "Settings",
+          "Voice",
+          "Runs On"
+        ]
+      },
+      "steps": [
+        {
+          "action": "Press the microphone in a chat.",
+          "expect": "Kollab finds the Mac by itself and gets both computers ready. This one needs 0.1 GB."
+        },
+        {
+          "action": "Talk.",
+          "expect": "The Mac hears you and speaks. The agent answers wherever it lives."
+        },
+        {
+          "action": "To pick the computer yourself, open Settings → Voice, press Change at Runs On and pick one.",
+          "expect": "All of your computers use that one from now on. Automatic goes back to the best one that is on."
+        }
+      ],
+      "success": "You talk in front of one computer, and Runs On names the one that hears you and speaks.",
+      "recovery": [
+        {
+          "symptom": "The microphone says that a computer is off",
+          "action": "Turn that computer on, or press Change and pick another one or Automatic."
+        },
+        {
+          "symptom": "A computer shows Closed to other computers",
+          "action": "In Kollab on that computer, open Settings → Network and set Trust to Open."
+        },
+        {
+          "symptom": "Your Mac is not on the list",
+          "action": "Open Settings → Network on both computers and check that they are in the same network."
+        }
+      ]
+    },
+    {
       "id": "background-dream-model",
       "label": "Background model",
       "summary": "Keep the background Dream Model separate from the model that answers speech.",
       "entry": {
-        "ui": ["Terminal", "/config", "Hub", "Dream Model"],
+        "ui": [
+          "Terminal",
+          "/config",
+          "Hub",
+          "Dream Model"
+        ],
         "command": "/config"
       },
       "steps": [

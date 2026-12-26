@@ -8,8 +8,14 @@ export type Tone = "casual" | "neutral" | "professional";
 export type Thinking = "chat" | "low" | "off";
 export type VoiceModel = "parakeet" | "whisper" | "vibevoice" | "kokoro" | "match";
 export type VoiceSettings = {
-  /** The name of the computer. */
+  /** The computer that hears and speaks: its name, what it is ("Darwin" is a Mac), and whether this page's is the one. */
   computer: string;
+  system: string;
+  here: boolean;
+  /** The person picked it, and not Kollab. */
+  picked: boolean;
+  /** Why it does not answer. Then only what is said about the talk is known: preferences, voices and models are not. */
+  away: string | null;
   preferences: {
     stt_engine: "parakeet" | "whisper";
     tts_engine: "vibevoice" | "kokoro";
@@ -81,7 +87,7 @@ export function useVoiceSettings(api: Pick<EngineApi, "json">) {
   }, [api]);
 
   useEffect(() => void ask(null), [ask]);
-  const busy = !settings || Object.values(settings.models).some(moves);
+  const busy = !settings || Object.values(settings.models ?? {}).some(moves);
   useEffect(() => {
     if (!busy) return;
     const poll = setInterval(() => { if (!waiting.current && !document.hidden) void ask(null); }, POLL_MS);
@@ -133,9 +139,24 @@ export function answersLine({ answers }: VoiceSettings): string {
   return answers.with ? `with ${answers.with}, your pick in the ${answers.job === "voice" ? "Voice" : "Default"} column` : "with its own model";
 }
 
+/** Where the voice goes. */
+export const voiceLine = (computer: string, stays: boolean) =>
+  stays ? "Your voice stays on this computer." : `Your voice goes to ${computer}, your own computer, and stays there.`;
+
 /** Where the voice and the words go. */
-export function whereLine({ answers, computer }: VoiceSettings, phone: boolean): string {
-  if (!answers.remote && !phone) return "Your voice and your words stay on this computer.";
-  const voice = phone ? `Your voice goes to ${computer}, your own computer, and stays there.` : "Your voice stays on this computer.";
+export function whereLine({ answers, computer, here }: VoiceSettings, phone: boolean): string {
+  const stays = here !== false && !phone;
+  if (!answers.remote && stays) return "Your voice and your words stay on this computer.";
+  const voice = voiceLine(computer, stays);
   return answers.remote ? `${voice} Only the words go to ${answers.host || "the agent's model"}.` : voice;
+}
+
+/** What the page is open on. */
+export const thisDevice = (phone: boolean) => (phone ? "phone" : /^Mac/.test(navigator.platform) ? "Mac" : "computer");
+
+/** Which of the person's computers it is, and who picked it (#904). */
+export function computerNote({ system, here, picked }: VoiceSettings, phone: boolean): string {
+  const kind = system === "Darwin" ? "Mac" : "computer";
+  const which = here !== false && !phone ? `this ${kind}` : here === false && thisDevice(phone) === kind ? `your other ${kind}` : `your ${kind}`;
+  return picked ? which : `${which}, picked by Kollab`;
 }

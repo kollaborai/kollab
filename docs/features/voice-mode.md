@@ -94,6 +94,28 @@ installs anything by hand. The Python that this `uv` gets, and its cache, stay i
 the same folder. Kollab.app opened from the Dock searches your login shell's
 PATH too, as a terminal does.
 
+### When another of your computers hears you and speaks
+
+Hearing and speaking in the web UI need a Mac with an Apple chip. One is enough for all of your computers. When you press
+the microphone on a computer that cannot run voice, or that does not have it yet, Kollab uses another one of your
+[network](../guides/connect.md) that has it: that one hears you and speaks, and the agent answers wherever it lives. Then this
+computer downloads 0.1 GB instead of 5 GB, only what carries the talk.
+
+**Settings > Voice > Runs On** shows your computers. **Automatic** (the default) takes this one when voice is set up here,
+else another one that is on and has it, else this one if it can run voice, else another one that can. Pick a computer to
+always use that one. The pick counts for all of your computers. A picked computer that is off is not replaced: the
+microphone says **studio is off. Voice runs there.**, and **Change** opens the list.
+
+Between the two computers only the lines you say and the lines the agent says travel, as sound, through the network's sealed
+channel. The relay cannot hear them, neither computer keeps the sound, and nobody can switch on the microphone of the other
+computer this way. When the connection breaks during a talk, the microphone shows **Looking for studio** and goes on once it
+is back; after 20 seconds the talk ends. Your computers must trust each other: Trust in **Settings > Network** stands on
+Open, which is the default. A computer that lets nobody in shows **Closed to other computers**. One whose settings cannot be
+changed from other computers can still hear you and speak, but download or pick nothing.
+
+The first talk takes some seconds longer, because the other computer loads its models then. The terminal's `/voice` always
+uses the computer that it runs on.
+
 Synthesized audio is clipped to the playable PCM range before it is sent to the
 voice worker. Non-finite samples still fail the speech stream.
 
@@ -105,7 +127,7 @@ the computer's `/voice` toggle.
 
 ## Voice settings
 
-**Settings > Voice** holds everything about voice once it is set up. It is about the computer that runs Kollab,
+**Settings > Voice** holds everything about voice once it is set up. It is about the computer that hears you and speaks,
 whichever chat is open, and also when none is. Every change is saved at once. **More** at the end of a row holds what
 most people never need.
 
@@ -116,7 +138,7 @@ most people never need.
 | **Microphone** | The microphone of the device in front of you. Each computer and phone keeps its own pick | The list of microphones, and **Test**, whose bars follow your voice |
 | **How It Talks** | Casual (the default), Neutral or Professional. A press plays an example in the picked voice | **Instructions** and **Thinking** |
 | **Only My Voice** | Helps Kollab ignore the TV and other people ([more](#echo-cancellation-and-only-my-voice)) | **How Sure It Must Be** and **Lines Remembered** |
-| **Runs On** | The computer that hears you and speaks. **Models** shows which models are there, which are in use, and brings another one | |
+| **Runs On** | The computer that hears you and speaks. **Change** shows [your computers](#when-another-of-your-computers-hears-you-and-speaks) and the models on the one in use | |
 | **Answers With** | The Profile that answers what you say. **Change in Providers** opens the Voice column | |
 
 - **Microphone.** Same as This Mac (or This Phone) follows the device. A microphone that you pick here is used by
@@ -132,13 +154,14 @@ most people never need.
   Hugging Face folder, so nothing is downloaded twice. A restart of Kollab goes on with a download that was running.
 - **Your Own Voice** takes a VibeVoice voice file (`.pt`, up to 64 MB; from a phone 8 MB). Kollab keeps a copy in
   `~/.kollab/voice/own-voice/` and refuses a file that holds anything else than a voice. **Remove**, or a press on one of
-  the seven, ends it.
+  the seven, ends it. When another computer speaks, add the file in Kollab on that computer.
 
 On a phone over PhoneLink the page is the same: it changes the computer, and the microphone in it is the phone's. In a
 browser on another computer, which cannot reach the voice room, the page has no microphone.
 
-Saved are: the voice, the models, Only My Voice and the lines in `~/.kollab/voice/preferences.json`; the way of talking
-and Thinking as `voice.livekit.personality` and `voice.livekit.reasoning` in `~/.kollab/config.json`; the Instructions as
+Saved are: the voice, the models, Only My Voice and the lines in `~/.kollab/voice/preferences.json` on the computer that
+hears and speaks; which computer that is, the way of talking and Thinking as `voice.runs_on`,
+`voice.livekit.personality` and `voice.livekit.reasoning` in `~/.kollab/config.json`; the Instructions as
 `~/.kollab/prompt-overrides/voice/default.md`; and the picked microphone in the browser. How to use the speak tool is
 not part of the Instructions: Kollab tells the agent that itself. An agent that got its own voice prompt through the
 engine API (`PUT /voice/settings/prompt`) keeps it.
@@ -367,7 +390,7 @@ Implementation and measured platform/acceptance coverage are recorded in
 
 ## What hears you
 
-Choose it in Settings → Voice → Runs On → **Models** (web), or as Hears With in `/voice config` (terminal).
+Choose it in Settings → Voice → Runs On → **Change** (web), or as Hears With in `/voice config` (terminal).
 **Parakeet v3** is the default on Apple silicon, and **Whisper Base** elsewhere. Parakeet v3 is NVIDIA's Parakeet TDT 0.6B v3 (CC-BY-4.0, the
 `mlx-community` MLX conversion)
 running on the GPU through `parakeet-mlx`; it needs an Apple silicon Mac and is

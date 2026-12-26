@@ -255,7 +255,9 @@ async def test_a_picked_computer_stays_picked_while_it_is_off(world):
         await world.computers.for_talk()
     status = await world.computers.setup()
     assert (status["state"], status["computer"], status["here"]) == ("away", "studio", False)
-    assert status["problem"]["detail"] == "studio is off. Voice runs there."
+    assert status["problem"] == {"kind": "off", "detail": "studio is off. Voice runs there."}
+    said = await world.computers.list()
+    assert (said["choice"], said["now"], said["automatic"]) == (STUDIO, "", ME), "Kollab would take this one"
     await world.computers.choose("")
     assert await now(world) == "devbox"
 
@@ -273,7 +275,8 @@ async def test_the_pick_of_this_computer(world):
     world.add(STUDIO, "studio")
     await world.computers.choose(ME)
     assert await now(world) == "devbox"
-    assert (await world.computers.list())["now"] == ME
+    said = await world.computers.list()
+    assert (said["now"], said["automatic"]) == (ME, STUDIO)
 
 
 @pytest.mark.parametrize("saved", [None, "studio", {"id": ["x"]}, {"name": "studio"}])
@@ -296,7 +299,11 @@ async def test_a_pick_that_would_come_back_is_not_pretended(world):
     await world.computers.choose(STUDIO)  # the main one never sent this setting, so it stays
     world.config.values.clear()
     world.main = ManagedConfig(primary_key="k", primary_name="attic-home", keys=(("voice", "runs_on", "id"),))
-    with pytest.raises(RuntimeHostError, match="attic-home keeps the settings of all your computers"):
+    with pytest.raises(RuntimeHostError, match="^attic-home keeps the settings of all .* Try again when it is on.$"):
+        await world.computers.choose(STUDIO)
+    world.add(ATTIC, "attic").refuse = {"runs_on": (403, "Nobody changes it from another computer.")}
+    world.computers._looked = float("-inf")
+    with pytest.raises(RuntimeHostError, match="^attic keeps the settings of all .* Pick it there.$"):
         await world.computers.choose(STUDIO)
     assert not world.config.values
 
@@ -333,6 +340,17 @@ async def test_what_stopped_there_is_said_here(linux):
     linux.studio.state, linux.room.state = "error", "running"
     status = await linux.computers.setup()
     assert (status["state"], status["problem"]["kind"]) == ("error", "internet")
+
+
+@pytest.mark.parametrize("status, kind, words", [(403, "closed", "studio does not let this computer use its voice."),
+                                                 (400, "old", "studio needs a newer Kollab."),
+                                                 (503, "off", "studio is off. Voice runs there.")])  # fmt: skip
+async def test_why_that_computer_does_not_answer(linux, status, kind, words):
+    await linux.computers.choose(STUDIO)
+    linux.studio.name = "studio"
+    linux.studio.refuse = {"status": (status, "no")}
+    said = await linux.computers.setup()
+    assert (said["state"], said["problem"]) == ("away", {"kind": kind, "detail": words})
 
 
 async def test_pause_stops_both(linux):
@@ -428,6 +446,7 @@ async def test_settings_are_those_of_the_computer_that_speaks(web, world):
     await world.computers.choose(STUDIO)
     state = (await web.get("/voice/settings")).json()
     assert (state["computer"], state["here"], state["away"], state["personality"]) == ("studio", False, None, "casual")
+    assert state["picked"], "the page says who picked it"
     await web.put("/voice/settings", json={"kokoro_speed": 1.2, "personality": "neutral"})
     assert ("save", {"changes": {"kokoro_speed": 1.2}}) in studio.asked, "how the agent talks stays here"
     assert world.config.values["voice.livekit.personality"] == "neutral"

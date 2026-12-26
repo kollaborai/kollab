@@ -130,6 +130,7 @@ class HereVoice:
         own = preferences["vibevoice_prompt"]
         return {
             "computer": computer_name(),
+            "system": platform.system(),
             "preferences": {key: preferences[key] for key in ("stt_engine", "tts_engine", *PREFERENCES)},
             "voices": {"vibevoice": list(manifest()["tts"]["vibevoice"]["voices"]), "kokoro": list(KOKORO_VOICES)},
             "own_voice": Path(own).stem if own else None,

@@ -352,6 +352,7 @@ test("the browser suite list is pinned and every suite script exists", async () 
     { name: "voice-microphone-3627", script: "tests/acceptance/voice-microphone-3627.browser.mjs" },
     { name: "voice-setup-2976", script: "tests/acceptance/voice-setup-2976.browser.mjs" },
     { name: "voice-settings-3638", script: "tests/acceptance/voice-settings-3638.browser.mjs" },
+    { name: "voice-runs-on-904", script: "tests/acceptance/voice-runs-on-904.browser.mjs" },
   ];
   assert.deepEqual(
     browserSuites.map(({ name, script }) => ({ name, script })),

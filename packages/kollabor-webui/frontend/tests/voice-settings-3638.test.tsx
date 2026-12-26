@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineApi } from "@/api";
 import VoiceSettingsPage from "@/components/panels/VoiceSettingsPage";
 import { listen, type Ear } from "@/voice/listen";
+import { VoiceSetupContext } from "@/voice/setup-ring";
 import { answersLine, kokoroName, whereLine, type Reading, type VoiceSettings } from "@/voice/voice-settings";
+import { NO_SETUP, type VoiceSetup, type VoiceSetupStatus } from "@/voice/voice-setup";
 
 vi.mock("@/voice/listen", () => ({ listen: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -15,7 +17,7 @@ vi.mock("@/voice/listen", () => ({ listen: vi.fn() }));
 const here = (total: number) => ({ state: "ready" as const, problem: null, downloaded: total, total, use: false });
 const away = (total: number) => ({ ...here(total), state: "needed" as const, downloaded: 0 });
 const saved = (over: Partial<VoiceSettings> = {}): VoiceSettings => ({
-  computer: "devbox",
+  computer: "devbox", system: "Darwin", here: true, picked: false, away: null,
   preferences: {
     stt_engine: "parakeet", tts_engine: "vibevoice", vibevoice_voice: "Carter", vibevoice_steps: 5, vibevoice_cfg: 1.5,
     kokoro_voice: "af_heart", kokoro_speed: 1, speaker_gate: true, speaker_threshold: 0.35, context_lines: 10,
@@ -27,6 +29,8 @@ const saved = (over: Partial<VoiceSettings> = {}): VoiceSettings => ({
   ...over,
 });
 
+const READY = { ...NO_SETUP, status: { state: "ready", problem: null, computer: "devbox", here: true } as VoiceSetupStatus };
+
 /** The engine's voice settings, as its routes answer. `held`: the answers wait until the test lets them go. */
 class Engine {
   calls: string[] = [];
@@ -37,6 +41,7 @@ class Engine {
   constructor(public now: VoiceSettings) {}
   json = vi.fn(async (path: string, init: RequestInit = {}) => {
     const { method = "GET", body } = init;
+    if (path === "/voice/computers") return {}; // tests/runs-on-904.test.tsx has them
     this.calls.push(`${method} ${path}${typeof body === "string" ? ` ${body}` : ""}`);
     if (this.refuses && method !== "GET") throw new Error(this.refuses);
     if (path === "/voice/voiceprint/sound") this.sound.push((body as Blob).size);
@@ -100,13 +105,14 @@ const leave = async (label: string) => {
   await after(0);
 };
 
-async function open(first: VoiceSettings = saved(), over: { models?: boolean; remote?: boolean } = {}) {
+async function open(first: VoiceSettings = saved(), over: { runsOn?: boolean; remote?: boolean } = {}) {
   const engine = new Engine(first);
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   roots.push(root);
   const onProviders = vi.fn();
+  const ready = { getView: () => READY, subscribe: () => () => undefined, refresh: vi.fn(), shown: vi.fn() } as unknown as VoiceSetup;
   await act(async () => root.render(
-    <VoiceSettingsPage api={engine as unknown as EngineApi} models={!!over.models} onModels={() => undefined} onProviders={over.remote ? null : onProviders} />,
+    <VoiceSetupContext.Provider value={ready}><VoiceSettingsPage api={engine as unknown as EngineApi} runsOn={!!over.runsOn} onNetwork={() => undefined} onProviders={over.remote ? null : onProviders} /></VoiceSetupContext.Provider>,
   ));
   await after(0);
   engine.calls.length = 0;
@@ -227,7 +233,7 @@ describe("the voice", () => {
 
   it("looks every second while a model comes, and not after", async () => {
     const coming = { ...away(148e6), state: "running" as const, downloaded: 74e6 };
-    const { engine } = await open(saved({ models: { ...saved().models, whisper: coming } }), { models: true });
+    const { engine } = await open(saved({ models: { ...saved().models, whisper: coming } }), { runsOn: true });
     expect(document.querySelector("[role=progressbar]")?.getAttribute("aria-valuenow")).toBe("50");
     await after(2000);
     expect(engine.calls).toHaveLength(2);
@@ -240,7 +246,7 @@ describe("the voice", () => {
 
   it("says what stopped a download, and what is kept", async () => {
     const stopped = { ...away(148e6), state: "error" as const, downloaded: 92e6, problem: { kind: "space" as const, detail: "", needed: 2e8, free: 1e8 } };
-    const { engine } = await open(saved({ models: { ...saved().models, whisper: stopped } }), { models: true });
+    const { engine } = await open(saved({ models: { ...saved().models, whisper: stopped } }), { runsOn: true });
     expect(document.querySelector("[data-model=whisper] [role=status]")?.textContent).toMatch(/Not Enough Space\./);
     await press("Check Again");
     expect(engine.calls).toEqual(['POST /voice/models/whisper {"use":false}']);
@@ -338,7 +344,7 @@ describe("the words", () => {
   it("are about the phone on a phone", async () => {
     window.history.replaceState(null, "", "/relay/v1/phone/");
     await open();
-    expect(document.querySelector("section[aria-label='Runs On']")?.textContent).toContain("devboxyour Mac");
+    expect(document.querySelector("section[aria-label='Runs On']")?.textContent).toContain("devboxyour Mac, picked by Kollab");
   });
 
   it("offer no way to another computer's Providers", async () => {

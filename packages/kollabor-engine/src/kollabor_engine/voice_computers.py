@@ -45,6 +45,8 @@ WAKE_S = 60.0  # for the voice service there to start
 KNOWN_S = 30 * 86400.0  # one that is off stays on the list for this long
 # Two setups as one: the first of these that either is in.
 STATES = ("unsupported", "error", "running", "paused", "needed", "ready")
+# Why a computer does not say how its voice is. For every other reason it counts as off.
+AWAY = {"computer_closed": "closed", "computer_old": "old"}
 
 
 class FarVoice:
@@ -171,7 +173,7 @@ class VoiceComputers:
         except TimeoutError:
             return {**row, "state": "off"}
         except RuntimeHostError as exc:
-            return {**row, "state": {"computer_closed": "closed", "computer_old": "old"}.get(exc.code, "off")}
+            return {**row, "state": AWAY.get(exc.code, "off")}
         far.name = said["computer"]
         return {**row, "name": far.name, **_about(said)}
 
@@ -209,6 +211,9 @@ class VoiceComputers:
         choice = await asyncio.to_thread(self.settings.runs_on)
         if choice["id"]:
             return self.here if choice["id"] == self._me() else await self._far(choice["id"], choice["name"])
+        return await self._automatic()
+
+    async def _automatic(self) -> HereVoice | FarVoice:
         here = (await self.here.setup.status())["state"]
         if here not in ("needed", "unsupported"):  # ready, or the person set it up here
             return self.here
@@ -228,8 +233,9 @@ class VoiceComputers:
         return self._others.get(id) or FarVoice(id, name)
 
     async def list(self) -> dict[str, Any]:
-        """`now` is empty when no computer that is on can run voice."""
-        choice, now = await asyncio.to_thread(self.settings.runs_on), await self.now()
+        """`now` hears and speaks, and `automatic` would if Kollab picked. Empty when that one cannot."""
+        choice = await asyncio.to_thread(self.settings.runs_on)
+        now, automatic = await self.now(), await self._automatic()
         others = await self._look(AWAY_FRESH_S)
         mine = await self.here.status()
         here = {"id": self._me() or "here", "name": mine["computer"], "here": True, **_about(mine)}
@@ -239,9 +245,13 @@ class VoiceComputers:
             off.setdefault(choice["id"], {"name": choice["name"]})
         away = [{"id": id, "here": False, "state": "off", **row} for id, row in off.items()]
         rows = [here, *others, *sorted(away, key=lambda row: row["name"].lower())]
-        chosen = here["id"] if now.here else now.id
-        works = any(row["id"] == chosen and row["state"] in STATES[1:] for row in rows)
-        return {"choice": choice["id"], "now": chosen if works else "", "computers": rows}
+        works = {row["id"] for row in rows if row["state"] in STATES[1:]}
+
+        def id_of(voice: HereVoice | FarVoice) -> str:
+            id = here["id"] if voice.here else voice.id
+            return id if id in works else ""
+
+        return {"choice": choice["id"], "now": id_of(now), "automatic": id_of(automatic), "computers": rows}
 
     async def choose(self, id: str) -> None:
         """Another one hears and speaks from now on, for all of the person's computers. No id: Kollab picks."""
@@ -261,16 +271,14 @@ class VoiceComputers:
             return
         await self._look()
         names = {route[1].rpartition("@")[2]: far for far in self._others.values() for route in far.routes}
+        far = names.get(main.primary_name) or FarVoice("", main.primary_name)
         try:
-            await names.get(main.primary_name, FarVoice("", main.primary_name)).ask("runs_on", choice=choice)
+            await far.ask("runs_on", choice=choice)
         except RuntimeHostError as exc:
             if ("voice", "runs_on", "id") in main.keys:
-                raise RuntimeHostError(
-                    "computer_away",
-                    409,
-                    f"{main.primary_name} keeps the settings of all your computers, and did not take this one. "
-                    "Try again when it is on.",
-                ) from exc
+                hint = "Try again when it is on." if exc.code == "computer_away" else "Pick it there."
+                keeps = f"{far.name} keeps the settings of all your computers, and did not take this one."
+                raise RuntimeHostError("computer_away", 409, f"{keeps} {hint}") from exc
 
     # --- for the pages and for each talk ---
 
@@ -303,7 +311,7 @@ class VoiceComputers:
         try:
             there = await voice.ask("status")
         except RuntimeHostError as exc:
-            problem = {"kind": "other", "detail": exc.detail}
+            problem = {"kind": AWAY.get(exc.code, "off"), "detail": exc.detail}
             return {**room, "state": "away", "problem": problem, "computer": voice.name, "voice": None, "here": False}
         return _together(room, there)
 

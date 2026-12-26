@@ -304,7 +304,7 @@ describe("the page", () => {
     const root = createRoot(document.body.appendChild(document.createElement("div")));
     roots.push(root);
     await act(async () => root.render(
-      <VoiceSettingsPage api={{ json: async () => settings } as unknown as EngineApi} models={false} onModels={() => undefined} onProviders={null} />,
+      <VoiceSettingsPage api={{ json: async () => settings } as unknown as EngineApi} runsOn={false} onNetwork={() => undefined} onProviders={null} />,
     ));
     await after(0);
   }
@@ -316,6 +316,7 @@ describe("the page", () => {
 
   it("follows what is plugged in, and keeps the pick for when it is back", async () => {
     const devices = has(...chrome(MAC, PODS));
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     await open();
     expect(row()!.textContent).toContain("MacBook Pro Microphonethe one your Mac uses");
     await press("More for Microphone");
@@ -327,6 +328,15 @@ describe("the page", () => {
     devices.become(chrome(MAC, PODS));
     await after(0);
     expect(row()!.textContent).toContain("AirPods Proonly on this computer");
+  });
+
+  it("does not call every computer a Mac", async () => {
+    has(...chrome(MAC, PODS));
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await open();
+    expect(row()!.textContent).toContain("the one your computer uses");
+    await press("More for Microphone");
+    expect(row()!.textContent).toContain("Same as This Computer");
   });
 
   it("speaks of the phone on a phone", async () => {
