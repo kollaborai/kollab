@@ -96,3 +96,9 @@ it("opens a queued action when the session list is offline", async () => {
   queue.resolve([{ session_id: "chat" }]);
   expect(open).toHaveBeenCalledExactlyOnceWith({ session: "chat", approval: "new", answer: "deny", at: 1 });
 });
+
+it("reports a server error while reading as offline without posting", async () => {
+  const api = { getPermissions: vi.fn().mockRejectedValue({ status: 502 }), request: vi.fn() };
+  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" })).toBe("offline");
+  expect(api.request).not.toHaveBeenCalled();
+});
