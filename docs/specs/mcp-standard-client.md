@@ -982,10 +982,18 @@ their lease until the storage worker finishes. Offline fixtures cover these
 cases, not a real OS keyring.
 
 The experimental removal route uses session coordination, but there is no
-user-facing action or confirmation. Separate config roots can share an OS
-keyring without sharing the same credential lease, so their simultaneous writes
-or removals are not yet safe. Do not ship the new storage lifecycle until that
-ownership boundary, interrupted removal, vault-lock handling, and the capacity
+user-facing action or confirmation. The draft scopes keyring service names to a
+private random marker and the filesystem identity of the OAuth lock directory;
+the marker and its directory entry are synced before the scoped service is used.
+Platforms without a supported directory sync fall back to the vault and cannot
+yet complete checked keyring removal. Offline fixtures cover separate roots,
+aliases, concurrent scope creation, and
+recreated directories. Older unscoped keyring entries have ambiguous ownership:
+they are not silently adopted or deleted, and can block sign-in or removal. An
+actionable recovery flow and testing against real keyrings remain necessary.
+Replacement of the OAuth directory while a process holds its old lock also
+requires a verified ownership fence. Do not ship the new storage lifecycle until
+those boundaries, interrupted removal, vault-lock handling, and the capacity
 error have usable recovery and test coverage.
 
 An offline HTTP fixture with two SDK client instances verifies that removal

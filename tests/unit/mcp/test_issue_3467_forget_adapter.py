@@ -1,5 +1,6 @@
 """Credential removal checks both supported secret stores."""
 
+import os
 import sys
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ from kollabor_config import config_utils
 
 
 @pytest.mark.parametrize("failure", ["disabled", "keyring_read", "vault_locked", "keyring_delete", None])
+@pytest.mark.skipif(not hasattr(os, "O_DIRECTORY"), reason="Scoped keyring durability is unavailable")
 def test_checked_deletion_preserves_failure_and_retries(monkeypatch, failure):
     name = "mcp-oauth-" + "a" * 64 + "-tokens"
     vault, keyring = {name: "fixture-secret"}, {name: "fixture-secret"}
@@ -26,9 +28,11 @@ def test_checked_deletion_preserves_failure_and_retries(monkeypatch, failure):
             return vault.pop(key, ""), False
         return vault.get(key), False
 
-    def get_password(_service, key):
+    def get_password(service, key):
         if failure_mode[0] == "keyring_read":
             raise RuntimeError("keyring unavailable")
+        if service == security.APIKeyManager.service_name():
+            return None
         return keyring.get(key)
 
     def delete_password(_service, key):
@@ -61,6 +65,7 @@ def test_checked_deletion_rejects_keys_outside_mcp_namespace(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(not hasattr(os, "O_DIRECTORY"), reason="Scoped keyring durability is unavailable")
 async def test_forget_removes_only_owned_entries_from_real_vault(monkeypatch, tmp_path):
     monkeypatch.setattr(config_utils, "get_config_directory", lambda: tmp_path)
     monkeypatch.setattr(storage_module, "get_config_directory", lambda: tmp_path)
@@ -79,7 +84,9 @@ async def test_forget_removes_only_owned_entries_from_real_vault(monkeypatch, tm
         sys.modules,
         "keyring",
         SimpleNamespace(
-            get_password=lambda _service, key: keyring.get(key),
+            get_password=lambda service, key: (
+                None if service == security.APIKeyManager.service_name() else keyring.get(key)
+            ),
             delete_password=lambda _service, key: keyring.pop(key, None),
         ),
     )

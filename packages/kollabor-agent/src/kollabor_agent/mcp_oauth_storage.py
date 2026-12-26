@@ -84,6 +84,49 @@ def _valid_credential_key(key: str) -> bool:
     ) is not None
 
 
+def _keyring_service_name() -> str:
+    """Bind keyring entries to the directory used for credential leases."""
+    from kollabor_ai.providers.security import APIKeyManager
+    from kollabor_config.file_lock import locked_file
+    from kollabor_config.private_fs import ensure_private_dir, owned_private
+
+    directory = get_config_directory() / "oauth"
+    ensure_private_dir(directory)
+    with locked_file(directory / "mcp-keyring-scope.lock", private=True):
+        marker = directory / "mcp-keyring-scope"
+        try:
+            info = marker.lstat()
+        except FileNotFoundError:
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(marker, flags, 0o600)
+            try:
+                value = secrets.token_hex(32).encode("ascii")
+                if os.write(fd, value) != len(value):
+                    raise OSError("Could not save MCP credential scope")
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        else:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not owned_private(marker, info):
+                raise RuntimeError("MCP credential scope is unavailable")
+        with locked_file(marker, "r", private=True) as stream:
+            value = stream.read()
+        if not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise RuntimeError("MCP credential scope is unavailable")
+        if not hasattr(os, "O_DIRECTORY"):
+            raise RuntimeError("MCP credential scope durability is unavailable")
+        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        info = directory.stat()
+        if not info.st_ino:
+            raise RuntimeError("MCP credential scope is unavailable")
+        digest = hashlib.sha256(f"{info.st_dev}:{info.st_ino}:{value}".encode()).hexdigest()
+        return f"{APIKeyManager.service_name()}.mcp.{digest}"
+
+
 def _write_vault_checked(key: str, value: str) -> bool:
     """Update the encrypted vault without interpreting a stat error as absence."""
     try:
@@ -140,10 +183,10 @@ def _keyring_set(key: str, value: str) -> bool:
         try:
             import keyring
 
-            from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
+            from kollabor_ai.providers.security import keyring_enabled
 
             if keyring_enabled():
-                keyring.set_password(APIKeyManager.service_name(), key, value)
+                keyring.set_password(_keyring_service_name(), key, value)
         except Exception:
             pass
     return True
@@ -166,7 +209,9 @@ def read_credential_copies_checked(
         try:
             import keyring
 
-            saved = keyring.get_password(APIKeyManager.service_name(), key)
+            saved = keyring.get_password(_keyring_service_name(), key)
+            if saved is None and vault is None and keyring.get_password(APIKeyManager.service_name(), key) is not None:
+                return False, (None, None), False
         except Exception:
             return (False, (None, None), False) if require_keyring else (True, (vault, None), False)
         if saved is not None and not isinstance(saved, str):
@@ -194,11 +239,11 @@ def write_inventory_checked(key: str, value: str, *, use_keyring: bool) -> bool:
         if use_keyring:
             import keyring
 
-            from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
+            from kollabor_ai.providers.security import keyring_enabled
 
             if keyring_enabled():
                 try:
-                    service = APIKeyManager.service_name()
+                    service = _keyring_service_name()
                     keyring.set_password(service, key, value)
                 except Exception:
                     pass
@@ -219,8 +264,10 @@ def delete_credential_checked(key: str) -> bool:
         # A disabled or inaccessible keyring may still contain an older copy.
         if not keyring_enabled():
             return False
-        service = APIKeyManager.service_name()
+        service = _keyring_service_name()
         existing = keyring.get_password(service, key)
+        if keyring.get_password(APIKeyManager.service_name(), key) is not None:
+            return False
         available, _value = _read_vault_checked(key)
         if not available:
             return False
