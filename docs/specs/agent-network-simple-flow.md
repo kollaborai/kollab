@@ -1447,3 +1447,26 @@ The app checks the directory's PhoneLink capability before offering a QR. Source
 implementation, isolated encrypted-channel tests, public directory activation,
 and a real phone scan are separate proof gates. Self-hosting a directory keeps
 using the existing `kollab relay serve`/`run` lifecycle and the same app bundle.
+
+### Sealed push forwarding (#3535)
+
+Registered room members may send a `push` frame with a 32-character hex `id`,
+`platform` (`ios` or `android`), a platform push `token`, base64 `sealed`, and
+hexadecimal `replace` collapse identifier. The relay answers with `push_result`
+and the same ID: `sent`, `gone`, `limited`, `unavailable`, or `failed`. Invalid
+frames receive `invalid_frame`. The status endpoint lists configured platforms
+under `push`, in iOS then Android order. A computer sends these frames for each
+of its phones that has notifications switched on (#3534).
+
+Each worker permits at most 100 pending deliveries. Shared backend limits are
+20 per room and 300 per address block per ten-minute bucket. Deliveries time out
+after ten seconds; provider response waits do not block subsequent frames. The
+relay does not retain push addresses or sealed payloads; it counts outcomes.
+
+Relay operators can provide `KOLLAB_RELAY_APNS_KEY_FILE`,
+`KOLLAB_RELAY_APNS_KEY_ID`, and `KOLLAB_RELAY_APNS_TEAM_ID` for Apple, and
+`KOLLAB_RELAY_FCM_FILE` for Google. These name private signing key files and
+identifiers, not values to send to clients. With no keys the status list is empty.
+The Apple key must be P-256 and the Firebase service account must contain its RSA
+private key, project ID, client email and HTTPS token URI. An invalid configured
+file or missing Apple identifier prevents startup.
