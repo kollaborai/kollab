@@ -168,11 +168,12 @@ export function isBiometricApprovalRequired(
 /** Authenticate an approval, throwing a retryable error if authentication is cancelled or fails. */
 export async function requireApprovalAuthentication(
   enabled = isBiometricApprovalRequired(),
+  reason = "Approve this command",
 ): Promise<void> {
   if (!enabled) return;
   const label = await biometricLabel();
   try {
-    await requireUnlock("Approve this command");
+    await requireUnlock(reason);
   } catch {
     throw new BiometricApprovalRequiredError(label);
   }

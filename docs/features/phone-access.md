@@ -260,6 +260,9 @@ served by the computer ([390](../screenshots/phone-access/phonelink-app-390.png)
   new invitation (a new room) is created.
 - The downgrade check is per phone: the signed serial must not go down. After
   reinstalling an older Kollab, link the phone again.
+- In the store app, **Settings > Security** keeps somebody who holds the phone out of the chats and the approvals.
+  Turning one of its two switches off needs Face ID, Touch ID, the fingerprint or the passcode, and so does a looser
+  approval mode while approvals ask. The terminal of an open, unlocked app is not covered: it runs what is typed.
 
 Verification: `tests/unit/test_phone_link_app.py` (signature, tampered bundle,
 wrong key, path confinement, last seen), `frontend/tests/phone-app-verify.test.ts`

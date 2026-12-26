@@ -74,8 +74,10 @@ import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { cliHarness } from "@/utils/cli-harness";
 import { Separator } from "@/components/ui/separator";
+import { requireApprovalAuthentication } from "@/phonelink/biometric";
 import {
   APPROVAL_MODE_OPTIONS,
+  asksLessOften,
   formatApprovalMode,
   normalizeApprovalMode,
 } from "@/utils/approval-mode";
@@ -398,10 +400,12 @@ export function SessionPanel({
 
 
   const changeMode = async (next: string) => {
-    // Optimistic so the Select reflects the click immediately; reconciled with
-    // whatever the daemon reports back.
-    setMode(next);
     try {
+      // A looser mode approves later commands in advance, so it asks like an approval does.
+      if (asksLessOften(next, mode)) await requireApprovalAuthentication(undefined, "Change the approval mode");
+      // Optimistic so the Select reflects the click immediately; reconciled with
+      // whatever the daemon reports back.
+      setMode(next);
       const response = await api.setApprovalMode(session.session_id, next);
       const resolved = normalizeApprovalMode(response.mode || next);
       setMode(resolved);
