@@ -51,6 +51,7 @@ from .mcp_connection_lease import (
 from .mcp_elicitation import MCPElicitationBroker
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
+from .mcp_mutation_tracking import MCPMutationTracker, MCPTrackedDict
 from .mcp_oauth import (
     InvalidRemoteMCPCallback,
     MCPAuthorization,
@@ -197,9 +198,12 @@ class MCPIntegration:
         """
         self.mcp_servers: Dict[str, Dict[str, Any]] = {}
         # What this session decided, on top of the configuration: a server is on or off, or a client brought it.
-        self.session_servers: Dict[str, Dict[str, Any]] = {}
+        self._mcp_mutations = MCPMutationTracker()
+        self.session_servers: Dict[str, Dict[str, Any]] = MCPTrackedDict(self._mcp_mutations.mark)
         self.tool_registry: Dict[str, Dict[str, Any]] = {}
-        self.server_connections: Dict[str, MCPServerConnection | MCPHttpConnection] = {}
+        self.server_connections: Dict[str, MCPServerConnection | MCPHttpConnection] = MCPTrackedDict(
+            self._mcp_mutations.mark
+        )
         self.server_errors: Dict[str, str] = {}
         self._pending_mcp_cleanup: Dict[str, MCPServerConnection | MCPHttpConnection] = {}
         self._pending_mcp_revocations: set[str] = set()
