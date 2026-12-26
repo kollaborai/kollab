@@ -403,6 +403,10 @@ export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
   }
 }
 
+// The files a page asks for. Not the page itself: one that did not come from 127.0.0.1 may not connect to it. Not its
+// streams either: those never end.
+const PAGE_FILES = ["script", "stylesheet", "image", "font"];
+
 export async function openPage(browser, baseUrl, fixtures, options = {}) {
   const viewport = options.viewport ?? { width: 1280, height: 900 };
   const context = await browser.newContext({
@@ -449,6 +453,17 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
     const isEngine = url.port === "7433" || url.port === "8080";
     const isSameOriginFetch = url.origin === baseUrl && ["fetch", "xhr"].includes(request.resourceType());
     if (isEngine || isSameOriginFetch) return fixtures.respond(route);
+    if (url.origin === baseUrl && PAGE_FILES.includes(request.resourceType())) {
+      // Not through Chromium's network: it drops every file that waits for a connection when the computer gets or loses
+      // a network address, also for a server on 127.0.0.1, and the page stays blank (#3675).
+      try {
+        return await route.fulfill({ response: await route.fetch({ timeout: 0 }) });
+      } catch (error) {
+        // The test is over. While the browser closes, the page does not count as closed yet.
+        if (page.isClosed() || /disposed|has been closed/.test(error.message)) return;
+        throw error;
+      }
+    }
     if (url.origin === baseUrl) return route.continue();
     externalRequests.push(url.href);
     return route.abort();
