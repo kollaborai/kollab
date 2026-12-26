@@ -16,6 +16,7 @@ import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import wraps
 from typing import Any, Callable, Iterator
 
 
@@ -121,6 +122,13 @@ class MCPMutationTracker:
                 raise ValueError("MCP server changed during attach")
 
     @contextmanager
+    def publication(self, name: str) -> Iterator[None]:
+        """Keep the ownership check and synchronous publication indivisible."""
+        with self._lock:
+            self.assert_publication_allowed(name)
+            yield
+
+    @contextmanager
     def own(self, operation: str, name: str) -> Iterator[None]:
         with self._lock:
             watch = self._watch(operation, name)
@@ -208,12 +216,23 @@ class MCPMutationTracker:
             del self._watches[operation]
 
 
+def _locked_mutation(method: Callable[..., Any]) -> Callable[..., Any]:
+    @wraps(method)
+    def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
+        with self._mutation_lock:
+            return method(self, *args, **kwargs)
+    return wrapped
+
+
 class MCPTrackedDict(dict[str, Any]):
     """Notify an observer on each top-level assignment or removal."""
 
-    def __init__(self, mark: Callable[[str], None]) -> None:
+    def __init__(self, mark: Callable[[str], None], *, lock: Any = None) -> None:
         super().__init__()
         self._mark = mark
+        tracker = getattr(mark, "__self__", None)
+        self._mutation_lock = (lock if lock is not None else tracker._lock
+                               if isinstance(tracker, MCPMutationTracker) else threading.RLock())
 
     def __copy__(self) -> dict[str, Any]:
         return dict(self)
@@ -225,14 +244,17 @@ class MCPTrackedDict(dict[str, Any]):
             snapshot[copy.deepcopy(key, memo)] = copy.deepcopy(value, memo)
         return snapshot
 
+    @_locked_mutation
     def __setitem__(self, key: str, value: Any) -> None:
         super().__setitem__(key, value)
         self._mark(key)
 
+    @_locked_mutation
     def __delitem__(self, key: str) -> None:
         super().__delitem__(key)
         self._mark(key)
 
+    @_locked_mutation
     def pop(self, key: str, *default: Any) -> Any:
         present = key in self
         result = super().pop(key, *default)
@@ -240,65 +262,72 @@ class MCPTrackedDict(dict[str, Any]):
             self._mark(key)
         return result
 
+    @_locked_mutation
     def popitem(self) -> tuple[str, Any]:
         key, value = super().popitem()
         self._mark(key)
         return key, value
 
+    @_locked_mutation
     def clear(self) -> None:
         names = list(self)
         super().clear()
         for name in names:
             self._mark(name)
 
+    @_locked_mutation
     def update(self, *args: Any, **kwargs: Any) -> None:
         for key, value in dict(*args, **kwargs).items():
             self[key] = value
 
+    @_locked_mutation
     def setdefault(self, key: str, default: Any = None) -> Any:
         if key not in self:
             self[key] = default
         return self[key]
 
+    @_locked_mutation
     def __ior__(self, other: Any) -> MCPTrackedDict:
         self.update(other)
         return self
 
 
-def _tracked_value(value: Any, mark: Callable[[], None], memo: dict[int, Any]) -> Any:
+def _tracked_value(value: Any, mark: Callable[[], None], memo: dict[int, Any], lock: Any) -> Any:
     """Copy JSON-like containers while attaching their parent change observer."""
     if isinstance(value, dict):
         if id(value) in memo:
             return memo[id(value)]
-        result = _TrackedValueDict(mark)
+        result = _TrackedValueDict(mark, lock)
         memo[id(value)] = result
         for key, item in value.items():
-            dict.__setitem__(result, key, _tracked_value(item, mark, memo))
+            dict.__setitem__(result, key, _tracked_value(item, mark, memo, lock))
         return result
     if isinstance(value, list):
         if id(value) in memo:
             return memo[id(value)]
-        result = _TrackedValueList(mark)
+        result = _TrackedValueList(mark, lock)
         memo[id(value)] = result
         for item in value:
-            list.append(result, _tracked_value(item, mark, memo))
+            list.append(result, _tracked_value(item, mark, memo, lock))
         return result
     return value
 
 
 class _TrackedValueDict(MCPTrackedDict):
-    def __init__(self, mark: Callable[[], None]) -> None:
+    def __init__(self, mark: Callable[[], None], lock: Any) -> None:
         self._value_mark = mark
-        super().__init__(lambda _key: mark())
+        super().__init__(lambda _key: mark(), lock=lock)
 
+    @_locked_mutation
     def __setitem__(self, key: str, value: Any) -> None:
-        super().__setitem__(key, _tracked_value(value, self._value_mark, {}))
+        super().__setitem__(key, _tracked_value(value, self._value_mark, {}, self._mutation_lock))
 
 
 class _TrackedValueList(list[Any]):
-    def __init__(self, mark: Callable[[], None]) -> None:
+    def __init__(self, mark: Callable[[], None], lock: Any) -> None:
         super().__init__()
         self._mark = mark
+        self._mutation_lock = lock
 
     def __copy__(self) -> list[Any]:
         return list(self)
@@ -309,50 +338,60 @@ class _TrackedValueList(list[Any]):
         snapshot.extend(copy.deepcopy(value, memo) for value in self)
         return snapshot
 
+    @_locked_mutation
     def __setitem__(self, key: Any, value: Any) -> None:
         memo: dict[int, Any] = {}
-        wrapped = ([_tracked_value(item, self._mark, memo) for item in value]
-                   if isinstance(key, slice) else _tracked_value(value, self._mark, memo))
+        wrapped = ([_tracked_value(item, self._mark, memo, self._mutation_lock) for item in value]
+                   if isinstance(key, slice) else _tracked_value(value, self._mark, memo, self._mutation_lock))
         super().__setitem__(key, wrapped)
         self._mark()
 
+    @_locked_mutation
     def __delitem__(self, key: Any) -> None:
         super().__delitem__(key)
         self._mark()
 
+    @_locked_mutation
     def append(self, value: Any) -> None:
-        super().append(_tracked_value(value, self._mark, {}))
+        super().append(_tracked_value(value, self._mark, {}, self._mutation_lock))
         self._mark()
 
+    @_locked_mutation
     def extend(self, values: Any) -> None:
         memo: dict[int, Any] = {}
-        wrapped = [_tracked_value(value, self._mark, memo) for value in values]
+        wrapped = [_tracked_value(value, self._mark, memo, self._mutation_lock) for value in values]
         super().extend(wrapped)
         if wrapped:
             self._mark()
 
+    @_locked_mutation
     def insert(self, index: int, value: Any) -> None:
-        super().insert(index, _tracked_value(value, self._mark, {}))
+        super().insert(index, _tracked_value(value, self._mark, {}, self._mutation_lock))
         self._mark()
 
+    @_locked_mutation
     def pop(self, index: int = -1) -> Any:
         value = super().pop(index)
         self._mark()
         return value
 
+    @_locked_mutation
     def remove(self, value: Any) -> None:
         super().remove(value)
         self._mark()
 
+    @_locked_mutation
     def clear(self) -> None:
         if self:
             super().clear()
             self._mark()
 
+    @_locked_mutation
     def reverse(self) -> None:
         super().reverse()
         self._mark()
 
+    @_locked_mutation
     def sort(self, *args: Any, **kwargs: Any) -> None:
         try:
             super().sort(*args, **kwargs)
@@ -360,10 +399,12 @@ class _TrackedValueList(list[Any]):
             # A failed comparison can still leave the list reordered.
             self._mark()
 
+    @_locked_mutation
     def __iadd__(self, values: Any) -> _TrackedValueList:
         self.extend(values)
         return self
 
+    @_locked_mutation
     def __imul__(self, count: int) -> _TrackedValueList:
         super().__imul__(count)
         self._mark()
@@ -377,6 +418,7 @@ class MCPTrackedSettings(MCPTrackedDict):
         super().__init__(mark)
         self._owners: dict[str, object] = {}
 
+    @_locked_mutation
     def __setitem__(self, key: str, value: Any) -> None:
         owner = object()
 
@@ -384,24 +426,28 @@ class MCPTrackedSettings(MCPTrackedDict):
             if self._owners.get(key) is owner:
                 self._mark(key)
 
-        wrapped = _tracked_value(value, changed, {})
+        wrapped = _tracked_value(value, changed, {}, self._mutation_lock)
         self._owners[key] = owner
         super().__setitem__(key, wrapped)
 
+    @_locked_mutation
     def __delitem__(self, key: str) -> None:
         super().__delitem__(key)
         self._owners.pop(key, None)
 
+    @_locked_mutation
     def pop(self, key: str, *default: Any) -> Any:
         value = super().pop(key, *default)
         self._owners.pop(key, None)
         return value
 
+    @_locked_mutation
     def popitem(self) -> tuple[str, Any]:
         key, value = super().popitem()
         self._owners.pop(key, None)
         return key, value
 
+    @_locked_mutation
     def clear(self) -> None:
         super().clear()
         self._owners.clear()

@@ -23,10 +23,10 @@ import subprocess
 import threading
 import unicodedata
 import weakref
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -865,7 +865,10 @@ class MCPIntegration:
                         raise ValueError("MCP server did not stop")
             return "stopped"
 
-    async def _disconnect_mcp_server_unlocked(self, server_name: str, *, allow_missing: bool = False) -> None:
+    async def _disconnect_mcp_server_unlocked(
+        self, server_name: str, *, allow_missing: bool = False,
+        expected_connection: Any = None, cleanup_guard: Callable[[], bool] | None = None,
+    ) -> None:
         """Disconnect one server for this integration without changing config."""
         server_config = self.mcp_servers.get(server_name)
         if not isinstance(server_config, dict):
@@ -873,7 +876,19 @@ class MCPIntegration:
                 raise ValueError(f"MCP server {server_name!r} is not configured")
             server_config = None
 
-        connection = self.server_connections.pop(server_name, None)
+        guard_lock = self._mcp_mutations._lock if cleanup_guard is not None else nullcontext()
+        with guard_lock:
+            if cleanup_guard is not None and (
+                not cleanup_guard() or self.server_connections.get(server_name) is not expected_connection
+            ):
+                raise ValueError("MCP server changed during attach")
+            connection = self.server_connections.pop(server_name, None)
+            if cleanup_guard is not None:
+                # Retire only the old connection's tools before yielding.
+                self.tool_registry = {
+                    tool_name: tool for tool_name, tool in self.tool_registry.items()
+                    if tool.get("server") != server_name
+                }
         if connection is None:
             await self._reconcile_mcp_cleanup(server_name)
         if server_name not in getattr(self, "_pending_mcp_cleanup", {}):
@@ -892,17 +907,31 @@ class MCPIntegration:
             finally:
                 if connection is not None:
                     self._active_connections.discard(connection)
-                if server_config is None:
-                    self.session_servers.pop(server_name, None)
-                else:
-                    self.session_servers[server_name] = {**self.session_servers.get(server_name, {}), "enabled": False}
-                self._mark_oauth_disconnected(server_name)
-                await self._revoke_mcp_session_grants(server_name)
-                self.tool_registry = {
-                    tool_name: tool
-                    for tool_name, tool in self.tool_registry.items()
-                    if tool.get("server") != server_name
-                }
+                with guard_lock:
+                    may_clean = cleanup_guard is None or (
+                        cleanup_guard() and self.server_connections.get(server_name) is None
+                    )
+                    if may_clean:
+                        if server_config is None:
+                            self.session_servers.pop(server_name, None)
+                        else:
+                            self.session_servers[server_name] = {
+                                **self.session_servers.get(server_name, {}), "enabled": False,
+                            }
+                        self._mark_oauth_disconnected(server_name)
+                    elif server_name in self._servers_with_dynamic_grants:
+                        # A later owner may have changed settings or connected.
+                        # Do not revoke its scope here; block a future reconnect
+                        # until the detached connection's grants are reconciled.
+                        self._pending_mcp_revocations.add(server_name)
+                if may_clean:
+                    await self._revoke_mcp_session_grants(server_name)
+                    if cleanup_guard is None:
+                        self.tool_registry = {
+                            tool_name: tool
+                            for tool_name, tool in self.tool_registry.items()
+                            if tool.get("server") != server_name
+                        }
                 await self._refresh_native_tools_after_reload()
 
     async def _handle_mcp_elicitation(self, server_name: str, connection: Any, params: Any) -> Any:
@@ -2265,12 +2294,12 @@ class MCPIntegration:
                     await notify_disconnect()
                 await report_identity_error(error_code or "tool_identity_collision")
                 return []
-            # Recheck attach ownership after lifecycle hooks have yielded.
-            # No await separates this check and publication.
-            self._mcp_mutations.assert_publication_allowed(server_name)
-            self.tool_registry.update(staged)
-            self.server_connections[server_name] = connection
-            self._active_connections.discard(connection)
+            # Recheck ownership and publish without a competing tracked write.
+            # No await is allowed while holding the mutation lock.
+            with self._mcp_mutations.publication(server_name):
+                self.tool_registry.update(staged)
+                self.server_connections[server_name] = connection
+                self._active_connections.discard(connection)
             if staged:
                 logger.info("Registered %s MCP tools", len(staged))
             for event in events:

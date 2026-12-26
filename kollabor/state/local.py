@@ -1532,19 +1532,22 @@ class LocalStateService(StateService):
         if integration is None:
             raise ValueError("MCP integration is not available")
         async with integration._mcp_reload_lock():
-            records = {}
-            for name in names:
-                override = integration.session_servers.get(name)
-                if override is not None and (
-                    not isinstance(override, dict) or not _mcp_attach_value_supported(override)
-                ):
-                    raise ValueError("MCP session settings cannot be safely tracked")
-                connection = integration.server_connections.get(name)
-                records[name] = {
-                    "override": deepcopy(override), "original": connection,
-                    "expected": connection, "owned": None, "attempted": False,
-                }
-            operation = integration._mcp_mutations.begin(names, lifetime=7200, data=records, preserve_expired=True)
+            tracker = integration._mcp_mutations
+            # Capture the initial state and start observing it as one operation.
+            with tracker._lock:
+                records = {}
+                for name in names:
+                    override = integration.session_servers.get(name)
+                    if override is not None and (
+                        not isinstance(override, dict) or not _mcp_attach_value_supported(override)
+                    ):
+                        raise ValueError("MCP session settings cannot be safely tracked")
+                    connection = integration.server_connections.get(name)
+                    records[name] = {
+                        "override": deepcopy(override), "original": connection,
+                        "expected": connection, "owned": None, "attempted": False,
+                    }
+                operation = tracker.begin(names, lifetime=7200, data=records, preserve_expired=True)
             try:
                 self._schedule_mcp_attach_timer(integration, operation, 7200)
             except Exception:
@@ -1612,7 +1615,15 @@ class LocalStateService(StateService):
                         async with integration._server_connection_lock(name):
                             try:
                                 if current is not None:
-                                    await integration._disconnect_mcp_server_unlocked(name)
+                                    def cleanup_allowed() -> bool:
+                                        try:
+                                            return not changed(operation, name)
+                                        except ValueError:
+                                            return False
+
+                                    await integration._disconnect_mcp_server_unlocked(
+                                        name, expected_connection=current, cleanup_guard=cleanup_allowed,
+                                    )
                                 else:
                                     await integration._reconcile_mcp_cleanup(name)
                             finally:
@@ -1630,15 +1641,22 @@ class LocalStateService(StateService):
                             conflicts.append(name)
                             retry_needed = True
                             continue
-                    if record["override"] is None:
-                        integration.session_servers.pop(name, None)
-                        integration.mcp_servers.pop(name, None)
-                        integration._load_mcp_config()
-                    else:
-                        integration.session_servers[name] = deepcopy(record["override"])
-                        base = integration.configured_server(name) or integration.mcp_servers.get(name) or {}
-                        integration.mcp_servers[name] = {**base, **record["override"]}
-                    record["restored"] = True
+                    # The final ownership check and restore must be indivisible
+                    # with tracked writes from other threads. Do not await here.
+                    with tracker._lock:
+                        if (changed(operation, name)
+                                or integration.server_connections.get(name) is not record["expected"]):
+                            conflicts.append(name)
+                            continue
+                        if record["override"] is None:
+                            integration.session_servers.pop(name, None)
+                            integration.mcp_servers.pop(name, None)
+                            integration._load_mcp_config()
+                        else:
+                            integration.session_servers[name] = deepcopy(record["override"])
+                            base = integration.configured_server(name) or integration.mcp_servers.get(name) or {}
+                            integration.mcp_servers[name] = {**base, **record["override"]}
+                        record["restored"] = True
             except Exception:
                 conflicts.append(name)
                 retry_needed = True
@@ -1693,13 +1711,14 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         async with integration._mcp_reload_lock():
             tracker = integration._mcp_mutations
-            records = tracker.data(operation)
-            for name, record in records.items():
-                connection = integration.server_connections.get(name)
-                if (not record["attempted"] or tracker.changed(operation, name)
-                        or connection is not record["expected"] or not connection or not connection.initialized):
-                    raise ValueError("MCP attach is not confirmed")
-            tracker.finish(operation)
+            with tracker._lock:
+                records = tracker.data(operation)
+                for name, record in records.items():
+                    connection = integration.server_connections.get(name)
+                    if (not record["attempted"] or tracker.changed(operation, name)
+                            or connection is not record["expected"] or not connection or not connection.initialized):
+                        raise ValueError("MCP attach is not confirmed")
+                tracker.finish(operation)
             self._cancel_mcp_attach_timer(integration, operation)
 
     async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
