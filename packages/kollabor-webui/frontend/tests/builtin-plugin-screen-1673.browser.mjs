@@ -161,7 +161,16 @@ try {
     window.__kollabBuiltinPluginEntry = pluginEntry;
   }, entry);
   await page.goto(`${origin}/tests/builtin-plugin-screen-1673.html`, { waitUntil: "commit" });
-  await page.getByRole("heading", { name: "Hello Page", exact: true }).waitFor({ timeout: 90_000 });
+  await page.waitForFunction(
+    () =>
+      Boolean(document.documentElement.dataset.proofError) ||
+      document.querySelector('main[aria-label="Hello Page"] h1')?.textContent?.trim() === "Hello Page",
+    undefined,
+    { timeout: 90_000 },
+  );
+  const proofError = await page.locator("html").getAttribute("data-proof-error");
+  assert.equal(proofError, null, `The built-in plugin screen fixture failed: ${proofError}`);
+  await page.locator('main[aria-label="Hello Page"] h1').waitFor({ state: "visible" });
   await page.getByText("This page is provided by the Hello plugin.", { exact: true }).waitFor();
   const widths = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
   assert.ok(widths.scroll <= widths.client, `Hello screen overflows: ${widths.scroll}px in ${widths.client}px`);
