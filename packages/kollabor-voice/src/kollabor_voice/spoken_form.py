@@ -77,8 +77,11 @@ def _references(match: re.Match[str]) -> str:
 
 def _percent(match: re.Match[str]) -> str:
     number = match[1]
-    whole = number.isdigit() and len(number) < 10
-    return f"{_number_words(int(number)) if whole else number} percent"
+    groups = number.split(".")
+    spoken = " point ".join(
+        _number_words(int(group)) if len(group) < 10 else group for group in groups
+    )
+    return f"{spoken} percent"
 
 
 # What nobody says out loud becomes a noun: "a file", "the commit", "three links".
