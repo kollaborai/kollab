@@ -5,7 +5,6 @@ import pytest
 from kollabor_agent.mcp_mutation_tracking import MCPMutationTracker, MCPTrackedDict
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError, reason="Expired cleanup records are not implemented")
 def test_expired_watch_is_unusable_for_attach_but_available_for_cleanup():
     clock = [0.0]
     tracker = MCPMutationTracker(now=lambda: clock[0], limit=1)

@@ -1469,9 +1469,9 @@ class LocalStateService(StateService):
                 connection = integration.server_connections.get(name)
                 records[name] = {
                     "override": deepcopy(override), "original": connection,
-                    "expected": connection, "attempted": False,
+                    "expected": connection, "owned": None, "attempted": False,
                 }
-            return integration._mcp_mutations.begin(names, lifetime=7200, data=records)
+            return integration._mcp_mutations.begin(names, lifetime=7200, data=records, preserve_expired=True)
 
     async def attach_mcp_server(self, operation: str, name: str) -> None:
         """Connect one server while attributing its writes to an attach."""
@@ -1500,8 +1500,70 @@ class LocalStateService(StateService):
                         raise ValueError("MCP server did not connect")
             finally:
                 record["expected"] = integration.server_connections.get(name)
+                if record["original"] is None:
+                    record["owned"] = record["expected"]
+                if operation in tracker.expired_operations():
+                    await self._reap_expired_mcp_attaches_unlocked(integration)
             if tracker.changed(operation, name):
                 raise ValueError("MCP server changed during attach")
+
+    async def _restore_owned_mcp_records(
+        self, integration: Any, operation: str, records: dict[str, Any], *, expired: bool,
+    ) -> tuple[list[str], bool]:
+        tracker = integration._mcp_mutations
+        changed = tracker.changed_expired if expired else tracker.changed
+        own = tracker.own_expired if expired else tracker.own
+        conflicts: list[str] = []
+        retry_needed = False
+        for name, record in records.items():
+            current = integration.server_connections.get(name)
+            if (changed(operation, name) or current is not record["expected"]
+                    or (record["original"] is not None and current is not record["original"])):
+                conflicts.append(name)
+                continue
+            if not record["attempted"] or record.get("restored"):
+                continue
+            try:
+                with own(operation, name):
+                    pending = integration._pending_mcp_cleanup.get(name)
+                    if pending is not None and pending is not record["owned"]:
+                        conflicts.append(name)
+                        continue
+                    if record["original"] is None and (current is not None or pending is not None):
+                        async with integration._server_connection_lock(name):
+                            try:
+                                if current is not None:
+                                    await integration._disconnect_mcp_server_unlocked(name)
+                                else:
+                                    await integration._reconcile_mcp_cleanup(name)
+                            finally:
+                                record["expected"] = integration.server_connections.get(name)
+                        if integration._pending_mcp_cleanup.get(name) is not None:
+                            conflicts.append(name)
+                            retry_needed = True
+                            continue
+                        if record["expected"] is not None or changed(operation, name):
+                            conflicts.append(name)
+                            continue
+                    if name in integration._pending_mcp_revocations:
+                        await integration._revoke_mcp_session_grants(name)
+                        if name in integration._pending_mcp_revocations:
+                            conflicts.append(name)
+                            retry_needed = True
+                            continue
+                    if record["override"] is None:
+                        integration.session_servers.pop(name, None)
+                        integration.mcp_servers.pop(name, None)
+                        integration._load_mcp_config()
+                    else:
+                        integration.session_servers[name] = deepcopy(record["override"])
+                        base = integration.configured_server(name) or integration.mcp_servers.get(name) or {}
+                        integration.mcp_servers[name] = {**base, **record["override"]}
+                    record["restored"] = True
+            except Exception:
+                conflicts.append(name)
+                retry_needed = True
+        return conflicts, retry_needed
 
     async def rollback_mcp_attach(self, operation: str) -> dict[str, list[str]]:
         """Restore only entries that still belong to this attach."""
@@ -1511,36 +1573,37 @@ class LocalStateService(StateService):
         async with integration._mcp_reload_lock():
             tracker = integration._mcp_mutations
             records = tracker.data(operation)
-            conflicts = []
-            for name, record in records.items():
-                current = integration.server_connections.get(name)
-                if (tracker.changed(operation, name) or current is not record["expected"]
-                        or (record["original"] is not None and current is not record["original"])):
-                    conflicts.append(name)
-                    continue
-                if not record["attempted"]:
-                    continue
-                try:
-                    with tracker.own(operation, name):
-                        if record["original"] is None and current is not None:
-                            async with integration._server_connection_lock(name):
-                                await integration._disconnect_mcp_server_unlocked(name)
-                            record["expected"] = integration.server_connections.get(name)
-                            if record["expected"] is not None or tracker.changed(operation, name):
-                                conflicts.append(name)
-                                continue
-                        if record["override"] is None:
-                            integration.session_servers.pop(name, None)
-                            integration.mcp_servers.pop(name, None)
-                            integration._load_mcp_config()
-                        else:
-                            integration.session_servers[name] = deepcopy(record["override"])
-                            base = integration.configured_server(name) or integration.mcp_servers.get(name) or {}
-                            integration.mcp_servers[name] = {**base, **record["override"]}
-                except Exception:
-                    conflicts.append(name)
-            tracker.finish(operation)
+            conflicts, retry_needed = await self._restore_owned_mcp_records(
+                integration, operation, records, expired=False,
+            )
+            if not retry_needed:
+                tracker.finish(operation)
             return {"conflicts": conflicts}
+
+    async def _reap_expired_mcp_attaches_unlocked(self, integration: Any) -> dict[str, Any]:
+        tracker = integration._mcp_mutations
+        reaped = pending = 0
+        conflicts: list[str] = []
+        for operation in tracker.expired_operations():
+            records = tracker.expired_data(operation)
+            found, retry_needed = await self._restore_owned_mcp_records(
+                integration, operation, records, expired=True,
+            )
+            conflicts.extend(found)
+            if retry_needed:
+                pending += 1
+            else:
+                tracker.finish_expired(operation)
+                reaped += 1
+        return {"reaped": reaped, "pending": pending, "conflicts": conflicts}
+
+    async def reap_expired_mcp_attaches(self) -> dict[str, Any]:
+        """Retry expired agent-local attach cleanup without touching later work."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            return await self._reap_expired_mcp_attaches_unlocked(integration)
 
     async def finish_mcp_attach(self, operation: str) -> None:
         """Retire an attach only after its requested connections are confirmed."""

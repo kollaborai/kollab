@@ -233,10 +233,12 @@ cross-thread atomicity still need handling before relying on it for rollback.
 Agent-local begin, connect, rollback and finish methods now use these watches.
 They reject untracked setting values, preserve later disconnects and
 reconnections, and report conflicting servers instead of restoring them.
-The engine still uses the older snapshot and restore RPCs, and operation
-expiry can leave an in-flight connection behind. Do not treat the agent-local
-methods as the completed transaction until the RPC, expiry, cancellation,
-cross-thread and installed-daemon paths are fenced and verified.
+Expired records can be reaped locally, and a connect that completes after expiry
+attempts cleanup before returning. Failed close and grant removal retain their
+record for retry. There is no automatic trigger for an expired idle operation,
+and the engine still uses the older snapshot and restore RPCs. Do not treat the
+agent-local methods as the completed transaction until the RPC, idle expiry,
+cancellation, cross-thread and installed-daemon paths are fenced and verified.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,

@@ -14,7 +14,6 @@ class ExpiredAttachLeftConnection(AssertionError):
     """A connection outlived the operation that created it."""
 
 
-@pytest.mark.xfail(strict=True, raises=ExpiredAttachLeftConnection, reason="In-flight expiry is not fenced")
 @pytest.mark.asyncio
 async def test_connect_finishing_after_expiry_does_not_remain_attached(monkeypatch, tmp_path):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)

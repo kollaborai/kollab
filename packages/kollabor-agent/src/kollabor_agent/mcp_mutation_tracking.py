@@ -24,6 +24,8 @@ class _Watch:
     names: frozenset[str]
     expires_at: float
     data: Any = None
+    preserve_expired: bool = False
+    owners: int = 0
     changed: set[str] = field(default_factory=set)
 
 
@@ -56,15 +58,15 @@ class MCPMutationTracker:
     def _expire(self) -> None:
         now = self._now()
         for operation, watch in list(self._watches.items()):
-            if watch.expires_at <= now:
+            if watch.expires_at <= now and not watch.preserve_expired:
                 del self._watches[operation]
 
-    def begin(self, names: list[str], *, lifetime: float, data: Any = None) -> str:
+    def begin(self, names: list[str], *, lifetime: float, data: Any = None, preserve_expired: bool = False) -> str:
         if (not isinstance(names, list) or not names or len(names) > 128
                 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names)
                 or len(set(names)) != len(names) or isinstance(lifetime, bool)
                 or not isinstance(lifetime, (int, float)) or not math.isfinite(lifetime)
-                or lifetime <= 0 or lifetime > 7200):
+                or lifetime <= 0 or lifetime > 7200 or not isinstance(preserve_expired, bool)):
             raise ValueError("Invalid MCP attach watch")
         with self._lock:
             self._expire()
@@ -73,21 +75,23 @@ class MCPMutationTracker:
             operation = secrets.token_hex(32)
             if operation in self._watches:
                 raise RuntimeError("MCP attach identifier is unavailable")
-            self._watches[operation] = _Watch(frozenset(names), self._now() + lifetime, data)
+            self._watches[operation] = _Watch(
+                frozenset(names), self._now() + lifetime, data=data, preserve_expired=preserve_expired,
+            )
             return operation
 
     def data(self, operation: str) -> Any:
         with self._lock:
             self._expire()
             watch = self._watches.get(operation) if isinstance(operation, str) else None
-            if watch is None:
+            if watch is None or watch.expires_at <= self._now():
                 raise ValueError("MCP attach is no longer available")
             return watch.data
 
     def _watch(self, operation: str, name: str) -> _Watch:
         self._expire()
         watch = self._watches.get(operation)
-        if watch is None or name not in watch.names:
+        if watch is None or watch.expires_at <= self._now() or name not in watch.names:
             raise ValueError("MCP attach is no longer available")
         return watch
 
@@ -101,6 +105,12 @@ class MCPMutationTracker:
             watch = self._watch(operation, name)
             if name in watch.changed:
                 raise ValueError("MCP server changed during attach")
+            watch.owners += 1
+        with self._owner_scope(operation, name, watch):
+            yield
+
+    @contextmanager
+    def _owner_scope(self, operation: str, name: str, watch: _Watch) -> Iterator[None]:
         task = _current_task()
         scope = _Scope(operation, name, threading.get_ident(), weakref.ref(task) if task is not None else None)
         token = self._scope.set(scope)
@@ -109,7 +119,41 @@ class MCPMutationTracker:
         finally:
             with self._lock:
                 scope.active = False
+                watch.owners -= 1
             self._scope.reset(token)
+
+    def _expired_watch(self, operation: str, name: str | None = None) -> _Watch:
+        self._expire()
+        watch = self._watches.get(operation) if isinstance(operation, str) else None
+        if (watch is None or not watch.preserve_expired or watch.expires_at > self._now()
+                or (name is not None and name not in watch.names)):
+            raise ValueError("Expired MCP attach is unavailable")
+        return watch
+
+    def expired_operations(self) -> list[str]:
+        with self._lock:
+            self._expire()
+            now = self._now()
+            return [operation for operation, watch in self._watches.items()
+                    if watch.preserve_expired and watch.expires_at <= now]
+
+    def expired_data(self, operation: str) -> Any:
+        with self._lock:
+            return self._expired_watch(operation).data
+
+    def changed_expired(self, operation: str, name: str) -> bool:
+        with self._lock:
+            return name in self._expired_watch(operation, name).changed
+
+    @contextmanager
+    def own_expired(self, operation: str, name: str) -> Iterator[None]:
+        with self._lock:
+            watch = self._expired_watch(operation, name)
+            if name in watch.changed or watch.owners:
+                raise ValueError("Expired MCP attach cannot own this server")
+            watch.owners += 1
+        with self._owner_scope(operation, name, watch):
+            yield
 
     def mark(self, name: str) -> None:
         with self._lock:
@@ -130,8 +174,17 @@ class MCPMutationTracker:
     def finish(self, operation: str) -> None:
         with self._lock:
             self._expire()
-            if self._watches.pop(operation, None) is None:
+            watch = self._watches.get(operation) if isinstance(operation, str) else None
+            if watch is None or watch.expires_at <= self._now() or watch.owners:
                 raise ValueError("MCP attach is no longer available")
+            del self._watches[operation]
+
+    def finish_expired(self, operation: str) -> None:
+        with self._lock:
+            watch = self._expired_watch(operation)
+            if watch.owners:
+                raise ValueError("Expired MCP attach is still active")
+            del self._watches[operation]
 
 
 class MCPTrackedDict(dict[str, Any]):

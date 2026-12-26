@@ -31,7 +31,6 @@ def agent(monkeypatch, tmp_path):
     return state, integration, clock
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError, reason="Expired attach cleanup is not implemented")
 @pytest.mark.asyncio
 async def test_expired_attach_closes_its_connection(agent):
     state, integration, clock = agent
@@ -47,7 +46,6 @@ async def test_expired_attach_closes_its_connection(agent):
         await state.attach_mcp_server(operation, "server")
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError, reason="Expired attach cleanup is not implemented")
 @pytest.mark.asyncio
 async def test_expired_attach_preserves_a_later_reconnection(agent):
     state, integration, clock = agent
@@ -65,7 +63,6 @@ async def test_expired_attach_preserves_a_later_reconnection(agent):
         await integration.shutdown()
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError, reason="Expired attach cleanup is not implemented")
 @pytest.mark.asyncio
 async def test_expired_attach_keeps_failed_close_for_retry(agent):
     state, integration, clock = agent

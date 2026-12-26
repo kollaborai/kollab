@@ -13,7 +13,6 @@ class FailedCloseReportedAsSuccess(AssertionError):
     """Rollback claimed a connection stopped when it did not."""
 
 
-@pytest.mark.xfail(strict=True, raises=FailedCloseReportedAsSuccess, reason="Failed close is not retained")
 @pytest.mark.asyncio
 async def test_failed_close_remains_retryable(monkeypatch, tmp_path):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)
