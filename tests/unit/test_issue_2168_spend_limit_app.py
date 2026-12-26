@@ -113,6 +113,17 @@ async def test_a_restarting_agent_knows_its_limit_before_the_hub_is_ready(app):
 
 
 @pytest.mark.asyncio
+async def test_a_local_agent_without_hub_can_set_its_spend_limit(app):
+    app.hub._identity = None
+    app.llm.event_bus.get_service.side_effect = {"state_service": app.state}.get
+    app.state._agent_manager = SimpleNamespace(active_agent_name="coder")
+
+    assert await app.state.set_spend_limit(5) == {
+        "limit_usd": 5, "used_usd": 0.0, "price_known": True, "paused": False,
+    }
+
+
+@pytest.mark.asyncio
 async def test_a_client_sets_and_reads_it(app):
     client = RemoteStateService(Rpc(app.state))
     assert (await client.set_spend_limit(20))["limit_usd"] == 20
