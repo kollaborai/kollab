@@ -9,7 +9,7 @@ import { Bar, useVoiceSetup } from "@/voice/setup-ring";
 import { CrossMark } from "@/voice/voice-buttons";
 import { useSound, VoiceNames, VOICES } from "@/voice/voice-names";
 import { voiceLine } from "@/voice/voice-settings";
-import { amount, elsewhere, roughly, shareOf, timeLeft, trouble, type Away, type VoiceSetupStatus } from "@/voice/voice-setup";
+import { amount, elsewhere, goesTo, roughly, shareOf, timeLeft, trouble, type Away, type VoiceSetupStatus } from "@/voice/voice-setup";
 
 const SAMPLE_LINE = "This is how I sound. What are we building today?";
 
@@ -59,7 +59,7 @@ function Sign({ className, icon, children }: { className: string; icon: ReactNod
   );
 }
 
-function HowItWorks({ computer, stays, phone }: { computer: string; stays: boolean; phone: boolean }) {
+function HowItWorks({ status, phone }: { status: VoiceSetupStatus; phone: boolean }) {
   return (
     <Part title="How It Works">
       <ul className="flex flex-col gap-4 text-sm">
@@ -75,7 +75,7 @@ function HowItWorks({ computer, stays, phone }: { computer: string; stays: boole
         <Sign className="bg-secondary" icon={<CrossMark />}>The X turns voice off.</Sign>
       </ul>
       <p className="text-muted-foreground text-[13px]">
-        {voiceLine(computer, stays)}{" "}
+        {voiceLine(goesTo(status, phone))}{" "}
         Only the words go to the agent's model, the same as when you type.
       </p>
     </Part>
@@ -88,7 +88,10 @@ function headline(status: VoiceSetupStatus, phone: boolean, canTalk: boolean): s
   if (status.state === "needed") return `Talk to your agents instead of typing.${other ? ` ${other} hears you and speaks.` : ""}`;
   if (status.state === "running") {
     if (status.downloaded >= status.total) return "Everything is here. Kollab gets it ready now.";
-    if (other) return `${other} hears you and speaks. Kollab gets both computers ready, only this once. Pick a voice meanwhile, or close this.`;
+    if (other) {
+      const what = status.server ? `${phone ? "your" : "this"} computer` : "both computers";
+      return `${other} hears you and speaks. Kollab gets ${what} ready, only this once. ${status.voice ? "Pick a voice meanwhile, or close this." : "You can close this meanwhile."}`;
+    }
     return phone
       ? `Voice downloads to ${status.computer}, not to this phone. Pick a voice meanwhile, or close this.`
       : `Kollab is downloading voice, ${roughly(status.total)}, only this once. Pick a voice meanwhile, or close this and keep working.`;
@@ -111,7 +114,7 @@ function Nowhere({ status, phone, onChoose }: { status: VoiceSetupStatus; phone:
       <div>
         <h3 className="text-2xl font-semibold tracking-tight break-words">{away ? `${status.computer} ${why}` : `Voice Cannot Run on ${phone ? "Your" : "This"} Computer`}</h3>
         <p className="text-muted-foreground mt-1.5 text-sm">
-          {away ? `Voice runs there. ${help}` : "It needs a Mac with an Apple chip. Another of your computers can hear you and speak."}
+          {away ? `Voice runs there. ${help}` : "It needs a Mac with an Apple chip. Another of your computers can hear you and speak, or a server."}
         </p>
       </div>
       <Button type="button" onClick={onChoose}>Choose Where It Runs</Button>
@@ -140,7 +143,7 @@ export default function VoiceSetupPage({ face, onClose }: { face?: VoiceFace; on
         </div>
         <div className="grid gap-x-11 gap-y-7 xl:grid-cols-2">
           {status.voice ? <PickVoice picked={status.voice} onPick={(voice) => void setup.pick(voice)} face={face} /> : null}
-          <HowItWorks computer={status.computer} stays={!phone && !elsewhere(status)} phone={phone} />
+          <HowItWorks status={status} phone={phone} />
         </div>
       </div>
       <footer className="bg-sidebar text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 text-[13px] tabular-nums sm:px-6">

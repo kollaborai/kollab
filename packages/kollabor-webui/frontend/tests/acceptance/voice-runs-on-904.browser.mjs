@@ -1,7 +1,8 @@
 // Run from packages/kollabor-webui/frontend: node tests/acceptance/voice-runs-on-904.browser.mjs <output folder>
 // Settings > Voice > Runs On (#904): the whole app with a pretend engine at 1280, 820 and 390 px. The page is open on a
 // Linux computer that cannot hear or speak. A press on the microphone leads to the list, one of the person's Macs is
-// downloaded to and used, and one that is switched off says so. Set VOICE_THEME=light for light pictures.
+// downloaded to and used, and one that is switched off says so. Then a server hears and speaks, and an online service
+// (#3685). Set VOICE_THEME=light for light pictures.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -29,7 +30,7 @@ const GB = 1e9;
 const model = (total, here) => ({ state: here ? "ready" : "needed", problem: null, downloaded: here ? total : 0, total, use: false });
 const mac = { here: false, system: "Darwin", apple_chip: true, total: 5.03 * GB };
 const COMPUTERS = [
-  { id: "server", name: "server-1", here: true, system: "Linux", apple_chip: false, state: "unsupported", downloaded: 0, total: 0 },
+  { id: "linux", name: "server-1", here: true, system: "Linux", apple_chip: false, state: "unsupported", downloaded: 0, total: 0 },
   { ...mac, id: "devbox", name: "devbox", state: "ready", downloaded: 5.03 * GB },
   { ...mac, id: "studio", name: "studio", state: "needed", downloaded: 0 },
   { id: "attic", name: "attic", here: false, system: "Darwin", apple_chip: true, state: "off" },
@@ -46,21 +47,27 @@ const SETTINGS = {
   models: { parakeet: model(2.51e9), whisper: model(148e6), vibevoice: model(2.04e9), kokoro: model(142e6), match: model(26e6) },
 };
 
+const SERVER = "voice.example.com";
+
 /** In the page: an engine whose computers the test switches on and off. */
 function pretend({ snapshot, computers, settings }) {
   const GB = 1e9;
   Object.defineProperty(navigator, "platform", { get: () => "Linux x86_64" });
-  const voice = { calls: [], computers, choice: "", on: false, room: 0, settings };
+  const voice = { calls: [], computers, choice: "", on: false, room: 0, settings, servers: { server: null, online: null } };
   window.__voice = voice;
   voice.set = (id, change) => { voice.computers = voice.computers.map((it) => (it.id === id ? { ...it, ...change } : it)); };
   const works = (it) => !!it && !["unsupported", "off"].includes(it.state);
+  const served = () => voice.servers[voice.choice];
   const automatic = () => (voice.on ? voice.computers.find((it) => it.state === "ready") ?? voice.computers.find(works) : null);
   const used = () => voice.computers.find((it) => it.id === voice.choice) ?? automatic();
   const list = () => ({
-    choice: voice.choice, now: works(used()) ? used().id : "", automatic: automatic()?.id ?? "",
-    computers: voice.on ? voice.computers : voice.computers.slice(0, 1),
+    choice: voice.choice, now: served() ? voice.choice : works(used()) ? used().id : "", automatic: automatic()?.id ?? "",
+    computers: voice.on ? voice.computers : voice.computers.slice(0, 1), servers: voice.servers,
   });
   const setup = () => {
+    if (served()) {
+      return { state: voice.room ? "ready" : "needed", problem: null, downloaded: voice.room, total: 0.15 * GB, seconds_left: null, parts: {}, computer: served().host, here: false, voice: null, server: served() };
+    }
     const it = used();
     if (!it) return { state: "unsupported", problem: null, downloaded: 0, total: 0, seconds_left: null, parts: {}, computer: "server-1", here: true, voice: "Carter" };
     if (it.state === "off") {
@@ -71,6 +78,10 @@ function pretend({ snapshot, computers, settings }) {
     return { state, problem: null, downloaded, total, seconds_left: 230, parts: {}, computer: it.name, here: false, voice: "Carter" };
   };
   const about = () => {
+    if (served()) {
+      const { preferences, voices, models, own_voice, voiceprint, ...talk } = voice.settings;
+      return { ...talk, computer: served().host, system: "", here: false, picked: true, server: served() };
+    }
     const it = used();
     if (!it) return voice.settings;
     if (it.state === "off") return { ...voice.settings, computer: it.name, here: false, picked: !!voice.choice, away: `${it.name} is off.`, preferences: undefined, models: undefined };
@@ -84,8 +95,22 @@ function pretend({ snapshot, computers, settings }) {
   window.fetch = async (input, init) => {
     const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
     const method = init?.method ?? "GET";
-    const [, route] = /\/voice\/((?:settings|setup|computers)(?:\/.*)?)$/.exec(pathname) ?? [];
+    const [, route] = /\/voice\/((?:settings|setup|computers|servers)(?:\/.*)?)$/.exec(pathname) ?? [];
     if (route && method !== "GET") voice.calls.push(`${method} ${route}${init.body ? ` ${init.body}` : ""}`);
+    if (route?.startsWith("servers/")) {
+      const kind = route.slice(8);
+      if (method === "DELETE") {
+        voice.servers[kind] = null;
+        voice.choice = "";
+        return Response.json(list());
+      }
+      const { key, secret, ...fields } = JSON.parse(init.body);
+      const { host } = new URL(fields.address);
+      if (key === "wrong") return refuse(`${host} does not accept this API key.`, 422);
+      voice.servers[kind] = { ...fields, host, company: kind === "online", has_key: key !== "", has_secret: secret !== "" };
+      voice.choice = kind;
+      return Response.json(list());
+    }
     if (route === "computers") {
       if (method === "PUT") voice.choice = JSON.parse(init.body).id;
       return Response.json(list());
@@ -218,6 +243,57 @@ try {
       await page.getByRole("button", { name: /^Automatic/ }).click();
       await page.getByRole("heading", { name: "Models on devbox" }).waitFor();
       await asked("talk", 'PUT computers {"id":""}');
+
+      // A server of one's own (#3685): its fields, a key that is wrong, and one that is right.
+      const elsewhere = page.getByRole("region", { name: "Somewhere Else", exact: true });
+      const place = (name) => elsewhere.getByRole("button", { name: new RegExp(`^${name}`) });
+      const own = page.getByRole("form", { name: "Your Own Server" });
+      await place("Your Own Server").click();
+      await own.getByText("Kollab uses it once the test passes.").waitFor();
+      await own.scrollIntoViewIfNeeded();
+      await shoot("10-own-server-new");
+      if (size.touch) {
+        for (const field of await own.getByRole("textbox").all()) assert.ok((await field.boundingBox()).height >= 44, `${where}: a field is big enough for a finger`);
+      }
+      await button("LiveKit", own).click();
+      await own.getByLabel("Address", { exact: true }).fill(`wss://${SERVER}`);
+      await own.getByLabel("API Key", { exact: true }).fill("wrong");
+      await own.getByLabel("API Secret", { exact: true }).fill("s1");
+      await own.getByLabel("API Secret", { exact: true }).press("Enter");
+      await own.getByRole("alert").getByText(`${SERVER} does not accept this API key.`).waitFor();
+      await own.scrollIntoViewIfNeeded();
+      await shoot("11-own-server-wrong-key");
+      await own.getByLabel("API Key", { exact: true }).fill("right");
+      await own.getByLabel("Voice", { exact: true }).fill("anna");
+      await button("Test", own).click();
+      await own.getByText("It hears and speaks").waitFor();
+      await page.getByText(`Your voice goes to ${SERVER}, your own server.`).waitFor();
+      assert.equal(await page.getByRole("heading", { name: /^Models on/ }).count(), 0);
+      await asked(...[["", "wrong"], ["anna", "right"]].map(([voice, key]) => `POST servers/server ${JSON.stringify({
+        address: `wss://${SERVER}`, speak_address: "", hearing_model: "", speaking_model: "", voice, key, secret: "s1", way: "livekit",
+      })}`));
+      await own.scrollIntoViewIfNeeded();
+      await shoot("12-own-server");
+
+      // The settings are about the server now.
+      await button("Back to Voice").click();
+      await page.getByRole("region", { name: "Agent Voice", exact: true }).getByText("anna", { exact: true }).waitFor();
+      await page.getByText(`Your voice goes to ${SERVER}, your own server. Only the words go to chatgpt.com.`).waitFor();
+      await shoot("13-voice-on-a-server");
+
+      // A company's service takes its place, and is taken away again.
+      await runsOn.getByRole("button", { name: "Change" }).click();
+      await place("Online Service").click();
+      const online = page.getByRole("form", { name: "Online Service" });
+      await online.getByLabel("API Key", { exact: true }).fill("k1");
+      await online.scrollIntoViewIfNeeded();
+      await shoot("14-online-service");
+      await button("Test", online).click();
+      await page.getByText("Your voice goes to openrouter.ai, a company's service.").waitFor();
+      await button("Remove", online).click();
+      await place("Online Service").getByText("Not set up").waitFor();
+      await page.getByRole("heading", { name: "Models on devbox" }).waitFor();
+      await page.evaluate(() => { window.__voice.calls.length = 0; });
       await close();
       assert.deepEqual(view.pageErrors, []);
       console.log(`voice runs on 904 at ${where}: ok`);

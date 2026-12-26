@@ -2,7 +2,7 @@
 // /voice/settings, and one route each for a model, a voice of one's own and the voiceprint.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EngineApi } from "../api";
-import { moves, type Download } from "./voice-setup";
+import { goesTo, moves, type Download, type VoiceServer } from "./voice-setup";
 
 export type Tone = "casual" | "neutral" | "professional";
 export type Thinking = "chat" | "low" | "off";
@@ -16,6 +16,8 @@ export type VoiceSettings = {
   picked: boolean;
   /** Why it does not answer. Then only what is said about the talk is known: preferences, voices and models are not. */
   away: string | null;
+  /** Voice runs on this server, and `computer` is its name (#3685). It has no preferences, voices and models either. */
+  server?: VoiceServer;
   preferences: {
     stt_engine: "parakeet" | "whisper";
     tts_engine: "vibevoice" | "kokoro";
@@ -139,23 +141,23 @@ export function answersLine({ answers }: VoiceSettings): string {
   return answers.with ? `with ${answers.with}, your pick in the ${answers.job === "voice" ? "Voice" : "Default"} column` : "with its own model";
 }
 
-/** Where the voice goes. */
-export const voiceLine = (computer: string, stays: boolean) =>
-  stays ? "Your voice stays on this computer." : `Your voice goes to ${computer}, your own computer, and stays there.`;
+/** Where the voice goes, from `goesTo`. */
+export const voiceLine = (goes: string | null) => (goes ? `Your voice goes to ${goes}.` : "Your voice stays on this computer.");
 
 /** Where the voice and the words go. */
-export function whereLine({ answers, computer, here }: VoiceSettings, phone: boolean): string {
-  const stays = here !== false && !phone;
-  if (!answers.remote && stays) return "Your voice and your words stay on this computer.";
-  const voice = voiceLine(computer, stays);
-  return answers.remote ? `${voice} Only the words go to ${answers.host || "the agent's model"}.` : voice;
+export function whereLine(settings: VoiceSettings, phone: boolean): string {
+  const { answers } = settings;
+  const goes = goesTo(settings, phone);
+  if (!answers.remote && !goes) return "Your voice and your words stay on this computer.";
+  return answers.remote ? `${voiceLine(goes)} Only the words go to ${answers.host || "the agent's model"}.` : voiceLine(goes);
 }
 
 /** What the page is open on. */
 export const thisDevice = (phone: boolean) => (phone ? "phone" : /^Mac/.test(navigator.platform) ? "Mac" : "computer");
 
 /** Which of the person's computers it is, and who picked it (#904). */
-export function computerNote({ system, here, picked }: VoiceSettings, phone: boolean): string {
+export function computerNote({ system, here, picked, server }: VoiceSettings, phone: boolean): string {
+  if (server) return server.company ? "a company's service" : "your own server";
   const kind = system === "Darwin" ? "Mac" : "computer";
   const which = here !== false && !phone ? `this ${kind}` : here === false && thisDevice(phone) === kind ? `your other ${kind}` : `your ${kind}`;
   return picked ? which : `${which}, picked by Kollab`;

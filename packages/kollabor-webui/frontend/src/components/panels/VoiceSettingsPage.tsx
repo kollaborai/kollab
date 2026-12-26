@@ -3,9 +3,7 @@ import { ArrowRight2Filled, TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
-import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { inPhoneApp } from "@/utils/page-route";
@@ -23,19 +21,15 @@ import {
   answersLine, computerNote, kokoroName, modelInUse, MODELS, reasonOf, SOUND, thisDevice, THINKING, TONES, useVoiceSettings,
   voiceLine, whereLine, type Reading, type Tone, type VoiceModel, type VoiceSettings,
 } from "@/voice/voice-settings";
-import { moves, shareOf, size, trouble } from "@/voice/voice-setup";
-import { Choice, Computers } from "./VoiceComputers";
+import { goesTo, moves, shareOf, size, trouble } from "@/voice/voice-setup";
+import { Computers } from "./VoiceComputers";
+import { CARD, Choice, Detail, FIELD, FIT, NOTE, Segments } from "./VoiceParts";
 
 type Page = ReturnType<typeof useVoiceSettings> & { settings: VoiceSettings; phone: boolean };
 
 /** What each voice says in each way of talking. The files come with Kollab. */
 const TONE_SOUNDS = import.meta.glob<string>("../../voice/tones/*.mp3", { eager: true, query: "?url", import: "default" });
 const toneSound = (voice: string, tone: Tone) => TONE_SOUNDS[`../../voice/tones/${voice.toLowerCase()}-${tone}.mp3`];
-
-const NOTE = "text-muted-foreground text-[13px]";
-/** In light, buttons and fields are as gray as a card. On this one they are darker. */
-const CARD = "bg-muted/50 not-dark:[--secondary:var(--input)] rounded-xl p-4";
-const FIELD = "bg-foreground/[0.08] focus-visible:bg-foreground/[0.14]";
 
 /** One setting: its name, what you change, and More for the parts that most people never need. */
 function Setting({ name, title = name, more, wrong, children }: {
@@ -76,39 +70,6 @@ function Setting({ name, title = name, more, wrong, children }: {
 }
 
 const Line = ({ children }: { children: ReactNode }) => <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1.5">{children}</div>;
-
-/** A part of More. */
-function Detail({ name, id, help, children }: { name: string; id?: string; help?: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col items-start gap-1.5">
-      {id ? <Label htmlFor={id} className="text-[13px]">{name}</Label> : <span className="text-[13px] font-medium">{name}</span>}
-      {children}
-      {help ? <p className="text-muted-foreground text-xs">{help}</p> : null}
-    </div>
-  );
-}
-
-const FIT = {
-  narrow: "grid gap-x-8 gap-y-4.5 grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))]",
-  wide: "grid gap-x-8 gap-y-4.5 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]",
-};
-
-function Segments<T extends string>({ name, options, value, onPick }: {
-  name: string;
-  options: readonly (readonly [T, string, ...unknown[]])[];
-  value: T;
-  onPick: (value: T) => void;
-}) {
-  return (
-    <div role="group" aria-label={name} className={segmentedTrack}>
-      {options.map(([id, label]) => (
-        <button key={id} type="button" aria-pressed={id === value} onClick={() => onPick(id)} className={segmentedItem(id === value, "pointer-coarse:min-h-10")}>
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** What the person typed and did not save yet. `done` saves it, and so does closing the page. */
 function useTyped(save: (typed: string) => void) {
@@ -584,8 +545,8 @@ export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders 
       <div className="@container flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-2.5 pb-6 sm:px-6">
         <p className="text-muted-foreground text-sm">Pick the computer that hears you and speaks. Your agents can be on any of your computers.</p>
         <Computers api={api} phone={phone} onChange={another} onNetwork={onNetwork} />
-        {settings && !away && status?.state === "ready" ? <Models page={{ ...state, settings, phone }} /> : null}
-        {settings && !away && status?.state !== "unsupported" ? <p className={NOTE}>{voiceLine(settings.computer, settings.here !== false && !phone)}</p> : null}
+        {settings && !settings.server && !away && status?.state === "ready" ? <Models page={{ ...state, settings, phone }} /> : null}
+        {settings && !away && status?.state !== "unsupported" ? <p className={NOTE}>{voiceLine(goesTo(settings, phone))}</p> : null}
       </div>
     );
   }
@@ -595,11 +556,11 @@ export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders 
   }
   const page: Page = { ...state, settings, phone };
   const wrongAt = (at: string) => (wrong?.at === at ? wrong.line : null);
-  const { preferences, personality, own_voice } = settings;
-  const kokoro = preferences.tts_engine === "kokoro";
+  const { preferences, personality, own_voice, server } = settings;
+  const kokoro = preferences?.tts_engine === "kokoro";
   const say = (tone: Tone) => {
     void save("talk", { personality: tone });
-    const url = !kokoro && !own_voice && toneSound(preferences.vibevoice_voice, tone);
+    const url = !server && !kokoro && !own_voice && toneSound(preferences.vibevoice_voice, tone);
     if (url) void play(tone, url);
   };
   return (
@@ -607,7 +568,14 @@ export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders 
       <Setting name="Ready" title={<><TickCircleFilled className="text-highlight size-4.5" aria-hidden="true" />Ready</>}>
         <Line><Button type="button" size="sm" variant="secondary" onClick={() => setup?.shown()}>Run Setup Again</Button></Line>
       </Setting>
-      <Setting name="Agent Voice" wrong={wrongAt("voice")} more={<SpeaksWith page={page} />}>
+      {server ? (
+        <Setting name="Agent Voice">
+          <Line>
+            <span className="text-sm">{server.voice || "Its own"}</span>
+            <span className={NOTE}>from {server.host}</span>
+          </Line>
+        </Setting>
+      ) : <Setting name="Agent Voice" wrong={wrongAt("voice")} more={<SpeaksWith page={page} />}>
         <VoiceNames
           names={kokoro ? settings.voices.kokoro.map(kokoroName) : settings.voices.vibevoice}
           picked={kokoro ? kokoroName(preferences.kokoro_voice) : own_voice ? null : preferences.vibevoice_voice}
@@ -621,7 +589,7 @@ export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders 
           }}
           className="grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]"
         />
-      </Setting>
+      </Setting>}
       {REACHABLE && navigator.mediaDevices ? <MicrophoneSetting phone={phone} /> : null}
       <Setting
         name="How It Talks"
@@ -639,7 +607,8 @@ export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders 
         <p className={NOTE}>“{TONES.find(([tone]) => tone === personality)![2]}”</p>
         {failed ? <p role="status" className={NOTE}>This sample cannot play here.</p> : null}
       </Setting>
-      <OnlyMyVoice api={api} page={page} />
+      {server ? <Setting name="Only My Voice"><Line><span className={NOTE}>Works when one of your computers hears you.</span></Line></Setting>
+        : <OnlyMyVoice api={api} page={page} />}
       <Setting name="Runs On">
         <Line>
           <span className="text-sm">{settings.computer}</span>

@@ -271,6 +271,7 @@ async def test_the_setup_is_only_the_part_of_this_computer(web, world):  # noqa:
     world.me.state, world.room.state = "unsupported", "needed"
     await add(web)
     now = await world.computers.setup()
+    assert (now["computer"], now["here"], now["server"]["company"]) == (HOST, False, False), "the pages say whose it is"
     assert (now["state"], now["computer"], now["here"], now["voice"]) == ("needed", HOST, False, None)
     assert now["total"] == world.room.total and list(now["parts"]) == ["support"]
     assert (await world.computers.start())["state"] == "running" and not world.computers._warming

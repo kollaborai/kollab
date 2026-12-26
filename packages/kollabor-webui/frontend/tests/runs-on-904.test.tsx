@@ -15,7 +15,7 @@ import { VoiceButtons } from "@/voice/voice-buttons";
 import { canBePicked, kindLine, stateLine, type VoiceComputer, type VoiceComputers } from "@/voice/voice-computers";
 import { useMicrophone, VoiceNotice, VoiceRoomProvider } from "@/voice/voice-room";
 import { computerNote, whereLine, type VoiceSettings } from "@/voice/voice-settings";
-import { AWAY_MS, VoiceSetup, type VoiceSetupStatus } from "@/voice/voice-setup";
+import { AWAY_MS, goesTo, VoiceSetup, type VoiceSetupStatus } from "@/voice/voice-setup";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -237,7 +237,7 @@ describe("the page Voice", () => {
     [off, "studio Is Off", "Voice runs there. Turn it on, or pick another computer."],
     [{ ...off, problem: { kind: "closed" as const, detail: "" } }, "studio Is Closed to Other Computers", "set Trust to Open"],
     [{ ...off, problem: { kind: "old" as const, detail: "" } }, "studio Needs a Newer Kollab", "Update Kollab there"],
-    [status({ state: "unsupported" }), "Voice Cannot Run on This Computer", "Another of your computers can hear you and speak."],
+    [status({ state: "unsupported" }), "Voice Cannot Run on This Computer", "Another of your computers can hear you and speak, or a server."],
   ] as [VoiceSetupStatus, string, string][])("says why nothing hears you, and opens the list: %#", async (now, title, line) => {
     const { setup, opened } = await show(new Engine(list(), now), () => <VoiceSetupPage onClose={() => undefined} />);
     expect(document.querySelector("h3")?.textContent).toBe(title);
@@ -382,8 +382,9 @@ describe("the chat", () => {
 
   it("says where the voice goes in a talk", () => {
     const view = { remote_llm: true, remote_llm_host: "chatgpt.com" } as VoiceSessionView;
-    expect(talkLine(view, false, "studio"))
+    const goes = goesTo({ computer: "studio", here: false }, false);
+    expect(talkLine(view, false, goes))
       .toBe("Talk instead of typing. Your voice goes to studio, your own computer, and stays there. Only the words go to chatgpt.com.");
-    expect(talkLine({ ...view, remote_llm: false }, false, "studio")).toBe("Talk instead of typing. Your voice goes to studio, your own computer, and stays there.");
+    expect(talkLine({ ...view, remote_llm: false }, false, goes)).toBe("Talk instead of typing. Your voice goes to studio, your own computer, and stays there.");
   });
 });

@@ -56,12 +56,12 @@ class ServerVoice:
         self.id, self.server, self.name = kind, server, host_of(server.address)
 
     async def ask(self, what: str, **_data: Any) -> dict[str, Any]:
+        who = {"computer": self.name, "system": "", "server": about(self.id, self.server)}
         if what == "status":
             nothing_to_bring = {"downloaded": 0, "total": 0, "seconds_left": None, "parts": {}}
-            who = {"computer": self.name, "voice": None, "system": "", "apple_chip": False}
-            return {"state": "ready", "problem": None, **nothing_to_bring, **who}
+            return {"state": "ready", "problem": None, **nothing_to_bring, **who, "voice": None, "apple_chip": False}
         if what == "settings":
-            return {"computer": self.name, "system": "", "server": about(self.id, self.server)}
+            return who
         raise invalid(ONLY_HERE)
 
 

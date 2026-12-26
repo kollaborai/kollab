@@ -51,11 +51,11 @@ export function loudness(samples: Float32Array): number {
   return Math.min(1, Math.max(0, (decibels + 50) / 40));
 }
 
-/** Where the voice and the words go. The engine says so with the first talk. `other`: a computer elsewhere hears and speaks. */
-export function talkLine(view: VoiceSessionView | null, phone: boolean, other: string | null = null): string {
+/** Where the voice and the words go. The engine says so with the first talk. `goes`: what `goesTo` says of the voice. */
+export function talkLine(view: VoiceSessionView | null, phone: boolean, goes: string | null = null): string {
   if (!view) return "Talk instead of typing. The first time, Kollab sets voice up for you.";
-  if (!view.remote_llm && !phone && !other) return "Talk instead of typing. Your voice and your words stay on this computer.";
-  const voice = other ? `Your voice goes to ${other}, your own computer, and stays there.`
+  if (!view.remote_llm && !phone && !goes) return "Talk instead of typing. Your voice and your words stay on this computer.";
+  const voice = goes ? `Your voice goes to ${goes}.`
     : phone ? "Your voice goes to your own computer and stays there." : "Your voice stays on this computer.";
   const words = view.remote_llm ? ` Only the words go to ${view.remote_llm_host || "the agent's model"}.` : "";
   return `Talk instead of typing. ${voice}${words}`;
@@ -89,9 +89,13 @@ const ABOUT_THE_COMPUTER: [RegExp, string, VoiceNotice["does"]][] = [
   [/^Voice cannot run on this computer\.$/, "Choose Where It Runs", "choose"],
   [/ Voice runs there\.$| use its voice\.$| needs a newer Kollab\.$/, "Change", "choose"],
   [/ does not answer( any more)?\.$/, "Start Again", "start"],
+  [/ Type it again\.$/, "Change", "choose"], // the key of a server (#3685)
 ];
 
-/** One line and one button for what went wrong; null while all is well. `other`: see talkLine. */
+/** The engine's words on a phone: the computer it speaks of is not the one in the hand. */
+export const onPhone = (line: string) => line.replace(/\b(t)his computer\b/gi, (_, t) => `${t === "T" ? "Your" : "your"} computer`);
+
+/** One line and one button for what went wrong; null while all is well. `other`: a computer elsewhere hears and speaks. */
 export function voiceNotice(room: VoiceRoomState, phone = false, other: string | null = null): VoiceNotice | null {
   const { error, trouble, instead } = room;
   const again = isActive(room) ? "toggle" : "start";
@@ -105,7 +109,7 @@ export function voiceNotice(room: VoiceRoomState, phone = false, other: string |
   if (isActive(room) || error === NOT_SET_UP) return { line: error, button: null, does: null };
   if (/active in another chat|room was replaced|newer voice activation/i.test(error)) return { line: "Voice is on in another chat.", button: "Use It Here", does: "start" };
   const [, button, does] = ABOUT_THE_COMPUTER.find(([says]) => says.test(error)) ?? [];
-  if (button && does) return { line: phone ? error.replace("this computer", "your computer") : error, button, does };
+  if (button && does) return { line: phone ? onPhone(error) : error, button, does };
   if (room.state === "resource_shortage") {
     return { line: `${other ?? "This computer"} ran out of memory.`, button: "Start Again", does: "start", why: error };
   }

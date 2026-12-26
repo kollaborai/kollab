@@ -8,6 +8,21 @@ export type Download = Bytes & {
   state: "needed" | "running" | "paused" | "ready" | "error" | "unsupported";
   problem: { kind: "internet" | "space" | "memory" | "other"; detail: string; needed?: number; free?: number } | null;
 };
+/** A server that hears and speaks in place of a computer (#3685). The engine gives its keys to no page. */
+export type VoiceServer = {
+  way: "api" | "websocket" | "livekit";
+  address: string;
+  /** Only "websocket" has two. */
+  speak_address: string;
+  hearing_model: string;
+  speaking_model: string;
+  voice: string;
+  host: string;
+  /** It is a company's, for everybody who pays. */
+  company: boolean;
+  has_key: boolean;
+  has_secret: boolean;
+};
 /** Why another computer that hears and speaks does not answer: it is off, lets nobody in from here, or is too old. */
 export type Away = "off" | "closed" | "old";
 export type VoiceSetupStatus = Omit<Download, "state" | "problem"> & {
@@ -18,6 +33,8 @@ export type VoiceSetupStatus = Omit<Download, "state" | "problem"> & {
   /** The name of the computer that voice runs on, and whether that is the one behind this page. */
   computer: string;
   here: boolean;
+  /** Voice runs on this server. Then `computer` is its name. */
+  server?: VoiceServer;
   /** The picked voice. Null when the picked speech engine has no samples. */
   voice: string | null;
 };
@@ -181,8 +198,13 @@ export const moves = (status: Download | VoiceSetupStatus | null) => status?.sta
 
 export const setupPending = (status: VoiceSetupStatus | null) =>
   !!status && !["ready", "unsupported", "away"].includes(status.state);
-/** The other computer that hears and speaks. Null while this one does. */
+/** The other computer, or the server, that hears and speaks. Null while this computer does. */
 export const elsewhere = (status: VoiceSetupStatus | null) => (status?.here === false ? status.computer : null);
+/** Where the person's voice goes, in words. Null: it stays on the computer of this page. */
+export function goesTo({ computer, here, server }: Pick<VoiceSetupStatus, "computer" | "here" | "server">, phone: boolean): string | null {
+  if (server) return `${computer}, ${server.company ? "a company's service" : "your own server"}`;
+  return here === false || phone ? `${computer}, your own computer, and stays there` : null;
+}
 
 export const shareOf = ({ downloaded, total }: Bytes) => (total ? Math.min(1, downloaded / total) : 0);
 /** How full the ring is. The first packages count when they are here, so until then it spins. */
