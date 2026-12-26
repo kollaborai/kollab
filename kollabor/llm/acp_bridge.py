@@ -1498,7 +1498,9 @@ class ACPRunner:
         origin: dict[str, Any] | None = None,
         images: tuple[dict[str, str], ...] = (),
         queue_handoff_batch: object | None = None,
+        first: bool = False,
     ) -> ACPAdmission:
+        """Queue a prompt. ``first``: it finishes a turn that was cut, so it goes in front, also into a full queue."""
         # While the harness restarts (after a failed or cancelled prompt) its
         # connection is briefly gone; a request then waits in the queue like one
         # admitted before the failure, and the worker settles it.
@@ -1539,13 +1541,16 @@ class ACPRunner:
         admission = ACPAdmission(
             request_id, source, thread_id, generation, turn_id, text, future, dict(origin or {}), images
         )
-        try:
-            self._queue.put_nowait(admission)
-        except asyncio.QueueFull as exc:
-            raise ACPError(
-                "ACP prompt queue is full", error_class="queue_full",
-                cause=type(exc).__name__,
-            ) from exc
+        if first:
+            self._queue._queue.appendleft(admission)
+        else:
+            try:
+                self._queue.put_nowait(admission)
+            except asyncio.QueueFull as exc:
+                raise ACPError(
+                    "ACP prompt queue is full", error_class="queue_full",
+                    cause=type(exc).__name__,
+                ) from exc
         self._queue_changed.set()
         if batch is not None and queue_handoff_batch is batch:
             # Put the whole accepted prefix ahead of every older queued ACP
@@ -1969,7 +1974,6 @@ class ACPRunner:
             or dispatch_order < 1
         ):
             dispatch_order = 0
-        stop_reason = None
         try:
             if admission.images and not self.supports_image_input:
                 raise ACPError(
@@ -2037,7 +2041,6 @@ class ACPRunner:
             if identity is self._worker_identity and self.update_callback is not None:
                 self.update_callback({
                     "kind": "turn_finished",
-                    "stop_reason": stop_reason,
                     "request_id": admission.request_id,
                     "turn_id": turn_id,
                     "generation": generation,
@@ -2708,8 +2711,6 @@ class ACPRunner:
         # Wake an idle consumer without relying on cancellation of a Queue.get
         # waiter, which can remain pending under SDK callbacks.
         if worker is not None and not worker.done():
-            if self.before_prompt is not None and self._active_rpc_task is None:
-                worker.cancel()
             self._queue.put_nowait(None)
             self._queue_changed.set()
         if self._active_future is not None and not self._active_future.done():

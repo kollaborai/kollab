@@ -133,6 +133,13 @@ def option_values(option: dict[str, Any] | None) -> list[str]:
 class ACPOrchestrator:
     """Own one ACP runner for one daemon identity/profile."""
 
+    #: None until a turn of this program ended or a cost came in, then whether it says its cost in dollars (#3559).
+    reports_cost: bool | None = None
+    _process_cost = 0.0  # what the running process has said so far
+    _spend_cut_turn: tuple[object, int] | None = None
+    _spend_wait_runner: ACPRunner | None = None
+    _spend_notice_shown = False
+
     def __init__(
         self,
         event_bus: Any,
@@ -142,12 +149,7 @@ class ACPOrchestrator:
         permission_decider: Any = None,
     ) -> None:
         self.event_bus = event_bus
-        self.reports_cost: bool | None = None
-        self._counted_process_cost = 0.0
-        self._spend_cut_turn: tuple[object, int] | None = None
         self._spend_grace_tasks: set[asyncio.Task] = set()
-        self._spend_notice_shown = False
-        self._spend_waiting = False
         self.identity = identity
         self.hub_plugin = hub_plugin
         self.permission_decider = permission_decider
@@ -249,8 +251,8 @@ class ACPOrchestrator:
     def is_processing(self) -> bool:
         """Whether an admitted ACP turn is active or waiting in FIFO."""
         runner = self._runner
-        if getattr(self, "_spend_waiting", False) and runner is not None:
-            return bool(getattr(runner, "_active_rpc_task", None))
+        if runner is not None and self._spend_wait_runner is runner:
+            return False  # its prompts wait for a higher limit; nothing runs
         return bool(
             self._completion_tasks
             or (runner is not None and getattr(runner, "is_processing", False) is True)
@@ -729,8 +731,7 @@ class ACPOrchestrator:
         if runner is not self._runner:
             return
         if state == "starting":
-            self._counted_process_cost = 0.0
-            self._set_reports_cost(None)
+            self._process_cost = 0.0
         if state == "starting" and self.hub_plugin is not None:
             token, generation = self.hub_plugin.rotate_acp_hub_binding()
             self._binding = (token, generation)
@@ -808,6 +809,7 @@ class ACPOrchestrator:
         queue_handoff: Any = None,
         queue_handoff_batch: object | None = None,
         prompt_context: str | None = None,
+        first: bool = False,
     ) -> ACPAdmission:
         if self.closing_reason:
             raise ACPError(self.closing_reason)
@@ -848,9 +850,11 @@ class ACPOrchestrator:
             raise ValueError("invalid deferred queue admission")
         if source == "agent" and (origin or {}).get("sender"):
             text = f"Message from {origin['sender']} [thread:{thread_id or ''}]\n{text}"
-        kwargs = {"images": images} if images else {}
+        kwargs: dict[str, Any] = {"images": images} if images else {}
         if queue_handoff_batch is not None:
             kwargs["queue_handoff_batch"] = queue_handoff_batch
+        if first:
+            kwargs["first"] = True
         # The handoff carries model-only room context separately from the
         # recorded human text and the small locale hint supplied by a phone.
         if queue_handoff is not None:
@@ -1168,6 +1172,8 @@ class ACPOrchestrator:
             return
         if not self._observations and not self._unwritten_observations:
             return
+        if self.spend_paused:
+            return  # they go out together after the pause, not one prompt each into a short queue
         # A message whose history row is still missing keeps its place in the
         # retry queue until a row lands. A failed retry is kept, never dropped
         # (#581).
@@ -2231,40 +2237,44 @@ class ACPOrchestrator:
 
     @property
     def spend_paused(self) -> bool:
-        llm = self.event_bus.get_service("llm_service")
-        limit = getattr(llm, "spend_limit", None)
+        bus = getattr(self, "event_bus", None)
+        limit = getattr(bus.get_service("llm_service"), "spend_limit", None) if bus is not None else None
         return limit is not None and limit.paused
 
     async def _wait_for_limit(self) -> None:
-        # ponytail: the per-agent limit can change in another process, so poll only while paused.
+        """Before each prompt: wait while the agent is at its limit. Then a turn that the limit cut goes on first."""
+        runner = self._runner
+        if runner is None:
+            return
         self._notice_spend_pause()
-        self._spend_waiting = True
+        waited = False
+        self._spend_wait_runner = runner
         try:
-            while self.spend_paused:
+            # ponytail: another process can raise the limit, so ask once a second. Ends at once when there is no wait.
+            while not runner._closing and (self.spend_paused or not self._go_on_with_cut_turn()):
+                waited = True
                 await spend_poll_sleep(1)
         finally:
-            self._spend_waiting = False
-        self._spend_notice_shown = False
-        runner = self._runner
-        llm = self.event_bus.get_service("llm_service")
-        stats = getattr(llm, "session_stats", None)
-        if (runner is None or not isinstance(stats, dict) or not stats.get("cut_by_spend_limit")
-                or not runner._queue_release.is_set() or runner._queue_handoff_batch is not None):
-            return
-        # Reserve the continuation even when all normal admission slots are occupied.
-        queue = runner._queue
-        maximum = queue._maxsize
-        queue._maxsize = 0
+            if self._spend_wait_runner is runner:
+                self._spend_wait_runner = None
+        if waited and not runner._closing:
+            self._notice_spend_pause()
+            self._flush_observations()
+
+    def _go_on_with_cut_turn(self) -> bool:
+        """Finish a turn that the limit cut. False when that is not possible yet, such as during a start."""
+        stats = getattr(self.event_bus.get_service("llm_service"), "session_stats", None)
+        if not isinstance(stats, dict) or not stats.get("cut_by_spend_limit"):
+            return True
         try:
-            admission = self.admit(
+            self.admit(
                 "Continue where you stopped.", request_id=f"spend-limit-{uuid.uuid4().hex}",
-                source="spend_limit", record=False,
+                source="spend_limit", record=False, first=True,
             )
-            queue._queue.remove(admission)
-            queue._queue.appendleft(admission)
-            stats.pop("cut_by_spend_limit", None)
-        finally:
-            queue._maxsize = maximum
+        except ACPError:
+            return False
+        stats.pop("cut_by_spend_limit", None)
+        return True
 
     def _count_spend_report(self, cost: Any) -> None:
         """Count cumulative USD reports once, even when a process restarts."""
@@ -2288,8 +2298,8 @@ class ACPOrchestrator:
         stats = getattr(llm, "session_stats", None)
         if not isinstance(stats, dict):
             return
-        delta = amount - self._counted_process_cost if amount >= self._counted_process_cost else amount
-        self._counted_process_cost = amount
+        delta = amount - self._process_cost if amount >= self._process_cost else amount
+        self._process_cost = amount
         stats["total_cost_usd"] = float(stats.get("total_cost_usd", 0.0) or 0.0) + delta
         changed = self.reports_cost is not True
         self.reports_cost = True
@@ -2397,8 +2407,6 @@ class ACPOrchestrator:
                     observed.text += str(update.get("text") or "")
         payload = update.get("payload") or {}
         llm = self.event_bus.get_service("llm_service")
-        if kind == "turn_finished" and update.get("stop_reason") == "end_turn" and self.reports_cost is None:
-            self._set_reports_cost(False)
         if kind == "turn_start":
             stats = getattr(llm, "session_stats", None)
             if isinstance(stats, dict):

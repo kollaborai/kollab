@@ -101,11 +101,11 @@ cost and the persisted setting.
 
 ## Decisions
 
-ACP cost reports are cumulative per process in USD. Kollab keeps earlier process
-costs in the chat, pauses queued prompts at the limit, and waits briefly before
-cancelling an active turn so a completed response is preserved. A session that
-does not report a cost has an unknown price.
-
+ACP cost reports are cumulative per process in USD. Kollab keeps what earlier
+processes cost in the chat. Prompts wait at the limit, in front of the program.
+The cost of a turn comes just before its end, so an active turn gets two seconds
+to end by itself before it is cancelled. A turn that was cut goes on first after
+the pause. A program that ends a turn without a cost has an unknown price.
 
 The issue lead chose API prices including subscription usage and counting
 estimated tokens, because missing usage must not bypass a limit. The builder

@@ -49,6 +49,15 @@ def wait_for(what, ready, seconds=90):
 class Stack:
     """An engine, one agent and their model. The next ``tools`` answers run a command, so each needs another call."""
 
+    profile = "dollar"
+
+    def _profiles(self, _base: Path) -> dict:
+        model = {
+            "provider": "custom", "model": "dollar-model", "api_key": "local",
+            "base_url": f"http://127.0.0.1:{self.model.server_port}/v1",
+        }
+        return {"dollar": model, "home-made": {**model, "model": "home-made-model"}}
+
     def __init__(self, base: Path) -> None:
         self.calls: list[str] = []
         self.replies: list[str] = []
@@ -56,15 +65,12 @@ class Stack:
         self.model = self._start_model()
         self.state = base / "home" / ".kollab-dev" / ".kollab"
         self.state.mkdir(mode=0o700, parents=True)
-        model = {
-            "provider": "custom", "model": "dollar-model", "api_key": "local",
-            "base_url": f"http://127.0.0.1:{self.model.server_port}/v1",
-        }
-        profiles = {"dollar": model, "home-made": {**model, "model": "home-made-model"}}
         (self.state / "pricing.json").write_text(json.dumps(PRICES))
         (self.state / "config.json").write_text(json.dumps({
             "application": {"setup_completed": True},
-            "kollabor": {"llm": {"active_profile": "dollar", "default_profile": "dollar", "profiles": profiles}},
+            "kollabor": {"llm": {
+                "active_profile": self.profile, "default_profile": self.profile, "profiles": self._profiles(base),
+            }},
         }))
         env = ui_stack.stack_env(base / "home", REPO)
         env["KOLLAB_HUB_SOCKET_ROOT"] = str(ui_stack.hub_dir(base))
@@ -139,11 +145,10 @@ class Stack:
     def spend(self):
         return self.api("GET", self.chat)["spend_limit"]
 
-    @property
-    def agent_starts(self):
-        """How often the agent's process has started, by its own log."""
+    def logged(self, line):
+        """How often the agent has written ``line`` into its own log."""
         logs = [path.read_text(errors="replace") for path in self.state.rglob("kollab.log")]
-        return sum(text.count("Application startup complete") for text in logs)
+        return sum(text.count(line) for text in logs)
 
 
 @pytest.fixture(scope="module")
@@ -178,9 +183,10 @@ def test_a_paused_agent_stays_paused_over_a_restart_and_goes_on_after_a_raise(ch
     chat.say("fix the test")
     wait_for("the pause", lambda: chat.spend["paused"])
     wait_for("the end of the reply", lambda: chat.replies)
-    before, starts = chat.spend, chat.agent_starts
+    start = "Application startup complete"
+    before, starts = chat.spend, chat.logged(start)
     chat.api("POST", f"{chat.chat}/restart-agent")
-    wait_for("the agent's second start", lambda: chat.agent_starts == starts + 1)
+    wait_for("the agent's second start", lambda: chat.logged(start) == starts + 1)
     wait_for("the engine's new connection", lambda: chat.api("GET", f"{chat.chat}/context"))
     assert chat.spend == before
     assert len(chat.calls) == 1

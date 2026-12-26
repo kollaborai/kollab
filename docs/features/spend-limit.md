@@ -6,5 +6,4 @@ Kollab counts model usage at API prices, including when the model is used throug
 
 When Kollab does not know a model's price, it cannot count the cost. If a limit is active, the agent pauses before its next model call and you can turn the limit off.
 
-
-Claude Code reports its own cost at the end of a turn. Kollab pauses after the turn that reaches the limit, so the turn can take the total past it. Codex does not report a cost, so its session shows No price known after its first turn.
+Claude Code says what it has cost at the end of each turn. Kollab pauses the chat after the turn that reaches the limit, so one long turn can take the total well past it. When Claude Code goes on for more than two seconds after it named the cost, Kollab stops that turn, and the agent finishes it once you raise the limit. Codex does not say what it costs. Its chats show **No price known** after the first turn, and an active limit pauses them until you turn it off.
