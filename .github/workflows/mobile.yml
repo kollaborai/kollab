@@ -110,6 +110,9 @@ jobs:
       - name: Install Rust iOS target
         run: rustup target add aarch64-apple-ios
 
+      - name: Test the seal of the notifications
+        run: swift test --package-path desktop/src-tauri/plugins/notifications/ios/Seal
+
       # Tauri 2.12.0 reads these IOS_* values, imports the certificate into a
       # temporary keychain, and installs the provisioning profile for signing.
       - name: Build signed App Store IPA
@@ -229,6 +232,11 @@ jobs:
       ANDROID_NDK_VERSION: 29.0.14206865
       ANDROID_SIGNING_AVAILABLE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE != '' && secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD != '' && secrets.ANDROID_UPLOAD_KEY_ALIAS != '' && secrets.ANDROID_UPLOAD_KEY_PASSWORD != '' }}
       PLAY_UPLOAD_AVAILABLE: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+      # Not secret: every copy of the app holds them. Without them the app hides its notifications (#3537).
+      KOLLAB_FIREBASE_APP_ID: ${{ vars.KOLLAB_FIREBASE_APP_ID }}
+      KOLLAB_FIREBASE_API_KEY: ${{ vars.KOLLAB_FIREBASE_API_KEY }}
+      KOLLAB_FIREBASE_PROJECT_ID: ${{ vars.KOLLAB_FIREBASE_PROJECT_ID }}
+      KOLLAB_FIREBASE_SENDER_ID: ${{ vars.KOLLAB_FIREBASE_SENDER_ID }}
     steps:
       # One clock for every entry point (direct dispatch or publish.yml): seconds since
       # 2026-01-01 UTC only grow, fit Android's versionCode limit until 2092, and differ per run.
@@ -345,6 +353,14 @@ jobs:
           KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
           KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
         run: cargo tauri android build --target aarch64 --apk --debug --ci
+
+      # After the build, because the build writes the list of Gradle projects.
+      - name: Test the seal of the notifications
+        if: >-
+          github.event_name == 'pull_request' ||
+          env.ANDROID_SIGNING_AVAILABLE != 'true'
+        working-directory: desktop/src-tauri/gen/android
+        run: ./gradlew :tauri-plugin-kollab-notifications:testDebugUnitTest
 
       - name: Collect APK and enforce 16 KB native page alignment
         if: >-

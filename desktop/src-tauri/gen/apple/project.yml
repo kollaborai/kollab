@@ -46,6 +46,10 @@ targets:
     info:
       path: kollab-desktop_iOS/Info.plist
       properties:
+        NSCameraUsageDescription: "Kollab uses the camera to scan the QR code from your computer and to take photos you attach to a chat."
+        NSMicrophoneUsageDescription: "Kollab uses the microphone when you talk to your agents."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
         UILaunchStoryboardName: LaunchScreen
@@ -63,6 +67,9 @@ targets:
         CFBundleVersion: "0.36.0"
     entitlements:
       path: kollab-desktop_iOS/kollab-desktop_iOS.entitlements
+      properties:
+        aps-environment: development
+        keychain-access-groups: ["$(AppIdentifierPrefix)ai.kollabor.kollab.shared"]
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -79,6 +86,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
       groups: [app]
     dependencies:
+      - target: KollabNotifications
+        embed: true
       - framework: libapp.a
         embed: false
       - sdk: CoreGraphics.framework
@@ -96,3 +105,38 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  KollabNotifications:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: NotificationService/NotificationService.swift
+      - path: ../../plugins/notifications/ios/Seal/Sources/KollabSeal/Seal.swift
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Kollab
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService"
+    entitlements:
+      path: NotificationService/NotificationService.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)ai.kollabor.kollab.shared"]
+    settings:
+      base:
+        PRODUCT_NAME: KollabNotifications
+        PRODUCT_BUNDLE_IDENTIFIER: ai.kollabor.kollab.NotificationService
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SKIP_INSTALL: true
+    postBuildScripts:
+      # Tauri writes the app's version and build number right before the build. Apple wants the same two in the extension.
+      - name: Take the App's Version Numbers
+        basedOnDependencyAnalysis: false
+        inputFiles: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"]
+        script: |
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            value=$(/usr/libexec/PlistBuddy -c "Print :$key" "$SRCROOT/kollab-desktop_iOS/Info.plist") || exit 1
+            /usr/libexec/PlistBuddy -c "Set :$key $value" "$TARGET_BUILD_DIR/$INFOPLIST_PATH" || exit 1
+          done

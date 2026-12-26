@@ -10,6 +10,7 @@ import {
   KeyFilled,
   Microphone2Filled,
   MobileFilled,
+  NotificationFilled,
   PlayCircleFilled,
   RefreshFilled,
   Setting2Filled,
@@ -44,6 +45,7 @@ import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
 import { inPhoneApp, inStoreDemo } from "@/utils/page-route";
 import { phoneAppLinkBridge } from "@/phonelink/loader/app-shell";
+import { nativeNotifications } from "@/phonelink/notifications";
 import { ApiError, SESSIONLESS_PANELS } from "@/api";
 import { confirmedPayload } from "./confirm";
 import { serializeDraft, type Draft } from "./FieldRenderer";
@@ -73,6 +75,7 @@ import {
 import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { BiometricSettingsPanel } from "./BiometricSettings";
+import { NotificationSettingsPanel } from "./NotificationSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
@@ -101,6 +104,7 @@ const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }
   key: KeyFilled,
   global: GlobalFilled,
   mobile: MobileFilled,
+  notification: NotificationFilled,
   "microphone-2": Microphone2Filled,
   component: ComponentFilled,
   "document-text": DocumentTextFilled,
@@ -291,6 +295,9 @@ export function PanelHost({
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const isMobile = useIsMobile();
+  const notifications = useMemo(() => nativeNotifications(), []);
+  const [notificationsAvailable, setNotificationsAvailable] = useState(Boolean(notifications && !notifications.available));
+  useEffect(() => { void notifications?.available?.().then(setNotificationsAvailable, () => undefined); }, [notifications]);
   const sessionId = session.session_id;
   const api = useMemo(() => mode === "app" && session.device
     ? engineApi.remoteDeviceSettings(sessionId) : engineApi, [engineApi, mode, session.device, sessionId]);
@@ -1072,8 +1079,8 @@ export function PanelHost({
 
   const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
   const appAreas = SETTINGS_TABS.filter((item) =>
-    item.id === "security"
-      ? __KOLLAB_STORE_BUILD__ && !session.device
+    item.id === "security" || item.id === "notifications"
+      ? __KOLLAB_STORE_BUILD__ && !session.device && (item.id === "security" || notificationsAvailable)
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||
@@ -1095,6 +1102,8 @@ export function PanelHost({
     <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Pair a computer to use {selectedAppAreaLabel}.</p>
   ) : selectedAppArea === "sidebar" ? (
     <div ref={sidebarSettingsRef} className="flex min-h-0 flex-1 flex-col" />
+  ) : selectedAppArea === "notifications" ? (
+    notifications && <NotificationSettingsPanel api={api} native={notifications} />
   ) : selectedAppArea === "security" ? (
     <BiometricSettingsPanel />
   ) : selectedAppArea === "agent-types" ? (
