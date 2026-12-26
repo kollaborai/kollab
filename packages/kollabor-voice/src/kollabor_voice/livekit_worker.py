@@ -6,8 +6,8 @@ to stdin so its engine token is not inherited through the process environment.
 
 The session mirrors ~/dev/livekit-demo: Silero VAD, the local v1-mini turn
 detector, VAD interruptions. Speech-to-text and text-to-speech are nodes over
-the shared voice service (Parakeet, VibeVoice); there is no second model
-manager and no HTTP voice server. There is no LLM here either: the Kollab agent
+the shared voice service (Parakeet, VibeVoice), here or on another of the
+person's computers (#904); there is no second model manager. There is no LLM here either: the Kollab agent
 itself is in the room (#3506). The user's words go to it as POST
 /voice/sessions/{id}/turns, and each line it says with its speak tool comes back
 over one stream, /voice/sessions/{id}/speech, that stays open for the room's life.
@@ -55,6 +55,7 @@ from livekit.plugins import silero
 
 from kollabor_voice.turn_errors import rejected_detail
 
+from .far_speech import FarSpeech
 from .speech_adapter import AdapterError, AudioFrame, RoomBinding, SpeechAdapter
 
 log = logging.getLogger(__name__)
@@ -68,6 +69,7 @@ PARENT_POLL_S = 1.0
 RECONNECT_S = 1.0
 AGENT_AWAY_S = 5.0  # words wait this long for the agent to be back, then the user is told
 SPEECH_SILENT_S = 45.0  # the Engine sends something every 15 s: past this its stream is dead
+LINK_TIMEOUT_S = 75.0  # the other computer may have to start its voice service first (#904)
 # How long a pause may be before it ends the user's turn. LiveKit learns it from how this
 # user talks, between these bounds (#3501); its own 0.5 s cuts people off mid-thought.
 ENDPOINTING = {"mode": "dynamic", "min_delay": 0.7, "max_delay": 4.0, "alpha": 0.9}
@@ -85,11 +87,12 @@ class WorkerConfig:
     generation: int
     engine_url: str
     engine_token: str
+    computer: str = ""  # another one that hears and speaks for this room (#904)
 
     @classmethod
     def from_json(cls, payload: str | bytes) -> "WorkerConfig":
         raw = json.loads(payload)
-        return cls(**{k: raw[k] for k in cls.__dataclass_fields__})
+        return cls(**{k: raw[k] for k in cls.__dataclass_fields__ if k in raw})
 
 
 def resample(samples, source: int, target: int):
@@ -222,6 +225,19 @@ class AgentClient:
             async for raw in response.content:
                 if raw.strip():
                     yield json.loads(raw)
+
+    async def link(self) -> str:
+        """The local socket of a new link to the computer that hears and speaks (FarSpeech)."""
+        self.http = self.http or aiohttp.ClientSession()
+        timeout = aiohttp.ClientTimeout(total=LINK_TIMEOUT_S, sock_connect=5)
+        try:
+            async with self.http.post(f"{self.base}/link", headers=self.headers, timeout=timeout) as response:
+                answer = await response.json()
+        except (aiohttp.ClientError, OSError, TimeoutError, ValueError) as exc:
+            raise AdapterError("engine_unreachable", type(exc).__name__, True) from exc
+        if response.status != 200:
+            raise AdapterError(answer["code"], answer["message"], answer["retryable"])
+        return answer["path"]
 
     async def close(self) -> None:
         if self.http is not None:
@@ -523,6 +539,7 @@ class Worker:
         self.wrote = False  # that utterance had words
         self.kept = ""  # words whose turn is not written down whole (whole_turn)
         self.user_speaking, self.agent_state, self.shown = False, "idle", None
+        self.away = False  # the computer that hears and speaks is looked for
         self.spoke_over = False  # the user started over the agent: their next words are a talk-over
         self.echoing = True  # the page's browser does not cancel the agent's voice yet
         self.echo_timer: asyncio.TimerHandle | None = None
@@ -643,7 +660,7 @@ class Worker:
             await self.wait_ready()
             self.state("starting", "Loading turn detection")
             self.models = self.models or await asyncio.to_thread(load_models)
-            self.adapter.on_lost = self._lost
+            self.adapter.on_lost, self.adapter.on_away = self._lost, self._away
             await self.adapter.acquire(cfg.voice_session_id)
             await self.room.connect(cfg.livekit_url, cfg.worker_token)
             self.agent = KollabAgent(self)
@@ -674,10 +691,20 @@ class Worker:
         finally:
             await self.shutdown()
 
-    def _lost(self) -> None:
-        """Another chat took voice: end here, or this page goes on showing that Kollab hears it (#3627)."""
-        self.error("not_owner", "Voice is active in another chat")
+    def _lost(self, code: str = "not_owner", message: str = "Voice is active in another chat") -> None:
+        """Another chat took voice: end here, or this page goes on showing that Kollab hears it (#3627).
+
+        Or the computer that hears and speaks is gone (#904)."""
+        self.error(code, message, code != "not_owner")
         self.stopping.set()
+
+    def _away(self, detail: str | None) -> None:
+        """The computer that hears and speaks is out of reach, or it is back."""
+        self.away, self.shown = detail is not None, None
+        if detail:
+            self.state("starting", detail)
+        else:
+            self._show()
 
     def build_session(self) -> AgentSession:
         session = AgentSession(
@@ -770,6 +797,8 @@ class Worker:
             self._show()
 
     def _show(self) -> None:
+        if self.away:
+            return
         if self.user_speaking:
             now = "hearing"
         elif self.agent_state == "speaking":
@@ -986,7 +1015,9 @@ class Worker:
 async def amain() -> None:
     logging.basicConfig(level=logging.INFO)
     config = WorkerConfig.from_json(sys.stdin.buffer.read())
-    worker = Worker(config, LiveKitRoom(), SpeechAdapter(), EnginePoster(config))
+    kollab = AgentClient(config)
+    speech = FarSpeech(kollab.link, config.computer) if config.computer else SpeechAdapter()
+    worker = Worker(config, LiveKitRoom(), speech, EnginePoster(config), kollab)
     await worker.run()
 
 

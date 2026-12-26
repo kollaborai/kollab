@@ -128,6 +128,7 @@ class VoiceService:
         from .audio_ipc import AudioIPC
 
         self.audio_ipc = AudioIPC(self)  # LiveKit worker PCM, same model owner
+        self.link = None  # a talk whose room is on another computer (speech_link.py)
 
     def progress(self, **state):
         self.setup = state
@@ -146,6 +147,10 @@ class VoiceService:
         )
         os.chmod(path, 0o600)
         await self.audio_ipc.start()
+        from .speech_link import SpeechLink
+
+        self.link = SpeechLink(self.root)
+        await self.link.start()
         self.tasks = [
             asyncio.create_task(self.watch(), name="voice-watch"),
             asyncio.create_task(self.transcribe(), name="voice-transcribe"),
@@ -1012,6 +1017,8 @@ class VoiceService:
                 self.segments.task_done()
 
     async def close(self):
+        if self.link:
+            await self.link.close()
         async with self.lifecycle:
             await self.release_owner()
         await self.audio_ipc.close()

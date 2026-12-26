@@ -112,6 +112,16 @@ def prepared_runtime_python(root=None, pins=None):
     return python if ready.get("requirements") == pins and python.exists() else None
 
 
+def room_python(root=None):
+    """The interpreter for a talk's room. A computer that neither hears nor speaks has a smaller one (#904)."""
+    return prepared_runtime_python(root) or prepared_runtime_python(root, manifest()["room"]["runtime"])
+
+
+def room_parts(root: Path) -> dict:
+    """What a room needs while another computer hears and speaks. All of voice has it, too."""
+    return {"support": (manifest() if prepared_runtime_python(root) else manifest()["room"], {})}
+
+
 def start_with(root: Path, packages: dict, start, progress, detail: str):
     """start(python) with an engine's packages, after installing them when they are missing.
 
@@ -254,10 +264,16 @@ def readable(exc: Exception) -> str:
 
 
 def bring(root: Path, model: str) -> None:
-    """Bring one model while the voice that is here goes on (#3638). Changes no setting. Prints what failed."""
+    """Bring one model while the voice that is here goes on (#3638). Changes no setting. Prints what failed.
+
+    "room" is no model, but what a talk needs here when another computer hears and speaks (#904).
+    """
     preferences = load_speech_preferences(root)
     try:
-        parts = {"support": setup_parts(preferences)["support"], model: model_parts(preferences)[model]}
+        if model == "room":
+            parts = room_parts(root)
+        else:
+            parts = {"support": setup_parts(preferences)["support"], model: model_parts(preferences)[model]}
         Setup(root, parts).run(lambda **_: None)
     except Exception as exc:
         print(json.dumps({"error": readable(exc)}), flush=True)
