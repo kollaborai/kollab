@@ -86,3 +86,13 @@ it("expires while waiting for unlock", async () => {
   await answerFromNotification({ session: "chat", approval: "new", answer: "allow", at: 1000 }, async () => { now = 62000; }, () => now, answer);
   expect(answer).not.toHaveBeenCalled();
 });
+
+it("opens a queued action when the session list is offline", async () => {
+  const { notificationTapQueue } = await import("../src/phonelink/notifications");
+  const open = vi.fn();
+  const queue = notificationTapQueue(open);
+  queue.receive({ session: "chat", approval: "new", answer: "deny", at: 1 });
+  queue.offline();
+  queue.resolve([{ session_id: "chat" }]);
+  expect(open).toHaveBeenCalledExactlyOnceWith({ session: "chat", approval: "new", answer: "deny", at: 1 });
+});
