@@ -228,7 +228,7 @@ describe("composer send, queue, Stop and Send Now on the chat store", () => {
     const respond = vi.fn<PermissionResponseHandler>(async () => "answered");
     const container = mount(live, spies(), undefined, unprotectedImageApi, respond);
 
-    expect(container.textContent).toContain("Permission required: terminal");
+    expect(container.textContent).toContain("Permission required: Run · pytest -q");
     expect(container.textContent).toContain("pytest -q");
     const allow = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Allow once");
     await click(allow);

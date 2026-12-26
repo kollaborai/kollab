@@ -13,7 +13,7 @@ import { respondToPermission } from "./permission-respond";
 import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
-import { RefreshFilled, AddFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
+import { RefreshFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
 import { useRooms } from "./components/shell/agent-rooms";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
@@ -74,6 +74,7 @@ import { AgentVersionNotice, agentVersionNotice, versionNoticeKey } from "@/comp
 import type { DaemonNoticeProps } from "@/components/code/DaemonNotice";
 import { agentSettingsAreas, liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
 import { PanelHost } from "@/components/panels/PanelHost";
+import { HomeStart } from "@/components/shell/HomeStart";
 import { WaiterChat } from "@/components/shell/WaiterChat";
 import { panelHostMount } from "@/components/panels/panel-model";
 import type {
@@ -120,7 +121,7 @@ import {
 import { applyModelChoice, pickLabel, runningKey, stateAfterPick } from "@/components/shell/model-choice";
 import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
 import { setPluginHost, startPluginRuntime } from "@/plugins/loader";
-import { usePlugins } from "@/plugins/registry";
+import { pluginRegistry, usePlugins, type PluginsSnapshot } from "@/plugins/registry";
 import {
   PluginModalHost,
   PluginNotices,
@@ -143,11 +144,13 @@ import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
 import { startingChoice } from "@/components/shell/starting-choice";
+import { providerReady } from "@/provider-readiness";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { navigateToLearn } from "@/learn/navigation";
 import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
+import { answerBackButton } from "@/phonelink/android-back";
 import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
 import {
   decideWhatsNew,
@@ -274,6 +277,14 @@ function SessionControlsButton({ onClick }: { onClick: () => void }) {
       Session
     </Button>
   );
+}
+
+/** The view a chat shows. Code Editor, Git and Terminal need its folder and a plugin tab its plugin; without them it is Chat. */
+function shownView(view: SessionView, hasFolder: boolean, plugins: PluginsSnapshot): SessionView {
+  const missing = view.startsWith("plugin:")
+    ? !pluginViewAvailable(plugins, view, hasFolder)
+    : !hasFolder && (view === "code" || view === "git" || view === "terminal");
+  return missing ? "chat" : view;
 }
 
 function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, daemonNotice }: {
@@ -407,14 +418,7 @@ function RuntimeShell({
   const workspace = session.workspace ?? "";
   const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
-  // Code Editor, Git and Terminal work in the chat's folder; a chat without one shows Chat. So does a chat on
-  // a plugin tab that is gone (its plugin turned off) or needs a folder this chat lacks.
-  const shown: SessionView =
-    !workspace && (view === "code" || view === "git" || view === "terminal")
-      ? "chat"
-      : view.startsWith("plugin:") && !pluginViewAvailable(plugins, view, Boolean(workspace))
-        ? "chat"
-        : view;
+  const shown = shownView(view, Boolean(workspace), plugins);
   // A plugin tab that is gone for good (plugin off or failed) moves the chat to Chat, so Chat is the tab marked.
   const viewGone = pluginViewGone(plugins, view);
   useEffect(() => {
@@ -650,9 +654,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   });
   // A model picked by hand. Until then New Session follows the default loadout of the folder it starts in (#957).
   const pickedByHandRef = useRef(false);
-  // The folder (the Workspace field's value, "" for the engine's own) the form's starting model was read for;
-  // null until startup has read it.
+  // The folder (the Workspace field's value, "" for the engine's own) the providers and the form's starting model were
+  // read for; null while the page has no answer.
   const [startedFor, setStartedFor] = useState<string | null>(null);
+  // Why the chosen folder's providers could not be read. Apart from `error`, which says why a session did not start.
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [selectedIdentity, setSelectedIdentity] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
   const workspacePathRef = useRef(workspacePath);
@@ -815,6 +821,34 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setContextCompactionStatus(null);
   }, [activeId]);
 
+  // Startup, another folder and a change in Settings each read the providers, and those reads can overlap: an answer
+  // for a folder that is no longer chosen, or older than the last one that counted, does not count. A failed read
+  // counts too: what home knew may be out of date, so the folder has no answer again (#3353).
+  const providerReads = useRef({ asked: 0, last: 0 });
+  const readProviders = useCallback(async (folder: string) => {
+    const read = ++providerReads.current.asked;
+    const counts = () => {
+      if (folder !== workspacePathRef.current.trim() || read < providerReads.current.last) return false;
+      providerReads.current.last = read;
+      return true;
+    };
+    const result = await api.listProfiles(folder).catch((reason) => {
+      if (counts()) setStartedFor(null);
+      throw reason;
+    });
+    if (!counts()) return;
+    setProfiles((current) => reuseIfEqual(current, result.profiles || []));
+    setProfilesLoaded(true);
+    // New Session starts on the default loadout when there is one, else the active profile's own model. A model picked
+    // by hand stays (#957, #2743).
+    if (!pickedByHandRef.current) {
+      const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
+      setSelectedProfile(start.profile);
+      setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
+    }
+    setStartedFor(folder);
+  }, []);
+
   const { stamp: stampHidden, sync: syncHidden } = hiddenAgents;
   const { stamp: stampOrder, sync: syncOrder } = sidebarOrder;
   const [sessionGate] = useState(createSessionRefreshGate);
@@ -841,28 +875,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [stampHidden, syncHidden, stampOrder, syncOrder, syncDock, sessionGate]);
 
   const loadProfiles = useCallback(async () => {
-    try {
-      const folder = workspacePathRef.current.trim();
-      const p = await api.listProfiles(folder);
-      setProfiles((current) => reuseIfEqual(current, p.profiles || []));
-      setProfilesLoaded(true);
-      // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
-      if (!pickedByHandRef.current) {
-        const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
-        setSelectedProfile(start.profile);
-        setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-        setStartedFor(folder);
-      }
-    } catch {
-      // Keep last known profiles if unavailable.
-    }
+    // Keep last known profiles if unavailable: the folder effect below asks again and shows why.
+    await readProviders(workspacePathRef.current.trim()).catch(() => {});
     try {
       const result = await api.listLoadouts();
       setLoadouts((current) => reuseIfEqual(current, result.loadouts || []));
     } catch {
       // Keep last known loadouts if unavailable.
     }
-  }, []);
+  }, [readProviders]);
 
   const applyLaunchPool = useCallback((next: AgentPoolEntry[]) => {
     setLaunchPool((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
@@ -1369,25 +1390,17 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setBusy(true);
       setBusyMessage("Connecting to kollab…");
       await api.loadConfig();
-      const folder = workspacePathRef.current.trim();
-      const [result, profileResult, loadoutResult, agentResult] = await Promise.all([
+      const [result, , loadoutResult, agentResult] = await Promise.all([
         loadSessions(),
-        api.listProfiles(folder).catch(() => ({ profiles: [], active: undefined, default_loadout: undefined })),
+        readProviders(workspacePathRef.current.trim()).catch(() => {}), // the effect below asks again and shows why
         api.listLoadouts().catch(() => ({ loadouts: [], count: 0 })),
         refreshAgentPool(false),
       ]);
       if (!mounted || operation !== operationRef.current) return;
-      const nextProfiles = profileResult.profiles || [];
-      setProfiles(nextProfiles);
       setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
-      // New Session starts on the default loadout when there is one, else the active profile's own model.
-      const start = startingChoice(nextProfiles, profileResult.active, profileResult.default_loadout);
-      setSelectedProfile(start.profile);
-      setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-      setStartedFor(folder);
       // Restore this engine's newest chat unless the person has opened one.
       const first = chatToRestore(result, openedRef.current, inPhoneApp(window.location.pathname));
       if (first) {
@@ -1426,28 +1439,29 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     return () => {
       mounted = false;
     };
-  }, [firstRun, loadSessions, refreshAgentPool]);
+  }, [firstRun, loadSessions, readProviders, refreshAgentPool]);
 
-  // A default loadout belongs to the folder a session starts in: that folder's own project and local config can
-  // set one. Ask again when the Workspace field changes, unless a model was picked by hand (#957).
+  // The providers and the default loadout belong to the folder a session starts in: that folder's own project and
+  // local config can set them. An idle page without an answer for that folder asks: the Workspace field changed, or
+  // the last read failed (#957, #3353).
   useEffect(() => {
     const folder = workspacePath.trim();
-    if (startedFor === null || folder === startedFor || pickedByHandRef.current) return;
+    if (folder === startedFor) return;
+    if (startedFor !== null) { // that folder was left: its answer is out, also on the way back
+      setStartedFor(null);
+      return;
+    }
+    if (busy) return;
     let stale = false;
-    api
-      .listProfiles(folder)
-      .then((result) => {
-        if (stale || pickedByHandRef.current) return;
-        const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
-        setSelectedProfile(start.profile);
-        setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
-        setStartedFor(folder);
-      })
-      .catch(() => {});
+    providerReads.current.last = providerReads.current.asked + 1; // an answer to an earlier visit does not count
+    readProviders(folder).catch((reason) => {
+      if (!stale) setFolderError(errorText(reason));
+    });
     return () => {
       stale = true;
+      setFolderError(null);
     };
-  }, [workspacePath, startedFor]);
+  }, [workspacePath, startedFor, busy, readProviders]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
   const startChoiceFor = (folder: string, forOfflineAgent = false): Promise<ModelChoice> =>
@@ -1891,6 +1905,21 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     [],
   );
 
+  // The Android back button: a page goes back to where it was opened from, a view to its chat (#3401).
+  useEffect(
+    () =>
+      answerBackButton(() => {
+        const view = activeSession && !rooms.active
+          ? shownView(sessionView, Boolean(activeSession.workspace), pluginRegistry.getSnapshot())
+          : "chat";
+        if (pageOpen) window.history.back();
+        else if (view !== "chat") setSessionView("chat");
+        else return false;
+        return true;
+      }),
+    [activeSession, pageOpen, rooms.active, sessionView],
+  );
+
   return (
     <PhoneAppSecurityBoundary>
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
@@ -2309,27 +2338,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                 <h1 className="text-2xl font-semibold tracking-tight">
                   {nextGem ? agentName(nextGem.name, nextGem.display_name) : "Start a Session"}
                 </h1>
-                <p
-                  className={
-                    error
-                      ? "text-destructive max-w-md text-sm"
-                      : "text-muted-foreground max-w-md text-sm"
+                <HomeStart
+                  error={[...new Set([error, folderError])].filter(Boolean).join(" ") || null}
+                  busy={busy}
+                  busyMessage={busyMessage}
+                  modelLabel={selectedModelLabel}
+                  providerReady={
+                    startedFor === workspacePath.trim()
+                      ? providerReady(profiles.find((profile) => profile.name === selectedProfile), selectedPick.model)
+                      : undefined
                   }
+                  onStart={() => void createSession()}
+                  onAddProvider={() => openSettings({ tab: "providers", intent: "add_provider" })}
                 >
-                  {error ||
-                    (busy
-                      ? busyMessage
-                      : `Ready on ${selectedModelLabel}. Start a session to begin.`)}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button
-                    type="button"
-                    onClick={() => void createSession()}
-                    disabled={busy}
-                  >
-                    {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <AddFilled className="size-4" />}
-                    {busy ? "Starting…" : "Start Session"}
-                  </Button>
                   <Button
                     type="button"
                     variant="outline"
@@ -2340,7 +2361,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     <Routing2Filled className="size-4" />
                     Guided Setup
                   </Button>
-                </div>
+                </HomeStart>
               </div>
             </>
           )}

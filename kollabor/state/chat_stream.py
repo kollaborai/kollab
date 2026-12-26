@@ -2028,7 +2028,7 @@ class ChatStreamService:
             prompt_id = uuid.uuid4().hex
         prompt_data = copy.deepcopy(details)
         prompt_data.setdefault(
-            "title", details.get("tool_name") or "Permission requested"
+            "title", details.get("tool_name") or details.get("tool_type") or "Action"
         )
         self._upsert(
             uid,

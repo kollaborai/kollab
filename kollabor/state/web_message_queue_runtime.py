@@ -928,6 +928,13 @@ class WebMessageQueueRuntime:
                         return {"status": WorkerStatus.EMPTY.value, "accepted": False}
                 if not batches:
                     return {"status": WorkerStatus.EMPTY.value, "accepted": False}
+                # A message waits. New ones are accepted meanwhile and stay behind it.
+                use_ready_provider = getattr(self.state_service, "use_ready_provider", None)
+                if callable(use_ready_provider):
+                    try:
+                        await use_ready_provider()
+                    except Exception as exc:  # the message goes out all the same, and its reply says what is missing
+                        logger.warning("WebUI queue could not look for a provider (%s)", type(exc).__name__)
                 worker = WebMessageQueueWorker(
                     queue,
                     identity,
