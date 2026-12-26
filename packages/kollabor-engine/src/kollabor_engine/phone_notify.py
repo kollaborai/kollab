@@ -100,7 +100,7 @@ class PhoneNotifier:
     """Follows who asked for what, and answers which notes are due.
 
     It reads what a session tells it and keeps nothing on disk. ``due`` hands over
-    ``(session, kind, text)``; the phone link gives each one to the phones that want it.
+    ``(session, kind, text, approval)``; the phone link gives each one to the phones that want it.
     """
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
@@ -108,7 +108,7 @@ class PhoneNotifier:
         # Who sent a message, answered a prompt or stopped a chat: True for a phone.
         self._from_phone: dict[tuple[str, str], bool] = {}
         self._at_computer = float("-inf")
-        self._waiting: dict[str, list[tuple[float, Callable[[], bool], tuple[Any, str, str]]]] = {}
+        self._waiting: dict[str, list[tuple[float, Callable[[], bool], tuple[Any, str, str, str]]]] = {}
         self._told: dict[str, float] = {}
 
     def person_acted(self, session_id: str, act: str) -> None:
@@ -135,7 +135,7 @@ class PhoneNotifier:
             prompt = (str(event.get("tool_id") or ""), str(event.get("permission_id") or ""))
             self._wait(
                 session, "approval", _what_it_asks(event), APPROVAL_WAIT,
-                lambda: prompt in session._pending_permissions,
+                lambda: prompt in session._pending_permissions, prompt[1],
             )
         elif kind == "permission_granted":
             if not self._from_phone.pop((chat, str(event.get("permission_id"))), False):
@@ -156,13 +156,14 @@ class PhoneNotifier:
             self._wait(session, "finished", first_sentence(answer), 0, lambda: True)
 
     def _wait(
-        self, session: Any, kind: str, text: str, seconds: float, holds: Callable[[], bool]
+        self, session: Any, kind: str, text: str, seconds: float, holds: Callable[[], bool],
+        approval: str = "",
     ) -> None:
         self._waiting.setdefault(session.session_id, []).append(
-            (self.clock() + seconds, holds, (session, kind, text))
+            (self.clock() + seconds, holds, (session, kind, text, approval))
         )
 
-    def due(self) -> list[tuple[Any, str, str]]:
+    def due(self) -> list[tuple[Any, str, str, str]]:
         """The notes to send now: the newest of each chat that still holds."""
         now, ready = self.clock(), []
         self._told = {chat: at for chat, at in self._told.items() if now - at < CHAT_GAP}

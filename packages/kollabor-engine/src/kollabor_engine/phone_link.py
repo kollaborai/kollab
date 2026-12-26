@@ -1200,11 +1200,11 @@ class PhoneLink:
     async def _send_notes(self) -> None:
         """Hand each note that is due to every phone that wants it."""
         now = self._notifier.clock()
-        for session, kind, text in self._notifier.due():
+        for session, kind, text, approval in self._notifier.due():
             phones = [key for key, row in self.records.items() if (row.get("notify") or {}).get(kind)]
             if phones:
                 title = await asyncio.to_thread(chat_title, session)
-                note = {"title": title, "kind": kind, "text": text}
+                note = {"title": title, "kind": kind, "text": text, "approval": approval}
                 self._notes.update({(phone, session.session_id): (now, now, note) for phone in phones})
         waiting = [key for key, (_, due, _) in self._notes.items() if due <= now]
         for error in await asyncio.gather(*map(self._send_note, waiting), return_exceptions=True):
@@ -1226,12 +1226,15 @@ class PhoneLink:
                 body = NOTE_LABELS[note["kind"]]
                 if note["text"] and entry["show_text"]:
                     body += ": " + note["text"]
+                payload = {"title": note["title"], "body": body, "session": chat, "kind": note["kind"]}
+                if note["kind"] == "approval" and note["text"] and entry["show_text"] and note["approval"]:
+                    payload["approval"] = note["approval"]
                 result = await client.push(
                     platform=entry["platform"],
                     token=entry["token"],
                     sealed=seal(
                         base64.b64decode(entry["key"]),
-                        {"title": note["title"], "body": body, "session": chat, "kind": note["kind"]},
+                        payload,
                     ),
                     replace=hashlib.sha256(chat.encode()).hexdigest()[:32],
                 )
