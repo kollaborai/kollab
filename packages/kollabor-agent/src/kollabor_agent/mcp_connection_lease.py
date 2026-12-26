@@ -8,12 +8,124 @@ credentials and retain it until the connection has actually stopped.
 import asyncio
 import hashlib
 import os
+import re
+import secrets
 import stat
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import AsyncIterator, Iterator
 
-from kollabor_config.file_lock import try_lock
+from kollabor_config.file_lock import locked_file, try_lock
+from kollabor_config.private_fs import check_private_dir, ensure_private_dir, open_nofollow, owned_private
+
+
+def _sync_directory(path: Path) -> None:
+    if hasattr(os, "O_DIRECTORY"):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+@contextmanager
+def _locked_ownership_record(path: Path):
+    gate_path = path.parent / "gate.lock"
+    with locked_file(gate_path, private=True) as gate:
+        info = os.fstat(gate.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not owned_private(gate_path, info):
+            raise RuntimeError("MCP credential ownership is unavailable")
+        try:
+            created_fd = open_nofollow(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        except FileExistsError:
+            created_fd = None
+        try:
+            with locked_file(path, private=True) as stream:
+                if created_fd is not None:
+                    created, opened = os.fstat(created_fd), os.fstat(stream.fileno())
+                    if (created.st_dev, created.st_ino) != (opened.st_dev, opened.st_ino):
+                        raise RuntimeError("MCP credential ownership is unavailable")
+                yield stream, created_fd is not None
+        finally:
+            if created_fd is not None:
+                os.close(created_fd)
+
+
+def _oauth_ownership(root: Path) -> None:
+    """Refuse a replaced lock directory until its ownership is recovered."""
+    root = root.parent.resolve() / root.name
+    try:
+        root.parent.lstat()
+    except FileNotFoundError:
+        ensure_private_dir(root.parent)
+    else:
+        if os.name == "nt":
+            check_private_dir(root.parent)
+        else:
+            info = root.parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or not owned_private(root.parent, info, mask=0o022):
+                raise PermissionError("MCP credential ownership is unavailable")
+    anchor_dir = root.parent / ".mcp-oauth-ownership"
+    ensure_private_dir(anchor_dir)
+    anchor = anchor_dir / hashlib.sha256(os.fsencode(root.name)).hexdigest()
+    with _locked_ownership_record(anchor) as (stream, created):
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not owned_private(anchor, info):
+            raise RuntimeError("MCP credential ownership is unavailable")
+        stream.seek(0)
+        try:
+            record = stream.read(513)
+        except (OSError, UnicodeError) as exc:
+            raise RuntimeError("MCP credential ownership is unavailable") from exc
+        if len(record) > 512 or (not record and not created):
+            raise RuntimeError("MCP credential ownership is unavailable")
+        try:
+            if record:
+                root_info = root.lstat()
+                if not stat.S_ISDIR(root_info.st_mode) or not owned_private(root, root_info):
+                    raise RuntimeError("MCP credential ownership is unavailable")
+            else:
+                ensure_private_dir(root)
+                root_info = root.lstat()
+            marker = root / ".mcp-ownership-id"
+            try:
+                marker_info = marker.lstat()
+            except FileNotFoundError:
+                if record:
+                    raise RuntimeError("MCP credential ownership changed") from None
+                flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+                fd = os.open(marker, flags, 0o600)
+                try:
+                    value = secrets.token_hex(32).encode("ascii")
+                    if os.write(fd, value) != len(value):
+                        raise OSError("Could not save MCP ownership")
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                marker_info = marker.lstat()
+            else:
+                if not record:
+                    raise RuntimeError("MCP credential ownership is unavailable")
+            if (not stat.S_ISREG(marker_info.st_mode) or marker_info.st_nlink != 1
+                    or not owned_private(marker, marker_info)):
+                raise RuntimeError("MCP credential ownership is unavailable")
+            with locked_file(marker, "r+", private=True) as marker_stream:
+                value = marker_stream.read(65)
+                os.fsync(marker_stream.fileno())
+            if not re.fullmatch(r"[0-9a-f]{64}", value) or not root_info.st_ino:
+                raise RuntimeError("MCP credential ownership is unavailable")
+            expected = f"{root_info.st_dev}:{root_info.st_ino}:{value}"
+            if record and record != expected:
+                raise RuntimeError("MCP credential ownership changed")
+            if not record:
+                stream.write(expected)
+                stream.flush()
+            os.fsync(stream.fileno())
+            _sync_directory(root)
+            _sync_directory(anchor_dir)
+            _sync_directory(root.parent)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("MCP credential ownership is unavailable") from exc
 
 
 class MCPConnectionBusy(RuntimeError):
@@ -43,10 +155,15 @@ class MCPConnectionRegistry:
 
     def __init__(self, root: Path, server_name: str, server_url: str):
         identity = hashlib.sha256(f"{server_name}\0{server_url}".encode()).hexdigest()
-        self._directory = Path(root) / f"mcp-connections-{identity}"
-        self._credential_lock = Path(root) / f"mcp-oauth-{identity}.lock"
+        self._root = Path(root)
+        self._directory = self._root / f"mcp-connections-{identity}"
+        self._credential_lock = self._root / f"mcp-oauth-{identity}.lock"
+
+    def ensure_ownership(self) -> None:
+        _oauth_ownership(self._root)
 
     def _prepare(self) -> None:
+        self.ensure_ownership()
         self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = self._directory.lstat()
         if not stat.S_ISDIR(info.st_mode) or (os.name != "nt" and (
@@ -83,6 +200,10 @@ class MCPConnectionRegistry:
 
     def credentials_may_exist(self) -> bool:
         """Treat old, unavailable, or damaged credential state as still owned."""
+        try:
+            self.ensure_ownership()
+        except (OSError, RuntimeError):
+            return True
         try:
             lock_info = self._credential_lock.lstat()
             if not stat.S_ISREG(lock_info.st_mode):
@@ -149,7 +270,7 @@ class MCPConnectionRegistry:
 
     @asynccontextmanager
     async def _gate(self, *, wait: bool = True) -> AsyncIterator[None]:
-        self._prepare()
+        await asyncio.to_thread(self._prepare)
         fd = self._open("gate.lock")
         try:
             while not try_lock(fd):

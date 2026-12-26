@@ -326,7 +326,9 @@ class MCPTokenStorage:
 
     @asynccontextmanager
     async def lease(self) -> AsyncIterator[None]:
+        await asyncio.to_thread(self._registry.ensure_ownership)
         async with self._lock_store._exclusive_lock(self._prefix):
+            await asyncio.to_thread(self._registry.ensure_ownership)
             yield
 
     async def _get(self, key: str) -> str | None:
@@ -336,6 +338,7 @@ class MCPTokenStorage:
         return values[0] if values else None
 
     async def _get_copies_checked(self, key: str, *, require_keyring: bool) -> tuple[tuple[str, ...], bool]:
+        await asyncio.to_thread(self._registry.ensure_ownership)
         result = await asyncio.to_thread(read_credential_copies_checked, key, require_keyring=require_keyring)
         if (not isinstance(result, tuple) or len(result) != 3 or result[0] is not True
                 or not isinstance(result[1], tuple) or len(result[1]) != 2
@@ -346,12 +349,14 @@ class MCPTokenStorage:
         return tuple(value for value in result[1] if value is not None), result[2]
 
     async def _set(self, key: str, value: str) -> None:
+        await _storage_worker(self._registry.ensure_ownership)
         await _storage_worker(self._registry.mark_credentials_dirty)
         saved = await _storage_worker(_keyring_set, key, value)
         if not saved:
             raise RuntimeError("MCP credential storage is unavailable")
 
     async def _set_inventory(self, key: str, value: str, *, use_keyring: bool) -> None:
+        await _storage_worker(self._registry.ensure_ownership)
         await _storage_worker(self._registry.mark_credentials_dirty)
         if not await _storage_worker(write_inventory_checked, key, value, use_keyring=use_keyring):
             raise RuntimeError("MCP credential storage is unavailable")
@@ -471,6 +476,7 @@ class MCPTokenStorage:
             active, manifest = f"{self._prefix}-active", f"{self._prefix}-manifest"
             ordered = [key for key in keys if key not in (active, manifest)] + [active, manifest]
             for key in ordered:
+                await _storage_worker(self._registry.ensure_ownership)
                 task = asyncio.create_task(asyncio.to_thread(delete_checked, key))
                 try:
                     deleted = await asyncio.shield(task)

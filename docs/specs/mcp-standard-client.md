@@ -991,10 +991,23 @@ aliases, concurrent scope creation, and
 recreated directories. Older unscoped keyring entries have ambiguous ownership:
 they are not silently adopted or deleted, and can block sign-in or removal. An
 actionable recovery flow and testing against real keyrings remain necessary.
-Replacement of the OAuth directory while a process holds its old lock also
-requires a verified ownership fence. Do not ship the new storage lifecycle until
-those boundaries, interrupted removal, vault-lock handling, and the capacity
-error have usable recovery and test coverage.
+
+The draft also records the OAuth directory identity in its parent and checks it
+before connection and credential operations. If the directory is replaced,
+new operations stop, including operations for another server. Offline tests
+cover an active connection in a separate process, existing credential reads and
+writes, a damaged record, concurrent initialization, interrupted sync, and
+restoring the original directory after the connection stops. These checks do
+not establish safety against older processes that do not use the record, a
+configuration root replaced while an operation is in flight, or a filesystem
+change between an individual check and its storage operation. Directory-sync
+durability on Windows and a user-facing recovery flow also remain unverified.
+The ownership record is persistent: do not remove or replace it automatically.
+Recovery must first establish that all processes using the old directory have
+stopped and preserve the original credentials and record.
+Do not ship the new storage lifecycle until those boundaries, interrupted
+removal, vault-lock handling, and the capacity error have usable recovery and
+test coverage.
 
 An offline HTTP fixture with two SDK client instances verifies that removal
 waits for an in-flight request holding the shared lease and that the other
