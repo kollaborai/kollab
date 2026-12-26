@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterator
 class _Watch:
     names: frozenset[str]
     expires_at: float
+    ordered_names: tuple[str, ...] = ()
     data: Any = None
     preserve_expired: bool = False
     owners: int = 0
@@ -35,6 +36,13 @@ class _Receipt:
     expires_at: float
     status: str
     conflicts: tuple[str, ...] = ()
+    ordered_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Reservation:
+    expires_at: float
+    ordered_names: tuple[str, ...]
 
 
 @dataclass
@@ -62,6 +70,7 @@ class MCPMutationTracker:
         self._lock = threading.RLock()
         self._watches: dict[str, _Watch] = {}
         self._receipts: dict[str, _Receipt] = {}
+        self._reservations: dict[str, _Reservation] = {}
         self._receipt_limit = 1024
         self._receipt_lifetime = 7200.0
         self._scope: ContextVar[_Scope | None] = ContextVar("mcp_mutation_scope", default=None)
@@ -74,30 +83,92 @@ class MCPMutationTracker:
         for operation, receipt in list(self._receipts.items()):
             if receipt.expires_at <= now:
                 del self._receipts[operation]
+        for operation, reservation in list(self._reservations.items()):
+            if reservation.expires_at <= now:
+                del self._reservations[operation]
+
+    @staticmethod
+    def _valid_names(names: Any) -> bool:
+        return (isinstance(names, list) and bool(names) and len(names) <= 128
+                and all(isinstance(name, str) and name and len(name) <= 64 for name in names)
+                and len(set(names)) == len(names))
+
+    @staticmethod
+    def _valid_operation(operation: Any) -> bool:
+        return (isinstance(operation, str) and len(operation) == 64
+                and all(char in "0123456789abcdef" for char in operation))
+
+    def _new_identifier(self) -> str:
+        operation = secrets.token_hex(32)
+        if operation in self._watches or operation in self._receipts or operation in self._reservations:
+            raise RuntimeError("MCP attach identifier is unavailable")
+        return operation
+
+    def _check_capacity(self, *, preserve_expired: bool) -> None:
+        if len(self._watches) + len(self._reservations) >= self._limit:
+            raise ValueError("Too many pending MCP attaches")
+        if preserve_expired and (
+            len(self._receipts) + len(self._reservations)
+            + sum(watch.preserve_expired for watch in self._watches.values()) >= self._receipt_limit
+        ):
+            raise ValueError("Too many MCP attach outcomes awaiting expiry")
 
     def begin(self, names: list[str], *, lifetime: float, data: Any = None, preserve_expired: bool = False) -> str:
-        if (not isinstance(names, list) or not names or len(names) > 128
-                or any(not isinstance(name, str) or not name or len(name) > 64 for name in names)
-                or len(set(names)) != len(names) or isinstance(lifetime, bool)
+        if (not self._valid_names(names) or isinstance(lifetime, bool)
                 or not isinstance(lifetime, (int, float)) or lifetime <= 0 or lifetime > 7200
                 or not math.isfinite(lifetime) or not isinstance(preserve_expired, bool)):
             raise ValueError("Invalid MCP attach watch")
         with self._lock:
             self._expire()
-            if len(self._watches) >= self._limit:
-                raise ValueError("Too many pending MCP attaches")
-            if preserve_expired and (
-                len(self._receipts) + sum(watch.preserve_expired for watch in self._watches.values())
-                >= self._receipt_limit
-            ):
-                raise ValueError("Too many MCP attach outcomes awaiting expiry")
-            operation = secrets.token_hex(32)
-            if operation in self._watches or operation in self._receipts:
-                raise RuntimeError("MCP attach identifier is unavailable")
+            self._check_capacity(preserve_expired=preserve_expired)
+            operation = self._new_identifier()
             self._watches[operation] = _Watch(
-                frozenset(names), self._now() + lifetime, data=data, preserve_expired=preserve_expired,
+                frozenset(names), self._now() + lifetime, ordered_names=tuple(names),
+                data=data, preserve_expired=preserve_expired,
             )
             return operation
+
+    def reserve(self, names: list[str]) -> str:
+        """Allocate a short-lived token without taking a state snapshot."""
+        if not self._valid_names(names):
+            raise ValueError("Invalid MCP server names")
+        with self._lock:
+            self._expire()
+            self._check_capacity(preserve_expired=True)
+            operation = self._new_identifier()
+            self._reservations[operation] = _Reservation(self._now() + 120.0, tuple(names))
+            return operation
+
+    def reservation_state(self, operation: str, names: list[str]) -> str:
+        if not self._valid_names(names) or not self._valid_operation(operation):
+            raise ValueError("Invalid MCP server names or attach identifier")
+        with self._lock:
+            self._expire()
+            reservation = self._reservations.get(operation)
+            watch = self._watches.get(operation)
+            receipt = self._receipts.get(operation)
+            item = reservation or watch or receipt
+            if item is None:
+                raise ValueError("MCP attach is no longer available")
+            if item.ordered_names != tuple(names):
+                raise ValueError("MCP attach server names changed")
+            if reservation is not None:
+                return "reserved"
+            if watch is not None:
+                if watch.expires_at <= self._now():
+                    raise ValueError("MCP attach is no longer available")
+                return "pending"
+            return "completed"
+
+    def activate_reservation(self, operation: str, names: list[str], *, data: Any) -> None:
+        with self._lock:
+            if self.reservation_state(operation, names) != "reserved":
+                raise ValueError("MCP attach is already active")
+            self._watches[operation] = _Watch(
+                frozenset(names), self._now() + 7200.0, ordered_names=tuple(names),
+                data=data, preserve_expired=True,
+            )
+            del self._reservations[operation]
 
     def data(self, operation: str) -> Any:
         with self._lock:
@@ -222,14 +293,18 @@ class MCPMutationTracker:
         """Return bounded outcome evidence without exposing captured settings."""
         with self._lock:
             self._expire()
-            receipt = self._receipts.get(operation) if isinstance(operation, str) else None
+            if not self._valid_operation(operation):
+                return {"status": "unknown"}
+            receipt = self._receipts.get(operation)
             if receipt is not None:
                 result: dict[str, Any] = {"status": receipt.status}
                 if receipt.status in {"rolled_back", "expired"}:
                     result["conflicts"] = list(receipt.conflicts)
                 return result
-            watch = self._watches.get(operation) if isinstance(operation, str) else None
+            watch = self._watches.get(operation)
             if watch is None:
+                if operation in self._reservations:
+                    return {"status": "reserved"}
                 return {"status": "unknown"}
             return {"status": "cleanup_pending" if watch.expires_at <= self._now() else "pending"}
 
@@ -241,7 +316,9 @@ class MCPMutationTracker:
             raise ValueError("Invalid MCP attach outcome")
         # Each preserved watch reserves a receipt slot at creation, so finishing
         # it cannot evict an unexpired outcome or fail for lack of capacity.
-        self._receipts[operation] = _Receipt(self._now() + self._receipt_lifetime, outcome, conflicts)
+        self._receipts[operation] = _Receipt(
+            self._now() + self._receipt_lifetime, outcome, conflicts, watch.ordered_names,
+        )
 
     def finish(
         self, operation: str, *, outcome: str | None = None, conflicts: tuple[str, ...] = (),

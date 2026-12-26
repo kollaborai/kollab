@@ -259,7 +259,14 @@ It reports pending cleanup separately from expiry and returns unknown after a
 receipt expires. A confirmed receipt records a past commit; it does not claim
 the server is still connected. These receipts are in memory, so an agent restart
 loses them. They are not yet exposed or bound to a daemon image over RPC, and
-they do not solve a lost initial begin response.
+the engine does not yet use them. An agent-local reservation now allocates a
+random token without changing server state; an unused reservation expires after
+two minutes. A begin using that token captures state at most once, and retries
+with the same ordered server names return the same token; status reports any
+retained outcome separately.
+Once the reservation or receipt expires, a delayed begin with that token is
+rejected. A lost reservation reply can leave only an unused, bounded reservation.
+This behavior still needs daemon-image-bound RPC and engine integration tests.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,

@@ -1522,6 +1522,48 @@ class LocalStateService(StateService):
         self._cancel_mcp_attach_timer(integration, operation)
         timers[operation] = (marker, handle)
 
+    @staticmethod
+    def _capture_mcp_attach_records(integration: Any, names: list[str]) -> dict[str, Any]:
+        records = {}
+        for name in names:
+            override = integration.session_servers.get(name)
+            if override is not None and (
+                not isinstance(override, dict) or not _mcp_attach_value_supported(override)
+            ):
+                raise ValueError("MCP session settings cannot be safely tracked")
+            connection = integration.server_connections.get(name)
+            records[name] = {
+                "override": deepcopy(override), "original": connection,
+                "expected": connection, "owned": None, "attempted": False,
+            }
+        return records
+
+    async def reserve_mcp_attach(self, names: list[str]) -> str:
+        """Reserve a retryable token without changing server state."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration._mcp_mutations.reserve(names)
+
+    async def begin_reserved_mcp_attach(self, operation: str, names: list[str]) -> str:
+        """Capture once for a reservation; retries never create another attach."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            tracker = integration._mcp_mutations
+            with tracker._lock:
+                if tracker.reservation_state(operation, names) != "reserved":
+                    return operation
+                records = self._capture_mcp_attach_records(integration, names)
+                tracker.activate_reservation(operation, names, data=records)
+            try:
+                self._schedule_mcp_attach_timer(integration, operation, 7200)
+            except Exception:
+                tracker.finish(operation)
+                raise ValueError("MCP attach cleanup could not be scheduled") from None
+            return operation
+
     async def begin_mcp_attach(self, names: list[str]) -> str:
         """Capture agent-local state for an owned attach without exporting settings."""
         if (not isinstance(names, list) or not names or len(names) > 128
@@ -1535,18 +1577,7 @@ class LocalStateService(StateService):
             tracker = integration._mcp_mutations
             # Capture the initial state and start observing it as one operation.
             with tracker._lock:
-                records = {}
-                for name in names:
-                    override = integration.session_servers.get(name)
-                    if override is not None and (
-                        not isinstance(override, dict) or not _mcp_attach_value_supported(override)
-                    ):
-                        raise ValueError("MCP session settings cannot be safely tracked")
-                    connection = integration.server_connections.get(name)
-                    records[name] = {
-                        "override": deepcopy(override), "original": connection,
-                        "expected": connection, "owned": None, "attempted": False,
-                    }
+                records = self._capture_mcp_attach_records(integration, names)
                 operation = tracker.begin(names, lifetime=7200, data=records, preserve_expired=True)
             try:
                 self._schedule_mcp_attach_timer(integration, operation, 7200)
