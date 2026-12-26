@@ -126,15 +126,19 @@ but needs torch in the voice runtime. WeSpeaker ResNet34-LM scored 9.0%: its ONN
 export carries no feature normalization metadata, and fed un-normalized features
 it does not separate these speakers, so it is not used.
 
-At the default threshold of 0.45 (3,410 genuine and 163,502 impostor trials):
+At the default threshold of 0.35, and at 0.45, which was the default before #3638 (3,410 genuine and 163,502 impostor
+trials):
 
-| Measure | Rate |
-| --- | --- |
-| False rejects (the user's own lines) | 1.6%: 6.2% for 1–2 s lines, 1.2% for longer ones |
-| False accepts: other people | 0.49% |
-| False accepts: TV film | 0.01% |
-| False accepts: voice's Kokoro playback | 0.05% |
-| False accepts: macOS `say` voices | 0.05% |
+| Measure | At 0.35 | At 0.45 |
+| --- | --- | --- |
+| False rejects (the user's own lines) | 1.0% | 1.6%: 6.2% for 1–2 s lines, 1.2% for longer ones |
+| False accepts: other people | 3.6% | 0.49% |
+| False accepts: TV film | 0.33% | 0.01% |
+| False accepts: voice's Kokoro playback | 1.7% | 0.05% |
+| False accepts: macOS `say` voices | 0.65% | 0.05% |
+
+The default is the lower one: a line of the user that is left out is worse than a line of somebody else that gets
+through, because the agent decides itself whether a line was for it.
 
 Lines under one second are not judged (`unverified`) and pass: 3.4% of reader
 lines and 2.3% of film lines. Embedding costs about 70 ms per second of audio

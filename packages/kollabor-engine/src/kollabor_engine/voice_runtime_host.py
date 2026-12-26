@@ -215,7 +215,8 @@ class EngineRuntimeHost:
             target.thread_id,
             target.voice_provider_profile_id,
         )
-        active_states = {"starting", "ready", "stopping", "error"}
+        # Not "stopping": that talk is over, and would end under the page that just started it (#3642).
+        active_states = {"starting", "ready", "error"}
         while True:
             async with self._lock:
                 self._raise_if_shutting_down()
@@ -484,6 +485,14 @@ class EngineRuntimeHost:
             if self._active_by_key.get(record.idempotency_key) == voice_session_id:
                 self._active_by_key.pop(record.idempotency_key, None)
             return True
+
+    async def running(self) -> list[VoiceSessionView]:
+        async with self._lock:
+            return [
+                _to_view(record)
+                for record in self._sessions.values()
+                if record.state not in {"stopping", "stopped"}
+            ]
 
     async def shutdown(self) -> None:
         """Fence all session generations, stop ready handles, and drain starts/stops."""

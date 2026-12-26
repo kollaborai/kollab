@@ -1,7 +1,8 @@
-import { createElement, useState } from "react";
+import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { EngineApi } from "../src/api";
-import { VoiceRoomBar, VoiceRoomProvider, useVoiceRoom } from "../src/voice/voice-room";
+import { VoiceButtons } from "../src/voice/voice-buttons";
+import { VoiceRoomProvider, useMicrophone } from "../src/voice/voice-room";
 import "../src/styles.css";
 
 type VoiceRoomProofState = {
@@ -78,14 +79,7 @@ const api = {
 } as unknown as EngineApi;
 
 function VoiceRoomProof() {
-  const { ctx } = useVoiceRoom();
-  const [started, setStarted] = useState(false);
-  const start = () => {
-    if (!ctx || started) return;
-    setStarted(true);
-    void ctx.controller.start(ctx.sessionId, null);
-  };
-
+  const microphone = useMicrophone();
   return createElement(
     "main",
     { className: "min-h-screen bg-background p-8 text-foreground" },
@@ -93,18 +87,7 @@ function VoiceRoomProof() {
       "section",
       { className: "mx-auto flex max-w-xl flex-col gap-4 rounded-lg bg-card p-6" },
       createElement("h1", { className: "text-base font-semibold" }, "Voice room"),
-      !started
-        ? createElement(
-            "button",
-            {
-              type: "button",
-              className: "w-fit rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground",
-              onClick: start,
-            },
-            "Start voice",
-          )
-        : null,
-      createElement(VoiceRoomBar),
+      createElement("div", { className: "flex gap-1.5" }, microphone && createElement(VoiceButtons, { microphone })),
     ),
   );
 }

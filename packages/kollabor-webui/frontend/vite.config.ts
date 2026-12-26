@@ -214,6 +214,8 @@ const mainConfig = defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    // The page's policy takes scripts from its own files only, so a small worklet must not become a data: address.
+    assetsInlineLimit: (file: string) => (file.endsWith("-worklet.js") ? false : undefined),
   },
   server: {
     host: "127.0.0.1",

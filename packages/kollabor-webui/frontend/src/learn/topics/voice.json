@@ -26,7 +26,7 @@
           "action": "Speak a request; the final transcript is sent to that chat as a normal turn."
         },
         {
-          "action": "Run /voice off or press the stop control to release the microphone and cancel unplayed speech."
+          "action": "Run /voice off, or press the X beside the microphone in the Web UI, to release the microphone and cancel unplayed speech."
         }
       ],
       "commands": [
@@ -50,48 +50,60 @@
       "media": {
         "kind": "image",
         "src": "/learn/voice/overview.webp",
-        "alt": "Kollab Voice Configuration showing Transcript Context and Quick Model controls",
-        "caption": "Voice Preferences chooses the model for spoken replies without enabling the microphone."
+        "alt": "Kollab Settings showing Voice: the seven voices, the microphone, How It Talks and Only My Voice",
+        "caption": "Settings → Voice: how it sounds, what it hears with and how it talks. Every choice saves by itself."
       },
       "success": "Your final transcript becomes a normal turn in the selected chat; /voice off stops capture.",
       "recovery": [
         {
-          "symptom": "Voice setup or a model download is not ready",
-          "action": "Run /voice status for the named missing dependency or setup state, install the stated prerequisite and use /voice retry."
+          "symptom": "Voice is still setting up, or its download stopped",
+          "action": "On the Web UI, press the ring at the top right. It shows how far the download is, what stopped it and the button that helps. In the terminal, /voice status says the same and /voice retry tries again."
         },
         {
           "symptom": "The wrong chat responds or the microphone remains active",
           "action": "Run /voice off in the active chat, then run /voice on in the intended chat."
         }
       ],
-      "note": "Saving Voice Configuration does not enable the microphone. On the Web UI, explicitly allow microphone access when you start voice."
+      "note": "Changing a setting does not start a talk. On the Web UI, explicitly allow microphone access when you start voice."
     },
     {
       "id": "choose-voice-models",
-      "label": "Choose voice models",
-      "summary": "Select transcription and speech engines in Voice settings without enabling the microphone.",
+      "label": "Choose how voice sounds and hears",
+      "summary": "Pick a voice, a microphone and a way of talking, and make voice listen only to you.",
       "entry": {
         "ui": [
           "Settings",
-          "Voice",
-          "Voice Preferences"
+          "Voice"
         ],
         "command": "/voice config"
       },
       "steps": [
         {
-          "action": "Open Settings → Voice → Voice Preferences → Quick Model. In the terminal use /voice config → Quick Model."
+          "action": "Open Settings → Voice. In the terminal use /voice config."
         },
         {
-          "action": "Choose Quick Model. Same as Chat keeps the active chat model; otherwise choose any configured provider’s model from /llm, such as an OpenRouter model.",
-          "expect": "Spoken replies use that provider’s own connection. Typed messages keep the chat model."
+          "action": "Press a name under Agent Voice.",
+          "expect": "You hear that voice, and the agent talks with it from its next sentence. Every change is saved at once."
         },
         {
-          "action": "In Audio and Device, choose Transcription Engine and Speech Engine, then Save for This Device."
+          "action": "Press More at Microphone, pick one and press Test.",
+          "expect": "The bars follow your voice. The pick counts for the computer or phone in front of you only."
         },
         {
-          "action": "Check /voice status for installation and readiness.",
-          "expect": "Saving does not turn on the microphone."
+          "action": "Pick Casual, Neutral or Professional under How It Talks. More holds your own instructions.",
+          "expect": "The agent talks like that from the next time you turn voice on."
+        },
+        {
+          "action": "Turn on Only My Voice, press Record Your Voice and read the text out loud.",
+          "expect": "After 30 seconds Kollab knows your voice and leaves out the TV and other people. It does not keep the recording."
+        },
+        {
+          "action": "To answer spoken words with a different model, open Settings → Providers → Profiles and choose a Profile in the Voice column.",
+          "expect": "What you say is answered over that Profile’s own connection. Typed messages keep the chat model."
+        },
+        {
+          "action": "For another model that hears or speaks, open Models at Runs On and press Download.",
+          "expect": "The one you have goes on until the new one is here. Then voice switches over by itself."
         }
       ],
       "commands": [
@@ -103,19 +115,19 @@
         {
           "syntax": "/voice context <lines>",
           "example": "/voice context 20",
-          "description": "Set how many prior transcript lines provide context; valid range is 1–50.",
-          "expect": "The chosen transcript window is used for later voice requests."
+          "description": "Set how many lines that the microphone heard go along with what you say: 1–50. It is Lines Remembered in Settings.",
+          "expect": "The next thing you say takes that many lines with it."
         }
       ],
-      "success": "The selected voice models are saved for this computer while the microphone stays off.",
+      "success": "Voice sounds and hears the way you picked, and no talk has started.",
       "recovery": [
         {
-          "symptom": "An engine is not installed or ready",
-          "action": "Check /voice status for the setup or download detail, then retry setup after resolving the named issue."
+          "symptom": "Settings → Voice shows a setup page",
+          "action": "Voice is not on this computer yet. The page sets it up and shows how far it is. In the terminal, /voice status names the step."
         },
         {
-          "symptom": "You expected settings to enable voice",
-          "action": "Start voice explicitly with /voice on; saving Voice Configuration never activates the microphone."
+          "symptom": "Only My Voice leaves you out",
+          "action": "Press More beside it and lower How Sure It Must Be, or press Record Again in a quiet room."
         }
       ]
     },

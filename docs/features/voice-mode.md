@@ -1,8 +1,9 @@
 # Voice mode
 
-Run `/voice on` in the chat that should respond to you. Kollab prepares local
-voice support in the background, downloads Whisper base (and Parakeet v3 on Apple
-silicon), and prepares the selected speech engine (Kokoro by default), warms them, then starts the microphone. Engine setup is automatic. The input box stays usable during setup.
+Run `/voice on` in the chat that should respond to you. Kollab sets voice up by itself: it
+downloads what the selected engines need (Parakeet v3 and VibeVoice on a Mac with Apple
+silicon, Whisper Base and Kokoro elsewhere), loads them, then starts the microphone.
+The input box stays usable during setup.
 
 What you say goes straight to the agent: every final transcript becomes a turn in
 the responding chat, with no intent or style gate in front of it. Your
@@ -15,18 +16,43 @@ controls, status or decisions.
 
 ## In the web UI
 
-The mic in the message box starts voice in the browser, with the browser's
-microphone. The agent greets you, hears you through Parakeet, and speaks its
-answer sentence by sentence with the selected speech engine (Kokoro or VibeVoice)
-while the rest is still being written. Talk over it to stop it: the voice pauses as you start, and once your words come through its turn is cancelled and your words become the next turn. A cough or a short noise only pauses it; after 2 s it carries on.
-The assistant transcript updates while it speaks, then the final text replaces that
-partial line. Responses before and after tool calls remain separate transcript lines.
-The strip above the message box shows what voice is doing (Listening, Hearing,
-Thinking, Speaking, Interrupted), model downloads and how long each step took
-(Hear, Think, Speak, Total). Use **Mute microphone** to pause local microphone
-input while keeping the voice session active; the control changes to **Unmute
-microphone** and shows **Microphone muted** until input resumes. The pulsing
-composer mic or the stop button ends the voice session.
+The microphone in the message box starts voice in the browser, with the browser's
+microphone. The agent greets you and hears you through Parakeet. You talk to the agent
+itself: it knows that you listen, and it says out loud, with the selected speech engine
+(Kokoro or VibeVoice), only what it chooses to say. The chat shows what it said and
+everything else it writes.
+
+Talk to it while it works. Your words reach it after the step it is on, and the work goes
+on. Before long work it says a short line, and when you have heard nothing for 20 seconds
+it is asked to say one, unless it told you that it will be quiet until it is done.
+
+Talk over it and it stops talking, not working. It is told what you heard of its line and
+what you did not. A cough or a short noise only pauses it; after 2 s it carries on. Say
+"stop" to end the work, and "bye" to end voice. When a line was not for it, such as the
+TV, it stays silent and nothing shows up in the chat.
+
+The buttons at the end of the message box are the whole voice screen. The
+microphone stays in its place and shows what voice does:
+
+| The microphone | What it means | A press |
+|---|---|---|
+| White | Voice is off | starts voice |
+| Grey with a ring | Voice starts, or the first setup runs and the ring fills with what is downloaded | opens the setup while it runs; while voice starts it does nothing, and the X stops the start |
+| Green, breathing | Kollab hears you | mutes the microphone, voice stays on |
+| Green, the glow follows your voice | You are talking | mutes the microphone |
+| Grey with a line through it | The microphone is muted | turns the microphone on again |
+
+The X beside it turns voice off. The square button stops the agent while it works.
+The agent's face shows the rest: it thinks while the agent works, and its mouth
+moves while you hear it. When you type while voice is on, the send button joins
+them. When voice is off, it takes the place of the microphone while there is text.
+Rest the pointer on a button to read what a press does.
+
+When something goes wrong, one line above the message says so, with the button that
+fixes it: **Start Again** after voice stopped, **Use It Here** when another chat took
+voice (one chat at a time has it), **Allow Microphone** when the microphone is
+blocked. In Kollab.app that button opens the Mac's microphone settings. The line goes
+away when you start to type.
 
 Voice waits while you think: a pause ends your turn after 0.7 to 4 seconds, and it learns
 from how you talk where in that range to wait.
@@ -40,11 +66,20 @@ Brief event-stream interruptions reconnect automatically, and healthy voice
 events reset the retry delay. PhoneLink calls stay active while the phone bridge
 is in the LiveKit room, even if its event stream reconnects.
 
-The first start sets voice up, and the strip shows each step: it installs voice
-support (once, a few minutes), starts the voice service, then loads or downloads
-the models. Cancel works at any point: the installation and the downloads end
-within about ten seconds, unless another chat waits for the same setup. The next
-start goes on with the models already downloaded. The voice service keeps the code of the
+The first press of the microphone sets voice up. **Settings > Voice** opens on one page, and the
+download runs already: the packages and the models of the selected engines come at the same time,
+counted together. Press a name to hear that voice; the samples come with Kollab. Close the page and
+keep working. A ring at the top right of every screen shows how far it is. Its card shows the three
+parts and the time left, pauses the download, and says what stopped it with the button that helps.
+When everything is here it says **Voice Is Ready**, and **Start Talking** starts voice in the open chat.
+
+The setup belongs to the computer, not to a chat. It goes on when you switch chats, reload the page,
+close it, or restart Kollab. Only **Pause** holds it, until you press **Resume**. On a connection of
+220 Mbit/s the download takes a bit more than three minutes. Then hearing and speaking load at the same
+time, which is all that a later start does. A connection that drops for a minute ends nothing: the
+download goes on from the same byte, and when the internet is away longer Kollab tries again every 30
+seconds. When the disk has too little space, voice says how much it needs before it downloads anything.
+The voice service keeps the code of the
 Kollab that started it, so after an update voice replaces a service running
 other code the next time it starts with no chat using it (`/voice status` shows
 which code runs, as Service code). A page that goes away without stopping voice
@@ -68,6 +103,46 @@ the computer. Both LiveKit signaling and its UDP media socket stay on loopback;
 PhoneLink bridges the audio locally. Other remote web pages use
 the computer's `/voice` toggle.
 
+## Voice settings
+
+**Settings > Voice** holds everything about voice once it is set up. It is about the computer that runs Kollab,
+whichever chat is open, and also when none is. Every change is saved at once. **More** at the end of a row holds what
+most people never need.
+
+| Row | What it does | Under More |
+|---|---|---|
+| **Ready** | Voice is set up. **Run Setup Again** opens the setup page | |
+| **Agent Voice** | Press a name: you hear it, and the agent talks with it from its next sentence. A voice that is not on the computer yet comes by itself (2 to 4 MB) | **Speaks With** VibeVoice or Kokoro, VibeVoice's **Steps** and **Guidance**, Kokoro's **Speed**, and **Your Own Voice** |
+| **Microphone** | The microphone of the device in front of you. Each computer and phone keeps its own pick | The list of microphones, and **Test**, whose bars follow your voice |
+| **How It Talks** | Casual (the default), Neutral or Professional. A press plays an example in the picked voice | **Instructions** and **Thinking** |
+| **Only My Voice** | Helps Kollab ignore the TV and other people ([more](#echo-cancellation-and-only-my-voice)) | **How Sure It Must Be** and **Lines Remembered** |
+| **Runs On** | The computer that hears you and speaks. **Models** shows which models are there, which are in use, and brings another one | |
+| **Answers With** | The Profile that answers what you say. **Change in Providers** opens the Voice column | |
+
+- **Microphone.** Same as This Mac (or This Phone) follows the device. A microphone that you pick here is used by
+  Kollab only, also in a talk that is going on. When it is not connected, Kollab hears with the device's own one and
+  says so: in the settings, and in a line above the message when you start to talk. A browser tells the names of
+  microphones only after you allowed it to use one, so before that **Test** asks.
+- **How It Talks.** The agent gets the way of talking and the Instructions together, once, when you turn voice on. The
+  default instruction is "Say what you did, not how you did it."; clear the field to go back to it. **Thinking** says how
+  long the agent thinks before it answers what you say: Same as Chat (the default) does its best work, Low is faster, and
+  Off is the fastest. Typed messages keep the chat's own effort.
+- **Models.** Each model has a **Download** button with its size and its own progress. The voice that you have goes on
+  until the new model is here; then voice switches over to it by itself. Kollab looks on the computer first, also in the
+  Hugging Face folder, so nothing is downloaded twice. A restart of Kollab goes on with a download that was running.
+- **Your Own Voice** takes a VibeVoice voice file (`.pt`, up to 64 MB; from a phone 8 MB). Kollab keeps a copy in
+  `~/.kollab/voice/own-voice/` and refuses a file that holds anything else than a voice. **Remove**, or a press on one of
+  the seven, ends it.
+
+On a phone over PhoneLink the page is the same: it changes the computer, and the microphone in it is the phone's. In a
+browser on another computer, which cannot reach the voice room, the page has no microphone.
+
+Saved are: the voice, the models, Only My Voice and the lines in `~/.kollab/voice/preferences.json`; the way of talking
+and Thinking as `voice.livekit.personality` and `voice.livekit.reasoning` in `~/.kollab/config.json`; the Instructions as
+`~/.kollab/prompt-overrides/voice/default.md`; and the picked microphone in the browser. How to use the speak tool is
+not part of the Instructions: Kollab tells the agent that itself. An agent that got its own voice prompt through the
+engine API (`PUT /voice/settings/prompt`) keeps it.
+
 ## In the terminal
 
 Use `/voice status` to inspect setup/download progress, microphone activity,
@@ -75,8 +150,9 @@ model warmup, transcription, speech playback and errors. The transcript file use
 UTC timestamps. The compact status row shows a three-bar input level and what voice
 is doing (`starting`, `listening`, `hearing`, `transcribing`, `speaking`),
 `sending` or `stopped` with how many lines wait, and, when space permits, the
-latest transcript. The web UI shows the same line above the message box while
-`/voice` is on.
+latest transcript. A browser on another computer cannot reach the voice room. There
+the microphone in the message box turns `/voice` on and off on the computer that
+runs Kollab, and shows green while it listens.
 
 - `/voice` toggles voice for this chat.
 - `/voice on` makes this chat the responding conversation.
@@ -84,18 +160,17 @@ latest transcript. The web UI shows the same line above the message box while
 - `/voice status` shows the service and the code it runs, owner, devices, transcript and queues.
 - `/voice retry` retries now. Voice also retries on its own (see Recovery).
 - `/voice dismiss` clears spoken requests whose delivery outcome is unknown after a restart. Voice never resends these; `/voice status` lists them.
-- `/voice context` shows the transcript window sent with each request (default 10 lines).
+- `/voice context` shows how many lines of what the microphone heard go along with each request (default 10 lines).
 - `/voice context 20` changes it to 20 lines; the allowed range is 1–50.
 - `/voice enroll` saves your voiceprint from your next 30 seconds of speech; `/voice
-  enroll forget` deletes it. Settings → Voice has buttons for both. See [Echo cancellation and the speaker gate](#echo-cancellation-and-the-speaker-gate).
+  enroll forget` deletes it. Settings → Voice has buttons for both. See [Echo cancellation and Only My Voice](#echo-cancellation-and-only-my-voice).
 - `/voice config` opens Voice Configuration in the TUI or Settings → Voice in the web UI.
-  Change the transcript context there, then save for this device.
-  Select Whisper Base or Parakeet v3 under Transcription Engine (see
-  [Select a transcription engine](#select-a-transcription-engine)), and Kokoro or
-  VibeVoice and their voices under Speech Engine. The panel also shows whether voice is
-  installed (Voice Setup), microphone, operating state, transcription readiness and speech readiness. Saving does not enable the microphone.
-  Preferences are shared across chats on the device running Kollab; an attached
-  remote host's web settings apply to that host.
+  The form has the same settings under the same names, and the ones that only the terminal has: Echo Cancellation, a
+  model folder of your own and the device VibeVoice runs on. Change something, then save for this device. Under Audio and
+  Device you choose Hears With ([Parakeet v3 or Whisper Base](#what-hears-you)) and Speaks With
+  ([VibeVoice or Kokoro](#what-speaks)). The form also shows whether voice is installed (Voice Setup), the microphone,
+  what voice is doing, and whether hearing and speaking are ready. Saving does not enable the microphone.
+  Preferences are shared across chats on the device running Kollab.
   `/voicemode`, `/vm`, `/voicemodels` and `/vmodels` are no longer registered.
 
 
@@ -114,13 +189,16 @@ flowchart TD
 
 ## What is local
 
-One process per OS user owns the microphone, speech models and speaker. It uses
-Whisper base on CPU (or Parakeet v3 on an Apple silicon GPU, when selected) and
-Kokoro ONNX with `af_heart`. The lightweight agent client
+One process per OS user owns the microphone, speech models and speaker. On a Mac
+with Apple silicon it hears with Parakeet v3 and speaks with VibeVoice, both on the
+GPU. Elsewhere it uses Whisper Base and Kokoro ONNX on the CPU. Only the engines you
+select are downloaded and loaded. The lightweight agent client
 has no audio dependencies. First use installs the pinned audio dependencies into
 `~/.kollab/voice/runtimes/`; it does not install them into your agent environment.
 Downloads resume and must match the sizes and SHA256 hashes in the bundled
-manifest before loading. Verified models work offline.
+manifest before loading. Verified models work offline: no start asks the internet for
+anything. Models that Hugging Face tools downloaded before (`HF_HUB_CACHE`, `HF_HOME` or
+`~/.cache/huggingface`) are checked and used without a second copy.
 
 Data lives in `~/.kollab/voice/`:
 
@@ -204,12 +282,12 @@ line ("Still working on it.") after 8 and 25 seconds, unless the agent has spoke
 first. Each line's audio is kept in `cache/speech/`, so a line voice has said
 before plays at once.
 
-## Echo cancellation and the speaker gate
+## Echo cancellation and Only My Voice
 
-Two filters sit in front of transcription. Both are off until you turn them on
-under Echo and Speaker in `/voice config` (terminal) or Settings → Voice (web).
+Two filters sit in front of transcription. Both are off until you turn them on.
 
-**Echo Cancellation** removes voice's own speech from the microphone. The speaker
+**Echo Cancellation** is for `/voice` in the terminal, under Echo and Speaker in `/voice config`. A talk in the web UI does
+not need it: the browser takes the agent's voice out of its microphone itself. It removes voice's own speech from the microphone. The speaker
 queue records what it plays and when; WebRTC's echo canceller (AEC3) subtracts
 it from each microphone frame. Only voice's playback is removed: a TV, other
 people and other apps keep their sound. With it on, voice's replies stop showing
@@ -217,37 +295,31 @@ up as heard speech. Talking over voice gets harder, though: while voice speaks,
 the canceller also turns down your words, so an interruption is heard less
 reliably. See the [measurements](../../packages/kollabor-voice/bench/README.md#echo-cancellation).
 
-**Speaker Gate** passes only your voice to the agent. It needs a voiceprint:
+**Only My Voice** passes only what you say to the agent. It has to know your voice, so it needs a voiceprint:
 
-- **Web:** Settings → Voice → Echo and Speaker → **Record Voiceprint**. Read the
-  text aloud, alone in a quiet room; a bar counts the 30 seconds and it stops by
-  itself. **Cancel** ends it, **Record Again** makes a new voiceprint (the saved
-  one stays until the new one is done), **Delete** asks first. The recording uses
-  the microphone of the computer running Kollab. If voice is off, it is turned on
-  for the recording and off again after it. Closing Settings ends the recording
-  within 15 seconds. If another chat or a voice conversation in the browser is
-  using voice, turn that off first.
+- **Web:** Settings → Voice → turn on **Only My Voice** and press **Record Your Voice**. Read the text out loud, alone
+  in a quiet room; a bar counts the 30 seconds and it stops by itself. The recording uses the microphone of the device in
+  front of you, so on a phone it is the phone's. Kollab learns from the sound and keeps none of it. **Cancel** or closing
+  Settings ends it, **Record Again** makes a new voiceprint (the saved one stays until the new one is done), and
+  **Delete** removes it. A talk that is going on ends when the recording starts, because the agent would hear you read.
 - **Terminal:** turn voice on and run `/voice enroll`; it prints a passage you can
   read, and the status row counts the seconds.
 
 Lines heard while voice speaks, and lines unlike the rest, are left out of the
-voiceprint. Nothing you say during the recording reaches the agent. Then turn on
-Speaker Gate. It filters the computer's microphone (`/voice`) and voice
-conversations in the browser and phone. Each line of a second or more is compared
-with your voiceprint; a line below Speaker Threshold (default 0.45) is marked
-another speaker and never reaches the agent. In `/voice` it stays in the
-transcript as context; in a voice conversation a notice says a line was left out.
-Lines under a second are not checked and pass.
+voiceprint. Nothing you say during the recording reaches the agent. The filter works for the computer's microphone
+(`/voice`) and for talks in the browser and on the phone. Each line of a second or more is compared
+with your voiceprint; a line that is less alike than How Sure It Must Be (default 35 percent) is left out. It is not lost:
+the last lines that the microphone heard (Lines Remembered, 10) go along with the next thing you say, marked as
+somebody else's words that ask for nothing, so the agent understands what you talk about. Lines under a second are not checked and pass.
 `/voice status` shows both filters.
 
 The speaker model (3D-Speaker ERes2Net, Apache-2.0, 26.5 MB) downloads once,
 pinned and checked like the other models, the first time the gate or enrollment
-needs it. On recorded speech it rejected 1.6% of a speaker's own lines and let
-through 0.5% of other people's and 0.01% of a TV film's
+needs it. On recorded speech at 35 percent it left out 1.0% of a speaker's own lines and let
+through 3.6% of other people's and 0.3% of a TV film's; at 45 percent these are 1.6%, 0.5% and 0.01%
 ([measurements](../../packages/kollabor-voice/bench/README.md#speaker-gate)).
-Raising the threshold keeps out more of the TV and more of you.
-**Delete**, or `/voice enroll forget`, deletes the voiceprint; a new speaker model
-needs a new recording.
+A higher number keeps out more of the TV and more of you.
+A new speaker model needs a new recording.
 
 ## Recovery
 
@@ -293,12 +365,10 @@ Implementation and measured platform/acceptance coverage are recorded in
 [`implementation-status.md`](../specs/voice-mode/implementation-status.md).
 
 
-## Select a transcription engine
+## What hears you
 
-Open `/voice config` (terminal) or Settings → Voice (web), choose Transcription
-Engine and save for this device. **Parakeet v3** is the default on Apple silicon,
-since voice in the web UI transcribes only with it; **Whisper Base** is the default
-elsewhere. Parakeet v3 is NVIDIA's Parakeet TDT 0.6B v3 (CC-BY-4.0, the
+Choose it in Settings → Voice → Runs On → **Models** (web), or as Hears With in `/voice config` (terminal).
+**Parakeet v3** is the default on Apple silicon, and **Whisper Base** elsewhere. Parakeet v3 is NVIDIA's Parakeet TDT 0.6B v3 (CC-BY-4.0, the
 `mlx-community` MLX conversion)
 running on the GPU through `parakeet-mlx`; it needs an Apple silicon Mac and is
 not offered elsewhere. The choice applies without restarting voice.
@@ -306,11 +376,11 @@ not offered elsewhere. The choice applies without restarting voice.
 Selecting Parakeet installs its own pinned runtime into `~/.kollab/voice/runtimes/`
 and downloads 2.5 GB of weights once, at a pinned revision checked against the
 manifest's SHA-256 before loading. It runs in its own worker process, loaded once.
-Whisper stays loaded: it transcribes while Parakeet installs, downloads and warms,
-and whenever Parakeet stops; Parakeet is prepared again five minutes after a
-failure. Transcription Readiness and `/voice status` show which engine is live and
-any download progress or error. The same voice activity detector cuts speech into
-utterances for both.
+When you switch from Whisper, Whisper transcribes until Parakeet is ready. When
+Parakeet stops, Whisper takes over; it is downloaded then (148 MB) if it was never
+used. Parakeet is prepared again five minutes after a failure. Transcription Readiness in the terminal's form
+and `/voice status` show which engine is live and any download progress or error. The
+same voice activity detector cuts speech into utterances for both.
 
 On an M2 Max, Parakeet took a median 69 ms per utterance against Whisper Base's
 562 ms, with half the word errors on clean speech and the same share with a
@@ -328,12 +398,12 @@ Differences to know:
 - Parakeet transcribes 25 European languages but does not report which one, so
   its text is treated as English. Whisper's non-English speech goes to the agent as heard.
 
-## Select a speech engine
+## What speaks
 
-Open `/voice config` (terminal) or Settings → Voice (web). Choose `vibevoice`
-under Speech Engine and save for this device. This prepares an isolated runtime
-from a pinned Microsoft VibeVoice source archive, verifies the selected voice
-preset by hash, and warms the model without opening the microphone. Read Speech
+Choose it in Settings → Voice → Agent Voice → **More** (web), or as Speaks With in `/voice config` (terminal).
+**VibeVoice** is the default on Apple silicon, and **Kokoro** elsewhere. VibeVoice runs in an isolated runtime. Its code (17 files of a pinned commit of
+Microsoft's repository), its model, its tokenizer and the selected voice are verified by hash,
+and it warms up without opening the microphone. It takes about 3 GB of memory. Read Speech
 Readiness or `/voice status`. A setup error retries on its own; `/voice retry`
 retries now.
 
@@ -342,13 +412,15 @@ engine when verifying a speech change; the configured engine name alone does
 not establish which engine is running.
 
 VibeVoice uses Microsoft VibeVoice-Realtime-0.5B. Presets are Carter, Davis, Emma,
-Frank, Grace, Mike and Samuel. A trusted cached `.pt` file in Custom VibeVoice
-Prompt overrides the preset. Model accepts the default Microsoft model name or
+Frank, Grace, Mike and Samuel. A voice file of your own takes their place. In the terminal's form, VibeVoice Model
+accepts the default Microsoft model name or
 an existing absolute model directory; an installed model in the usual local
 VibeVoice directory is detected. Auto device chooses MPS, then CUDA, then CPU.
-Diffusion Steps (1–20) and Guidance (1.0–3.0) control generation.
+Steps (1–20) and Guidance (1.0–3.0) control generation: more steps sound better and take longer, and a higher guidance
+keeps closer to the picked voice.
 
-Kokoro remains selectable with its English voice presets and Speed (0.5–2.0).
+Kokoro is the small one: 142 MB, on the CPU, with 28 English voices and Speed
+(0.5–2.0). It is downloaded when you ask for it.
 Inactive engine settings are retained. A change applies at the next sentence;
 failed VibeVoice inference is shown as an error and never silently becomes
 Kokoro. Both engines return waveform samples to the same serialized speaker
@@ -358,21 +430,3 @@ VibeVoice worker never plays audio itself or changes the Codex speech hook.
 Dependencies, voice presets and default weights download on first use and are
 cached. Heavy libraries stay out of the main Kollab process. Custom model
 directories and custom voice prompts are user-owned files and are preserved.
-
-## Voice Prompt settings
-
-Settings → Voice → Voice Prompt in the web UI, or `/voice config` in the terminal, holds three settings. They change
-spoken replies only; typed messages never see them.
-
-- **Instructions**: text added to the instructions of every spoken reply, up to 32 KiB. Clear it to go back to the
-  default: "You are speaking out loud. Answer in short natural sentences, no markdown, no lists, no code blocks. Say
-  what you did, not how you did it." It is saved as `~/.kollab/prompt-overrides/voice/default.md`, the file the
-  engine's `PUT /voice/settings/prompt` writes.
-- **Personality**: Max Gen Z (the default), Neutral or Professional. Saved as `voice.livekit.personality` in
-  `~/.kollab/config.json`.
-- **Reasoning**: Off (the default, and the fastest) or Low. Saved as `voice.livekit.reasoning` in
-  `~/.kollab/config.json`. Typed messages keep the chat's own effort.
-
-These settings are the default voice prompt: every agent without a voice prompt of its own speaks
-with them. An agent given its own voice prompt through the engine API keeps it. In
-the terminal, Instructions is a one-line field; a line break typed in the web UI shows there as ⏎.

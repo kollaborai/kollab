@@ -237,7 +237,7 @@ class Speaker:
 
 
 class Models:
-    def warmup(self):
+    def prepare(self, name, progress=None):
         pass
 
     def transcribe(self, audio, names=()):
@@ -258,7 +258,6 @@ async def until(predicate, seconds=3):
 async def service(root):
     server = VoiceService(
         root,
-        load_assets=lambda *args: {},
         load_models=lambda _: Models(),
         recorder_factory=Recorder,
         segmenter_factory=lambda: SpeechSegmenter(lambda _: True),

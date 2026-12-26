@@ -2,37 +2,12 @@
 
 import pytest
 
-from kollabor.llm.llm_coordinator import LLMService
-from kollabor.llm.voice_aside import VoiceAside
-from kollabor_events.models import EventType
-from kollabor_tui.display_tap import publish_semantic
 from tests.unit.test_model_fallback import _agent
 
 
-async def _voice_call_fails(monkeypatch, plugin, bus, message):
-    async def dispatch(event_type, data, source):
-        assert event_type == EventType.LLM_REQUEST_ERROR
-        assert source == "llm_service"
-        assert data["job"] == "voice"
-        await plugin._on_request_error(data, None)
-        return {}
-
-    async def fail(*args, **kwargs):
-        raise RuntimeError(message)
-
-    bus.emit_with_hooks = dispatch
-    monkeypatch.setattr("kollabor.llm.voice_aside.quick_model_reply", fail)
-    service = object.__new__(LLMService)
-    service.event_bus = bus
-    service.api_service = None
-    service.profile_manager = bus.get_service("profile_manager")
-    return await VoiceAside().answer(
-        "How is it going?",
-        "voice-turn",
-        [],
-        service._ask_voice_model,
-        lambda kind, **fields: publish_semantic(bus, kind, **fields),
-    )
+async def _voice_call_fails(plugin, message):
+    """What the queue reports when a turn that began with the user's voice fails (#3506)."""
+    await plugin._on_request_error({"message": message, "job": "voice"}, None)
 
 
 @pytest.mark.asyncio
@@ -56,7 +31,7 @@ async def test_voice_failure_offers_voice_profile_without_switching(monkeypatch,
     )
     jobs_before = plugin.config.get("kollabor.llm.jobs")
 
-    assert not await _voice_call_fails(monkeypatch, plugin, plugin.event_bus, message)
+    await _voice_call_fails(plugin, message)
 
     notices = [event for event in tap.get_snapshot() if event["type"] == "model_fallback"]
     assert len(notices) == 1
@@ -72,13 +47,17 @@ async def test_voice_failure_offers_voice_profile_without_switching(monkeypatch,
 @pytest.mark.asyncio
 async def test_voice_failure_without_fallback_says_none_is_set(monkeypatch):
     plugin, _, tap, profiles = await _agent(
-        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "glm-loadout"}}}
+        monkeypatch,
+        {
+            "kollabor.llm.jobs": {
+                "default": {"fallback": "glm-loadout"},
+                "voice": {"use": "codex-loadout"},
+            }
+        },
     )
     jobs_before = plugin.config.get("kollabor.llm.jobs")
 
-    assert not await _voice_call_fails(
-        monkeypatch, plugin, plugin.event_bus, "Usage limit reached."
-    )
+    await _voice_call_fails(plugin, "Usage limit reached.")
 
     notices = [event for event in tap.get_snapshot() if event["type"] == "model_fallback"]
     assert len(notices) == 1
@@ -86,3 +65,17 @@ async def test_voice_failure_without_fallback_says_none_is_set(monkeypatch):
     assert "No Voice fallback Profile is set" in notices[0]["message"]
     assert profiles.active == "glm"
     assert plugin.config.get("kollabor.llm.jobs") == jobs_before
+
+
+@pytest.mark.asyncio
+async def test_without_a_voice_profile_the_chats_own_fallback_is_offered(monkeypatch):
+    """The Voice column is empty: the chat's own model answered, and failed (#3506)."""
+    plugin, _, tap, _ = await _agent(
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex-loadout"}}}
+    )
+
+    await _voice_call_fails(plugin, "Usage limit reached.")
+
+    [notice] = [event for event in tap.get_snapshot() if event["type"] == "model_fallback"]
+    assert "Select /llm codex-loadout explicitly" in notice["message"]
+    assert "Voice" not in notice["message"]

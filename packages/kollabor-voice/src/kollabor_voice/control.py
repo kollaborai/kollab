@@ -43,12 +43,20 @@ def want_setup(root: Path) -> None:
         (root / "wanted").touch()
 
 
+STOPPED_SECONDS = 2.0  # whoever waits says so every second
+
+
+def stop_setup(root: Path) -> None:
+    """End the voice setup now, unless somebody else still waits for it and says so again (#2976)."""
+    (root / "wanted").unlink(missing_ok=True)
+
+
 class SetupWanted:
-    """True until want_setup has been silent for that long. The computer's sleep does not count."""
+    """True until want_setup has been silent for that long, or until stop_setup. The computer's sleep does not count."""
 
     def __init__(self, root: Path, seconds: float):
         self.path, self.seconds = root / "wanted", seconds
-        self.mark, self.since = None, time.monotonic()
+        self.mark, self.since, self.patience = None, time.monotonic(), seconds
 
     def __call__(self) -> bool:
         try:
@@ -57,7 +65,8 @@ class SetupWanted:
             mark = None
         if mark != self.mark:
             self.mark, self.since = mark, time.monotonic()
-        return time.monotonic() - self.since < self.seconds
+            self.patience = self.seconds if mark else min(self.seconds, STOPPED_SECONDS)
+        return time.monotonic() - self.since < self.patience
 
 
 def end_setup_processes() -> None:

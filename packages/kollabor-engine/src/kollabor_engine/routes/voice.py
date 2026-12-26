@@ -1,4 +1,4 @@
-"""Voice session control API, voice-session SSE and the two worker routes (/turns, /events)."""
+"""Voice session control API, voice-session SSE and the worker routes (/turns, /speech, /events)."""
 
 from __future__ import annotations
 
@@ -7,24 +7,28 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from kollabor_voice import voice_file
 from pydantic import BaseModel, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
 from kollabor.state.remote import ReloadNeededError
 
 from ..voice_control import VoiceControl, WorkerEvent, encode_cursor
+from ..voice_page import VoicePage
 from ..voice_runtime_host import RuntimeHostError
 from ..voice_session_router import MAX_FINAL_TRANSCRIPT_BYTES
+from ..voice_setup import VoiceSetup
 from ..voice_types import (
     CreateVoiceSessionRequest,
     JoinVoiceSessionRequest,
     StopVoiceSessionRequest,
-    TurnId,
     VoiceTranscriptSnapshot,
     VoiceTurnRequest,
 )
 
 router = APIRouter(tags=["voice"])
+
+MAX_SOUND_BYTES = 64 * 1024  # two seconds of a reading; the page sends half a second at a time
 
 
 class _VoiceEventsBody:
@@ -74,8 +78,12 @@ class _VoiceEventsBody:
                 await self._control.listener_closed(self._voice_session_id)
 
 
-class InterruptedReply(BaseModel):
-    text: str
+class PickedVoice(BaseModel):
+    voice: str
+
+
+class WantedModel(BaseModel):
+    use: bool = False
 
 
 def _control(request: Request) -> VoiceControl:
@@ -122,6 +130,29 @@ def _settings(request: Request):
     return settings
 
 
+def _setup(request: Request) -> VoiceSetup:
+    setup = getattr(request.app.state, "voice_setup", None)
+    if setup is None:
+        raise RuntimeHostError("runtime_unavailable", 503, "Voice is not available in this engine.")
+    return setup
+
+
+def _page(request: Request) -> VoicePage:
+    page = getattr(request.app.state, "voice_page", None)
+    if page is None:
+        raise RuntimeHostError("runtime_unavailable", 503, "Voice is not available in this engine.")
+    return page
+
+
+async def _body(request: Request, limit: int) -> bytes:
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > limit:
+            raise RuntimeHostError("too_large", 413, "This file is too large.")
+    return bytes(data)
+
+
 def _prompt_agent(request: Request, session_id: str | None, thread_id: str | None):
     """Agent whose voice prompt is addressed; None addresses the default prompt."""
     if session_id is None:
@@ -137,10 +168,46 @@ def _prompt_agent(request: Request, session_id: str | None, thread_id: str | Non
     return session.agent or getattr(daemon, "agent_name", "") or "default"
 
 
+@router.get("/voice/setup")
+async def get_voice_setup(request: Request):
+    """How far this computer's voice setup is (voice_setup.py)."""
+
+    async def run():
+        return JSONResponse(await _setup(request).status())
+
+    return await _guard(run)
+
+
+@router.post("/voice/setup/start")
+async def start_voice_setup(request: Request):
+    async def run():
+        return JSONResponse(await _setup(request).start())
+
+    return await _guard(run)
+
+
+@router.post("/voice/setup/pause")
+async def pause_voice_setup(request: Request):
+    async def run():
+        return JSONResponse(await _setup(request).pause())
+
+    return await _guard(run)
+
+
+@router.post("/voice/setup/voice")
+async def pick_voice(request: Request, body: PickedVoice):
+    async def run():
+        return JSONResponse(await _setup(request).pick_voice(body.voice))
+
+    return await _guard(run)
+
+
 @router.get("/voice/settings")
 async def get_voice_settings(request: Request):
+    """Everything that Settings > Voice shows (voice_page.py). Each change below answers with the same."""
+
     async def run():
-        return JSONResponse(await _settings(request).get_settings())
+        return JSONResponse(await _page(request).state())
 
     return await _guard(run)
 
@@ -148,7 +215,66 @@ async def get_voice_settings(request: Request):
 @router.put("/voice/settings")
 async def put_voice_settings(request: Request, payload: dict = Body(...)):
     async def run():
-        return JSONResponse(await _settings(request).update_settings(payload))
+        return JSONResponse(await _page(request).save(payload))
+
+    return await _guard(run)
+
+
+@router.post("/voice/models/{name}")
+async def bring_voice_model(request: Request, name: str, body: WantedModel):
+    async def run():
+        return JSONResponse(await _page(request).bring(name, body.use))
+
+    return await _guard(run)
+
+
+@router.post("/voice/own-voice")
+async def add_own_voice(request: Request, name: str = Query(...)):
+    async def run():
+        return JSONResponse(await _page(request).own_voice(name, await _body(request, voice_file.MAX_BYTES)))
+
+    return await _guard(run)
+
+
+@router.delete("/voice/own-voice")
+async def forget_own_voice(request: Request):
+    async def run():
+        return JSONResponse(await _page(request).forget_own_voice())
+
+    return await _guard(run)
+
+
+@router.post("/voice/voiceprint")
+async def record_voiceprint(request: Request):
+    """Start a reading for Only My Voice. The page sends its sound to /voice/voiceprint/sound."""
+
+    async def run():
+        return JSONResponse(await _page(request).record())
+
+    return await _guard(run)
+
+
+@router.post("/voice/voiceprint/sound")
+async def read_voiceprint(request: Request):
+    async def run():
+        return JSONResponse(await _page(request).read(await _body(request, MAX_SOUND_BYTES)))
+
+    return await _guard(run)
+
+
+@router.delete("/voice/voiceprint/reading")
+async def cancel_voiceprint(request: Request):
+    async def run():
+        await _page(request).cancel()
+        return JSONResponse({"ok": True})
+
+    return await _guard(run)
+
+
+@router.delete("/voice/voiceprint")
+async def forget_voiceprint(request: Request):
+    async def run():
+        return JSONResponse(await _page(request).forget())
 
     return await _guard(run)
 
@@ -250,8 +376,9 @@ async def voice_session_events(
 
 @router.post("/voice/sessions/{voice_session_id}/turns")
 async def worker_turn(request: Request, voice_session_id: str, body: VoiceTurnRequest):
-    """Admit a turn and stream the reply as NDJSON speech sentences (see VoiceControl.open_turn)."""
-    try:
+    """Hand the user's words to the agent (see VoiceControl.open_turn)."""
+
+    async def run():
         if body.kind == "speech" and len(body.display_text.encode()) > MAX_FINAL_TRANSCRIPT_BYTES:
             raise RuntimeHostError(
                 "transcript_too_large", 413, "Voice transcript exceeds the size limit."
@@ -260,46 +387,33 @@ async def worker_turn(request: Request, voice_session_id: str, body: VoiceTurnRe
             raise RuntimeHostError(
                 "target_mismatch", 409, "Transcript belongs to another voice session."
             )
-        turn = await _control(request).open_turn(
-            voice_session_id,
-            VoiceTranscriptSnapshot(**body.model_dump(exclude={"kind", "talk_over"})),
-            kind=body.kind,
-            talk_over=body.talk_over,
+        how = {"kind", "talk_over", "heard", "missed", "left_out"}
+        return JSONResponse(
+            await _control(request).open_turn(
+                voice_session_id,
+                VoiceTranscriptSnapshot(**body.model_dump(exclude=how)),
+                **body.model_dump(include=how),
+            )
         )
-    except ReloadNeededError as exc:
-        # The agent's code changed on disk after it started (#571): say so
-        # instead of letting this fall through as an opaque 500.
-        return error_response(RuntimeHostError("reload_needed", 409, str(exc)))
-    except RuntimeHostError as exc:
-        return error_response(exc)
 
-    async def lines():
-        try:
-            async for item in turn:
-                yield json.dumps(item, ensure_ascii=False) + "\n"
-        finally:
-            # A client that goes away mid-reply closes the turn: that is a barge-in.
-            await turn.aclose()
-
-    return StreamingResponse(lines(), media_type="application/x-ndjson")
+    return await _guard(run)
 
 
-@router.post("/voice/sessions/{voice_session_id}/turns/{turn_id}/interrupted")
-async def worker_interrupted_reply(
-    request: Request, voice_session_id: str, turn_id: TurnId, body: InterruptedReply
-):
-    """A talk-over cut the reply short: the worker posts the part it played."""
+@router.get("/voice/sessions/{voice_session_id}/speech")
+async def worker_speech(request: Request, voice_session_id: str):
+    """What this room says out loud, as NDJSON, until the caller hangs up (see VoiceControl.speech)."""
 
     async def run():
-        if len(body.text.encode()) > MAX_FINAL_TRANSCRIPT_BYTES:
-            raise RuntimeHostError(
-                "transcript_too_large", 413, "Voice transcript exceeds the size limit."
-            )
-        return JSONResponse(
-            await _control(request).record_interrupted_reply(
-                voice_session_id, turn_id, body.text
-            )
-        )
+        speech = await _control(request).speech(voice_session_id)
+
+        async def lines():
+            try:
+                async for item in speech:
+                    yield json.dumps(item, ensure_ascii=False) + "\n"
+            finally:
+                await speech.aclose()
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
 
     return await _guard(run)
 

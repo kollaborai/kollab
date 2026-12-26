@@ -13,7 +13,7 @@ from .control import atomic_json, manifest, service_root
 
 # Cosine score at or above which a segment is the enrolled user (speaker.py).
 # Measured false accepts and rejects: bench/README.md.
-SPEAKER_THRESHOLD = 0.45
+SPEAKER_THRESHOLD = 0.35
 
 # Engines by preference id; the labels are what people read.
 STT_ENGINES = {"whisper": "Whisper Base", "parakeet": "Parakeet v3"}
@@ -72,9 +72,10 @@ def speech_defaults():
     if (installed / "config.json").is_file():
         model = str(installed)
     return {
-        # Voice in the web UI transcribes only with Parakeet (map_readiness).
+        # Parakeet hears better and faster, and needs Apple silicon.
         "stt_engine": "parakeet" if apple_silicon() else "whisper",
-        "tts_engine": "kokoro",
+        # VibeVoice needs a fast graphics chip to keep up with itself; Kokoro runs anywhere.
+        "tts_engine": "vibevoice" if apple_silicon() else "kokoro",
         "kokoro_voice": "af_heart",
         "kokoro_speed": 1.0,
         "vibevoice_voice": "Carter",

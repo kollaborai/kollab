@@ -73,7 +73,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mountOnStore(live: LiveStore, canSendNow = true): HTMLElement {
+function mountOnStore(live: LiveStore): HTMLElement {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -81,7 +81,7 @@ function mountOnStore(live: LiveStore, canSendNow = true): HTMLElement {
   act(() => {
     root.render(
       <ChatStoreProvider store={live}>
-        <QueuePanel canSendNow={canSendNow} />
+        <QueuePanel />
       </ChatStoreProvider>,
     );
   });
@@ -180,17 +180,6 @@ describe("QueuePanel on the chat store", () => {
     expect(store.sendNow).toHaveBeenCalledTimes(1);
     expect(store.sendNow).toHaveBeenCalledWith("web-a");
     expect(store.cancel).not.toHaveBeenCalled();
-  });
-
-  it("hides Send Now for a running harness session", () => {
-    const { live } = fakeChatStore(chatSnapshot(
-      [chatRow("web-a", "Queued text")],
-      { "web-a": queuedInput("web-a") },
-      true,
-    ));
-    const container = mountOnStore(live, false);
-    expect(container.querySelector('[data-slot="web-queue-send-now"]')).toBeNull();
-    expect(container.textContent).toContain("Waiting for this turn to finish.");
   });
 
   it("shows nothing when no input is queued", () => {

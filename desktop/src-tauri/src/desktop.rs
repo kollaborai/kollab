@@ -144,9 +144,22 @@ const REPORT_JS: &str = r#"(() => {
   setTimeout(report, 10000);
 })();"#;
 
-/// Tells the web UI it runs in this window, so its update banner can hand a
-/// Kollab.app update to `kollab-desktop://update` instead of failing.
+/// Tells the web UI it runs in this window, so it can hand over what only the app
+/// can do: its update banner a Kollab.app update, and on a Mac its voice notice the
+/// microphone settings, because macOS asks for the microphone only once (#3627).
+#[cfg(not(target_os = "macos"))]
 const DESKTOP_JS: &str = "window.kollabDesktop = { update: 'kollab-desktop://update' };";
+#[cfg(target_os = "macos")]
+const DESKTOP_JS: &str = "window.kollabDesktop = { update: 'kollab-desktop://update', \
+     microphone: 'kollab-desktop://microphone' };";
+#[cfg(target_os = "macos")]
+const MICROPHONE_SETTINGS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+
+/// Whether the page followed one of the links in `DESKTOP_JS`.
+fn page_asks_for(url: &Url, what: &str) -> bool {
+    url.scheme() == "kollab-desktop" && url.host_str() == Some(what)
+}
 
 /// Startup and Retry share one operation. Spawn admission and publishing happen
 /// under this same lock, so closing it cannot leave a late, untracked child.
@@ -1512,8 +1525,13 @@ pub fn run() {
                 .visible(!hidden)
                 .on_navigation(move |url| {
                     // The web UI's update banner hands a Kollab.app update to the app.
-                    if url.scheme() == "kollab-desktop" && url.host_str() == Some("update") {
+                    if page_asks_for(url, "update") {
                         updater::check(&handle, true);
+                        return false;
+                    }
+                    #[cfg(target_os = "macos")]
+                    if page_asks_for(url, "microphone") {
+                        std::thread::spawn(|| Command::new("open").arg(MICROPHONE_SETTINGS).status());
                         return false;
                     }
                     if url.scheme() == "kollab-desktop" {
@@ -1603,6 +1621,15 @@ mod tests {
     use std::net::TcpListener;
 
     static ENGINE_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    // #3627: the links the page gets are the ones the window answers.
+    #[test]
+    fn page_gets_the_links_the_window_answers() {
+        let links: Vec<_> = DESKTOP_JS.split('\'').filter_map(|part| Url::parse(part).ok()).collect();
+        let answered: &[&str] = if cfg!(target_os = "macos") { &["update", "microphone"] } else { &["update"] };
+        assert_eq!(links.len(), answered.len());
+        assert!(links.iter().zip(answered).all(|(url, what)| page_asks_for(url, what)), "{links:?}");
+    }
 
     // #2674: quitting asks about running agents; keeping them is the default.
     fn quit_agents_setting(value: &str) -> QuitAgents {

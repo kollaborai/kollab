@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -15,6 +16,7 @@ import queue
 import signal
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 
 from . import file_lock
@@ -32,6 +34,7 @@ from .control import (
     prepare_root,
     service_root,
     socket_path,
+    want_setup,
 )
 from .observer import is_playback_echo, strip_playback
 from .store import TranscriptLog, utc
@@ -40,6 +43,9 @@ log = logging.getLogger(__name__)
 
 # A recorder start or stop that takes longer than this is stuck in CoreAudio.
 RECORDER_TIMEOUT_S = 5
+# A page that records a voiceprint sends its sound twice a second. After this long without any, it is closed.
+READING_SILENT_S = 10
+MAX_SOUND_S = 2  # in one request
 
 
 class VoiceService:
@@ -47,7 +53,6 @@ class VoiceService:
         self,
         root: Path,
         *,
-        load_assets=None,
         load_models=None,
         recorder_factory=None,
         segmenter_factory=None,
@@ -87,9 +92,9 @@ class VoiceService:
         self.setup_task = None
         self.server = None
         self.lifecycle = asyncio.Lock()
+        self.learning = asyncio.Lock()
         self.shutdown = asyncio.Event()
         self.stuck = False
-        self.load_assets = load_assets
         self.load_models = load_models
         self.recorder_factory = recorder_factory
         self.segmenter_factory = segmenter_factory
@@ -111,6 +116,10 @@ class VoiceService:
         # Filters in front of transcription; both off until preferences say so.
         self.gate = SpeakerGate(root)
         self.gate_task = None
+        self.reading = None  # the segmenter for what a page sends while it records a voiceprint
+        self.reading_tasks = set()
+        self.read_at = 0.0  # when that page last sent something
+        self.left_out_lines = 0  # how many of them a room remembers
         self.reference = PlaybackReference()
         self.echo_cancellation = False
         self.echo = None  # EchoCanceller while capturing with it on
@@ -166,58 +175,35 @@ class VoiceService:
 
     async def prepare(self):
         try:
-            from .assets import ensure_models
             from .audio import LocalModels, StreamPlayer
             from .output import SpeechQueue
             from .speech import SpeechEngine
-            from .speech_settings import load_speech_preferences
             from .transcription import TranscriptionEngine
 
-            loop = asyncio.get_running_loop()
-            preferences = load_speech_preferences(self.root)
-            # These bundles download even when another engine is selected: they
-            # transcribe or speak while it prepares. Say so in the banner.
-            fallbacks = {
-                "whisper-base": preferences.get("stt_engine") != "whisper",
-                "kokoro": preferences.get("tts_engine") != "kokoro",
-            }
-
-            def update(**state):
-                detail = state.get("detail")
-                if detail and state.get("state") in {"downloading", "checking"}:
-                    head, sep, tail = detail.partition(" / ")
-                    if fallbacks.get(head.removeprefix("Verifying ")):
-                        state["detail"] = f"{head} (fallback){sep}{tail}"
-                loop.call_soon_threadsafe(lambda: self.progress(**state))
-
-            paths = await asyncio.to_thread(
-                self.load_assets or ensure_models, self.root, update
-            )
-            self.progress(state="loading", detail="Preparing transcription and speech")
+            self.progress(state="warming", detail="Preparing transcription and speech")
+            started = time.monotonic()
             if self.models is None:
-                models = await asyncio.to_thread(self.load_models or LocalModels, paths)
-                self.progress(
-                    state="warming", detail="Warming transcription and speech"
-                )
-                started = time.monotonic()
-                await asyncio.to_thread(models.warmup)
-                self.audio_warmup_seconds = time.monotonic() - started
-                self.models = models
+                self.models = await asyncio.to_thread(self.load_models or LocalModels, self.root)
             if self.speech is None:
-                self.speech = SpeechEngine(self.root, self.models.synthesize)
-            await asyncio.to_thread(
-                self.speech.configure, self.speech.status()["state"] == "error"
-            )
+                self.speech = SpeechEngine(
+                    self.root, self.models.synthesize, partial(self.models.prepare, "kokoro")
+                )
             if self.stt is None:
                 self.stt = TranscriptionEngine(
-                    self.root, lambda audio, names: self.models.transcribe(audio, names)
+                    self.root,
+                    lambda audio, names: self.models.transcribe(audio, names),
+                    partial(self.models.prepare, "whisper-base"),
                 )
             if self.stt_prepare_task is None or self.stt_prepare_task.done():
-                # Whisper transcribes while a slower engine prepares.
                 self.stt_prepare_task = asyncio.create_task(
-                    self.prepare_transcription(self.stt.status()["state"] == "error"),
-                    name="stt-prepare",
+                    asyncio.to_thread(self.stt.configure, self.stt.status()["state"] == "error"), name="stt-prepare"
                 )
+            # Hearing and speaking load at the same time, and voice is ready when both are (#3004).
+            await asyncio.gather(
+                self.stt_prepare_task,
+                asyncio.to_thread(self.speech.configure, self.speech.status()["state"] == "error"),
+            )
+            self.audio_warmup_seconds = time.monotonic() - started
             if self.transcript is None:
                 self.transcript = TranscriptLog(self.root, self.instance_id)
             for task in list(self.tasks):
@@ -408,7 +394,10 @@ class VoiceService:
             return {"forgotten": self.gate.forget(), "speaker": self.gate.status()}
         if op == "speaker_cancel":
             self.gate.cancel()  # nor does ending a recording; a saved voiceprint stays
+            self.reading = None
             return self.gate.status()
+        if op == "speaker_read":
+            return await self.read_aloud(request)
         delegated = self.delegates.get(request.get("token"))
         if delegated:
             if op not in {
@@ -643,11 +632,10 @@ class VoiceService:
         if self.speech and self.speech.status()["state"] != "ready":
             return
         try:
-            from .audio import SpeechSegmenter
             from .recorder import Recorder, RecorderConfig
 
             self.transcript.probe()
-            self.segmenter = (self.segmenter_factory or SpeechSegmenter)()
+            self.segmenter = self.new_segmenter()
             self.echo = self.new_echo() if self.echo_cancellation else None
             self.recorder = (
                 self.recorder_factory()
@@ -689,6 +677,7 @@ class VoiceService:
         if previous and self.output:
             self.output.cancel(previous["epoch"], forget=True)
         self.gate.cancel()  # an unfinished enrollment belongs to that owner
+        self.reading = None
         self.owner = None
         self.delegates.clear()
 
@@ -727,6 +716,7 @@ class VoiceService:
         from .speech_settings import load_speech_preferences
 
         preferences = load_speech_preferences(self.root)
+        self.left_out_lines = preferences["context_lines"]
         self.gate.configure(preferences)
         self.prepare_gate()
         self.echo_cancellation = preferences["echo_cancellation"]
@@ -760,8 +750,53 @@ class VoiceService:
         self.shutdown.set()
 
     def unjudged_seconds(self) -> float:
-        speaking = sum(map(len, self.segmenter.active)) if self.segmenter else 0
+        segmenter = self.reading or self.segmenter
+        speaking = sum(map(len, segmenter.active)) if segmenter else 0
         return (self.unjudged + speaking) / 16000
+
+    async def read_aloud(self, request):
+        """A page records a voiceprint with its own microphone (#3638). None opens here, so this needs no lease.
+
+        The sound is judged and forgotten: it is not written down and no agent gets it.
+        """
+        import numpy as np
+
+        want_setup(self.root)  # a service that only this page needs stays while it loads its models
+        if request.get("start"):
+            async with self.lifecycle:
+                await self.release_owner()  # the agent would hear the reading. The newest press wins, as with a talk.
+                self.last_activation = time.time()
+                self.gate.enroll()
+                self.prepare_gate()
+                self.reading = await asyncio.to_thread(self.new_segmenter)
+                self.read_at = time.monotonic()
+        elif self.reading and self.gate.recording:
+            try:
+                heard = np.frombuffer(base64.b64decode(request["sound"], validate=True), "<i2")
+            except (KeyError, TypeError, ValueError):
+                heard = ()
+            if not 0 < len(heard) <= MAX_SOUND_S * 16000:
+                raise VoiceError("invalid_audio", "This is not sound that Kollab can hear")
+            self.read_at = time.monotonic()
+            started_at = time.time() - len(heard) / 16000
+            for segment in self.reading.feed(heard.astype(np.float32) / 32768, started_at):
+                self.unjudged += len(segment.audio)
+                task = asyncio.create_task(self.learn(segment))
+                self.reading_tasks.add(task)
+                task.add_done_callback(self.reading_tasks.discard)
+        return self.gate.status(self.unjudged_seconds())
+
+    async def learn(self, segment):
+        async with self.learning:  # one after the other: they all go into one voiceprint
+            await self.judge_speaker(segment.audio, False, segment.started_at)
+        self.unjudged -= len(segment.audio)
+        if not self.gate.recording:
+            self.reading = None
+
+    def new_segmenter(self):
+        from .audio import SpeechSegmenter
+
+        return (self.segmenter_factory or SpeechSegmenter)()
 
     def submit(self, segment, final=True):
         if not self.owner:
@@ -798,9 +833,7 @@ class VoiceService:
             if partial:
                 self.submit(partial, final=False)
             self.gap("Microphone frames were lost")
-            from .audio import SpeechSegmenter
-
-            self.segmenter = (self.segmenter_factory or SpeechSegmenter)()
+            self.segmenter = self.new_segmenter()
         self.last_seq = frame.seq
         audio, captured = frame.audio, frame.ts - len(frame.audio) / 16000
         if self.echo is not None:
@@ -842,6 +875,9 @@ class VoiceService:
                     self._capture_preferences_revision = revision
                     self.apply_capture_preferences()
                 async with self.lifecycle:
+                    if self.reading and time.monotonic() - self.read_at > READING_SILENT_S:
+                        self.reading = None
+                        self.gate.cancel()
                     for task in self.tasks:
                         if (
                             task.done()

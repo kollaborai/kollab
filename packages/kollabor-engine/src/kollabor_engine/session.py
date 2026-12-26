@@ -33,6 +33,7 @@ from kollabor_ai.model_registry import supports_vision
 from kollabor_ai.session_naming import session_display_name
 from kollabor_config.config_utils import get_conversations_dir
 from kollabor_events.permissions_models import ApprovalMode
+from kollabor_rpc.errors import RpcMethodNotFound
 
 from .daemon_pool import DaemonHandle, get_daemon_pool
 from .history_provenance import mark_system_initialization
@@ -1505,55 +1506,42 @@ class EngineSession:
             raise ValueError(str(result["error"]))
         return result
 
-    async def record_interrupted_reply(self, turn_id: str, text: str) -> Dict[str, Any]:
-        """Keep the part of a voice reply the listener heard before talking over it."""
+    async def voice_mode(self, on: bool | None, style: str = "") -> None:
+        """Tell the agent that the user listens to it now, or reads again (#3506).
+
+        None changes nothing: it only finds out whether this agent can do voice.
+        """
         if self.daemon is None or self.daemon.rpc is None:
             raise RuntimeError(f"session {self.session_id} has no live daemon")
-        result = await self.daemon.rpc.call(
-            "state.voice_interrupted_reply", {"turn_id": turn_id, "text": text}
-        )
-        if not isinstance(result, dict):
-            raise TypeError("state.voice_interrupted_reply expected a result dict")
-        if result.get("error"):
-            raise ValueError(str(result["error"]))
-        if result.get("recorded"):
-            await self.refresh_history(notify=True)  # open windows hear the new row
-        return result
+        try:
+            result = await self.daemon.rpc.call("state.voice_mode", {"on": on, "style": style})
+        except RpcMethodNotFound as exc:
+            name = self.agent or self.daemon.agent_name or "This agent"
+            raise ReloadNeededError(
+                f"{name} was started by an older Kollab and cannot use voice yet. Restart it."
+            ) from exc
+        if not isinstance(result, dict) or result.get("error"):
+            raise ValueError(f"The agent did not take voice mode: {result!r}")
 
-    def cancel_turn(self, voice_turn_id: str | None = None) -> None:
-        """Ask the daemon to cancel the in-flight turn (fire and forget).
+    def running_turns(self) -> set[str]:
+        """The ids of the turns the agent works on right now."""
+        return {turn_id for _, turn_id in self._active_turns}
 
-        With `voice_turn_id`, only while that voice turn is the one running: a
-        typed turn that started after it runs on.
-        """
+    def cancel_turn(self) -> None:
+        """Ask the daemon to cancel the in-flight turn (fire and forget)."""
         if self.daemon is None:
             return
         state = self.daemon.state
         if state is None:
             return
-        if voice_turn_id is None:
-            self._track_cancel_task(
-                state.cancel_current_request(), name=f"cancel-{self.session_id}"
-            )
-            # A cancelled tool call may never report a result or a turn end: tell
-            # the open windows so a gem does not keep acting out the dead call.
-            # Its late tool result arrives marked, so it restarts nothing.
-            self.daemon.mark_cancelled()
-            self._emit_event({"type": "turn_cancelled"})
-            return
-
-        async def cancel_voice_turn() -> None:
-            result = await state.cancel_current_request(voice_turn_id=voice_turn_id)
-            # Marked only for a stop that happened: a refused or queued cancel
-            # leaves the running typed turn's tools unmarked.
-            if result.get("cancelled") and not result.get("queued"):
-                if self.daemon is not None:
-                    self.daemon.mark_cancelled()
-                self._emit_event({"type": "turn_cancelled"})
-
         self._track_cancel_task(
-            cancel_voice_turn(), name=f"cancel-{self.session_id}"
+            state.cancel_current_request(), name=f"cancel-{self.session_id}"
         )
+        # A cancelled tool call may never report a result or a turn end: tell
+        # the open windows so a gem does not keep acting out the dead call.
+        # Its late tool result arrives marked, so it restarts nothing.
+        self.daemon.mark_cancelled()
+        self._emit_event({"type": "turn_cancelled"})
 
     def _track_cancel_task(self, coroutine: Awaitable[Any], *, name: str) -> None:
         """Keep fire-and-forget cancellation work observable and owned."""
@@ -1689,14 +1677,14 @@ class EngineSession:
                     turn_id = event.get("turn_id")
                     if request_id is not None or turn_id is not None:
                         turn_key = (str(request_id or ""), str(turn_id or ""))
-                        if turn_key not in self._active_turns and turn_id is not None:
-                            # A batch turn can complete under another request id.
-                            turn_key = next(
-                                (key for key in self._active_turns if key[1] == str(turn_id)),
-                                turn_key,
-                            )
-                        if turn_key in self._active_turns:
-                            self._active_turns.discard(turn_key)
+                        # A turn can complete under another request id, and one that took
+                        # in more messages started once for each: it ends for all of them.
+                        ended = {
+                            key for key in self._active_turns
+                            if key == turn_key or (turn_id is not None and key[1] == str(turn_id))
+                        }
+                        if ended:
+                            self._active_turns -= ended
                         elif not self._active_turns and self._unidentified_active_turns:
                             self._unidentified_active_turns -= 1
                     elif self._unidentified_active_turns:
@@ -1738,11 +1726,6 @@ class EngineSession:
                     # without a per-event RPC -- one coalesced refresh serves
                     # any burst. turn_complete does its own awaited refresh.
                     self._schedule_refresh()
-
-                elif etype == "voice_reply_cut":
-                    # A talk-over's cut queued while its turn unwound landed
-                    # after the RPC answered: open windows reload the cut reply.
-                    self._schedule_refresh(notify=True)
 
                 elif etype == "permission_request":
                     # Store the whole normalized event, not just the raw
