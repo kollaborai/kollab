@@ -63,7 +63,7 @@ Change a label there when this spec changes, then run it.
 | Let it read the whole open channel | it gets only your input and messages addressed to it | message it, or broadcast |
 | Let it use kollab's tools | it runs its own tools | it gets kollab's hub tools only |
 | Have another agent's new request join a running turn | its answer needs a turn of its own, or it would mix with the running one | it waits for the next turn |
-| Steer a harness whose adapter has no steering | ACP v1 has no steering method; `_session/steering` is an extension the adapters agreed on | your message waits for the next turn; Esc stops the turn |
+| Steer a harness whose adapter has no steering | ACP v1 has no steering method; `_session/steering` is an extension the adapters agreed on | a message from the web UI stops the turn and starts next; from the terminal it waits for the next turn, and Esc stops the turn |
 | Have harness agents ask each other in a circle inside one turn | each runs one prompt at a time | an agent waiting in `hub_ask` on someone else answers `busy` at once |
 | Run ACP across the internet | ACP's only finished transport is stdio; its remote transport is a draft | the kollab network carries `claude@device`; ACP stays on each machine |
 | Share its login between devices | the sealed config carries kollab's settings, not other harnesses' logins | log in once on each device that runs it |
@@ -300,7 +300,8 @@ agent advertises steering (`_meta.steering.supported` in its `initialize`
 answer): kollab sends it with `_session/steering`, which claude-agent-acp and
 codex-acp implement, instead of queueing it. Its answer still goes where the
 turn's answer goes, so the turn keeps one origin. Without steering they wait
-for the next turn, and anything else always does.
+for the next turn, except a message from the web UI (see below). Anything else
+always waits.
 
 The daemon WebUI queue uses that same steering mechanism for direct user
 inputs. A plain queue send joins the active turn when steering is advertised; a
