@@ -34,7 +34,7 @@ export function canSendNow(info: InputInfo | undefined): boolean {
 }
 
 /** One queued input as the queue panel lists it: its id, and the text its row shows (empty when no row has arrived). */
-export type QueuedInput = { id: string; text: string };
+export type QueuedInput = { id: string; text: string; hasImage: boolean; editable: boolean };
 
 /**
  * The queued inputs, in queue order. The rows are in the order the daemon admitted the inputs, so the list
@@ -45,12 +45,16 @@ export function queuedInputs(rows: readonly ChatRow[], inputs: Readonly<Record<s
   const seen = new Set<string>();
   for (const row of rows) {
     if (!isWaitingRow(row, inputs) || isRoomInvitation(row.id)) continue;
-    listed.push({ id: row.id, text: rowText(row) });
+    const hasImage = row.parts.some((part) => part.type === "image") || (row.media?.length ?? 0) > 0;
+    const incomplete = !!row.chat_stream_parts_preview || row.parts.some((part) =>
+      part.type === "text" && (!!part.chat_stream_content_preview || !!part.chat_stream_part_preview),
+    );
+    listed.push({ id: row.id, text: rowText(row), hasImage, editable: !hasImage && !incomplete });
     seen.add(row.id);
   }
   for (const input of Object.values(inputs)) {
     if (input.state === "queued" && !seen.has(input.id) && !isRoomInvitation(input.id)) {
-      listed.push({ id: input.id, text: "" });
+      listed.push({ id: input.id, text: "", hasImage: false, editable: false });
     }
   }
   return listed;
