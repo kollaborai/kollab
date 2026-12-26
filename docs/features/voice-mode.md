@@ -48,6 +48,10 @@ moves while you hear it. When you type while voice is on, the send button joins
 them. When voice is off, it takes the place of the microphone while there is text.
 Rest the pointer on a button to read what a press does.
 
+Muting is not turning voice off. While the microphone is muted no sound is sent, the agent goes on working, and you still
+hear it. A computer keeps the microphone open meanwhile and may show it as in use; a phone lets go of it until the next
+press. The X ends the talk and lets go of the microphone. The chat stays.
+
 When something goes wrong, one line above the message says so, with the button that
 fixes it: **Start Again** after voice stopped, **Use It Here** when another chat took
 voice (one chat at a time has it), **Allow Microphone** when the microphone is
@@ -72,6 +76,10 @@ counted together. Press a name to hear that voice; the samples come with Kollab.
 keep working. A ring at the top right of every screen shows how far it is. Its card shows the three
 parts and the time left, pauses the download, and says what stopped it with the button that helps.
 When everything is here it says **Voice Is Ready**, and **Start Talking** starts voice in the open chat.
+
+**Choose Where It Runs** on that page picks [another computer](#when-another-of-your-computers-hears-you-and-speaks) or
+[a server](#when-a-server-hears-you-and-speaks) instead. The download here ends then, and what has come already stays for
+later.
 
 The setup belongs to the computer, not to a chat. It goes on when you switch chats, reload the page,
 close it, or restart Kollab. Only **Pause** holds it, until you press **Resume**. On a connection of

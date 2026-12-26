@@ -59,7 +59,7 @@ function Sign({ className, icon, children }: { className: string; icon: ReactNod
   );
 }
 
-function HowItWorks({ status, phone }: { status: VoiceSetupStatus; phone: boolean }) {
+function HowItWorks({ status, phone, onChoose }: { status: VoiceSetupStatus; phone: boolean; onChoose?: () => void }) {
   return (
     <Part title="How It Works">
       <ul className="flex flex-col gap-4 text-sm">
@@ -78,6 +78,7 @@ function HowItWorks({ status, phone }: { status: VoiceSetupStatus; phone: boolea
         {voiceLine(goesTo(status, phone))}{" "}
         Only the words go to the agent's model, the same as when you type.
       </p>
+      {onChoose ? <Button type="button" size="sm" variant="secondary" className="self-start" onClick={onChoose}>Choose Where It Runs</Button> : null}
     </Part>
   );
 }
@@ -143,7 +144,7 @@ export default function VoiceSetupPage({ face, onClose }: { face?: VoiceFace; on
         </div>
         <div className="grid gap-x-11 gap-y-7 xl:grid-cols-2">
           {status.voice ? <PickVoice picked={status.voice} onPick={(voice) => void setup.pick(voice)} face={face} /> : null}
-          <HowItWorks status={status} phone={phone} />
+          <HowItWorks status={status} phone={phone} onChoose={ready ? undefined : setup.chooseComputer} />
         </div>
       </div>
       <footer className="bg-sidebar text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 text-[13px] tabular-nums sm:px-6">

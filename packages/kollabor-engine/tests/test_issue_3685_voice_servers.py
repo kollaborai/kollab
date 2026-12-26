@@ -18,6 +18,7 @@ from kollabor_engine.voice_types import CreateVoiceSessionRequest, VoiceSessionB
 from kollabor_voice.speech_server import SENTENCE, ServerError, SpeechServer
 from test_issue_904_voice_computers import (  # noqa: F401
     ATTIC,
+    ME,
     STUDIO,
     Chat,
     Runtime,
@@ -235,6 +236,21 @@ async def test_a_saved_server_is_picked_again_with_one_press(web, world):  # noq
     assert (refused.status_code, refused.json()["detail"]) == (400, "Type the address of the server first.")
 
 
+async def test_a_download_here_ends_when_something_else_takes_over(web, world):  # noqa: F811
+    """5 GB for a computer that shall not hear and speak any more."""
+    world.me.state = "running"
+    world.wrong = ServerError(f"{HOST} does not answer.")
+    await add(web)
+    assert world.me.state == "running", "voice stays here until a server works"
+    world.wrong = None
+    assert (await add(web)).status_code == 200 and world.me.state == "needed"
+    world.add(STUDIO, "studio")
+    for id, state in ((STUDIO, "needed"), ("server", "needed"), ("", "running"), ("here", "running"), (ME, "running")):
+        world.me.state = "running"
+        said = await web.put("/voice/computers", json={"id": id})
+        assert (said.status_code, world.me.state) == (200, state), id
+
+
 async def test_automatic_never_takes_a_server(web, world):  # noqa: F811
     await add(web)
     world.me.state = "unsupported"
@@ -278,7 +294,7 @@ async def test_the_setup_is_only_the_part_of_this_computer(web, world):  # noqa:
     assert (await world.computers.pause())["state"] == "paused"
     world.room.state = "ready"
     assert (await world.computers.setup())["state"] == "ready"
-    assert not [it for it in world.me.asked if it != "status"]
+    assert set(world.me.asked) <= {"status", "leave"}
 
 
 async def test_the_page_has_no_settings_of_a_voice_there(web, world):  # noqa: F811

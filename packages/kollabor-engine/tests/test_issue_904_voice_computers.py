@@ -78,10 +78,12 @@ class Voice:
             self.state = "running"
         if what == "pause":
             self.state = "paused"
+        if what == "leave" and self.state != "ready":
+            self.state = "needed"
         return {"computer": self.name, "models": {}, "preferences": {}}
 
     def __getattr__(self, name):
-        if name in ("start", "pause", "resume", "close"):
+        if name in ("start", "pause", "leave", "resume", "close"):
             return lambda: self.ask(name)
         raise AttributeError(name)
 

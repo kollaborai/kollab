@@ -209,6 +209,12 @@ try {
       await page.getByText("Your voice goes to studio, your own computer, and stays there.").waitFor();
       await shoot("5-setup");
 
+      // Whoever has a server need not wait for the end of it (#3685).
+      await button("Choose Where It Runs").click();
+      await page.getByRole("heading", { name: "Runs On", exact: true }).waitFor();
+      await button("Back to Voice").click();
+      await page.getByRole("heading", { name: "Set Up Voice" }).waitFor();
+
       // It is ready: the settings are the ones of that computer.
       await page.evaluate(() => { window.__voice.set("studio", { state: "ready", downloaded: 5.03e9 }); window.__voice.room = 0.15e9; });
       await page.getByRole("heading", { name: "Voice Is Ready" }).waitFor();

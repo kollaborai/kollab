@@ -166,6 +166,12 @@ class VoiceSetup:
         self._problem = None
         return await self.status()
 
+    async def leave(self) -> None:
+        """Voice runs somewhere else from now on. Another program that waits for this setup still gets it (#3685)."""
+        await asyncio.to_thread(self._ask, None)
+        await self.close()
+        self._problem = None
+
     async def pick_voice(self, name: str) -> dict[str, Any]:
         if name not in manifest()["tts"]["vibevoice"]["voices"]:
             raise RuntimeHostError("invalid_request", 400, "Kollab has no voice with that name.")

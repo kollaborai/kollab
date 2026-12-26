@@ -74,6 +74,8 @@ What is not on the boards:
 - **Remove**, and the line "Kollab uses it once the test passes."
 - For an online service, the line "You get an API key on the website of the service, and pay there for what you use."
 - One panel is open at a time. A row whose panel is closed names its server.
+- **Choose Where It Runs** on the setup page of a Mac too. Without it, whoever has a server must first download 5 GB for
+  nothing. Once a server or another computer is picked, the download on this one ends. What has come already stays.
 
 | Connects with | Fields |
 |---|---|

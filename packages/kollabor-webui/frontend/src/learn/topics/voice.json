@@ -6,7 +6,7 @@
     {
       "id": "start-and-stop-voice",
       "label": "Speak to the current chat",
-      "summary": "Start voice in the chat you want to respond, then release the microphone when finished.",
+      "summary": "Start voice in the chat you want to respond, mute it for a while, then release the microphone when finished.",
       "entry": {
         "prerequisite": "Choose the chat that should receive your speech. Starting voice activates its microphone.",
         "ui": [
@@ -26,7 +26,12 @@
           "action": "Speak a request; the final transcript is sent to that chat as a normal turn."
         },
         {
-          "action": "Run /voice off, or press the X beside the microphone in the Web UI, to release the microphone and cancel unplayed speech."
+          "action": "In the Web UI, press the microphone again to mute it. Press it once more to go on.",
+          "expect": "Muted, it is grey with a line through it, and no sound leaves your computer or phone. The talk goes on: the agent keeps working, and you still hear it. A computer may still show the microphone as in use."
+        },
+        {
+          "action": "Run /voice off, or press the X beside the microphone in the Web UI, to end the talk. The terminal has no mute.",
+          "expect": "Kollab lets go of the microphone and stops speaking. The chat stays, and you can keep typing."
         }
       ],
       "commands": [
@@ -170,6 +175,49 @@
         {
           "symptom": "Your Mac is not on the list",
           "action": "Open Settings → Network on both computers and check that they are in the same network."
+        }
+      ]
+    },
+    {
+      "id": "voice-on-a-server",
+      "label": "Let a server hear you and speak",
+      "summary": "Use a server with a graphics card, or an online service, in place of a Mac.",
+      "entry": {
+        "prerequisite": "The address of a server that hears and speaks, and its API key if it has one. An online service bills you for what you use.",
+        "ui": [
+          "Settings",
+          "Voice",
+          "Runs On"
+        ]
+      },
+      "steps": [
+        {
+          "action": "Open Settings → Voice and press Change at Runs On, or Choose Where It Runs while voice is not set up yet."
+        },
+        {
+          "action": "Press Your Own Server and pick what it connects with: API for most speech servers, LiveKit or WebSocket. For a company that you pay, press Online Service."
+        },
+        {
+          "action": "Type the address and what else it needs, then press Test.",
+          "expect": "Kollab has a sentence spoken there and sends the sound back. When the words are the same, voice runs there from now on, for all of your computers."
+        },
+        {
+          "action": "Press the microphone in a chat and talk.",
+          "expect": "Each line that you say goes to that server as sound, and what the agent says out loud as text. The rest of the chat does not go there."
+        },
+        {
+          "action": "To go back, press Automatic or one of your computers. The server stays on the list until you press Remove."
+        }
+      ],
+      "success": "Runs On names the server, and the agent answers you out loud.",
+      "recovery": [
+        {
+          "symptom": "The test does not pass",
+          "action": "Read the red line: it names what is wrong, for example the key or the address. Correct that field and press Test again. Voice stays where it was meanwhile."
+        },
+        {
+          "symptom": "The chat says that the server does not answer",
+          "action": "The talk goes on once it answers again. To talk without it, press Change at Runs On and pick Automatic."
         }
       ]
     },

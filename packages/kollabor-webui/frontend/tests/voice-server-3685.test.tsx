@@ -402,6 +402,19 @@ describe("the other pages with a server", () => {
     expect(text()).not.toContain("Pick a Voice");
   });
 
+  it.each(["needed", "running", "paused", "error"] as const)("leave the setup of a Mac for a server: %s", async (state) => {
+    const problem = state === "error" ? { kind: "internet" as const, detail: "" } : null;
+    const setup = await show(new Engine(list(), status({ state, problem, downloaded: 1e9 })), () => <VoiceSetupPage onClose={() => undefined} />);
+    await press(button("Choose Where It Runs"));
+    expect(setup.getView()).toMatchObject({ runsOn: true, page: false });
+  });
+
+  it("have nothing to leave once voice is ready", async () => {
+    await show(new Engine(), () => <VoiceSetupPage onClose={() => undefined} />);
+    expect(text()).toContain("Voice Is Ready");
+    expect(button("Choose Where It Runs")).toBeUndefined();
+  });
+
   it("say where the voice goes", () => {
     const words = { remote_llm: true, remote_llm_host: "chatgpt.com" } as VoiceSessionView;
     const goes = goesTo(setupOf(saved()), false);

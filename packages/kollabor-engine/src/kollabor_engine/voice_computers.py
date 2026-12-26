@@ -308,12 +308,15 @@ class VoiceComputers:
             choice = {"id": id, "name": row["name"]}
         await self._tell_the_main_one("runs_on", choice=choice)
         await asyncio.to_thread(self.settings.save_runs_on, choice)
+        if id not in ("", "here", self._me()):
+            await self.here.setup.leave()
 
     async def add_server(self, kind: str, payload: Any) -> None:
         """Try a server. If it hears and speaks, it does so from now on, for all of the person's computers."""
         server = await self.servers.tried(kind, payload)
         kept_there = await self._tell_the_main_one("server", kind=kind, server=asdict(server))
         await asyncio.to_thread(self.servers.save, kind, server, plain=kept_there)
+        await self.here.setup.leave()
 
     async def forget_server(self, kind: str) -> None:
         await self._tell_the_main_one("server", kind=kind, server=None)
