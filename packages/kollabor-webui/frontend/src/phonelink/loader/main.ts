@@ -39,6 +39,8 @@ function screen(
     unpair?: boolean;
   } = {},
 ) {
+  // The phone tries to connect every few seconds. Only an error or a pairing code closes the question whether to unpair (#3684).
+  if (shell.querySelector("[data-question]") && !extra.alert && !extra.code) return;
   const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
   box.append(text("h1", "Kollab", "font-size:18px;margin:0"));
   const p = text("p", message, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
@@ -89,6 +91,7 @@ function screen(
 // Offline at launch the app stays unmounted (#2147), so unpair (#2156) lives on this screen.
 function confirmOfflineUnpair(back: () => void) {
   const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
+  box.dataset.question = "unpair";
   box.append(text("h1", "Unpair This Phone?", "font-size:18px;margin:0"));
   const note = text("p", OFFLINE_UNPAIR_MESSAGE, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
   note.setAttribute("role", "alert");
@@ -102,7 +105,10 @@ function confirmOfflineUnpair(back: () => void) {
       screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true, unpair: true });
     }
   };
-  cancel.onclick = back;
+  cancel.onclick = () => {
+    box.remove();
+    back();
+  };
   box.append(note, erase, cancel);
   shell.replaceChildren(box);
 }
