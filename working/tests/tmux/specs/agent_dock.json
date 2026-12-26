@@ -1,0 +1,23 @@
+{
+  "name": "agent-dock",
+  "description": "Check the sidebar's agent types, provider logos, pins and room isolation rules.",
+  "config": {
+    "command": "sh -c 'exit 0'",
+    "app_init_sleep": 1,
+    "show_captures": false
+  },
+  "steps": [
+    {
+      "action": "shell",
+      "description": "Check type names for local, offline and workspace-specific agents",
+      "command": "cd packages/kollabor-webui/frontend && node_modules/.bin/vitest run tests/sidebar-agent-type.test.ts && echo 'type labels passed'",
+      "assert_contains": "^type labels passed$"
+    },
+    {
+      "action": "shell",
+      "description": "Check display choices, provider mapping, pin scope and room turn filtering",
+      "command": "cd packages/kollabor-webui/frontend && node_modules/.bin/vitest run tests/agent-dock.test.tsx && echo 'dock checks passed'",
+      "assert_contains": "^dock checks passed$"
+    }
+  ]
+}
