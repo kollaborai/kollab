@@ -228,8 +228,11 @@ original input object does not change the stored setting. Deep copies are
 detached plain-container snapshots and do not notify the original watch. An
 attach scope belongs only to the initiating task and thread; a child task's
 write is treated as a separate change. This observer is not yet connected to
-attach RPCs and does not fence a late operation. Other mutable value types and
-cross-thread atomicity still need handling before relying on it for rollback.
+attach RPCs. It rejects late publication, and tracked dictionary and list
+mutations share a lock with capture, publication, final restore and confirmation.
+Disconnect cleanup checks ownership again after awaited close and preserves a
+later settings change. These checks do not prove every cross-thread or
+awaited cleanup path is fenced; untracked value types are rejected.
 Agent-local begin, connect, rollback and finish methods now use these watches.
 They reject untracked setting values, preserve later disconnects and
 reconnections, and report conflicting servers instead of restoring them.
@@ -242,6 +245,14 @@ recovery path is still needed. The engine still uses the older snapshot and
 restore RPCs. Do not treat the agent-local methods as the completed transaction
 until the RPC, cancellation, cross-thread and installed-daemon paths are fenced
 and verified.
+
+The RPC client can time out after sending a request while the agent continues
+processing it. Before exposing these methods, define and test recovery for lost
+begin, connect, rollback and finish acknowledgements. In particular, retrying
+or querying a completed operation must distinguish a confirmed attach from an
+unknown outcome without reconnecting a server or undoing later work. Bind that
+answer to the daemon image, bound its retention, and provide an actionable
+recovery path if the image changes or the outcome can no longer be verified.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,
