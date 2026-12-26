@@ -548,6 +548,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .routes.mcp import router as mcp_router
     from .routes.media import router as media_router
     from .routes.messages import router as messages_router
+    from .routes.open_on_computer import router as open_on_computer_router
     from .routes.panels import network_router as halt_panels_router
     from .routes.panels import router as panels_router
     from .routes.panels import setup_router
@@ -562,6 +563,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(stream_router, dependencies=opens)
     app.include_router(web_queue_router, dependencies=opens)
     app.include_router(messages_router, dependencies=opens)
+    app.include_router(open_on_computer_router)
     app.include_router(permissions_router, dependencies=opens)
     app.include_router(profiles_router)
     app.include_router(loadouts_router)
