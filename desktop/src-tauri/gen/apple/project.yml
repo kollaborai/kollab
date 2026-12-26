@@ -63,6 +63,8 @@ targets:
         CFBundleVersion: "0.35.0"
     entitlements:
       path: kollab-desktop_iOS/kollab-desktop_iOS.entitlements
+      properties:
+        com.apple.developer.associated-domains: ["applinks:kollabor.ai"]
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full

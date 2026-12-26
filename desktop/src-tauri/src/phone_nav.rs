@@ -17,6 +17,11 @@ const APP_SCHEME: &str = "tauri";
 #[cfg(not(target_os = "android"))]
 const APP_HOST: &str = "localhost";
 
+/// Select the first secure opened address for the page to validate.
+pub(crate) fn first_https(urls: &[tauri::Url]) -> Option<&tauri::Url> {
+    urls.iter().find(|url| url.scheme() == "https")
+}
+
 /// Classify a navigation without side effects; only the app origin may stay in the WebView.
 pub(crate) fn classify_navigation(url: &tauri::Url) -> NavigationDecision {
     if url.scheme().eq_ignore_ascii_case(APP_SCHEME)
@@ -43,6 +48,18 @@ mod tests {
 
     fn decide(url: &str) -> NavigationDecision {
         classify_navigation(&tauri::Url::parse(url).expect("test URL should parse"))
+    }
+
+    #[test]
+    fn opened_link_selects_first_https() {
+        let urls = [
+            "custom://example",
+            "https://example.test/one",
+            "https://example.test/two",
+        ]
+        .map(|url| tauri::Url::parse(url).unwrap());
+        assert_eq!(super::first_https(&urls), Some(&urls[1]));
+        assert_eq!(super::first_https(&urls[..1]), None);
     }
 
     #[test]

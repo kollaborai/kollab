@@ -286,6 +286,18 @@ served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
 
+### Pair with the phone camera
+
+On iPhone, the phone camera can open a Kollab pairing code in the installed
+app, where the usual consent, fingerprint check and computer approval apply.
+Without the app the link opens in the browser. An already paired phone keeps
+its computer; to pair another, open Settings > Computers > Unpair This Phone.
+A code for a self-hosted relay opens in the browser; use Scan QR Code inside
+the app to pair it there. Camera links on Android await the app's Google Play
+signing fingerprint and the corresponding verified link setup. The public
+association file and Apple Associated Domains capability must also be installed
+before iPhone camera links work.
+
 ### The Android back button
 
 One press closes one thing: a menu or dialog, the sidebar, **Settings** (first back to its list of areas), then the

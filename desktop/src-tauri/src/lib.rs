@@ -1,6 +1,8 @@
 //! Kollab app: the desktop menu bar app, or the phone app shell (#369).
 
 #[cfg(mobile)]
+use tauri::Manager;
+#[cfg(mobile)]
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(desktop)]
@@ -73,6 +75,21 @@ pub fn run() {
             window.build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running the Kollab phone app");
+        .build(tauri::generate_context!())
+        .expect("error while running the Kollab phone app")
+        .run(|app, event| {
+            // The phone's own camera read a pairing code and opened Kollab with it (#3515). When that started the app, the
+            // page's script has not run yet, so the link waits in the session storage and the script looks there.
+            if let tauri::RunEvent::Opened { urls } = event {
+                if let (Some(link), Some(window)) = (phone_nav::first_https(&urls), app.get_webview_window("main")) {
+                    let script = format!(
+                        "sessionStorage.setItem('kollab.phone.opened-link', {:?}); window.dispatchEvent(new Event('kollab:opened-link'))",
+                        link.as_str()
+                    );
+                    if let Err(error) = window.eval(script) {
+                        eprintln!("kollab-phone: could not hand over the opened link: {error}");
+                    }
+                }
+            }
+        });
 }
