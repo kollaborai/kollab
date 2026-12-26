@@ -1,8 +1,8 @@
 """The spend limit with a real engine and a real agent whose model costs $1.05 a call (#2168).
 
 The model is a small server in this file. The engine and the agent get a home, a hub folder and a project of their own,
-so nothing here touches this computer's agents, its keyring or the internet. CI runs this file only in a pull request that changes it. It takes about
-half a minute:
+so nothing here touches this computer's agents, its keyring or the internet. CI runs this file only in a pull request
+that changes it. It takes about half a minute:
 
     python -m pytest tests/integration/test_issue_2168_spend_limit_e2e.py
 """

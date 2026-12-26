@@ -1,8 +1,8 @@
 """The spend limit with a real engine and a real agent that runs a program like Claude Code or Codex (#3559).
 
 The program is a small script in this file. Like Claude Code it says at the end of a turn what its process has cost so
-far, $1.05 more each time; ``silent`` makes it say nothing, like Codex. CI runs this file only in a pull request that changes it. It takes about a
-minute:
+far, $1.05 more each time; ``silent`` makes it say nothing, like Codex. CI runs this file only in a pull request that
+changes it. It takes about a minute:
 
     python -m pytest tests/integration/test_issue_3559_acp_spend_limit_e2e.py
 """
