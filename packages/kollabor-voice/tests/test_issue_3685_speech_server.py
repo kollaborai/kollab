@@ -47,6 +47,7 @@ class Server:
         self.words, self.asked, self.sounds = SENTENCE, [], []
         self.answer = self.mute = None  # what it says in place of its usual answers, or only when it has to speak
         self.pieces, self.gone = [SOUND], asyncio.Event()
+        self.refuses = {}  # what it says to a kind of sound that it does not have
         self.finals, self.after = None, [{"type": "session.finalized"}]
 
     @property
@@ -65,8 +66,10 @@ class Server:
 
     async def speech(self, request):
         self.asked.append({"key": request.headers.get("Authorization"), **await request.json()})
-        if other := self.answer or self.mute:
+        if other := self.refuses.get(self.last["response_format"]) or self.answer or self.mute:
             return other()
+        if self.last["response_format"] == "wav":
+            return web.Response(body=wav(b"".join(self.pieces)), content_type="audio/wav")
         answer = web.StreamResponse(headers={"Content-Type": "audio/pcm"})
         await answer.prepare(request)
         for piece in self.pieces:
@@ -401,6 +404,32 @@ async def test_what_is_wrong_with_the_api_way(answer, line):
     server.answer = answer
     async with running(server) as at, session() as http:
         assert str(await wrong(spoken(http, ways(at)["api"]))) == line
+
+
+@pytest.mark.parametrize("status", [400, 415, 422])
+@pytest.mark.asyncio
+async def test_a_server_that_has_only_wav(status):
+    """Several companies are like that. It is asked for the other kind only once."""
+    server = Server()
+    server.refuses["pcm"] = says(status, {"error": {"message": "response_format must be one of [wav]"}})
+    async with running(server) as at, session() as http:
+        for _ in range(2):
+            assert await spoken(http, ways(at)["api"]) == [(24_000, SOUND)]
+    assert [asked["response_format"] for asked in server.asked] == ["pcm", "wav", "wav"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_refuses_both_says_why_it_refused_the_first():
+    server = Server()
+    server.refuses["pcm"] = says(400, {"error": "No voice anna"})
+    server.refuses["wav"] = says(400, {"error": "No format wav"})
+    async with running(server) as at, session() as http:
+        for _ in range(2):
+            assert str(await wrong(spoken(http, ways(at)["api"]))) == "127.0.0.1 says: No voice anna"
+        server.refuses["pcm"] = says(401, "")
+        server.asked.clear()
+        assert "does not accept this API key" in str(await wrong(spoken(http, ways(at)["api"])))
+    assert len(server.asked) == 1
 
 
 @pytest.mark.asyncio

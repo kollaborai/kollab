@@ -247,16 +247,27 @@ def _words(address: str, said: object, name: str = "text") -> tuple[str, str | N
     return text.strip(), language if isinstance(language, str) else None
 
 
+_ONLY_WAV: set[str] = set()  # addresses that refused the other kind of sound
+
+
 async def _api_speak(http: aiohttp.ClientSession, server: SpeechServer, text: str) -> Sound:
-    address = _below(server.address, "/audio/speech")
-    asked = {"model": server.speaking_model, "voice": server.voice, "input": text, "response_format": "pcm"}
+    address, first = _below(server.address, "/audio/speech"), None
+    asked = {"model": server.speaking_model, "voice": server.voice, "input": text}
     body = {key: value for key, value in asked.items() if value}
     with _plainly(server, address):
-        async with http.post(address, json=body, headers=_bearer(server.key)) as answer:
-            if answer.status != 200:
-                raise _refused(server, address, answer.status, await _all_of(answer))
-            async for heard in _played(address, answer):
-                yield heard
+        for kind in ("wav",) if address in _ONLY_WAV else ("pcm", "wav"):
+            sound = body | {"response_format": kind}
+            async with http.post(address, json=sound, headers=_bearer(server.key)) as answer:
+                if answer.status == 200:
+                    if first:
+                        _ONLY_WAV.add(address)
+                    async for heard in _played(address, answer):
+                        yield heard
+                    return
+                first = first or _refused(server, address, answer.status, await _all_of(answer))
+                if answer.status not in (400, 415, 422):  # any other has nothing to do with the kind of sound
+                    break
+        raise first
 
 
 def _unplayable(address: str) -> ServerError:
