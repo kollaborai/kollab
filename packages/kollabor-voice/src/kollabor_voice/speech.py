@@ -18,6 +18,8 @@ from .spoken_form import spoken_form
 
 
 class VibeVoiceWorker:
+    unread = b""  # what came after the line that was read last
+
     def __init__(self, root, preferences, progress):
         from .assets import download, verified
         from .bootstrap import ensure_runtime
@@ -133,12 +135,17 @@ class VibeVoiceWorker:
         return identity
 
     def _receive(self, identity, timeout):
-        if not select.select([self.process.stdout], [], [], timeout)[0]:
-            self.close()
-            raise TimeoutError("VibeVoice inference timed out")
-        line = self.process.stdout.readline(16 * 1024 * 1024)
-        if not line.endswith(b"\n"):
-            raise RuntimeError("VibeVoice worker stopped or returned excessive audio")
+        # Several lines can come at once. readline() would take them all and give one, and select would then wait for
+        # the others although they are here.
+        while b"\n" not in self.unread:
+            if not select.select([self.process.stdout], [], [], timeout)[0]:
+                self.close()
+                raise TimeoutError("VibeVoice inference timed out")
+            more = os.read(self.process.stdout.fileno(), 1 << 16)
+            if not more or len(self.unread) > 16 * 1024 * 1024:
+                raise RuntimeError("VibeVoice worker stopped or returned excessive audio")
+            self.unread += more
+        line, _, self.unread = self.unread.partition(b"\n")
         response = json.loads(line)
         if response.get("id") != identity:
             self.close()
