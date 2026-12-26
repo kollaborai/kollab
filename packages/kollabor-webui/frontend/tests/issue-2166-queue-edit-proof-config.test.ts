@@ -7,7 +7,9 @@ test("browser proof mode does not scan Node test suites", () => {
   assert.match(config, /mode === "test"[\s\S]{0,500}nodeTestSuites\(frontendDir\)/);
 });
 
-test("browser proof startup does not wait for dependency discovery", () => {
+test("the queue edit proof skips the shared harness's optimizer wait", () => {
   const harness = readFileSync(new URL("./acceptance/chat-store-browser.mjs", import.meta.url), "utf8");
-  assert.equal(harness.includes("await vite.environments.client.depsOptimizer?.scanProcessing"), false);
+  const proof = readFileSync(new URL("./issue-2166-queue-edit.browser-proof.mjs", import.meta.url), "utf8");
+  assert.equal(/if \(waitForOptimizer\) await vite\.environments\.client\.depsOptimizer\?\.scanProcessing/.test(harness), true);
+  assert.equal(/openChatStoreHarness\("issue-2166-queue-edit", \{ waitForOptimizer: false \}\)/.test(proof), true);
 });
