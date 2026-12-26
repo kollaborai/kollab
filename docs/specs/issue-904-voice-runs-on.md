@@ -186,7 +186,8 @@ Core. It is part of voice, and the network part is a few lines in a channel that
 - If the picked computer is off, then no other one takes over, because the person chose it, and the message names it.
 - If a computer is off when a talk starts, then the microphone says so after a second or two. Only a talk that has begun waits
   20 seconds for it.
-- If a computer comes back, then the next press finds it: an answer without any voice counts for three seconds only.
+- If a computer comes back, then the next press finds it: an answer without any voice counts for three seconds only, and
+  the network asks a computer for its agents as soon as its connection is back (before, up to 15 s later).
 - If the link breaks while a line is written down, then the line is sent again and is heard once.
 - If the link breaks while a sentence is spoken, then that sentence ends there and the next one is spoken in full.
 - If somebody at that computer starts a talk, then the newest talk wins, as on one computer.
@@ -233,7 +234,13 @@ Core. It is part of voice, and the network part is a few lines in a channel that
 ## Measuring success
 
 From the end of a line to the first sound of the answer, with the agent's own time taken out: at most 1.5 s more over the
-relay than on one computer. Measured on two linked copies of Kollab.
+relay than on one computer.
+
+Measured on two linked copies of Kollab over the public relay:
+
+- A line is written down 0.38 to 0.63 s later than on the computer itself.
+- The first sound of a sentence comes 0.42 to 0.55 s later.
+- After a break, the talk is on again about two seconds after the other computer is back.
 
 ## Docs, site and changelog
 
