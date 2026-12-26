@@ -911,6 +911,113 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 
+    def _owned_attach_image(self) -> str:
+        if (not isinstance(self._daemon_image, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self._daemon_image) is None):
+            raise ValueError("Agent cannot confirm MCP attach")
+        return self._daemon_image
+
+    @staticmethod
+    def _owned_attach_names(names: Any) -> bool:
+        return (isinstance(names, list) and bool(names) and len(names) <= 128
+                and all(isinstance(name, str) and name and len(name) <= 64 for name in names)
+                and len(set(names)) == len(names))
+
+    async def _owned_attach_call(
+        self, method: str, params: dict[str, Any], *, operation: str | None = None, timeout: float | None = None,
+    ) -> dict[str, Any]:
+        image = self._owned_attach_image()
+        if method != "reserve_mcp_attach" and (
+            not isinstance(operation, str) or re.fullmatch(r"[0-9a-f]{64}", operation) is None
+        ):
+            raise ValueError("Agent cannot confirm MCP attach")
+        result = await self._rpc.call(
+            f"state.{method}", {**params, "daemon_image": image}, timeout=self._timeout if timeout is None else timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error") or result.get("daemon_image_confirmed") != image
+                or (operation is not None and result.get("operation_id_confirmed") != operation)):
+            raise ValueError("Agent cannot confirm MCP attach")
+        return result
+
+    async def mcp_attach_capabilities(self) -> bool:
+        image = self._owned_attach_image()
+        try:
+            result = await self._rpc.call(
+                "state.mcp_attach_capabilities", {"daemon_image": image}, timeout=self._timeout,
+            )
+        except RpcMethodNotFound:
+            return False
+        if not isinstance(result, dict) or not isinstance(result.get("owned_attach"), bool):
+            raise ValueError("Agent cannot confirm MCP attach")
+        if result["owned_attach"] and result.get("daemon_image_confirmed") != image:
+            raise ValueError("Agent cannot confirm MCP attach")
+        return result["owned_attach"]
+
+    async def reserve_mcp_attach(self, names: list[str]) -> str:
+        if not self._owned_attach_names(names):
+            raise ValueError("Invalid MCP server names")
+        result = await self._owned_attach_call("reserve_mcp_attach", {"names": names})
+        operation = result.get("operation_id")
+        if (not isinstance(operation, str) or re.fullmatch(r"[0-9a-f]{64}", operation) is None
+                or result.get("names_confirmed") != names):
+            raise ValueError("Agent cannot confirm MCP attach")
+        return operation
+
+    async def begin_reserved_mcp_attach(self, operation: str, names: list[str]) -> str:
+        if not self._owned_attach_names(names):
+            raise ValueError("Invalid MCP server names")
+        result = await self._owned_attach_call(
+            "begin_reserved_mcp_attach", {"operation_id": operation, "names": names}, operation=operation,
+        )
+        if result.get("names_confirmed") != names:
+            raise ValueError("Agent cannot confirm MCP attach")
+        return operation
+
+    async def attach_mcp_server(self, operation: str, name: str) -> None:
+        if not isinstance(name, str) or not name or len(name) > 64:
+            raise ValueError("Invalid MCP server name")
+        result = await self._owned_attach_call(
+            "attach_mcp_server", {"operation_id": operation, "name": name}, operation=operation, timeout=45,
+        )
+        if result.get("status") != "connected" or result.get("name_confirmed") != name:
+            raise ValueError("Agent cannot confirm MCP attach")
+
+    async def finish_mcp_attach(self, operation: str) -> None:
+        result = await self._owned_attach_call(
+            "finish_mcp_attach", {"operation_id": operation}, operation=operation,
+        )
+        if result.get("status") != "confirmed":
+            raise ValueError("Agent cannot confirm MCP attach")
+
+    @staticmethod
+    def _owned_attach_conflicts(value: Any) -> bool:
+        return (isinstance(value, list) and len(value) <= 128
+                and all(isinstance(name, str) and name and len(name) <= 64 for name in value)
+                and len(set(value)) == len(value))
+
+    async def rollback_mcp_attach(self, operation: str) -> dict[str, list[str]]:
+        result = await self._owned_attach_call(
+            "rollback_mcp_attach", {"operation_id": operation}, operation=operation, timeout=45,
+        )
+        if not self._owned_attach_conflicts(result.get("conflicts")):
+            raise ValueError("Agent cannot confirm MCP attach rollback")
+        return {"conflicts": result["conflicts"]}
+
+    async def get_mcp_attach_status(self, operation: str) -> dict[str, Any]:
+        result = await self._owned_attach_call(
+            "get_mcp_attach_status", {"operation_id": operation}, operation=operation,
+        )
+        status = result.get("status")
+        if not isinstance(status, str) or status not in {
+            "reserved", "pending", "cleanup_pending", "confirmed", "rolled_back", "expired", "unknown",
+        }:
+            raise ValueError("Agent cannot confirm MCP attach status")
+        if status in {"rolled_back", "expired"}:
+            if not self._owned_attach_conflicts(result.get("conflicts")):
+                raise ValueError("Agent cannot confirm MCP attach status")
+            return {"status": status, "conflicts": result["conflicts"]}
+        return {"status": status}
+
     async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
         result = await self._rpc.call("state.capture_mcp_overrides", {"names": names}, timeout=self._timeout)
         if isinstance(result, dict) and result.get("error"):

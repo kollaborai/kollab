@@ -170,6 +170,18 @@ class MCPMutationTracker:
             )
             del self._reservations[operation]
 
+    def cancel_reservation(self, operation: str) -> None:
+        """Fence a reserved token without touching any server state."""
+        with self._lock:
+            self._expire()
+            reservation = self._reservations.get(operation) if self._valid_operation(operation) else None
+            if reservation is None:
+                raise ValueError("MCP attach is no longer available")
+            self._receipts[operation] = _Receipt(
+                self._now() + self._receipt_lifetime, "rolled_back", (), reservation.ordered_names,
+            )
+            del self._reservations[operation]
+
     def data(self, operation: str) -> Any:
         with self._lock:
             self._expire()

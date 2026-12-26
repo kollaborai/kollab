@@ -151,3 +151,17 @@ async def test_invalid_operation_ids_never_start_a_reservation(agent):
             await state.begin_reserved_mcp_attach(operation, ["server"])
     assert not integration.session_servers
     assert not integration.server_connections
+
+
+@pytest.mark.asyncio
+async def test_rollback_of_reservation_fences_a_late_begin(agent):
+    state, integration, _clock = agent
+    operation = await state.reserve_mcp_attach(["server"])
+    assert await state.rollback_mcp_attach(operation) == {"conflicts": []}
+    assert await state.rollback_mcp_attach(operation) == {"conflicts": []}
+    assert await state.begin_reserved_mcp_attach(operation, ["server"]) == operation
+    assert await state.get_mcp_attach_status(operation) == {"status": "rolled_back", "conflicts": []}
+    with pytest.raises(ValueError, match="no longer"):
+        await state.attach_mcp_server(operation, "server")
+    assert not integration.session_servers
+    assert not integration.server_connections

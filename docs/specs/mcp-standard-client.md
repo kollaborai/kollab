@@ -227,9 +227,10 @@ settings. Those containers are copied when assigned; later mutation of the
 original input object does not change the stored setting. Deep copies are
 detached plain-container snapshots and do not notify the original watch. An
 attach scope belongs only to the initiating task and thread; a child task's
-write is treated as a separate change. This observer is not yet connected to
-attach RPCs. It rejects late publication, and tracked dictionary and list
-mutations share a lock with capture, publication, final restore and confirmation.
+write is treated as a separate change. The draft owned-attach RPCs use this
+observer; the engine does not yet call them. It rejects late publication, and
+tracked dictionary and list mutations share a lock with capture, publication,
+final restore and confirmation.
 Disconnect cleanup checks ownership again after awaited close and preserves a
 later settings change. These checks do not prove every cross-thread or
 awaited cleanup path is fenced; untracked value types are rejected.
@@ -258,15 +259,20 @@ hours after completion, with capacity reserved before a tracked attach starts.
 It reports pending cleanup separately from expiry and returns unknown after a
 receipt expires. A confirmed receipt records a past commit; it does not claim
 the server is still connected. These receipts are in memory, so an agent restart
-loses them. They are not yet exposed or bound to a daemon image over RPC, and
-the engine does not yet use them. An agent-local reservation now allocates a
-random token without changing server state; an unused reservation expires after
+loses them. The draft RPC methods require a local operator and acknowledge the
+daemon image and operation token; the engine does not yet use them. An
+agent-local reservation now allocates a random token without changing server
+state; an unused reservation expires after
 two minutes. A begin using that token captures state at most once, and retries
 with the same ordered server names return the same token; status reports any
 retained outcome separately.
 Once the reservation or receipt expires, a delayed begin with that token is
 rejected. A lost reservation reply can leave only an unused, bounded reservation.
-This behavior still needs daemon-image-bound RPC and engine integration tests.
+Rolling back an unused reservation records a rollback outcome, so a delayed
+begin cannot activate it.
+The in-process RPC tests cover mismatched images and lost replies. A Unix socket
+fixture also exercises the authenticated daemon transport and image binding.
+Installed-daemon, Windows transport and engine integration tests remain required.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,

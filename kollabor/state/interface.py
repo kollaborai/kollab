@@ -215,6 +215,34 @@ class StateService(Protocol):
         """Return optional capability, authorization and tool-label metadata."""
         ...
 
+    async def mcp_attach_capabilities(self) -> bool:
+        """Report whether owned attach operations are available."""
+        ...
+
+    async def reserve_mcp_attach(self, names: list[str]) -> str:
+        """Reserve a bounded token before taking an attach snapshot."""
+        ...
+
+    async def begin_reserved_mcp_attach(self, operation: str, names: list[str]) -> str:
+        """Capture the attach snapshot once for a reserved token."""
+        ...
+
+    async def attach_mcp_server(self, operation: str, name: str) -> None:
+        """Attach one server under the reserved operation."""
+        ...
+
+    async def finish_mcp_attach(self, operation: str) -> None:
+        """Confirm a completed attach or acknowledge its earlier confirmation."""
+        ...
+
+    async def rollback_mcp_attach(self, operation: str) -> dict[str, list[str]]:
+        """Restore operation-owned state and report conflicts."""
+        ...
+
+    async def get_mcp_attach_status(self, operation: str) -> dict[str, Any]:
+        """Return bounded evidence of an attach outcome."""
+        ...
+
     async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
         """Capture session-only settings without exposing server secrets."""
         ...

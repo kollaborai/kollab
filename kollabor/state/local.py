@@ -1545,6 +1545,11 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         return integration._mcp_mutations.reserve(names)
 
+    async def mcp_attach_capabilities(self) -> bool:
+        """Report whether this agent has an MCP integration for owned attaches."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        return getattr(integration, "_mcp_mutations", None) is not None
+
     async def begin_reserved_mcp_attach(self, operation: str, names: list[str]) -> str:
         """Capture once for a reservation; retries never create another attach."""
         integration = getattr(self._llm_service, "mcp_integration", None)
@@ -1700,9 +1705,13 @@ class LocalStateService(StateService):
             raise ValueError("MCP integration is not available")
         async with integration._mcp_reload_lock():
             tracker = integration._mcp_mutations
-            previous = tracker.status(operation)
-            if previous["status"] == "rolled_back":
-                return {"conflicts": previous["conflicts"]}
+            with tracker._lock:
+                previous = tracker.status(operation)
+                if previous["status"] == "rolled_back":
+                    return {"conflicts": previous["conflicts"]}
+                if previous["status"] == "reserved":
+                    tracker.cancel_reservation(operation)
+                    return {"conflicts": []}
             records = tracker.data(operation)
             conflicts, retry_needed = await self._restore_owned_mcp_records(
                 integration, operation, records, expired=False,

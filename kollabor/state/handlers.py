@@ -606,6 +606,117 @@ def register_state_handlers(
             return {"error": str(exc)}
         return snapshot.to_dict()
 
+    def _owned_attach_allowed(params: dict[str, Any]) -> bool:
+        caller = current_rpc_caller_context()
+        return bool(caller is not None and caller.is_local_operator and caller.principal_id
+                    and _matches_fenced_image(params))
+
+    def _owned_attach_names(value: Any) -> bool:
+        return (isinstance(value, list) and bool(value) and len(value) <= 128
+                and all(isinstance(name, str) and name and len(name) <= 64 for name in value)
+                and len(set(value)) == len(value))
+
+    def _owned_attach_id(value: Any) -> bool:
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    async def _mcp_attach_capabilities(params: dict[str, Any]) -> dict[str, Any]:
+        supported = _owned_attach_allowed(params) and all(
+            callable(getattr(state_service, name, None)) for name in (
+                "reserve_mcp_attach", "begin_reserved_mcp_attach", "attach_mcp_server",
+                "finish_mcp_attach", "rollback_mcp_attach", "get_mcp_attach_status", "mcp_attach_capabilities",
+            )
+        )
+        if supported:
+            try:
+                supported = await state_service.mcp_attach_capabilities() is True
+            except Exception:
+                supported = False
+        return {"owned_attach": supported, "daemon_image_confirmed": daemon_image if supported else None}
+
+    async def _reserve_mcp_attach(params: dict[str, Any]) -> dict[str, Any]:
+        names = params.get("names")
+        if not _owned_attach_allowed(params) or not _owned_attach_names(names):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            operation = await state_service.reserve_mcp_attach(names)
+            if not _owned_attach_id(operation):
+                raise ValueError
+            return {"operation_id": operation, "names_confirmed": names, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach reservation is unavailable; retry after earlier attempts expire"}
+
+    async def _begin_reserved_mcp_attach(params: dict[str, Any]) -> dict[str, Any]:
+        operation, names = params.get("operation_id"), params.get("names")
+        if not _owned_attach_allowed(params) or not _owned_attach_id(operation) or not _owned_attach_names(names):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            if await state_service.begin_reserved_mcp_attach(operation, names) != operation:
+                raise ValueError
+            return {"operation_id_confirmed": operation, "names_confirmed": names,
+                    "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach could not begin"}
+
+    async def _attach_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
+        operation, name = params.get("operation_id"), params.get("name")
+        if (not _owned_attach_allowed(params) or not _owned_attach_id(operation)
+                or not isinstance(name, str) or not name or len(name) > 64):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            await state_service.attach_mcp_server(operation, name)
+            return {"status": "connected", "operation_id_confirmed": operation, "name_confirmed": name,
+                    "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP server could not attach"}
+
+    async def _finish_mcp_attach(params: dict[str, Any]) -> dict[str, Any]:
+        operation = params.get("operation_id")
+        if not _owned_attach_allowed(params) or not _owned_attach_id(operation):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            await state_service.finish_mcp_attach(operation)
+            return {"status": "confirmed", "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach could not be confirmed"}
+
+    async def _rollback_mcp_attach(params: dict[str, Any]) -> dict[str, Any]:
+        operation = params.get("operation_id")
+        if not _owned_attach_allowed(params) or not _owned_attach_id(operation):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            result = await state_service.rollback_mcp_attach(operation)
+            conflicts = result.get("conflicts") if isinstance(result, dict) else None
+            if (not isinstance(conflicts, list) or len(conflicts) > 128
+                    or any(not isinstance(name, str) or not name or len(name) > 64 for name in conflicts)
+                    or len(set(conflicts)) != len(conflicts)):
+                raise ValueError
+            return {"conflicts": conflicts, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach rollback could not be confirmed"}
+
+    async def _get_mcp_attach_status(params: dict[str, Any]) -> dict[str, Any]:
+        operation = params.get("operation_id")
+        if not _owned_attach_allowed(params) or not _owned_attach_id(operation):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            result = await state_service.get_mcp_attach_status(operation)
+            if not isinstance(result, dict) or result.get("status") not in {
+                "reserved", "pending", "cleanup_pending", "confirmed", "rolled_back", "expired", "unknown",
+            }:
+                raise ValueError
+            status = result["status"]
+            payload: dict[str, Any] = {"status": status}
+            if status in {"rolled_back", "expired"}:
+                conflicts = result.get("conflicts")
+                if (not isinstance(conflicts, list) or len(conflicts) > 128
+                        or any(not isinstance(name, str) or not name or len(name) > 64 for name in conflicts)
+                        or len(set(conflicts)) != len(conflicts)):
+                    raise ValueError
+                payload["conflicts"] = conflicts
+            return {**payload, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach status is unavailable"}
+
     async def _capture_mcp_overrides(params: dict[str, Any]) -> dict[str, Any]:
         names = params.get("names")
         if not isinstance(names, list) or len(names) > 128 or any(
@@ -1312,6 +1423,13 @@ def register_state_handlers(
         "state.disconnect_mcp_server": _disconnect_mcp_server,
         "state.disconnect_mcp_identity": _disconnect_mcp_identity,
         "state.connect_mcp_server": _connect_mcp_server,
+        "state.mcp_attach_capabilities": _mcp_attach_capabilities,
+        "state.reserve_mcp_attach": _reserve_mcp_attach,
+        "state.begin_reserved_mcp_attach": _begin_reserved_mcp_attach,
+        "state.attach_mcp_server": _attach_mcp_server,
+        "state.finish_mcp_attach": _finish_mcp_attach,
+        "state.rollback_mcp_attach": _rollback_mcp_attach,
+        "state.get_mcp_attach_status": _get_mcp_attach_status,
         "state.capture_mcp_overrides": _capture_mcp_overrides,
         "state.restore_mcp_overrides": _restore_mcp_overrides,
         "state.begin_mcp_authorization": _begin_mcp_authorization,
