@@ -429,6 +429,7 @@ class KollabACPAgent:
                     reason = {"stop": "end_turn", "completed": "end_turn",
                               "tool_calls": "end_turn", "tool_use": "end_turn",
                               "length": "max_tokens", "max_output_tokens": "max_tokens",
+                              "spend_limit": "max_turn_requests",
                               "content_filter": "refusal", "safety": "refusal"}.get(reason, reason)
                     if reason not in {"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"}:
                         raise RequestError.internal_error({"reason": event.get("error") or reason})

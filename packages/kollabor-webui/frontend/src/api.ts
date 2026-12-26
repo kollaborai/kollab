@@ -14,7 +14,12 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
   ...(confirmationShown ? { "X-Kollab-Confirmation-Shown": "true" } : {}),
 });
 
+/** An agent's spend limit (#2168): whole dollars or null for none, and what its chat used of it. */
+export type SpendLimit = { limit_usd: number | null; used_usd: number; price_known: boolean; paused: boolean };
+
 export type Session = {
+  /** Missing or null: an older agent, or one that brings its own harness. */
+  spend_limit?: SpendLimit | null;
   /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
   /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
   pick_save_warning?: string;
@@ -25,6 +30,8 @@ export type Session = {
   halted?: string;
   harness?: string;
   provider?: string;
+  /** The negotiated ACP protocol for this live session, or unknown before initialization. */
+  protocol?: string | null;
   acp_waiting?: boolean;
   acp_usage?: { used?: number; size?: number; cost?: { amount?: string | number; currency?: string } };
   acp_plan?: { entries?: Array<{ content: string; priority?: string; status?: string }> };
@@ -2025,6 +2032,13 @@ export class EngineApi {
         body: JSON.stringify({ tool_id: toolId, permission_id: permissionId, decision, scope }),
       },
     );
+  }
+
+  setSpendLimit(sessionId: string, limitUsd: number | null) {
+    return this.json<SpendLimit>(`/sessions/${encodeURIComponent(sessionId)}/spend-limit`, {
+      method: "PUT",
+      body: JSON.stringify({ limit_usd: limitUsd }),
+    });
   }
 
   setApprovalMode(sessionId: string, mode: string) {

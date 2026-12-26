@@ -205,6 +205,8 @@ class EngineSession:
         # They never carry private transport or filesystem details, and None
         # means no known problem.
         self.approval_mode_warning: Optional[str] = None
+        # What its agent says about its spend limit (#2168). None: not known, or an agent that has no limits.
+        self.spend_limit: Optional[Dict[str, Any]] = None
         self.persistence_warning: Optional[str] = None
         # Set when the daemon fails a turn because its code no longer
         # matches the checkout (lazy import of a removed module): the
@@ -286,6 +288,7 @@ class EngineSession:
         self.last_turn_error: Optional[Dict[str, Any]] = None
         self.acp_waiting = False
         self.acp_plan: Dict[str, Any] = {}
+        self.acp_protocol = "ACP protocol: unknown"
         self.acp_usage: Dict[str, Any] = {}
         self.acp_turn_usage: Dict[str, Any] = {}
         self._acp_usage_display_turn: tuple[str, int] | None = None
@@ -413,6 +416,7 @@ class EngineSession:
                     self.approval_mode,
                     e,
                 )
+        await self._read_spend_limit()
 
         # Session-scoped MCP servers: the request asked for these, so the
         # daemon must actually run them. Without this, mcp_server_names was
@@ -772,10 +776,16 @@ class EngineSession:
                     "session %s: could not read its approval mode: %s", self.session_id, e
                 )
 
-        reads = [read_profile(), read_approval_mode()]
+        reads = [read_profile(), read_approval_mode(), self._read_spend_limit()]
         if self.device:
             reads.append(self._read_remote_workspace())
         await asyncio.gather(*reads)
+
+    async def _read_spend_limit(self) -> None:
+        try:
+            self.spend_limit = await self.state.get_spend_limit()
+        except Exception as e:  # an agent of an older version does not know the question
+            logger.debug("session %s: could not read its spend limit: %s", self.session_id, e)
 
     async def _read_remote_workspace(self) -> None:
         try:
@@ -1779,6 +1789,8 @@ class EngineSession:
                     self.acp_turn_usage = {}
                     self._acp_usage_display_turn = None
                     self.acp_waiting = False
+                    protocol = event.get("protocol")
+                    self.acp_protocol = protocol if isinstance(protocol, str) else "ACP protocol: unknown"
                     if isinstance(self.profile, ProfileSnapshot) and self.profile.provider == "acp":
                         self.profile.supports_vision = event.get("supports_vision") is True
                 elif etype == "profile_changed":
@@ -1794,6 +1806,9 @@ class EngineSession:
                             self.acp_turn_usage = {}
                             self._acp_usage_display_turn = None
                             self.acp_waiting = False
+
+                elif etype == "spend_limit":
+                    self.spend_limit = event.get("state")
 
                 elif etype == "daemon_closed":
                     self._pending_permissions.clear()
@@ -1820,6 +1835,7 @@ class EngineSession:
         return {
             "harness": harness,
             "provider": provider,
+            "protocol": self.acp_protocol if provider == "acp" else None,
             "acp_waiting": self.acp_waiting,
             "acp_usage": self.acp_usage,
             "acp_turn_usage": self.acp_turn_usage,
@@ -1854,6 +1870,7 @@ class EngineSession:
                 else None
             ),
             "approval_mode_warning": self.approval_mode_warning,
+            "spend_limit": self.spend_limit,
             "persistence_warning": self.persistence_warning,
             "deletion_pending": self.deletion_pending,
             "deletion_warning": self.deletion_warning,

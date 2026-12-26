@@ -26,6 +26,7 @@ from kollabor_agent.queue_processor import (
     batch_request_ids,
     merge_voice_origin_contexts,
 )
+from kollabor_agent.spend_limit import SpendLimit
 from kollabor_agent.tool_executor import ToolExecutor
 from kollabor_agent.voice_admission import (
     is_voice_origin,
@@ -56,7 +57,8 @@ from kollabor_ai.message_content import (
 )
 from kollabor_ai.providers.registry import ProviderRegistry, create_config_from_profile
 from kollabor_ai.providers.transformers import ToolCallAccumulator
-from kollabor_config import LLMTaskConfig
+from kollabor_ai.usage_ledger import resolve_pricing
+from kollabor_config import LLMTaskConfig, get_project_data_dir
 from kollabor_events import EventType, Hook, HookPriority
 from kollabor_events.data_models import ConversationMessage
 from kollabor_tui import MessageDisplayService
@@ -1813,6 +1815,14 @@ class LLMService:
             max_queue_size=self.task_config.queue.max_size,
         )
 
+        # This agent's spend limit (#2168): the queue asks it before every model call
+        self.spend_limit = SpendLimit(
+            get_project_data_dir(), self._hub_name, self.session_stats, self._next_model_has_price
+        )
+        self._queue_processor.spend_limit = self.spend_limit
+        self._queue_processor.on_spend_pause = self.go_on_after_limit
+        self._spend_limit_wait: Optional[asyncio.Task] = None
+
         # Message handler (owns event/message handling methods)
         self._message_handler = MessageHandler(coordinator=self)
 
@@ -2885,6 +2895,39 @@ class LLMService:
                         lambda: resume(generation),
                         name=f"resume_queue_after_force_{generation}",
                     )
+
+    def _hub_name(self) -> str:
+        """The name people know this agent by. Empty without a hub."""
+        service = self.event_bus.get_service if self.event_bus else lambda _name: None
+        # The state service hears the name first: a restarted agent opens its chat before the hub is ready.
+        name = getattr(service("state_service"), "_context_identity", "") or getattr(
+            getattr(service("hub_plugin"), "_identity", None), "identity", ""
+        )
+        return name if isinstance(name, str) else ""
+
+    def _next_model_has_price(self) -> bool:
+        if self._profile_selects_acp()[0]:
+            acp = self._active_acp()
+            return getattr(acp, "reports_cost", None) is not False
+        api = self.api_service
+        return resolve_pricing(api.effective_provider_type, api.effective_model) is not None
+
+    def go_on_after_limit(self) -> None:
+        """Once the agent is not paused anymore: finish the turn that the limit cut, then take the waiting messages."""
+        if self._profile_selects_acp()[0]:
+            return
+        if self._spend_limit_wait is None or self._spend_limit_wait.done():
+            self._spend_limit_wait = self.create_background_task(
+                lambda: self._go_on_after_limit(), name="spend_limit"
+            )
+
+    async def _go_on_after_limit(self) -> None:
+        # ponytail: looks once a second, and only while work waits. A new limit, model or chat can each end the pause,
+        # the limit also from another process of this agent, so no single event tells it.
+        while self._queue_processor.spend_paused or self.is_processing:
+            await asyncio.sleep(1)
+        if self._queue_processor.take_up_after_limit():
+            await self._process_queue()
 
     async def _process_queue(self):
         """Process queued messages. Delegates to QueueProcessor."""

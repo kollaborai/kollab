@@ -9,6 +9,7 @@ import asyncio
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -42,6 +43,9 @@ from .acp_state import ACPBindingStore
 from .agent_hud import AgentHudEntry, build_hub_note, format_agent_hud
 
 logger = logging.getLogger(__name__)
+
+spend_poll_sleep = asyncio.sleep
+SPEND_GRACE_SECONDS = 2
 
 _UNEXECUTED_HUB_TASK_TAG = re.compile(
     r"<task_(checkpoint|complete)\s+id=([\"'])(.*?)\2>(.*?)</task_\1\s*>",
@@ -166,6 +170,13 @@ def option_values(option: dict[str, Any] | None) -> list[str]:
 class ACPOrchestrator:
     """Own one ACP runner for one daemon identity/profile."""
 
+    #: None until a turn of this program ended or a cost came in, then whether it says its cost in dollars (#3559).
+    reports_cost: bool | None = None
+    _process_cost = 0.0  # what the running process has said so far
+    _spend_cut_turn: tuple[object, int] | None = None
+    _spend_wait_runner: ACPRunner | None = None
+    _spend_notice_shown = False
+
     def __init__(
         self,
         event_bus: Any,
@@ -175,6 +186,7 @@ class ACPOrchestrator:
         permission_decider: Any = None,
     ) -> None:
         self.event_bus = event_bus
+        self._spend_grace_tasks: set[asyncio.Task] = set()
         self.identity = identity
         self.hub_plugin = hub_plugin
         self.permission_decider = permission_decider
@@ -278,6 +290,8 @@ class ACPOrchestrator:
     def is_processing(self) -> bool:
         """Whether an admitted ACP turn is active or waiting in FIFO."""
         runner = self._runner
+        if runner is not None and self._spend_wait_runner is runner:
+            return False  # its prompts wait for a higher limit; nothing runs
         return bool(
             self._completion_tasks
             or (runner is not None and getattr(runner, "is_processing", False) is True)
@@ -334,6 +348,11 @@ class ACPOrchestrator:
     @property
     def supports_image_input(self) -> bool:
         return bool(self._runner and getattr(self._runner, "supports_image_input", False))
+
+    @property
+    def protocol_status(self) -> str:
+        """The ACP version of the active session's own handshake."""
+        return getattr(self._runner, "protocol_status", "ACP protocol: unknown")
 
     def advertised_config_options(self) -> list[dict[str, Any]]:
         """Return config options advertised by the active ACP session."""
@@ -607,6 +626,7 @@ class ACPOrchestrator:
         elif self._loadout_override and self._loadout_override[0] != profile.name:
             self._loadout_override = None
         self._closed = False
+        self._set_reports_cost(None)
         self._starting = True
         self._pending_ready_runner = None
         self._forget_session_picks()
@@ -654,6 +674,7 @@ class ACPOrchestrator:
             )
             owned_runner.session_mode_callback = self._apply_session_mode
             self._runner = owned_runner
+            owned_runner.before_prompt = self._wait_for_limit
             self._runner.stderr_callback = self._on_runner_stderr
             self._profile_name = profile.name
             llm = self.event_bus.get_service("llm_service")
@@ -748,6 +769,8 @@ class ACPOrchestrator:
     async def _runner_lifecycle(self, state: str, runner: ACPRunner) -> None:
         if runner is not self._runner:
             return
+        if state == "starting":
+            self._process_cost = 0.0
         if state == "starting" and self.hub_plugin is not None:
             token, generation = self.hub_plugin.rotate_acp_hub_binding()
             self._binding = (token, generation)
@@ -798,6 +821,7 @@ class ACPOrchestrator:
         publish_semantic(self.event_bus, "acp_session",
                          harness=profile.description or profile.name if profile else self._profile_name,
                          profile=self._profile_name, state=runner.state, context=runner.resume_mode,
+                         protocol=getattr(runner, "protocol_status", "ACP protocol: unknown"),
                          supports_vision=getattr(runner, "supports_image_input", False) is True)
         llm = self.event_bus.get_service("llm_service")
         display = getattr(llm, "message_display_service", None)
@@ -810,7 +834,8 @@ class ACPOrchestrator:
                         f"{self.identity} starts with fresh context")
             else:
                 line = f"{self.identity} starts with fresh context"
-            display.display_system_message(line)
+            protocol = getattr(runner, "protocol_status", "ACP protocol: unknown")
+            display.display_system_message(f"{line}\n{protocol}")
 
     def admit(
         self, text: str, *, request_id: str, source: str, thread_id: str | None = None,
@@ -823,6 +848,7 @@ class ACPOrchestrator:
         queue_handoff: Any = None,
         queue_handoff_batch: object | None = None,
         prompt_context: str | None = None,
+        first: bool = False,
     ) -> ACPAdmission:
         if self.closing_reason:
             raise ACPError(self.closing_reason)
@@ -863,9 +889,11 @@ class ACPOrchestrator:
             raise ValueError("invalid deferred queue admission")
         if source == "agent" and (origin or {}).get("sender"):
             text = f"Message from {origin['sender']} [thread:{thread_id or ''}]\n{text}"
-        kwargs = {"images": images} if images else {}
+        kwargs: dict[str, Any] = {"images": images} if images else {}
         if queue_handoff_batch is not None:
             kwargs["queue_handoff_batch"] = queue_handoff_batch
+        if first:
+            kwargs["first"] = True
         # The handoff carries model-only room context separately from the
         # recorded human text and the small locale hint supplied by a phone.
         if queue_handoff is not None:
@@ -1183,6 +1211,8 @@ class ACPOrchestrator:
             return
         if not self._observations and not self._unwritten_observations:
             return
+        if self.spend_paused:
+            return  # they go out together after the pause, not one prompt each into a short queue
         # A message whose history row is still missing keeps its place in the
         # retry queue until a row lands. A failed retry is kept, never dropped
         # (#581).
@@ -1731,6 +1761,8 @@ class ACPOrchestrator:
         images: tuple[dict[str, str], ...] = (),
     ) -> dict[str, Any] | bool:
         runner = self._runner
+        if self.spend_paused:
+            return False
         active = getattr(runner, "_active_context", None)
         turn_id = getattr(runner, "_active_turn_id", 0)
         generation = getattr(runner, "_active_generation", 0)
@@ -1945,6 +1977,8 @@ class ACPOrchestrator:
         settled_usage: dict[str, Any] | None = None
         try:
             result = await admission.future
+            if result.stop_reason == "end_turn" and self.reports_cost is None:
+                self._set_reports_cost(False)
             # Once the adapter returned, its usage was incurred even if any
             # later binding or history operation fails or is cancelled.
             settled_usage = self._settle_turn_usage(result)
@@ -1999,15 +2033,20 @@ class ACPOrchestrator:
                 or (isinstance(exc, ACPError) and str(exc) == "ACP turn cancelled")
                 else "error"
             )
+            if stop_reason == "cancelled" and self._spend_cut_turn == (self._runner, admission.turn_id):
+                stop_reason = "spend_limit"
+                self._spend_cut_turn = None
             await self._persist_chat_stream_outcome(
-                admission,
-                "cancelled" if stop_reason == "cancelled" else "failed",
+                admission, outcome_for_stop_reason(stop_reason),
             )
             end_frame = {
                 "type": "turn_end", "generation": generation,
                 "turnId": admission.turn_id, "sessionId": session_id,
-                "stopReason": stop_reason, "error": str(exc) or type(exc).__name__,
-                "outcome": "failed",
+                "stopReason": stop_reason, "error": (
+                    self.event_bus.get_service("llm_service").spend_limit.pause_text
+                    if stop_reason == "spend_limit" else str(exc) or type(exc).__name__
+                ),
+                "outcome": "success" if stop_reason == "spend_limit" else "failed",
             }
             if dispatch is not None:
                 end_frame.update(
@@ -2076,7 +2115,7 @@ class ACPOrchestrator:
                 session_id=session_id, generation=generation,
                 turn_id=admission.turn_id, stop_reason=stop_reason,
                 input_source=admission.source, thread_id=admission.thread_id,
-                error=str(exc) or type(exc).__name__,
+                error=end_frame["error"],
                 code=error_code,
                 **(
                     {"dispatch_epoch": dispatch[0], "dispatch_order": dispatch[1]}
@@ -2093,7 +2132,7 @@ class ACPOrchestrator:
             await self._notify_hub_completion(
                 request_id=admission.request_id, turn_id=admission.turn_id,
                 thread_id=admission.thread_id, source=admission.source,
-                text="", end_frame=end_frame, failed=True,
+                text="", end_frame=end_frame, failed=stop_reason != "spend_limit",
             )
             self._requeue_observations(admission.request_id)
             self._flush_observations()
@@ -2258,6 +2297,122 @@ class ACPOrchestrator:
         self._delivery_tasks.add(task)
         task.add_done_callback(self._delivery_tasks.discard)
 
+    @property
+    def spend_paused(self) -> bool:
+        bus = getattr(self, "event_bus", None)
+        limit = getattr(bus.get_service("llm_service"), "spend_limit", None) if bus is not None else None
+        return limit is not None and limit.paused
+
+    async def _wait_for_limit(self) -> None:
+        """Before each prompt: wait while the agent is at its limit. Then a turn that the limit cut goes on first."""
+        runner = self._runner
+        if runner is None:
+            return
+        self._notice_spend_pause()
+        waited = False
+        self._spend_wait_runner = runner
+        try:
+            # ponytail: another process can raise the limit, so ask once a second. Ends at once when there is no wait.
+            while not runner._closing and (self.spend_paused or not self._go_on_with_cut_turn()):
+                waited = True
+                await spend_poll_sleep(1)
+        finally:
+            if self._spend_wait_runner is runner:
+                self._spend_wait_runner = None
+        if waited and not runner._closing:
+            self._notice_spend_pause()
+            self._flush_observations()
+
+    def _go_on_with_cut_turn(self) -> bool:
+        """Finish a turn that the limit cut. False when that is not possible yet, such as during a start."""
+        stats = getattr(self.event_bus.get_service("llm_service"), "session_stats", None)
+        if not isinstance(stats, dict) or not stats.get("cut_by_spend_limit"):
+            return True
+        try:
+            self.admit(
+                "Continue where you stopped.", request_id=f"spend-limit-{uuid.uuid4().hex}",
+                source="spend_limit", record=False, first=True,
+            )
+        except ACPError:
+            return False
+        stats.pop("cut_by_spend_limit", None)
+        return True
+
+    def _count_spend_report(self, cost: Any) -> None:
+        """Count cumulative USD reports once, even when a process restarts."""
+        if not isinstance(cost, dict):
+            return
+        currency = cost.get("currency")
+        if not isinstance(currency, str) or currency.upper() != "USD":
+            if isinstance(currency, str) and currency:
+                self._set_reports_cost(False)
+            return
+        amount = cost.get("amount")
+        if isinstance(amount, bool) or not isinstance(amount, (int, float, str)):
+            return
+        try:
+            amount = float(amount)
+        except (ValueError, OverflowError):
+            return
+        if not math.isfinite(amount) or amount < 0:
+            return
+        llm = self.event_bus.get_service("llm_service")
+        stats = getattr(llm, "session_stats", None)
+        if not isinstance(stats, dict):
+            return
+        delta = amount - self._process_cost if amount >= self._process_cost else amount
+        self._process_cost = amount
+        stats["total_cost_usd"] = float(stats.get("total_cost_usd", 0.0) or 0.0) + delta
+        changed = self.reports_cost is not True
+        self.reports_cost = True
+        self._publish_spend(changed)
+        self._notice_spend_pause()
+        runner = self._runner
+        if self.spend_paused and runner is not None and getattr(runner, "_active_rpc_task", None):
+            task = asyncio.create_task(self._cut_after_spend_grace(
+                runner, runner.generation, runner._active_turn_id,
+            ))
+            self._spend_grace_tasks.add(task)
+            task.add_done_callback(self._spend_grace_tasks.discard)
+
+    def _notice_spend_pause(self) -> None:
+        paused = self.spend_paused
+        if paused and not self._spend_notice_shown:
+            llm = self.event_bus.get_service("llm_service")
+            display = getattr(llm, "message_display_service", None)
+            if display is not None:
+                display.display_system_message(llm.spend_limit.pause_text)
+        self._spend_notice_shown = paused
+
+    async def _cut_after_spend_grace(self, runner: ACPRunner, generation: int, turn_id: int) -> None:
+        await spend_poll_sleep(SPEND_GRACE_SECONDS)
+        active = getattr(runner, "_active_rpc_task", None)
+        if (self._runner is not runner or not self.spend_paused or runner.generation != generation
+                or runner._active_turn_id != turn_id or active is None
+                or getattr(runner, "_cancelled_turn_id", None) == turn_id
+                or (hasattr(active, "done") and active.done())):
+            return
+        if self._spend_cut_turn == (runner, turn_id):
+            return
+        llm = self.event_bus.get_service("llm_service")
+        self._spend_cut_turn = (runner, turn_id)
+        llm.session_stats["cut_by_spend_limit"] = 1
+        if not self.schedule_cancel(session_id=runner.session_id, generation=generation):
+            self._spend_cut_turn = None
+            llm.session_stats.pop("cut_by_spend_limit", None)
+
+    def _publish_spend(self, known_changed: bool = False) -> None:
+        llm = self.event_bus.get_service("llm_service")
+        limit = getattr(llm, "spend_limit", None)
+        if limit is not None and (known_changed or limit.limit_usd is not None):
+            publish_semantic(self.event_bus, "spend_limit", state=limit.state())
+
+    def _set_reports_cost(self, value: bool | None) -> None:
+        if self.reports_cost is not value:
+            self.reports_cost = value
+            self._publish_spend(True)
+            self._notice_spend_pause()
+
     def _on_runner_update(self, update: dict[str, Any]) -> Any:
         kind = "token" if update.get("kind") == "text" else str(update.get("kind", "update"))
         key = (str(update.get("request_id") or ""), int(update.get("turn_id") or 0))
@@ -2379,6 +2534,7 @@ class ACPOrchestrator:
                         success=payload.get("status") == "completed",
                     )
         if kind == "usage_update":
+            self._count_spend_report(payload.get("cost"))
             stats = getattr(llm, "session_stats", None)
             if isinstance(stats, dict):
                 stats["acp_usage"] = dict(payload)

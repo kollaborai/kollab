@@ -1040,12 +1040,13 @@ class ContextCompactionPlugin(BasePlugin):
         if not self._llm_service:
             return 0
 
-        # Primary: session_stats.input_tokens (always set by queue_processor)
-        session_stats = getattr(self._llm_service, "session_stats", None)
-        if session_stats:
-            input_tokens = session_stats.get("input_tokens", 0)
-            if isinstance(input_tokens, (int, float)) and input_tokens > 0:
-                return int(input_tokens)
+        # Primary: session_stats.input_tokens (always set by queue_processor).
+        # 0 counts too: a new chat has made no call yet, and the last call
+        # below belongs to the chat before it (#2168).
+        session_stats = getattr(self._llm_service, "session_stats", None) or {}
+        input_tokens = session_stats.get("input_tokens")
+        if isinstance(input_tokens, (int, float)):
+            return int(input_tokens)
 
         # Fallback: api_service.last_token_usage
         api_service = getattr(self._llm_service, "api_service", None)
@@ -1876,6 +1877,9 @@ class ContextCompactionPlugin(BasePlugin):
         if reason == "threshold" and self._acp_monotonic() < self._acp_compaction_retry_after:
             return "threshold compaction is waiting for its retry backoff"
         acp = self._acp_orchestrator()
+        if getattr(acp, "spend_paused", False):
+            llm = self.event_bus.get_service("llm_service")
+            return llm.spend_limit.pause_text
         lookup = getattr(acp, "advertised_command", None)
         command = lookup("compact") if callable(lookup) else None
         if not isinstance(command, str) or not command:

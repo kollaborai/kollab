@@ -69,6 +69,7 @@ import { CliBadge } from "@/components/shell/CliBadge";
 import { TodoCard } from "@/components/shell/TodoCard";
 import { SessionContextMeter } from "@/components/shell/SessionContextMeter";
 import { SessionKnocks } from "@/components/shell/SessionKnocks";
+import { SpendLimitRow } from "@/components/shell/SpendLimit";
 import { KNOCKS_OPEN_EVENT, knocksOpenPending } from "@/knocks-card";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -269,6 +270,8 @@ export function SessionPanel({
   sheetOpen,
   onSheetOpenChange,
   knocks = null,
+  onSpendLimit,
+  spendOpenSignal = 0,
 }: {
   api: EngineApi;
   session: Session;
@@ -296,6 +299,10 @@ export function SessionPanel({
   onSheetOpenChange: (open: boolean) => void;
   /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
   knocks?: { ringing: number; missed: number } | null;
+  /** Asks the agent for another spend limit; null turns it off. */
+  onSpendLimit?: (limitUsd: number | null) => Promise<void>;
+  /** Goes up when something outside asks for the spend limit's choices. */
+  spendOpenSignal?: number;
 }) {
   const isMobile = useIsMobile(SIDEBAR_BREAKPOINT);
   const hasFolder = Boolean(session.workspace);
@@ -311,6 +318,7 @@ export function SessionPanel({
     normalizeApprovalMode(session.approval_mode),
   );
   const [approvalOptionsOpen, setApprovalOptionsOpen] = useState(false);
+  const [spendOpen, setSpendOpen] = useState(false);
   const [contextCardHost, setContextCardHost] = useState<HTMLDivElement | null>(null);
   const [knocksCardHost, setKnocksCardHost] = useState<HTMLDivElement | null>(null);
   const [mcp, setMcp] = useState<SessionMcp | null>(null);
@@ -562,6 +570,14 @@ export function SessionPanel({
     return () => window.removeEventListener(KNOCKS_OPEN_EVENT, onOpen);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- toggle and the sheet setter are stable in effect
   }, [session.session_id, isMobile]);
+  // The pause notice's Raise Limit shows the limit's choices, with the panel or the phone's sheet out first (#2168).
+  useEffect(() => {
+    if (!spendOpenSignal) return;
+    setSpendOpen(true);
+    if (isMobile) onSheetOpenChange(true);
+    else toggle(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new request opens it
+  }, [spendOpenSignal]);
   // A dialog opens over the chat; on a phone the sheet steps aside for it.
   const openDialog = (show: () => void) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -590,6 +606,11 @@ export function SessionPanel({
         </div>
         {action}
       </div>
+      {session.provider === "acp" && (
+        <p className="text-muted-foreground break-words">
+          {session.protocol ?? "ACP protocol: unknown"}
+        </p>
+      )}
       {session.acp_waiting && <p className="text-amber-600">Waiting for Approval</p>}
       {status && <p className={statusError ? "text-destructive break-words" : "text-muted-foreground break-words"}>{status}</p>}
       <div className="flex flex-col gap-0.5" role="group" aria-label="Session view">
@@ -681,6 +702,9 @@ export function SessionPanel({
           ) : null}
         </div>
       </MenuHoverCard>
+      {session.spend_limit && onSpendLimit ? (
+        <SpendLimitRow spend={session.spend_limit} open={spendOpen} onOpenChange={setSpendOpen} onChange={onSpendLimit} rowClass={ROW} />
+      ) : null}
       {[
         session.approval_mode_warning,
         session.persistence_warning,

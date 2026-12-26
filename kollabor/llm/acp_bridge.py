@@ -35,6 +35,7 @@ from acp.schema import (
 from kollabor.version import __version__
 
 from .acp_state import ACPBinding
+from .acp_v2 import V2Connection
 from .adapter_cli import installed_cli_env
 from .node_runtime import find_node
 
@@ -802,6 +803,7 @@ class ACPRunner:
         self.permission_bridge = permission_bridge or ACPPermissionBridge()
         self.update_callback = update_callback
         self.lifecycle_callback = lifecycle_callback
+        self.before_prompt: Callable[[], Awaitable[None]] | None = None
         self.remember_options = remember_options
         self.operation_timeout = operation_timeout
         self.startup_timeout = startup_timeout
@@ -866,6 +868,7 @@ class ACPRunner:
         self.state = "stopped"
         self.capabilities: dict[str, Any] = {}
         self.initialize_metadata: dict[str, Any] = {}
+        self.protocol_version: int | None = None
         # ACP session configuration options advertised by the harness. Keep
         # the wire-shaped dictionaries so callers can render and validate
         # options without coupling UI code to the ACP schema classes.
@@ -947,38 +950,10 @@ class ACPRunner:
         self.config_options = self._wire_config_options(result)
         return self.advertised_config_options()
 
-    async def _start_process(self) -> str:
-        identity = self._worker_identity
-
-        def check_identity() -> None:
-            if identity is not self._worker_identity:
-                raise asyncio.CancelledError
-
-        self._recover_session_processes()
-        if self._live_owned_processes() or self._owned_process_group_exists():
-            raise ACPError("previous ACP process group still requires cleanup")
-        self._owned_processes.clear()
-        self._checked_process_owner_markers.clear()
-        self.state = "starting"
-        if self.lifecycle_callback is not None:
-            await self.lifecycle_callback("starting", self)
-        check_identity()
-        command, env, cwd = self.profile.resolve(
-            persist_cache=getattr(self, "persist_profile_resolution", True)
-        )
-        self.resolved_command = tuple(command)
-        self._prompt_usage_supported = _known_prompt_usage(command[0])
-        self.workspace = cwd
-        binding = self._resume_binding
-        managed_upgrade = bool(binding and self.profile._matches_managed_upgrade(binding, cwd, tuple(command)))
-        if (binding is not None and not managed_upgrade
-                and self.profile._retargets_previous_binding(binding, cwd, tuple(command))):
-            # Do not execute an unidentified replacement merely to discover
-            # whether an existing managed session could be resumed.
-            raise ACPError(
-                "The selected adapter could not be identified for this saved session. "
-                "The existing binding was kept; select the previous adapter or start a new session."
-            )
+    async def _launch_adapter(
+        self, command: list[str], env: dict[str, str], cwd: str, check_identity: Callable[[], None]
+    ) -> None:
+        """Start one adapter process under this runner's ownership."""
         self._process_username = psutil.Process(os.getpid()).username()
         owner_token = secrets.token_urlsafe(32)
         self._process_owner_token = owner_token
@@ -1069,22 +1044,112 @@ class ACPRunner:
         self._refresh_process_tree()
         self._process_tracker = asyncio.create_task(self._track_process_tree())
         self._stderr_task = asyncio.create_task(self._drain_stderr())
+
+    def _startup_wait(self) -> float:
+        return (
+            getattr(self, "startup_timeout", None)
+            or getattr(self, "operation_timeout", None)
+            or 30
+        )
+
+    async def _negotiate(
+        self, command: list[str], env: dict[str, str], cwd: str, check_identity: Callable[[], None]
+    ) -> None:
+        """Offer ACP v2; restart on v1 only when the adapter answers with 1.
+
+        Runs before any session or prompt. A timeout, refusal or malformed
+        answer is an error, never a reason to downgrade.
+        """
+        await self._launch_adapter(command, env, cwd, check_identity)
+        answers: list[Any] = []
+
+        def observe(event: Any) -> None:
+            if "method" not in event.message:
+                answers.append(event.message.get("result"))
+
+        connection = V2Connection(self, self._process.stdin, self._process.stdout, observers=[observe])
+        self._connection = connection
+        try:
+            handshake = await asyncio.wait_for(
+                connection.initialize("kollab", __version__), timeout=self._startup_wait()
+            )
+        except (asyncio.TimeoutError, acp.RequestError):
+            raise
+        except Exception as exc:
+            answer = answers[0] if answers else None
+            version = answer.get("protocolVersion") if isinstance(answer, dict) else None
+            if type(version) is not int or version != 1:
+                raise ACPError(
+                    f"{self.profile.name}: ACP protocol negotiation failed ({type(exc).__name__})"
+                ) from exc
+        else:
+            check_identity()
+            self.protocol_version = 2
+            self.capabilities = handshake["capabilities"]
+            self.initialize_metadata = handshake["meta"]
+            return
+        check_identity()
+        # Close and reap the v2 attempt before a fresh process speaks v1.
+        await self._terminate_process()
+        check_identity()
+        await self._launch_adapter(command, env, cwd, check_identity)
         self._connection = acp.connect_to_agent(self._client, self._process.stdin, self._process.stdout)
         initialized = await asyncio.wait_for(
             self._connection.initialize(
                 protocol_version=1, client_info=Implementation(name="kollab", version=__version__)
-            ), timeout=(
-                getattr(self, "startup_timeout", None)
-                or getattr(self, "operation_timeout", None)
-                or 30
-            ),
+            ), timeout=self._startup_wait(),
         )
         check_identity()
         wire = initialized.model_dump(by_alias=True) if hasattr(initialized, "model_dump") else {}
         if int(wire.get("protocolVersion", 1)) != 1:
-            raise ACPError("adapter did not negotiate ACP protocol version 1")
+            raise ACPError(f"{self.profile.name}: ACP protocol negotiation failed")
+        self.protocol_version = 1
         self.capabilities = dict(wire.get("agentCapabilities") or {})
         self.initialize_metadata = dict(wire.get("_meta") or {})
+
+    @property
+    def protocol_status(self) -> str:
+        """The version this process negotiated, never a guess."""
+        return {2: "ACP protocol: v2", 1: "ACP protocol: v1 (transition)"}.get(
+            self.protocol_version, "ACP protocol: unknown"
+        )
+
+    async def _start_process(self) -> str:
+        identity = self._worker_identity
+
+        def check_identity() -> None:
+            if identity is not self._worker_identity:
+                raise asyncio.CancelledError
+
+        self._recover_session_processes()
+        if self._live_owned_processes() or self._owned_process_group_exists():
+            raise ACPError("previous ACP process group still requires cleanup")
+        self._owned_processes.clear()
+        self._checked_process_owner_markers.clear()
+        self.state = "starting"
+        if self.lifecycle_callback is not None:
+            await self.lifecycle_callback("starting", self)
+        check_identity()
+        command, env, cwd = self.profile.resolve(
+            persist_cache=getattr(self, "persist_profile_resolution", True)
+        )
+        self.resolved_command = tuple(command)
+        self._prompt_usage_supported = _known_prompt_usage(command[0])
+        self.workspace = cwd
+        binding = self._resume_binding
+        managed_upgrade = bool(binding and self.profile._matches_managed_upgrade(binding, cwd, tuple(command)))
+        if (binding is not None and not managed_upgrade
+                and self.profile._retargets_previous_binding(binding, cwd, tuple(command))):
+            # Do not execute an unidentified replacement merely to discover
+            # whether an existing managed session could be resumed.
+            raise ACPError(
+                "The selected adapter could not be identified for this saved session. "
+                "The existing binding was kept; select the previous adapter or start a new session."
+            )
+        self.protocol_version = None
+        self.capabilities = {}
+        self.initialize_metadata = {}
+        await self._negotiate(command, env, cwd, check_identity)
         self.state = "opening"
         self.config_options = []
         self.available_commands = []
@@ -1476,7 +1541,9 @@ class ACPRunner:
         origin: dict[str, Any] | None = None,
         images: tuple[dict[str, str], ...] = (),
         queue_handoff_batch: object | None = None,
+        first: bool = False,
     ) -> ACPAdmission:
+        """Queue a prompt. ``first``: it finishes a turn that was cut, so it goes in front, also into a full queue."""
         # While the harness restarts (after a failed or cancelled prompt) its
         # connection is briefly gone; a request then waits in the queue like one
         # admitted before the failure, and the worker settles it.
@@ -1517,13 +1584,16 @@ class ACPRunner:
         admission = ACPAdmission(
             request_id, source, thread_id, generation, turn_id, text, future, dict(origin or {}), images
         )
-        try:
-            self._queue.put_nowait(admission)
-        except asyncio.QueueFull as exc:
-            raise ACPError(
-                "ACP prompt queue is full", error_class="queue_full",
-                cause=type(exc).__name__,
-            ) from exc
+        if first:
+            self._queue._queue.appendleft(admission)
+        else:
+            try:
+                self._queue.put_nowait(admission)
+            except asyncio.QueueFull as exc:
+                raise ACPError(
+                    "ACP prompt queue is full", error_class="queue_full",
+                    cause=type(exc).__name__,
+                ) from exc
         self._queue_changed.set()
         if batch is not None and queue_handoff_batch is batch:
             # Put the whole accepted prefix ahead of every older queued ACP
@@ -1793,6 +1863,8 @@ class ACPRunner:
             identity = self._worker_identity
         while identity is self._worker_identity:
             await self._queue_release.wait()
+            if self.before_prompt is not None:
+                await self.before_prompt()
             if identity is not self._worker_identity:
                 return
             waiting_for_input = False
@@ -1961,7 +2033,7 @@ class ACPRunner:
             await asyncio.sleep(0)
             if identity is not self._worker_identity:
                 raise asyncio.CancelledError
-            stop_reason = str(response.stopReason) if response else None
+            stop_reason = str(response.stopReason) if response and response.stopReason else None
             turn_usage = (_turn_usage_payload(getattr(response, "usage", None))
                           if self._prompt_usage_supported else None)
             answer = self._select_answer(self._updates)
@@ -2039,6 +2111,7 @@ class ACPRunner:
 
     @property
     def supports_steering(self) -> bool:
+        # The active connection's own initialize answer decides, on v1 and v2 alike.
         return bool((self.initialize_metadata.get("steering") or {}).get("supported"))
 
     @property
@@ -2183,6 +2256,13 @@ class ACPRunner:
             # Prose flushed after the cancel was accepted was never shown
             # and is not part of the reply that stays. Tool and plan
             # updates still land: they are the state the turn stopped in.
+            return
+        if kind == "agent_message_replace":
+            message_id = str(payload.get("messageId"))
+            self._updates = [item for item in self._updates
+                             if item.get("kind") != "text" or item.get("message_id") != message_id]
+            self._updates.append({"kind": "text", "text": str(payload.get("text", "")),
+                                  "message_id": message_id})
             return
         if kind == "config_option_update":
             self.config_options = self._wire_config_options(payload)
@@ -2686,6 +2766,11 @@ class ACPRunner:
             if worker is not None:
                 try:
                     await asyncio.wait_for(asyncio.shield(worker), timeout=2)
+                except asyncio.CancelledError:
+                    # A turn that settled after close began ends its worker
+                    # by cancelling it; only our own cancellation propagates.
+                    if not worker.cancelled():
+                        raise
                 except asyncio.TimeoutError:
                     await self._terminate_process()
                     worker.cancel()
