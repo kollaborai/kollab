@@ -66,6 +66,11 @@ export function notificationTapQueue(open: (opened: NotificationOpen) => void) {
   let pending: NotificationOpen | null = null;
   return {
     receive(opened: NotificationOpen) { pending = opened; },
+    offline() {
+      const session = pending;
+      pending = null;
+      if (session) open(session);
+    },
     resolve(sessions: { session_id: string }[]) {
       const session = pending;
       pending = null;
