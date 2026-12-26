@@ -2290,6 +2290,7 @@
       "src/components/panels/AgentTypes.tsx:textarea:2",
       "src/components/panels/BiometricSettings.tsx:Switch:1",
       "src/components/panels/BiometricSettings.tsx:Switch:2",
+      "src/components/panels/BiometricSettings.tsx:p:1",
       "src/components/panels/ChoiceList.tsx:SelectableRow:1",
       "src/components/panels/ChoiceList.tsx:button:1",
       "src/components/panels/ChoiceList.tsx:row.icon:1",
