@@ -18,6 +18,7 @@ import { FloatingFileSidebar, shouldHideSidebarAfterFileSelection, useFileSideba
 import { QuickOpen } from "@/components/code/quick-open";
 import { SearchPanel } from "@/components/code/search-panel";
 import { SplitContainer } from "@/components/code/split-container";
+import { NoticeBar } from "@/components/shell/NoticeBar";
 
 export interface CodeEditorViewProps {
   /** The session whose daemon serves the files and git: a session opened from another computer shows that computer's. */
@@ -128,6 +129,11 @@ export function CodeEditorView(props: CodeEditorViewProps) {
     }).catch(() => { if (!cancelled) setError("Could not load folders from this agent. Restart it and try again."); });
     return () => { cancelled = true; };
   }, [props.sessionId, requestContext, props.agentIsCurrent]);
+  // A file opened from the chat belongs to the agent's own folder: show that one, whichever was picked before.
+  const chatRoot = useEditorStore((s) => (s.pendingOpen?.sessionId === props.sessionId ? s.pendingOpen.root : ""));
+  useEffect(() => {
+    if (chatRoot && loadedContext === requestContext) setSelected(chatRoot);
+  }, [chatRoot, loadedContext, requestContext]);
   // Keep the source stable while the picker is open; a new object would reload the folders on every render.
   const folderSource = useMemo(() => (folders ? agentFolders(folders, defaultFolder) : null), [folders, defaultFolder]);
   if (loadedContext && loadedContext !== requestContext) return <div className="p-3 text-sm text-muted-foreground">Loading folders…</div>;
@@ -224,6 +230,23 @@ function CodeEditorFolder({
     claimEditorWorkspace(device ? `${device}:${workspace}` : workspace);
   }, [device, workspace]);
 
+  // A file opened from the chat. Runs after the folder check above, which would close its tab.
+  const pendingOpen = useEditorStore((s) => s.pendingOpen);
+  const [openFailure, setOpenFailure] = useState("");
+  useEffect(() => {
+    const { pendingOpen: open, setPendingOpen, setPendingReveal } = useEditorStore.getState();
+    if (!open || open.sessionId !== sessionId || open.root !== workspace) return;
+    setPendingOpen(null);
+    setOpenFailure("");
+    sidebar.hide();
+    void openWorkspaceFile(workspace, open.path, { pin: true }).then((opened) => {
+      if (!opened) setOpenFailure(fileNameOf(open.path));
+      else if (open.line) setPendingReveal({ path: open.path, line: open.line, column: 1 });
+    });
+    // `sidebar` is a new object on every render; its `hide` only sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingOpen, sessionId, workspace]);
+
   // Tabs come back from storage as paths only. Read each one that has no text yet; a file that cannot be read
   // closes its tab, since an empty tab saved over the file would erase it. Runs after the folder check above.
   useEffect(() => {
@@ -292,6 +315,11 @@ function CodeEditorFolder({
           <WorkspacePicker id="code-folder" source={folderSource} value={workspace} onChange={onFolderChange} />
         </div>
       </div>
+      {openFailure && (
+        <NoticeBar urgent onDismiss={() => setOpenFailure("")}>
+          {openFailure} could not be opened. It may have been moved or deleted since the agent named it.
+        </NoticeBar>
+      )}
       <div className="relative flex min-h-0 flex-1 gap-2 overflow-hidden p-2">
         <FloatingFileSidebar visible={sidebar.visible} narrow={sidebar.narrow}>
           {mode === "git" ? (
