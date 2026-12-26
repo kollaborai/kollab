@@ -232,6 +232,9 @@ export function cancelPendingPermission({
   });
 }
 
+const NOTE_READ_TRIES = 5;
+const NOTE_READ_PAUSE_MS = 2_000;
+
 /** Answer only the permission named in the sealed notification. */
 export async function answerNotedPermission({ api, sessionId, permissionId, decision, authorizeApproval = requireApprovalAuthentication }: {
   api: Pick<EngineApi, "getPermissions" | "request">;
@@ -240,11 +243,19 @@ export async function answerNotedPermission({ api, sessionId, permissionId, deci
   const key = `${sessionId}:${permissionId}`;
   if (responsesInFlight.has(key)) return "stale";
   responsesInFlight.add(key);
-  const read = async () => (await api.getPermissions(sessionId)).pending_prompts.find((p) => permissionResponseOwner(p)?.permissionId === permissionId);
-  const failure = (error: unknown) => {
-    const status = (error as { status?: number } | null)?.status;
-    if (status === 404 || status === 409) return "stale" as const;
-    return "offline" as const;
+  const gone = (error: unknown) => [404, 409].includes((error as { status?: number } | null)?.status ?? 0);
+  const failure = (error: unknown) => gone(error) ? "stale" as const : "offline" as const;
+  // The app was away until the press, so its first request can meet a connection that died meanwhile.
+  const read = async () => {
+    for (let left = NOTE_READ_TRIES - 1; ; left--) {
+      try {
+        const { pending_prompts } = await api.getPermissions(sessionId);
+        return pending_prompts.find((p) => permissionResponseOwner(p)?.permissionId === permissionId);
+      } catch (error) {
+        if (gone(error) || !left) throw error;
+        await new Promise((resolve) => setTimeout(resolve, NOTE_READ_PAUSE_MS));
+      }
+    }
   };
   try {
     let prompt: Awaited<ReturnType<typeof read>>;
@@ -261,14 +272,11 @@ export async function answerNotedPermission({ api, sessionId, permissionId, deci
     }
     const data = prompt as unknown as { acp_options?: { optionId: string; kind: string }[]; details?: { acp_options?: { optionId: string; kind: string }[] } };
     const options = data.acp_options ?? data.details?.acp_options ?? [];
-    const option = options?.find((item) => item.kind === (decision === "approve" ? "allow_once" : "reject_once"));
+    const option = options.find((item) => item.kind === (decision === "approve" ? "allow_once" : "reject_once"));
     if (options.length && !option?.optionId) return "stale";
     try {
       await api.request(`/sessions/${encodeURIComponent(sessionId)}/permission`, { method: "POST", body: JSON.stringify({ tool_id: owner.toolId, permission_id: permissionId, decision, scope: "once", ...(option ? { option_id: option.optionId } : {}) }) });
       return "answered";
-    } catch (error) {
-      const status = (error as { status?: number } | null)?.status;
-      return status === 404 || status === 409 ? "stale" : "unsent";
-    }
+    } catch (error) { return gone(error) ? "stale" : "unsent"; }
   } finally { responsesInFlight.delete(key); }
 }
