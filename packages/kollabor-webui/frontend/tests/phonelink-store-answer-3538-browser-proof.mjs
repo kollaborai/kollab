@@ -49,9 +49,21 @@ try {
     await page.evaluate(() => { window.__mode = "offline"; window.__tap({ session: "demo-session", approval: "new", answer: "deny", at: Date.now() }); });
     await page.getByText("Your computer is offline. Nothing was approved.").waitFor();
     await page.screenshot({ path: path.join(shots, `3538-offline-${width}.png`), animations: "disabled" });
+    // Face ID refuses: nothing is sent, and the chat says why.
+    await page.evaluate(() => {
+      window.__mode = "answer";
+      window.__TAURI_INTERNALS__ = { invoke: async (name) => {
+        if (name === "plugin:biometric|status") return { isAvailable: true, biometryType: 2 };
+        throw new Error("cancelled");
+      } };
+      window.__tap({ session: "demo-session", approval: "new", answer: "allow", at: Date.now() });
+    });
+    await page.getByText("Approval needs Face ID.").waitFor();
+    assert.equal(await page.evaluate(() => window.__posts.length), 1);
+    await page.screenshot({ path: path.join(shots, `3538-refused-${width}.png`), animations: "disabled" });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow <= 0, `overflow ${overflow}`);
-    console.log(`PASS: ${width}px exact answer, stale and offline notices; overflow ${overflow}`);
+    console.log(`PASS: ${width}px exact answer; stale, offline and refused notices; overflow ${overflow}`);
     await context.close();
   }
 } finally { await browser?.close(); server.close(); }
