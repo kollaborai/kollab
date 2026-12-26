@@ -58,7 +58,7 @@ Before: press, wait 7 minutes through steps whose names say little, hear Kokoro.
 2. The packages and the models come at the same time. "Installing voice support" shows only when nothing is left to
    download.
 3. Hearing and speaking load at the same time. The agent greets you with VibeVoice, in the voice Carter.
-4. The next start takes a third of the time or less, and needs no internet.
+4. Later starts take 18 to 25 s instead of 29 to 30 s, and need no internet.
 
 When it fails, one sentence says what to do (see "What people see"). What is downloaded is kept.
 Remote budget: nothing new. The page reads the same `detail` text from the same events.
@@ -195,7 +195,21 @@ One lane: the parts share `bootstrap.py` and `assets.py`.
 
 ## Measuring success
 
-@@NUMBERS@@
+On the same computer and connection as above, each start with an empty home or with everything in place:
+
+| | Before | Now |
+|---|---|---|
+| From nothing to "ready" | 6 min 52 s | 4 min 32 s |
+| From nothing until everything is on the computer | not measured | 3 min 14 s |
+| Later starts | 30.4 and 29.3 s | 25.4 and 17.7 s |
+| A start without internet | not possible | 18.4 s |
+| Memory of VibeVoice | 6.6 GB | 3.1 GB |
+
+The computer was busy and short on memory during the "now" runs, so loading took longer than it has to: earlier setups
+of the same change took between 4 min 18 s and 5 min 48 s.
+
+Three sentences went through the finished setup with the calls a voice room uses: VibeVoice spoke them and Parakeet
+understood every word. The first sound came after 1.6 s for the first sentence and after 0.3 to 0.4 s for the others.
 
 ## Docs, site and changelog
 
