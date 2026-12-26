@@ -81,7 +81,7 @@ async def test_web_rpc_save_tui_read_and_fresh_chat(voice):
     panel = await remote.get_panel("voice")
     assert get_panel("voice").name == "voice"
     fields = {f["path"]: f for s in panel["sections"] for f in s["fields"]}
-    # Speech preferences plus the Voice Prompt rows, saved outside preferences.json
+    # Speech preferences plus the How It Talks rows, saved outside preferences.json
     # (#295). The model is picked in Providers -> Profiles, not here (#3506).
     assert {p for p, f in fields.items() if f["editable"]} == {*speech_defaults(), *PROMPT_FIELDS}
     other = VoicePlugin(event_bus=state._event_bus)
@@ -203,7 +203,7 @@ async def test_transcription_engine_is_selectable_with_readable_labels(
     view._load_widgets()
     widgets = {w.config_path: w for ws in view._section_widgets for w in ws}
     shown = "".join(view._render_widget_modern(widgets["stt_engine"], 80, "last"))
-    assert "Transcription Engine: Parakeet v3" in re.sub(r"\x1b\[[0-9;]*m", "", shown)
+    assert "Hears With: Parakeet v3" in re.sub(r"\x1b\[[0-9;]*m", "", shown)
 
     monkeypatch.setattr(speech_settings, "apple_silicon", lambda: False)
     # Elsewhere Parakeet is not offered, and saving it anyway is refused.

@@ -34,7 +34,7 @@
     },
     {
       "action": "wait_for",
-      "pattern": "Transcription Engine: Whisper Base",
+      "pattern": "Hears With: Whisper Base",
       "timeout": 5
     },
     {
@@ -54,7 +54,7 @@
     },
     {
       "action": "wait_for",
-      "pattern": "Transcription Engine: Parakeet v3",
+      "pattern": "Hears With: Parakeet v3",
       "timeout": 5
     },
     {
@@ -96,7 +96,7 @@
     },
     {
       "action": "wait_for",
-      "pattern": "Transcription Engine: Parakeet v3",
+      "pattern": "Hears With: Parakeet v3",
       "timeout": 5
     },
     {

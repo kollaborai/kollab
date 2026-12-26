@@ -44,7 +44,7 @@ class VoiceModeCommandHandler(BaseCommandHandler):
                         ("context", "Set previous transcript lines to use; default 10"),
                         (
                             "enroll",
-                            "Save your voiceprint from 30 seconds of speech; forget deletes it",
+                            "Record your voice for Only My Voice, 30 seconds; forget deletes it",
                         ),
                     ]
                 ],
@@ -169,9 +169,9 @@ class VoiceModeCommandHandler(BaseCommandHandler):
             "Echo cancellation: "
             + ("on" if echo.get("enabled") else "off")
             + (" · removing voice's speech" if echo.get("active") else ""),
-            f"Speaker gate: {'on' if speaker.get('enabled') else 'off'}"
-            f" · threshold {speaker['threshold']:.2f}"
-            f" · voiceprint: {voiceprint_text(speaker).lower()}",
+            f"Only My Voice: {'on' if speaker.get('enabled') else 'off'}"
+            f" · how sure it must be: {speaker['threshold']:.2f}"
+            f" · your voice: {voiceprint_text(speaker).lower()}",
             f"Microphone: {state.get('device') or 'not recording'}",
             f"Transcript: {state.get('transcript_path') or 'not open'}",
             f"Last heard: {last.get('ended_at', 'none')} {last.get('text', '')[:160]}",

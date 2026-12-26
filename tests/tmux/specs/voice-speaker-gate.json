@@ -1,6 +1,6 @@
 {
   "name": "voice speaker gate",
-  "description": "/voice config shows Echo and Speaker (both off, threshold 0.45); turning on Speaker Gate saves it for this device without starting the microphone, and /voice status reports both filters",
+  "description": "/voice config shows Echo and Speaker (both off, 0.35 sure); turning on Only My Voice saves it for this device without starting the microphone, and /voice status reports both filters",
   "config": {
     "command": "sh -c 'R=$(pwd); cd \"$(mktemp -d)\" && KOLLAB_NO_HUB=1 exec \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
     "app_init_sleep": 3,
@@ -31,7 +31,7 @@
     },
     {
       "action": "type",
-      "text": "/speaker",
+      "text": "/how sure",
       "delay": 0.2
     },
     {
@@ -39,7 +39,7 @@
     },
     {
       "action": "wait_for",
-      "pattern": "Speaker Threshold",
+      "pattern": "How Sure It Must Be",
       "timeout": 5
     },
     {
@@ -51,7 +51,7 @@
     },
     {
       "action": "assert_contains",
-      "pattern": "0\\.45"
+      "pattern": "0\\.35"
     },
     {
       "action": "assert_contains",
@@ -63,7 +63,7 @@
     },
     {
       "action": "section",
-      "title": "Turn on Speaker Gate and save it for this device"
+      "title": "Turn on Only My Voice and save it for this device"
     },
     {
       "action": "escape"
@@ -85,7 +85,7 @@
     },
     {
       "action": "type",
-      "text": "/speaker gate",
+      "text": "/only my",
       "delay": 0.2
     },
     {
@@ -93,7 +93,7 @@
     },
     {
       "action": "wait_for",
-      "pattern": "Speaker Gate",
+      "pattern": "Only My Voice",
       "timeout": 5
     },
     {
@@ -141,7 +141,7 @@
     },
     {
       "action": "wait_for",
-      "pattern": "Speaker gate: on",
+      "pattern": "Only My Voice: on",
       "timeout": 8
     },
     {
@@ -149,7 +149,7 @@
     },
     {
       "action": "assert_contains",
-      "pattern": "Speaker gate: on · threshold 0\\.45 · voiceprint: none yet"
+      "pattern": "Only My Voice: on · how sure it must be: 0\\.35 · your voice: none yet"
     },
     {
       "action": "assert_contains",

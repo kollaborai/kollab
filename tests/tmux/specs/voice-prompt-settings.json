@@ -1,6 +1,6 @@
 {
   "name": "voice prompt settings",
-  "description": "/voice config shows the Voice Prompt section: Instructions with the default text, Personality (Max Gen Z) and Reasoning (Off, the fastest)",
+  "description": "/voice config shows How It Talks: Instructions with the default text, Personality (Casual) and Thinking (Same as Chat)",
   "config": {
     "command": "sh -c 'R=$(pwd); cd \"$(mktemp -d)\" && KOLLAB_NO_HUB=1 exec \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
     "app_init_sleep": 3,
@@ -30,15 +30,15 @@
     },
     {
       "action": "nav_mode",
-      "description": "Tab once more: Voice Prompt is section 3, after Voice Preferences"
+      "description": "Tab once more: How It Talks is section 3, after Voice Preferences"
     },
     {
       "action": "section",
-      "title": "Voice Prompt shows the engine defaults"
+      "title": "How It Talks shows the engine defaults"
     },
     {
       "action": "wait_for",
-      "pattern": "Personality: Max Gen Z",
+      "pattern": "Personality: Casual",
       "timeout": 15
     },
     {
@@ -58,15 +58,15 @@
     },
     {
       "action": "assert_contains",
-      "pattern": "Voice Prompt"
+      "pattern": "How It Talks"
     },
     {
       "action": "assert_contains",
-      "pattern": "Reasoning"
+      "pattern": "Thinking"
     },
     {
       "action": "assert_contains",
-      "pattern": "Reasoning: Off \\(Fastest\\)"
+      "pattern": "Thinking: Same as Chat"
     },
     {
       "action": "assert_not_contains",

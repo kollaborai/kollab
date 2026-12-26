@@ -32,18 +32,18 @@ from .base import (
     ok_result,
     unknown_action,
 )
-from .config import apply_config_changes, validate_config_changes
+from .config import validate_config_changes
 
 TITLE = "Voice Configuration"
 
-# Voice Prompt rows (#295) live in the engine's prompt store and config.
+# How It Talks (#295) lives in the engine's prompt store and config.
 PROMPT_FIELDS = ("voice_prompt", "voice_personality", "voice_reasoning")
 PERSONALITY_LABELS = {
-    "max_gen_z": "Max Gen Z",
+    "casual": "Casual",
     "neutral": "Neutral",
     "professional": "Professional",
 }
-REASONING_LABELS = {"off": "Off (Fastest)", "low": "Low"}
+REASONING_LABELS = {"chat": "Same as Chat", "low": "Low", "off": "Off (Fastest)"}
 VOICEPRINT_ACTIONS = (
     "record_voiceprint",
     "voiceprint_progress",
@@ -96,9 +96,8 @@ def _prompt_settings(config_service):
 
 
 def _save_prompt(config_service, changes: dict) -> dict[str, str]:
-    """Save the Voice Prompt rows; ``{path: reason}`` for each one refused."""
+    """Save the How It Talks rows; ``{path: reason}`` for each one refused."""
     from kollabor_engine.voice_runtime_host import RuntimeHostError
-    from kollabor_engine.voice_settings import PREFIX
 
     if config_service is None:
         return {path: "configuration is not available" for path in changes}
@@ -120,10 +119,11 @@ def _save_prompt(config_service, changes: dict) -> dict[str, str]:
             for path in ("voice_prompt", "voice_personality"):
                 if path in changes:
                     refused[path] = str(exc)
-    if "voice_reasoning" in changes and not apply_config_changes(
-        config_service, {PREFIX + "reasoning": changes["voice_reasoning"]}, "global"
-    ):
-        refused["voice_reasoning"] = "could not be saved to ~/.kollab/config.json"
+    if "voice_reasoning" in changes:
+        try:
+            settings.update_reasoning(changes["voice_reasoning"])
+        except (RuntimeHostError, OSError) as exc:
+            refused["voice_reasoning"] = str(exc)
     return refused
 
 
@@ -164,18 +164,21 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                 make_field(
                     "context_lines",
                     "spinbox",
-                    "Transcript Context",
+                    "Lines Remembered",
                     value=preferences["context_lines"],
                     min_value=1,
                     max_value=MAX_CONTEXT_LINES,
                     step=1,
-                    help="Previous microphone transcript lines sent to the agent with each new utterance (1–50).",
+                    help=(
+                        "What the microphone heard before goes to the agent with your next line, "
+                        "also what Only My Voice left out (1–50 lines)."
+                    ),
                 ),
             ],
         },
         {
             "id": "prompt",
-            "title": "Voice Prompt",
+            "title": "How It Talks",
             "fields": [
                 make_field(
                     "voice_prompt",
@@ -199,22 +202,22 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     options=list(PERSONALITY_LABELS),
                     option_labels=PERSONALITY_LABELS,
                     help=(
-                        "How spoken replies sound: Max Gen Z, Neutral or "
+                        "How spoken replies sound: Casual, Neutral or "
                         "Professional. Saved in ~/.kollab/config.json."
                     ),
                 ),
                 make_field(
                     "voice_reasoning",
                     "dropdown",
-                    "Reasoning",
+                    "Thinking",
                     save_path=display_path(get_global_config_path()),
                     value=prompt_settings.reasoning(),
                     options=list(REASONING_LABELS),
                     option_labels=REASONING_LABELS,
                     help=(
-                        "Spoken replies think less so they come back fast. Off is "
-                        "fastest; Low thinks a little first. Typed messages keep this "
-                        "chat's own effort."
+                        "How long the agent thinks before it answers what you say. Same as "
+                        "Chat does its best work, and Off is fastest. Typed messages keep "
+                        "this chat's own effort."
                     ),
                 ),
             ],
@@ -226,7 +229,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                 make_field(
                     "stt_engine",
                     "dropdown",
-                    "Transcription Engine",
+                    "Hears With",
                     value=preferences["stt_engine"],
                     options=list(engines),
                     option_labels=engines,
@@ -242,7 +245,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                 make_field(
                     "tts_engine",
                     "dropdown",
-                    "Speech Engine",
+                    "Speaks With",
                     value=preferences["tts_engine"],
                     options=list(TTS_ENGINES),
                     option_labels=TTS_ENGINES,
@@ -281,11 +284,11 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                 make_field(
                     "vibevoice_prompt",
                     "text_input",
-                    "Custom VibeVoice Prompt",
+                    "Your Own Voice",
                     value=preferences["vibevoice_prompt"],
                     help=(
-                        "Optional absolute path to your trusted cached .pt voice prompt. "
-                        "Leave blank to use the selected preset."
+                        "The absolute path of a VibeVoice voice file (.pt), used in place of the "
+                        "VibeVoice Voice. Leave it blank to use that one."
                     ),
                     group="VibeVoice",
                 ),
@@ -312,7 +315,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                 make_field(
                     "vibevoice_steps",
                     "spinbox",
-                    "VibeVoice Diffusion Steps",
+                    "VibeVoice Steps",
                     value=preferences["vibevoice_steps"],
                     min_value=1,
                     max_value=20,
@@ -399,25 +402,24 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                 make_field(
                     "speaker_gate",
                     "checkbox",
-                    "Speaker Gate",
+                    "Only My Voice",
                     value=preferences["speaker_gate"],
                     help=(
-                        "Only your voice reaches the agent. Needs a voiceprint: "
-                        "record one below. Lines left out of a voice conversation "
-                        "are reported on screen."
+                        "Helps Kollab ignore the TV and other people. It has to know your "
+                        "voice: record it below."
                     ),
                 ),
                 make_field(
                     "speaker_threshold",
                     "spinbox",
-                    "Speaker Threshold",
+                    "How Sure It Must Be",
                     value=preferences["speaker_threshold"],
                     min_value=0.0,
                     max_value=1.0,
                     step=0.01,
                     help=(
-                        "How close to your voiceprint a line must sound (0–1). Higher "
-                        "keeps out more of the TV and more of you."
+                        "A line that sounds less like you is left out (0–1). Higher keeps "
+                        "more people out, and sometimes you."
                     ),
                 ),
                 _voiceprint_field(plugin, state, preferences["speaker_gate"]),
@@ -427,7 +429,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
 
 
 def _voiceprint_field(plugin, state: dict, gate_on: bool) -> dict:
-    """The Voiceprint row and its buttons: Record, Record Again, Delete and Cancel (#3165)."""
+    """The Your Voice row and its buttons: Record, Record Again, Delete and Cancel (#3165)."""
     from plugins.voice_plugin import ENROLL_PASSAGE
 
     speaker = state.get("speaker") or {}
@@ -438,7 +440,7 @@ def _voiceprint_field(plugin, state: dict, gate_on: bool) -> dict:
         return make_field(
             "voiceprint",
             "label",
-            "Voiceprint",
+            "Your Voice",
             value=text + (" · hearing you" if state.get("speech_active") else ""),
             progress=min(1.0, enrollment["seconds"] / enrollment["target"]),
             body=ENROLL_PASSAGE,
@@ -456,7 +458,7 @@ def _voiceprint_field(plugin, state: dict, gate_on: bool) -> dict:
         return make_field(
             "voiceprint",
             "label",
-            "Voiceprint",
+            "Your Voice",
             value=waiting or "Getting the microphone ready",
             help="The text to read aloud appears here when the recording starts.",
             actions=cancel,
@@ -476,18 +478,18 @@ def _voiceprint_field(plugin, state: dict, gate_on: bool) -> dict:
     actions = [
         {
             "id": "record_voiceprint",
-            "label": "Record Again" if saved else "Record Voiceprint",
+            "label": "Record Again" if saved else "Record Your Voice",
         }
     ]
     if saved:
         question = "This cannot be undone."
         if gate_on:
-            question += " Speaker Gate lets every voice through until you record again."
+            question += " Only My Voice lets everybody through until you record again."
         actions.append(
             {"id": "delete_voiceprint", "label": "Delete", "confirm": question}
         )
     return make_field(
-        "voiceprint", "label", "Voiceprint", value=text, help=help_text, actions=actions
+        "voiceprint", "label", "Your Voice", value=text, help=help_text, actions=actions
     )
 
 
@@ -547,7 +549,7 @@ class VoicePanel:
             else:  # voiceprint_progress: the open screen asks again while it records
                 message = plugin.recording_outcome()
                 if message and not load_preferences()["speaker_gate"]:
-                    message += " Turn on Speaker Gate to use it."
+                    message += " Turn on Only My Voice to use it."
         except (OSError, RuntimeError, ValueError) as exc:
             return error_result(str(exc), panel=await self.describe(ctx, {}))
         return ok_result(message, panel=await self.describe(ctx, {}))
