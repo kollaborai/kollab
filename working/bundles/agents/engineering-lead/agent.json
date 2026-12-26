@@ -1,0 +1,40 @@
+{
+  "display_name": "Engineering Lead",
+  "description": "Plans, delegates and integrates engineering initiatives",
+  "division": "Engineering",
+  "tools": [
+    "terminal",
+    "git",
+    "file-read",
+    "file-grep",
+    "file-find",
+    "file-create",
+    "file-edit",
+    "file-append",
+    "file-move",
+    "file-copy",
+    "web-search",
+    "web-fetch",
+    "hub-msg",
+    "hub-status",
+    "hub-agents",
+    "scratchpad",
+    "scratchpad-append",
+    "scratchpad-get",
+    "scratchpad-clear",
+    "task-checkpoint",
+    "task-complete",
+    "curate",
+    "context-query",
+    "evict",
+    "compact"
+  ],
+  "skills": [
+    "engineering-lead-playbook",
+    "mascot-creation",
+    "code-review",
+    "git-workflow",
+    "tdd"
+  ],
+  "vault_enabled": true
+}
