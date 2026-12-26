@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { ownViteServer, viteBundled } from "./vite-bundled.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(scriptDir, "..");
@@ -380,27 +381,31 @@ async function json(route, body, status = 200) {
 }
 
 export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
-  // Keep helper-only subprocesses light; browser suites load Vite on demand.
-  const { createServer } = await import("vite");
-  const server = await createServer({
+  const server = await (cacheDir ? (await import("vite")).createServer : ownViteServer)({
     configFile: path.join(frontendRoot, "vite.config.ts"),
     ...(configLoader ? { configLoader } : {}),
     root: frontendRoot,
     logLevel: "error",
     clearScreen: false,
-    // Each suite gets its own cache dir (the runner provisions a unique TMPDIR
-    // per suite) so concurrent suites never share the dep-optimizer cache in
-    // node_modules/.vite, which serializes cold starts and can trigger
-    // outdated-optimize-dep reloads mid-suite (#1022).
-    cacheDir: cacheDir ?? path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-vite-cache"),
+    ...(cacheDir ? { cacheDir } : {}),
     ...(optimizeDeps ? { optimizeDeps } : {}),
     server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
-  await server.listen();
-  const address = server.httpServer?.address();
-  if (!address || typeof address === "string") throw new Error("Vite did not expose its local listener address.");
-  return { server, baseUrl: `http://127.0.0.1:${address.port}` };
+  try {
+    await server.listen();
+    await viteBundled(server);
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Vite did not expose its local listener address.");
+    return { server, baseUrl: `http://127.0.0.1:${address.port}` };
+  } catch (error) {
+    await server.close();
+    throw error;
+  }
 }
+
+// The files a page asks for. Not the page itself: one that did not come from 127.0.0.1 may not connect to it. Not its
+// streams either: those never end.
+const PAGE_FILES = ["script", "stylesheet", "image", "font"];
 
 export async function openPage(browser, baseUrl, fixtures, options = {}) {
   const viewport = options.viewport ?? { width: 1280, height: 900 };
@@ -419,6 +424,7 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
   }, { state: initialGuideState, version: frontendVersion });
 
   const page = await context.newPage();
+  page.setDefaultTimeout(120_000); // a busy computer is slow, not wrong
   const pageErrors = [];
   const consoleErrors = [];
   const externalRequests = [];
@@ -447,6 +453,17 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
     const isEngine = url.port === "7433" || url.port === "8080";
     const isSameOriginFetch = url.origin === baseUrl && ["fetch", "xhr"].includes(request.resourceType());
     if (isEngine || isSameOriginFetch) return fixtures.respond(route);
+    if (url.origin === baseUrl && PAGE_FILES.includes(request.resourceType())) {
+      // Not through Chromium's network: it drops every file that waits for a connection when the computer gets or loses
+      // a network address, also for a server on 127.0.0.1, and the page stays blank (#3675).
+      try {
+        return await route.fulfill({ response: await route.fetch({ timeout: 0 }) });
+      } catch (error) {
+        // The test is over. While the browser closes, the page does not count as closed yet.
+        if (page.isClosed() || /disposed|has been closed/.test(error.message)) return;
+        throw error;
+      }
+    }
     if (url.origin === baseUrl) return route.continue();
     externalRequests.push(url.href);
     return route.abort();

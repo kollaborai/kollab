@@ -606,6 +606,11 @@ export function SessionPanel({
         </div>
         {action}
       </div>
+      {session.provider === "acp" && (
+        <p className="text-muted-foreground break-words">
+          {session.protocol ?? "ACP protocol: unknown"}
+        </p>
+      )}
       {session.acp_waiting && <p className="text-amber-600">Waiting for Approval</p>}
       {status && <p className={statusError ? "text-destructive break-words" : "text-muted-foreground break-words"}>{status}</p>}
       <div className="flex flex-col gap-0.5" role="group" aria-label="Session view">
@@ -757,7 +762,7 @@ export function SessionPanel({
       <span className="sr-only" role={statusError ? "alert" : "status"}>{status || (session.acp_waiting ? "Waiting for Approval" : "")}</span>
       {isMobile ? (
         <Sheet open={sheetOpen} onOpenChange={onSheetOpenChange}>
-          <SheetContent side="right" data-session-controls-sheet className="bg-sidebar dark:bg-black top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-72 max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg dark:shadow-none">
+          <SheetContent side="right" data-session-controls-sheet className="bg-sidebar dark:bg-black top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-[calc(18rem+var(--safe-right))] max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg dark:shadow-none">
             <SheetTitle className="sr-only">Session Controls</SheetTitle>
             <SheetDescription className="sr-only">{sessionLabel}</SheetDescription>
             {body(null, "sheet")}

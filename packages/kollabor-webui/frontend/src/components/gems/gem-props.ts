@@ -264,12 +264,12 @@ export function drawProps(f: FaceFrame) {
 }
 
 /**
- * The typing hands on the laptop keys. Drawn after a routine's own drawing,
- * so a frame where the routine drew hands (a mug, a jabbing finger) skips
- * them (`keyHands` false) and the gem never shows more than two.
+ * The typing hands on the laptop keys. Drawn after a routine's own drawing:
+ * a frame where the routine drew hands (a mug, a jabbing finger) gets none,
+ * so the gem never shows more than two.
  */
 export function drawKeyHands(f: FaceFrame) {
-  laptops(f, true);
+  if (!f.hands?.drawn) laptops(f, true);
 }
 
 /** How far the gem is at its desk before a laptop is drawn (`desk`, 0..1). */

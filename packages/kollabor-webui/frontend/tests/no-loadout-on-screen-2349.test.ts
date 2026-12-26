@@ -64,7 +64,7 @@ describe("issue #2349 user-facing copy", () => {
       findHits(ast, relative(frontendRoot, path), hits);
     }
     expect(hits).toEqual([]);
-  }, 30_000);
+  });
 
   it("flags visible text and lets internal names through", () => {
     const sample = [
