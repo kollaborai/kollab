@@ -66,6 +66,7 @@ class NotesTest {
         Notes.show(context, seal(key, "Approval", true))
         val actions = manager.activeNotifications.single().notification.actions
         assertEquals(listOf("Allow once", "Deny"), actions.map { it.title.toString() })
+        assertNotEquals(actions[0].actionIntent, actions[1].actionIntent)
         manager.cancelAll()
         Notes.show(context, seal(key, "Finished"))
         assertTrue(manager.activeNotifications.single().notification.actions.isNullOrEmpty())
