@@ -38,6 +38,7 @@ FILES = (
     "plugins/hub/__init__.py",
     "plugins/hub/file_lock.py",
     "plugins/hub/relay_service.py",
+    "plugins/hub/push_sender.py",
     "plugins/hub/relay_backend.py",
     "plugins/hub/relay_runtime.py",
     "plugins/hub/relay_selfhost.py",
