@@ -427,6 +427,15 @@ async def test_nothing_waits_for_the_other_computer_once_kollab_ends(linux):
     assert not linux.computers._warming
 
 
+async def test_nothing_waits_when_kollab_ends_before_the_other_computer_was_asked(linux, monkeypatch):
+    linux.studio.state, linux.studio.on = "ready", False
+    monkeypatch.setattr(linux.computers, "setup", linux.room.status)  # no wait in it, so nothing else gets a turn
+    await linux.computers.start()
+    assert linux.computers._warming and "load" not in linux.studio.asked
+    await linux.computers.close()
+    assert not linux.computers._warming
+
+
 async def test_a_talk_needs_a_room_here(linux):
     linux.studio.state, linux.room.state = "ready", "unsupported"
     with pytest.raises(RuntimeHostError, match="Voice cannot run on this computer."):
