@@ -50,30 +50,29 @@ def test_summary_is_owned_by_newer_pr_and_is_updated_once(monkeypatch):
     pulls = [pull(1), pull(2), pull(3)]
     for item in pulls:
         item.pop("_merge_base")
-    comments = {1: [], 2: [], 3: []}
     writes = []
-    comparisons = []
+    loaded = []
 
     def pages(path):
         if "/pulls?" in path:
             return pulls
-        if "/files?" in path:
-            return pulls[int(path.split("/pulls/")[1].split("/")[0]) - 1]["files"]
-        if "/comments?" in path:
-            return comments[int(path.split("/issues/")[1].split("/")[0])]
         raise AssertionError(path)
 
+    def load(_repo, items):
+        for item in items:
+            loaded.append(item["number"])
+            item["_merge_base"] = "base"
+
     def api(path, **kwargs):
-        if "/compare/" in path:
-            comparisons.append(path)
-            return {"merge_base_commit": {"sha": "base"}}
         writes.append((path, kwargs))
         return {}
 
     monkeypatch.setattr(detector, "_gh_pages", pages)
     monkeypatch.setattr(detector, "_gh_api", api)
+    monkeypatch.setattr(detector, "_load_changes", load)
+    monkeypatch.setattr(detector, "_bot_comments", lambda _repo: {1: [], 2: [], 3: []})
     detector.check_pull_request("owner/repo", 3)
-    assert len(comparisons) == 3
+    assert loaded == [1, 2, 3]
     assert len(writes) == 2
     assert all(kwargs["method"] == "POST" for _, kwargs in writes)
     assert {path for path, _ in writes} == {
