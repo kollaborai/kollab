@@ -115,19 +115,21 @@ export function createResampler(fromRate: number, toRate: number) {
       merged.set(buf);
       merged.set(input, buf.length);
       buf = merged;
-      const out: number[] = [];
+      const capacity = Math.max(0, Math.ceil((buf.length - 1 - pos) / step) + 1);
+      const out = new Float32Array(capacity);
+      let written = 0;
       // Interpolate while both pos and pos+1 are valid indices.
       while (Math.floor(pos) + 1 < buf.length) {
         const i = Math.floor(pos);
         const frac = pos - i;
-        out.push(buf[i] + (buf[i + 1] - buf[i]) * frac);
+        out[written++] = buf[i] + (buf[i + 1] - buf[i]) * frac;
         pos += step;
       }
       // Keep exactly the one sample pos points at (if any) for next push.
       const keepFrom = Math.min(Math.floor(pos), buf.length);
       buf = buf.slice(keepFrom);
       pos -= keepFrom;
-      return Float32Array.from(out);
+      return out.subarray(0, written);
     },
     get pending(): number {
       return buf.length;
@@ -168,22 +170,26 @@ export function unpackPcm16le(bytes: Uint8Array): Float32Array {
 
 /** Emits exact 3200-sample mic frames, carrying the remainder across pushes. */
 export function createFrameAssembler() {
-  let rest = new Float32Array(0);
+  const rest = new Float32Array(MIC_SAMPLES);
+  let length = 0;
   return {
     push(samples: Float32Array): Uint8Array[] {
-      const all = new Float32Array(rest.length + samples.length);
-      all.set(rest);
-      all.set(samples, rest.length);
       const frames: Uint8Array[] = [];
       let off = 0;
-      for (; off + MIC_SAMPLES <= all.length; off += MIC_SAMPLES) {
-        frames.push(packPcm16le(all.subarray(off, off + MIC_SAMPLES)));
+      while (off < samples.length) {
+        const count = Math.min(MIC_SAMPLES - length, samples.length - off);
+        rest.set(samples.subarray(off, off + count), length);
+        length += count;
+        off += count;
+        if (length === MIC_SAMPLES) {
+          frames.push(packPcm16le(rest));
+          length = 0;
+        }
       }
-      rest = all.slice(off);
       return frames;
     },
     get remainder(): number {
-      return rest.length;
+      return length;
     },
   };
 }
@@ -518,6 +524,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     }
     try {
       const nextSource = ctx.createMediaStreamSource(next);
+      node.port.postMessage({ type: "reset_mic" });
       nextSource.connect(node);
       source?.disconnect();
       drop(stream);
@@ -680,6 +687,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         muteBarrier = awaitingResponses.length ? new Set(awaitingResponses) : null;
       }
       pendingMic = [];
+      node.port.postMessage({ type: "reset_mic" });
       assembler = createFrameAssembler();
       micResampler = createResampler(ctx.sampleRate, MIC_RATE);
       const activeSource = source;

@@ -49,7 +49,18 @@ function spokenLine(part: Extract<ChatPart, { type: "tool-call" }>): string {
   return typeof text === "string" ? text.trim() : "";
 }
 
+const partCache = new WeakMap<ChatPart, LikePart>();
+const rowCache = new WeakMap<ChatRow, { running: boolean; message: ThreadMessageLike }>();
+
 function toPart(part: ChatPart): LikePart {
+  const cached = partCache.get(part);
+  if (cached) return cached;
+  const converted = convertPart(part);
+  partCache.set(part, converted);
+  return converted;
+}
+
+function convertPart(part: ChatPart): LikePart {
   switch (part.type) {
     case "text": {
       const hasPreview = Boolean(part.chat_stream_content_preview || part.chat_stream_part_preview);
@@ -129,11 +140,14 @@ function toPart(part: ChatPart): LikePart {
 
 /** One stored row as the message assistant-ui renders. */
 export function toThreadMessageLike(row: ChatRow, turns: Readonly<Record<string, TurnInfo>> = {}): ThreadMessageLike {
+  const running = row.role === "assistant" && (row.status === "running" || row.status === "streaming") && row.turn_id !== null && turns[row.turn_id]?.state === "running";
+  const cached = rowCache.get(row);
+  if (cached && cached.running === running) return cached.message;
   // assistant-ui's ThreadSystemMessage only accepts a single text part. Keep
   // structured system rows renderable by storing them as assistant messages and
   // routing them back through the system renderer using chatRowRole metadata.
   const hasStructuredSystemParts = row.role === "system" && row.parts.some((part) => part.type !== "text");
-  return {
+  const message: ThreadMessageLike = {
     id: row.id,
     role: hasStructuredSystemParts ? "assistant" : row.role,
     createdAt: new Date(row.created_at),
@@ -150,9 +164,10 @@ export function toThreadMessageLike(row: ChatRow, turns: Readonly<Record<string,
     } },
     // Failed replies carry their explanation in the row text. Marking these
     // messages incomplete makes assistant-ui add a second generic error box.
-    ...(row.role === "assistant" && (row.status === "running" || row.status === "streaming") && row.turn_id !== null && turns[row.turn_id]?.state === "running"
-      ? { status: { type: "running" as const } } : {}),
+    ...(running ? { status: { type: "running" as const } } : {}),
   };
+  rowCache.set(row, { running, message });
+  return message;
 }
 
 /** A grouped run's status: running while any tool runs, else failed if any failed, else the newest. */

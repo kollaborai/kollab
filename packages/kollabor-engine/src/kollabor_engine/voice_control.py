@@ -478,6 +478,7 @@ class VoiceControl:
         self._terminal_eviction_tasks: dict[str, asyncio.Task[None]] = {}
         self._latency: dict[str, dict[str, int]] = {}
         self._speaking: dict[str, _Speech] = {}  # by room
+        self._listens: dict[str, str] = {}  # the room that a chat's agent talks to
         # The engine issues voice capabilities; the daemon runs the turn. A revoke
         # here (stop, session switch, barge-in) is mirrored into the daemon.
         self._unlisten = add_voice_admission_revoke_listener(self._mirror_revoke)
@@ -708,6 +709,7 @@ class VoiceControl:
         """
         binding = await self.host.get_binding(OWNER_ID, voice_session_id)
         session = await self.router._get_session(binding)  # noqa: SLF001
+        self._listens[binding.control_session_id] = voice_session_id
         try:
             # Before the first line: an agent from an older Kollab answers with a plain error.
             await self._voice_mode(binding, session, on=True)
@@ -730,6 +732,9 @@ class VoiceControl:
                 logger.warning("voice mode was not renewed (%s)", type(exc).__name__)
 
     async def _end_voice_mode(self, binding: VoiceSessionBinding, session: Any) -> None:
+        if self._listens.get(binding.control_session_id) != binding.voice_session_id:
+            return  # voice was turned off and on again: the new room listens
+        del self._listens[binding.control_session_id]
         with suppress(Exception):  # the agent is gone, or its voice mode ends by itself
             await self._voice_mode(binding, session, on=False)
 
