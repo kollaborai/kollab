@@ -116,6 +116,8 @@ async function startAssetServer(jsPath, cssPath) {
         "@kollab/plugin": path.join(frontendRoot, "src/plugins/sdk.ts"),
       },
     },
+    cacheDir: path.join(temporary, "vite-cache"),
+    optimizeDeps: { entries: ["tests/builtin-plugin-screen-1673.fixture.tsx"] },
     server: { host: "127.0.0.1", port: 0, strictPort: false, fs: { allow: [frontendRoot, temporary] } },
   });
   await vite.listen();
@@ -158,8 +160,8 @@ try {
   await page.addInitScript((pluginEntry) => {
     window.__kollabBuiltinPluginEntry = pluginEntry;
   }, entry);
-  await page.goto(`${origin}/tests/builtin-plugin-screen-1673.html`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Hello Page", exact: true }).waitFor({ timeout: 15_000 });
+  await page.goto(`${origin}/tests/builtin-plugin-screen-1673.html`, { waitUntil: "commit" });
+  await page.getByRole("heading", { name: "Hello Page", exact: true }).waitFor({ timeout: 90_000 });
   await page.getByText("This page is provided by the Hello plugin.", { exact: true }).waitFor();
   const widths = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
   assert.ok(widths.scroll <= widths.client, `Hello screen overflows: ${widths.scroll}px in ${widths.client}px`);
