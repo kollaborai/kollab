@@ -395,3 +395,43 @@ async def test_the_words_of_another_room_are_refused(room):
     assert answer.status_code == 409 and answer.json()["code"] == "target_mismatch"
     with pytest.raises(RuntimeHostError):
         await room.control.speech(str(uuid4()))
+
+
+@pytest.fixture
+def slow_end(room, monkeypatch):
+    """The worker of a talk leaves only once the test says so."""
+    leaves, stop = asyncio.Event(), room.control.runtime.stop_session
+
+    async def slowly(*args):
+        await leaves.wait()
+        await stop(*args)
+
+    monkeypatch.setattr(room.control.runtime, "stop_session", slowly)
+    yield leaves
+    leaves.set()
+
+
+@pytest.mark.parametrize("already_gone", [True, False])
+async def test_voice_on_again_keeps_voice_mode_when_the_last_room_ends(room, slow_end, already_gone):
+    """Off and at once on again (#3642): the last room may end after the new one began."""
+    room.control.settings = None
+    old = await room.control.speech(room.sid)
+    await line(old)
+    await room.http.request(
+        "DELETE", f"/voice/sessions/{room.sid}",
+        json={"generation": room.view["generation"], "reason": "user"},
+    )  # fmt: skip
+    again = await ready_session(room, room.http)
+    assert again["voice_session_id"] != room.sid
+    if already_gone:
+        slow_end.set()
+        await wait_for(lambda: (False, "") in room.session.modes)
+    new = await room.control.speech(again["voice_session_id"])
+    assert await line(new) == {"busy": False}
+    slow_end.set()
+    await wait_for(lambda: room.control.host._sessions[room.sid].state == "stopped")
+    await asyncio.sleep(0.05)
+    assert room.session.modes[-1][0] is True  # the agent still knows that somebody listens
+    await old.aclose()
+    await new.aclose()
+    await wait_for(lambda: room.session.modes[-1] == (False, ""))
