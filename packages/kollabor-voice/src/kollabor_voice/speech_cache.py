@@ -86,6 +86,8 @@ class SpeechCache:
             # so it is never kept to replay.
             if len(rates) != 1 or not samples or not all(map(math.isfinite, samples)):
                 return
+            if not all(any(audio) for audio, _ in chunks):
+                return  # a pause: here VibeVoice started its sentence again (#3702)
             (rate,) = rates
             self.dir.mkdir(parents=True, exist_ok=True)
             fd, name = tempfile.mkstemp(prefix=f"{key}.", suffix=".tmp", dir=self.dir)
