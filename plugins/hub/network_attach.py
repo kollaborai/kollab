@@ -429,7 +429,7 @@ class NetworkAttach:
             channel.recv_seq += 1
             return {"ack": seq}
 
-    async def _accept(self, peer: str, channel_id: str, payload: dict, *, voice: bool) -> dict:
+    async def _accept(self, peer: str, channel_id: str, payload: dict, *, voice: bool = False) -> dict:
         agent_id, name = payload.get("agent_id"), payload.get("name")
         if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
             raise RelayError("invalid attach request")

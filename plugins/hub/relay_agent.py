@@ -861,9 +861,8 @@ class RelayAgentBridge:
                 "this network: message its agents, opening them needs a join code"
             }
         try:
-            path = await self.network_attach.open(
-                address.key, address.agent_id, parsed[0], quiet=params.get("quiet") is True, voice=voice
-            )
+            how = {"voice": True} if voice else {"quiet": params.get("quiet") is True}
+            path = await self.network_attach.open(address.key, address.agent_id, parsed[0], **how)
         except AttachRefused as refusal:
             # An answer, not a failure: the other computer's own words (who may
             # open its agents, the command that allows it). A window that does not
