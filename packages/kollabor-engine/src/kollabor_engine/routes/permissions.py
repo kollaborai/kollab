@@ -1,6 +1,7 @@
 """Permission response endpoint."""
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter, HTTPException  # type: ignore[import-not-found]
 from pydantic import BaseModel, Field
@@ -100,3 +101,19 @@ async def set_permissions_mode(session_id: str, body: SetModeRequest):
     snapshot = await session.state.set_approval_mode(mode.name)
     session.approval_mode = body.mode
     return {"ok": True, "mode": body.mode, "approval_mode": snapshot.approval_mode}
+
+
+@router.put("/{session_id}/spend-limit")
+async def set_spend_limit(session_id: str, body: dict[str, Any]):
+    """The most this agent may spend in one chat: whole dollars from 1 to 1000, or null for no limit (#2168)."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    limit_usd = body.get("limit_usd", 0)
+    if limit_usd is not None and (type(limit_usd) is not int or not 1 <= limit_usd <= 1000):
+        raise HTTPException(status_code=400, detail="limit_usd must be a whole number from 1 to 1000, or null")
+    try:
+        session.spend_limit = await session.state.set_spend_limit(limit_usd)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return session.spend_limit
