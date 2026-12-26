@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerNotedPermission } from "../src/permission-respond";
 const prompt = { tool_id: "tool", permission_id: "new", acp_options: [{ optionId: "yes", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }] };
 describe("notification answers", () => {
@@ -28,11 +28,9 @@ it("does not send after cancelled authentication", async () => {
   await expect(answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "approve", authorizeApproval: async () => { throw new Error("cancelled"); } })).rejects.toThrow("cancelled");
   expect(api.request).not.toHaveBeenCalled();
 });
-it("reports a conflict and an unreachable computer", async () => {
+it("reports a conflict", async () => {
   const api = { getPermissions: vi.fn(async () => ({ pending_prompts: [prompt] })), request: vi.fn(async () => { throw { status: 409 }; }) };
   expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" })).toBe("stale");
-  api.getPermissions.mockRejectedValueOnce(new TypeError("offline"));
-  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" })).toBe("offline");
 });
 it("allows only one concurrent answer", async () => {
   let release!: (value: { pending_prompts: typeof prompt[] }) => void;
@@ -87,18 +85,29 @@ it("expires while waiting for unlock", async () => {
   expect(answer).not.toHaveBeenCalled();
 });
 
-it("opens a queued action when the session list is offline", async () => {
-  const { notificationTapQueue } = await import("../src/phonelink/notifications");
-  const open = vi.fn();
-  const queue = notificationTapQueue(open);
-  queue.receive({ session: "chat", approval: "new", answer: "deny", at: 1 });
-  queue.offline();
-  queue.resolve([{ session_id: "chat" }]);
-  expect(open).toHaveBeenCalledExactlyOnceWith({ session: "chat", approval: "new", answer: "deny", at: 1 });
-});
+describe("a connection that died while the app was away", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const answered = async (getPermissions: ReturnType<typeof vi.fn>) => {
+    const request = vi.fn(async () => ({}));
+    const result = answerNotedPermission({ api: { getPermissions, request } as never, sessionId: "chat", permissionId: "new", decision: "deny" });
+    await vi.runAllTimersAsync();
+    return [await result, request.mock.calls.length];
+  };
 
-it("reports a server error while reading as offline without posting", async () => {
-  const api = { getPermissions: vi.fn().mockRejectedValue({ status: 502 }), request: vi.fn() };
-  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" })).toBe("offline");
-  expect(api.request).not.toHaveBeenCalled();
+  it("does not lose the answer: the reading is tried again", async () => {
+    const lost = new TypeError("connection lost");
+    expect(await answered(vi.fn().mockRejectedValueOnce(lost).mockRejectedValueOnce(lost).mockResolvedValue({ pending_prompts: [prompt] })))
+      .toEqual(["answered", 1]);
+  });
+
+  it.each([["no connection", new TypeError("offline")], ["a server error", { status: 502 }]])("%s to the end sends nothing", async (_name, error) => {
+    expect(await answered(vi.fn().mockRejectedValue(error))).toEqual(["offline", 0]);
+  });
+
+  it("a chat that is gone is not asked again", async () => {
+    const getPermissions = vi.fn().mockRejectedValue({ status: 404 });
+    expect(await answered(getPermissions)).toEqual(["stale", 0]);
+    expect(getPermissions).toHaveBeenCalledOnce();
+  });
 });

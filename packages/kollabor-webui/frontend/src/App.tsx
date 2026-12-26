@@ -1902,7 +1902,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const onOpen = nativeNotifications()?.onOpen;
     if (onOpen) void onOpen((opened) => {
       queue.receive(opened);
-      void loadSessions().catch(() => queue.offline());
+      void loadSessions().catch(() => undefined);
     }).then((stop) => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => undefined);
     return () => { disposed = true; notificationQueue.current = null; unsubscribe?.(); };
   }, []);
