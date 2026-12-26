@@ -66,6 +66,7 @@ Core, in the bundled hub plugin, beside the existing accept path.
 ## Scenarios
 - If the device is already a contact or a member, then Let In Once is refused and nothing it has changes.
 - If the owner presses End Now, then the guest is removed at once.
+- If an agent finishes a turn, then the guest stays and can message again until its hour ends.
 - If the limit passes mid-conversation, then the guest's next message is refused, and a reply the agent is still writing is dropped.
 - If the owner Accepts a device that is currently a guest, then the guest is ended first and it becomes a normal contact with nothing allowed yet.
 - If this device restarts while a guest is in, then the guest is still removed at its saved expiry.
@@ -80,7 +81,7 @@ Core, in the bundled hub plugin, beside the existing accept path.
 
 ## Decisions
 - Access goes to one agent only. Decided in this spec so a one-time guest never gets more than one agent.
-- One hour by default. Decided in this spec; it matches the knock redial window (`REDIAL_MINUTES = 60`).
+- One hour, or End Now, ends it. A finished turn does not: the hub has no "conversation over" signal, only a frame after every single turn, so ending on that frame would cut a guest off after one exchange. The button, the card and the hover help all say one hour. Issue #3073 first proposed ending with the conversation; this replaces it. The hour matches the knock redial window (`REDIAL_MINUTES = 60`).
 - Whether to offer this at all comes from the owner's knocks design review in December 2026. It stays a separate issue so the walkthrough in #3075 ships without it.
 
 ## Build plan
