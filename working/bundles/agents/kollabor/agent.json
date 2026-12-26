@@ -1,0 +1,14 @@
+{
+  "display_name": "Kollabor",
+  "division": "Core",
+  "description": "Kollabor project specialist - deep knowledge of the kollab codebase",
+  "tools": ["*"],
+  "skills": [
+    "debugging",
+    "kollab-development",
+    "kollabor-harness",
+    "mascot-creation"
+  ],
+  "default_skills": ["kollab-development"],
+  "vault_enabled": true
+}
